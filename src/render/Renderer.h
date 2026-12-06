@@ -1,0 +1,85 @@
+#pragma once
+// OpenGL 4.1 renderer.
+//   1. World pass: full-screen fragment shader, one primary ray per pixel through the brick grid.
+//   2. Entity pass: rasterized voxel meshes and particle cubes, depth-tested against the traced depth.
+//   3. Post: exposure, tone mapping, upscale/blit to the window.
+//   4. HUD.
+#include <glad/gl.h>
+#include <string>
+#include <vector>
+#include <glm/glm.hpp>
+#include "render/VoxelModel.h"
+#include "world/VoxelWorld.h"
+#include "world/Lighting.h"
+
+struct DynLight { glm::vec3 pos; float radius; glm::vec3 color; };   // meters
+struct ParticleInst { glm::vec4 posSize; glm::vec4 color; };
+
+struct FrameParams {
+    glm::mat4 view{1}, proj{1};
+    glm::vec3 camPos{0};
+    glm::vec3 sunDir{0, 1, 0};
+    glm::vec3 sunColor{2.8f, 2.5f, 2.1f};
+    glm::vec3 skyColor{0.30f, 0.50f, 0.95f};
+    glm::vec3 horizonColor{0.50f, 0.60f, 0.70f};
+    glm::vec3 fogColor{0.5f, 0.6f, 0.7f};
+    float fogDensity = 0.004f;     // per meter
+    float exposure = 1.0f;
+    float damage = 0.0f;
+    float time = 0;
+    bool shadows = true, ao = true;
+    int debugMode = 0;
+    std::vector<DynLight> lights;
+    std::vector<glm::vec4> occluders;  // meters xyz, radius
+};
+
+class Renderer {
+public:
+    bool init(int renderW, int renderH, const std::string& shaderDir);
+    void resizeRender(int w, int h);
+    void uploadWorld(const VoxelWorld& world);
+    void syncWorldEdits(VoxelWorld& world);
+    void uploadLightVolume(const LightVolume& lv);
+    int addMesh(const MeshData& md);
+
+    void beginFrame(const FrameParams& p);                         // world pass
+    void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
+    void drawParticles(const std::vector<ParticleInst>& parts);
+    void endFrame(int fbW, int fbH);                               // post + start HUD
+
+    void hudRect(float x, float y, float w, float h, glm::vec4 color);
+    void hudText(float x, float y, float scale, const std::string& s, glm::vec4 color, bool shadow = true);
+    static float textWidth(const std::string& s, float scale) { return (float)s.size() * 6.f * scale; }
+    void flushHud(int fbW, int fbH);
+
+    bool screenshot(const std::string& path, int fbW, int fbH);
+    double gpuMs = 0;              // GPU time of the last measured frame
+    int renderW = 0, renderH = 0;
+    size_t gpuWorldBytes = 0;
+    std::string gpuName;
+
+private:
+    GLuint compile(const std::string& vs, const std::string& fs, bool withCommon);
+    void setCommonUniforms(GLuint prog, const FrameParams& p);
+    void bindWorldTextures();
+    void createBrickBuffers(const VoxelWorld& world, size_t brickCapacity);
+    std::string shaderDir;
+    GLuint progTrace = 0, progEntity = 0, progParticle = 0, progPost = 0, progHud = 0;
+    GLuint fbo = 0, colorTex = 0, depthTex = 0;
+    GLuint vaoEmpty = 0;
+    GLuint coarseBuf = 0, coarseTex = 0, pageBuf = 0, pageTex = 0;
+    GLuint brickBuf[4] = {0, 0, 0, 0}, brickTex[4] = {0, 0, 0, 0};
+    GLuint lightTex = 0, matTex = 0;
+    int brickShift = 20;
+    size_t bricksPerBuf = 0, pageCapacity = 0, brickCapacity = 0;
+    glm::ivec3 coarseDim{0}; glm::vec3 worldDim{0};
+    struct Mesh { GLuint vao, vbo, ibo; GLsizei count; };
+    std::vector<Mesh> meshes;
+    GLuint cubeVao = 0, cubeVbo = 0, instVbo = 0;
+    GLuint hudVao = 0, hudVbo = 0;
+    std::vector<float> hudVerts;
+    GLuint queries[4] = {0, 0, 0, 0};
+    int queryFrame = 0;
+    FrameParams cur;
+    glm::mat4 viewProj{1};
+};

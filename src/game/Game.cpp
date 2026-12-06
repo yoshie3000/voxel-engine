@@ -1,0 +1,859 @@
+#include "game/Game.h"
+#include "world/Materials.h"
+#include <GLFW/glfw3.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <future>
+#include <glm/gtc/matrix_transform.hpp>
+
+using namespace glm;
+
+namespace {
+const float GRAVITY = 16.0f;
+const float STEP_HEIGHT = 0.45f;
+const vec3 UP(0, 1, 0);
+
+float ease(float t) { t = clamp(t, 0.f, 1.f); return t * t * (3.f - 2.f * t); }
+float approach(float v, float target, float rate) { return v + clamp(target - v, -rate, rate); }
+float wrapAngle(float a) { while (a > 3.14159265f) a -= 6.2831853f; while (a < -3.14159265f) a += 6.2831853f; return a; }
+float turnToward(float yaw, float target, float maxStep) { return yaw + clamp(wrapAngle(target - yaw), -maxStep, maxStep); }
+vec3 yawDir(float yaw) { return vec3(std::sin(yaw), 0, std::cos(yaw)); }
+mat4 rotX(float a) { return rotate(mat4(1), a, vec3(1, 0, 0)); }
+mat4 rotY(float a) { return rotate(mat4(1), a, vec3(0, 1, 0)); }
+mat4 rotZ(float a) { return rotate(mat4(1), a, vec3(0, 0, 1)); }
+mat4 fwd(float a) { return rotX(-a); }   // swing a limb forward by a radians
+
+// Highest walkable surface under a footprint, searching [y - down, y + up]. Returns false if none.
+bool groundHeight(const VoxelWorld& w, vec3 p, float radius, float up, float down, float& out) {
+    static const vec2 offs[5] = { {0, 0}, {0.6f, 0}, {-0.6f, 0}, {0, 0.6f}, {0, -0.6f} };
+    bool found = false;
+    float best = -1e9f;
+    int y1 = (int)std::floor((p.y + up) * VOXELS_PER_METER), y0 = (int)std::floor((p.y - down) * VOXELS_PER_METER);
+    for (const vec2& o : offs) {
+        int x = (int)std::floor((p.x + o.x * radius) * VOXELS_PER_METER), z = (int)std::floor((p.z + o.y * radius) * VOXELS_PER_METER);
+        if (w.solid(x, y1, z)) continue;   // column starts inside a wall
+        for (int y = y1 - 1; y >= y0; --y) {
+            if (w.solid(x, y, z)) {
+                float h = (y + 1) * VOXEL_SIZE;
+                if (h > best) best = h;
+                found = true;
+                break;
+            }
+        }
+    }
+    out = best;
+    return found;
+}
+
+// Is the body cylinder blocked (ignoring anything below the step height)?
+bool bodyBlocked(const VoxelWorld& w, vec3 p, float radius, float height) {
+    static const vec2 ring[9] = { {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {0.7f, 0.7f}, {-0.7f, 0.7f}, {0.7f, -0.7f}, {-0.7f, -0.7f} };
+    for (float h = STEP_HEIGHT + 0.05f; h < height; h += 0.14f) {
+        int y = (int)std::floor((p.y + h) * VOXELS_PER_METER);
+        for (const vec2& o : ring) {
+            int x = (int)std::floor((p.x + o.x * radius) * VOXELS_PER_METER), z = (int)std::floor((p.z + o.y * radius) * VOXELS_PER_METER);
+            if (w.solid(x, y, z)) return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+// ---------------------------------------------------------------------------
+void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv, Renderer* ren, const Options& o) {
+    window = win; world = w; info = inf; light = lv; r = ren; opt = o;
+    shadows = o.shadows; ao = o.ao; debugMode = o.debug;
+    flyMode = o.fly;
+    buildActorModels(*r, defs, arrowMesh, fireballMesh);
+    spawnAll();
+    flyCam = o.hasCam ? o.cam : CamPose{ info->spawn + vec3(-3, 4, -5), 0.6f, -0.3f };
+    if (o.hasCam) { camYaw = o.cam.yaw; camPitch = o.cam.pitch; }
+    if (!o.benchmark && o.screenshot.empty()) {
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        if (glfwRawMouseMotionSupported()) glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+        mouseCaptured = true;
+    }
+    lightEditVersion = world->editVersion;
+}
+
+void Game::spawnAll() {
+    enemies.clear(); projectiles.clear(); particles.clear();
+    respawnPlayer();
+    if (!opt.enemies) return;
+    auto add = [&](ActorKind k, vec3 p) {
+        Actor a; a.kind = k; a.pos = p; a.home = p; a.hp = defs[k].maxHp; a.yaw = frand(0, 6.28f); a.wanderYaw = a.yaw;
+        a.visualY = p.y; a.lastPos = p;
+        enemies.push_back(a);
+    };
+    for (auto& p : info->goblinSpawns) add(AK_GOBLIN, p);
+    for (auto& p : info->archerSpawns) add(AK_SKELETON, p);
+    for (auto& p : info->trollSpawns) add(AK_TROLL, p);
+}
+
+void Game::respawnPlayer() {
+    player = Actor();
+    player.kind = AK_PLAYER;
+    player.pos = info->spawn;
+    player.hp = defs[AK_PLAYER].maxHp;
+    player.yaw = 0.6f;
+    player.visualY = player.pos.y;
+    camYaw = 0.75f; camPitch = -0.12f;
+}
+
+bool Game::keyPressed(int key) {
+    bool down = glfwGetKey(window, key) == GLFW_PRESS;
+    bool pressed = down && !prevKeys[key];
+    prevKeys[key] = down;
+    return pressed;
+}
+
+void Game::burst(vec3 pos, int n, vec3 color, float speed, float emissive, float size, float life) {
+    for (int i = 0; i < n && particles.size() < 4000; ++i) {
+        vec3 d = normalize(vec3(frand(-1, 1), frand(-0.3f, 1), frand(-1, 1)) + vec3(1e-4f));
+        particles.push_back({ pos + d * 0.05f, d * speed * frand(0.3f, 1.f), color * frand(0.7f, 1.2f), life * frand(0.5f, 1.f), life, size * frand(0.6f, 1.4f), emissive, 9.f });
+    }
+}
+
+void Game::damageActor(Actor& a, float dmg, vec3 from, float knock) {
+    if (!a.alive) return;
+    if (&a == &player && (player.rollT >= 0 || overrideCam)) return;
+    a.hp -= dmg;
+    a.hurtT = 0.25f;
+    a.aware = true;
+    vec3 d = a.pos - from; d.y = 0;
+    if (dot(d, d) > 1e-4f) { d = normalize(d); a.vel += d * knock; a.vel.y += knock * 0.25f; }
+    const ActorDef& def = defs[a.kind];
+    vec3 c = a.pos + vec3(0, def.height * 0.6f, 0);
+    vec3 col = a.kind == AK_SKELETON ? vec3(0.8f, 0.78f, 0.65f) : (a.kind == AK_PLAYER ? vec3(0.5f, 0.02f, 0.02f) : vec3(0.15f, 0.3f, 0.05f));
+    burst(c, 14, col, 3.0f, 0, 0.03f);
+    if (&a == &player) sinceDamage = 0;
+    if (a.hp <= 0) {
+        a.alive = false; a.deathT = 0; a.attackT = -1;
+        if (&a != &player) {
+            ++kills;
+            if (a.kind == AK_TROLL) { trollSlain = true; message = "THE CAVE TROLL IS SLAIN!"; messageT = 6; }
+        } else { message = "YOU DIED - PRESS R TO RISE AGAIN"; messageT = 1e9f; }
+    }
+}
+
+void Game::fireArrow(vec3 origin, vec3 dir, float speed, float damage, bool fromPlayer) {
+    projectiles.push_back({ origin, normalize(dir) * speed, 0, fromPlayer, false, 10.f, damage });
+}
+
+void Game::explode(vec3 pos) {
+    pendingCarves.push_back(pos);
+    burst(pos, 70, vec3(1.0f, 0.45f, 0.1f), 7.f, 6.f, 0.045f, 0.9f);
+    flashes.push_back({ pos, 14.f, vec3(14, 6, 1.5f) });
+    auto hurt = [&](Actor& a) {
+        float d = distance(a.pos + vec3(0, defs[a.kind].height * 0.5f, 0), pos);
+        if (d < 3.0f) damageActor(a, 70.f * (1.f - d / 3.2f), pos, 7.f);
+    };
+    for (auto& e : enemies) hurt(e);
+    if (distance(player.pos, pos) < 1.6f) hurt(player);
+}
+
+// Remove a rough sphere of voxels (the world is fully destructible).
+void Game::carve(vec3 pos) {
+    const float R = 0.75f;
+    ivec3 c = ivec3(floor(pos * VOXELS_PER_METER));
+    int rv = (int)(R * VOXELS_PER_METER);
+    int debris = 0;
+    for (int z = -rv; z <= rv; ++z) for (int y = -rv; y <= rv; ++y) for (int x = -rv; x <= rv; ++x) {
+        float d2 = (float)(x * x + y * y + z * z);
+        uint32_t hsh = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^ ((uint32_t)z * 83492791u);
+        float rr = rv * (0.8f + 0.2f * ((float)((hsh >> 8) & 255u) / 255.f));
+        if (d2 > rr * rr) continue;
+        ivec3 p = c + ivec3(x, y, z);
+        if (p.y < 40) continue;
+        uint8_t m = world->get(p.x, p.y, p.z);
+        if (!m) continue;
+        world->set(p.x, p.y, p.z, 0);
+        if (((x + y * 3 + z * 7) & 127) == 0 && debris < 160 && particles.size() < 4000) {
+            vec3 wp = (vec3(p) + 0.5f) * VOXEL_SIZE;
+            vec3 dir = normalize(wp - pos + vec3(0, 0.3f, 0) + vec3(1e-4f));
+            particles.push_back({ wp, dir * frand(2, 8), materials()[m].albedo, frand(1.0f, 2.2f), 2.2f, frand(0.03f, 0.07f), 0, 14.f });
+            ++debris;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+void Game::moveActor(Actor& a, float dt) {
+    const ActorDef& def = defs[a.kind];
+    vec3 delta = vec3(a.vel.x, 0, a.vel.z) * dt;
+    int steps = std::max(1, (int)std::ceil(length(delta) / 0.06f));
+    vec3 stepv = delta / (float)steps;
+    for (int i = 0; i < steps; ++i) {
+        for (int axis = 0; axis < 2; ++axis) {
+            vec3 np = a.pos;
+            if (axis == 0) np.x += stepv.x; else np.z += stepv.z;
+            np.x = clamp(np.x, 1.0f, world->dim.x * VOXEL_SIZE - 1.0f);
+            np.z = clamp(np.z, 1.0f, world->dim.z * VOXEL_SIZE - 1.0f);
+            float g;
+            if (a.onGround && groundHeight(*world, np, def.radius, STEP_HEIGHT, 0.1f, g) && g > np.y) np.y = g;
+            if (bodyBlocked(*world, np, def.radius, def.height)) { if (axis == 0) a.vel.x *= 0.5f; else a.vel.z *= 0.5f; continue; }
+            a.pos = np;
+        }
+    }
+    a.vel.y -= GRAVITY * dt;
+    a.pos.y += a.vel.y * dt;
+    float g;
+    bool found = groundHeight(*world, a.pos, def.radius, a.onGround ? 0.3f : 0.12f, 0.6f, g);
+    if (found && a.pos.y <= g + (a.onGround && a.vel.y <= 0 ? 0.3f : 0.0f)) {
+        a.pos.y = g; a.vel.y = 0; a.onGround = true;
+    } else a.onGround = false;
+    if (a.vel.y > 0) {
+        int hx = (int)std::floor(a.pos.x * VOXELS_PER_METER), hy = (int)std::floor((a.pos.y + def.height) * VOXELS_PER_METER), hz = (int)std::floor(a.pos.z * VOXELS_PER_METER);
+        if (world->solid(hx, hy, hz)) a.vel.y = 0;
+    }
+    if (a.pos.y < 0.5f) { a.pos.y = 0.5f; a.vel.y = 0; a.onGround = true; }
+    a.visualY += (a.pos.y - a.visualY) * std::min(1.f, dt * 18.f);
+    if (std::fabs(a.pos.y - a.visualY) > 0.6f) a.visualY = a.pos.y;
+    float hs = length(vec2(a.vel.x, a.vel.z));
+    a.moveAmount = approach(a.moveAmount, clamp(hs / std::max(def.speed, 0.1f), 0.f, 1.4f), dt * 6.f);
+    a.walkPhase += hs * dt * (a.kind == AK_TROLL ? 2.2f : (a.kind == AK_GOBLIN ? 5.5f : 3.6f));
+}
+
+void Game::updatePlayer(float dt) {
+    const ActorDef& def = defs[AK_PLAYER];
+    Actor& p = player;
+    bool lmb = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    bool rmb = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+    if (!p.alive) {
+        p.deathT += dt;
+        p.vel.x *= 0.9f; p.vel.z *= 0.9f;
+        moveActor(p, dt);
+        if (keyPressed(GLFW_KEY_R) || (opt.bot && p.deathT > 3.f)) { vec3 at = p.pos; respawnPlayer(); if (opt.bot) { player.pos = at; player.visualY = at.y; ++botDeaths; } message.clear(); messageT = 0; }
+        prevLmb = lmb; prevRmb = rmb;
+        return;
+    }
+    vec3 f = yawDir(camYaw), right = cross(f, UP);
+    vec3 wish(0);
+    if (!flyMode && !overrideCam) {
+        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) wish += f;
+        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) wish -= f;
+        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) wish += right;
+        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) wish -= right;
+    }
+    bool jumpKey = keyPressed(GLFW_KEY_SPACE), fireKey = keyPressed(GLFW_KEY_Q);
+    if (opt.bot && !flyMode && !overrideCam) botInput(wish, lmb, rmb, jumpKey, fireKey);
+    bool moving = dot(wish, wish) > 0.01f;
+    if (moving) wish = normalize(wish);
+    bool aiming = rmb && !flyMode && !overrideCam && p.rollT < 0;
+    bool sprint = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS && !aiming;
+    float speed = def.speed * (aiming ? 0.5f : (sprint ? 1.5f : 1.f)) * (p.attackT >= 0 ? 0.45f : 1.f);
+
+    if (p.rollT >= 0) {
+        p.rollT += dt;
+        p.vel.x = p.rollDir.x * 8.5f; p.vel.z = p.rollDir.z * 8.5f;
+        if (p.rollT > 0.42f) p.rollT = -1;
+    } else {
+        vec3 target = wish * speed;
+        float acc = p.onGround ? 14.f : 4.f;
+        p.vel.x += (target.x - p.vel.x) * std::min(1.f, acc * dt);
+        p.vel.z += (target.z - p.vel.z) * std::min(1.f, acc * dt);
+        if (!flyMode && !overrideCam) {
+            if (jumpKey && p.onGround) { p.vel.y = 6.2f; p.onGround = false; }
+            if ((keyPressed(GLFW_KEY_LEFT_CONTROL) || keyPressed(GLFW_KEY_C)) && p.onGround && p.cooldown <= 0) {
+                p.rollT = 0; p.rollDir = moving ? wish : yawDir(p.yaw); p.attackT = -1; p.cooldown = 0.5f;
+            }
+        }
+    }
+    // facing
+    if (aiming || p.attackT >= 0) p.yaw = turnToward(p.yaw, camYaw, dt * 14.f);
+    else if (moving) p.yaw = turnToward(p.yaw, std::atan2(wish.x, wish.z), dt * 12.f);
+
+    p.cooldown = std::max(0.f, p.cooldown - dt);
+    fireCooldown = std::max(0.f, fireCooldown - dt);
+    bool canAct = !flyMode && !overrideCam && p.rollT < 0 && (mouseCaptured || opt.bot);
+
+    // ---- melee ----
+    if (canAct && lmb && !prevLmb && !aiming && p.attackT < 0 && p.cooldown <= 0) {
+        p.attackT = 0; p.attackHitDone = false; p.attackSide = -p.attackSide;
+    }
+    if (p.attackT >= 0) {
+        p.attackT += dt;
+        if (!p.attackHitDone && p.attackT >= def.attackHit) {
+            p.attackHitDone = true;
+            vec3 fw = yawDir(p.yaw);
+            bool any = false;
+            for (auto& e : enemies) {
+                if (!e.alive) continue;
+                vec3 d = e.pos - p.pos;
+                float dist = length(vec2(d.x, d.z));
+                if (dist > def.meleeRange + defs[e.kind].radius || std::fabs(d.y) > 2.2f) continue;
+                if (dist > 0.3f && dot(normalize(vec3(d.x, 0, d.z)), fw) < 0.35f) continue;
+                damageActor(e, def.meleeDamage, p.pos, e.kind == AK_TROLL ? 1.f : 4.5f);
+                burst(e.pos + vec3(0, defs[e.kind].height * 0.65f, 0), 8, vec3(1.0f, 0.8f, 0.4f), 4.f, 4.f, 0.02f, 0.3f);
+                any = true;
+            }
+            if (!any) {   // sparks when the blade strikes the world
+                RayHit h = world->raycast(p.pos + vec3(0, 1.2f, 0), fw + vec3(0, -0.25f, 0), 1.9f, true);
+                if (h.hit) burst(h.pos, 10, vec3(1.0f, 0.75f, 0.35f), 3.f, 5.f, 0.02f, 0.35f);
+            }
+        }
+        if (p.attackT >= def.attackTime) { p.attackT = -1; p.cooldown = def.attackCooldown; }
+    }
+    // ---- bow ----
+    if (aiming) p.draw = std::min(1.f, p.draw + dt / 0.55f);
+    else {
+        if (prevRmb && p.draw > 0.3f && canAct) {
+            vec3 aimDir = camFwd;
+            RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, 90.f, true);
+            vec3 target = h.hit ? h.pos : camPos + camFwd * 90.f;
+            for (auto& e : enemies) {   // prefer an enemy under the crosshair
+                if (!e.alive) continue;
+                vec3 c = e.pos + vec3(0, defs[e.kind].height * 0.6f, 0);
+                float along = dot(c - camPos, camFwd);
+                if (along < 1 || along > (h.hit ? h.t + 1.5f : 90.f)) continue;
+                if (length(c - (camPos + camFwd * along)) < defs[e.kind].radius + 0.35f) { target = camPos + camFwd * along; break; }
+            }
+            vec3 origin = p.pos + vec3(0, 1.45f, 0) + yawDir(p.yaw) * 0.5f;
+            float sp = 26.f + 20.f * p.draw;
+            vec3 d = target - origin;
+            float tt = length(d) / sp;
+            d.y += 0.5f * 9.8f * tt * tt;      // compensate for drop
+            fireArrow(origin, d, sp, 18.f + 20.f * p.draw, true);
+        }
+        p.draw = 0;
+    }
+    // ---- fireball ----
+    if (canAct && fireKey && fireCooldown <= 0) {
+        vec3 origin = p.pos + vec3(0, 1.4f, 0) + yawDir(camYaw) * 0.6f;
+        RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, 60.f, true);
+        vec3 target = h.hit ? h.pos : camPos + camFwd * 60.f;
+        projectiles.push_back({ origin, normalize(target - origin) * 20.f, 1, true, false, 4.f, 70.f });
+        fireCooldown = 2.5f;
+        p.yaw = camYaw;
+    }
+    moveActor(p, dt);
+    p.hurtT = std::max(0.f, p.hurtT - dt);
+    sinceDamage += dt;
+    if (sinceDamage > 6.f) p.hp = std::min(def.maxHp, p.hp + dt * 4.f);
+    prevLmb = lmb; prevRmb = rmb;
+}
+
+// Automated player used by --bot: walks the path into the cave and fights whatever it meets
+// with all three attacks. It exists to exercise the gameplay systems without a human.
+void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
+    static const vec3 route[] = { {22, 0, 18}, {30, 0, 22}, {38, 0, 27}, {46, 0, 31}, {52, 0, 35}, {54, 0, 40}, {54, 0, 48}, {52, 0, 53},
+                                  {47, 0, 58}, {42, 0, 63}, {37, 0, 60}, {31, 0, 54}, {27, 0, 47}, {24, 0, 42} };
+    Actor& p = player;
+    Actor* tgt = nullptr; float best = 16.f;
+    for (auto& e : enemies) {
+        if (!e.alive) continue;
+        float d = distance(e.pos, p.pos);
+        if (d < best && (e.aware || d < 9.f)) { best = d; tgt = &e; }
+    }
+    lmb = rmb = fire = false;
+    vec3 goal;
+    if (tgt) {
+        goal = tgt->pos;
+        vec3 aim = tgt->pos + vec3(0, defs[tgt->kind].height * 0.6f, 0) - camPos;
+        camYaw = turnToward(camYaw, std::atan2(aim.x, aim.z), 0.2f);
+        camPitch = std::asin(clamp(normalize(aim).y, -0.9f, 0.9f));
+        float reach = defs[AK_PLAYER].meleeRange + defs[tgt->kind].radius - 0.5f;
+        if (best < reach) { lmb = std::fmod(time, 0.5f) < 0.25f; goal = p.pos; }
+        else if (best > 7.f && fireCooldown <= 0) fire = true;
+        else if (best > 4.5f && fireCooldown > 0.3f) { rmb = std::fmod(time, 1.2f) < 0.9f; }
+    } else {
+        if (botWaypoint < (int)(sizeof(route) / sizeof(route[0]))) {
+            goal = route[botWaypoint];
+            if (length(vec2(goal.x - p.pos.x, goal.z - p.pos.z)) < 1.2f) ++botWaypoint;
+        } else goal = p.pos;
+        vec3 d = goal - p.pos;
+        if (length(vec2(d.x, d.z)) > 0.1f) camYaw = turnToward(camYaw, std::atan2(d.x, d.z), 0.08f);
+        camPitch = approach(camPitch, -0.15f, 0.02f);
+    }
+    vec3 d = goal - p.pos; d.y = 0;
+    if (length(d) > 0.3f && !rmb) wish = normalize(d);
+    // hop when stuck
+    botStuckT += 1.f / 90.f;
+    if (botStuckT > 0.5f) { botHop = distance(p.pos, botLastPos) < 0.3f && length(d) > 0.5f; botLastPos = p.pos; botStuckT = 0; }
+    if (botHop && p.onGround) { jump = true; botHop = false; }
+    prevLmb = prevLmb && lmb;
+}
+
+void Game::updateEnemy(Actor& a, float dt) {
+    const ActorDef& def = defs[a.kind];
+    a.hurtT = std::max(0.f, a.hurtT - dt);
+    a.cooldown = std::max(0.f, a.cooldown - dt);
+    if (!a.alive) {
+        a.deathT += dt;
+        a.vel.x *= 0.9f; a.vel.z *= 0.9f;
+        moveActor(a, dt);
+        if (a.deathT > 1.6f && !a.removed) {
+            a.removed = true;
+            int n = a.kind == AK_TROLL ? 220 : 70;
+            for (int i = 0; i < n && particles.size() < 4000; ++i) {
+                uint8_t m = def.debrisMats.empty() ? (uint8_t)Mat::Bone : def.debrisMats[(size_t)(frand() * (def.debrisMats.size() - 1))];
+                vec3 pp = a.pos + vec3(frand(-1, 1) * def.height * 0.4f, frand(0.05f, 0.4f), frand(-1, 1) * def.height * 0.4f);
+                particles.push_back({ pp, vec3(frand(-1.5f, 1.5f), frand(1, 4), frand(-1.5f, 1.5f)), materials()[m].albedo, frand(1.5f, 3.f), 3.f, frand(0.03f, 0.06f), 0, 12.f });
+            }
+        }
+        return;
+    }
+    vec3 eye = a.pos + vec3(0, def.height * 0.85f, 0);
+    vec3 target = player.pos + vec3(0, 1.2f, 0);
+    vec3 to = player.pos - a.pos;
+    float dist = length(to);
+    float flat = length(vec2(to.x, to.z));
+    bool playerOk = player.alive && !overrideCam && !flyMode;
+    a.aiTimer -= dt;
+    bool los = false;
+    if (playerOk && dist < 26.f) {
+        if (a.aiTimer <= 0 || a.aware) {
+            RayHit h = world->raycast(eye, target - eye, distance(eye, target), true);
+            los = !h.hit;
+        }
+        if (a.aiTimer <= 0) {
+            a.aiTimer = 0.25f;
+            if (los && dist < (a.kind == AK_SKELETON ? 22.f : 15.f)) a.aware = true;
+            if (a.aware && dist > 30.f) a.aware = false;
+        }
+    } else if (!playerOk) a.aware = false;
+
+    vec3 wish(0);
+    float speed = def.speed;
+    if (a.aware && playerOk) {
+        float want = std::atan2(to.x, to.z);
+        vec3 dir = flat > 1e-3f ? vec3(to.x, 0, to.z) / flat : vec3(0);
+        if (def.ranged) {
+            a.yaw = turnToward(a.yaw, want, dt * 6.f);
+            if (flat < 5.5f) wish = -dir;
+            else if (flat > 15.f || !los) wish = dir;
+            if (a.attackT < 0 && a.cooldown <= 0 && los && flat < 24.f && dot(wish, wish) < 0.01f) { a.attackT = 0; a.attackHitDone = false; }
+            if (a.attackT >= 0) {
+                wish = vec3(0);
+                a.attackT += dt;
+                a.draw = clamp(a.attackT / def.attackHit, 0.f, 1.f);
+                if (!a.attackHitDone && a.attackT >= def.attackHit) {
+                    a.attackHitDone = true;
+                    vec3 origin = a.pos + vec3(0, def.shoulderY, 0) + yawDir(a.yaw) * 0.5f;
+                    vec3 tp = player.pos + vec3(0, 1.1f, 0) + vec3(player.vel.x, 0, player.vel.z) * (flat / 26.f) * 0.7f;
+                    vec3 d = tp - origin;
+                    float L = length(vec2(d.x, d.z)), v = 26.f, gg = 9.8f;
+                    float disc = v * v * v * v - gg * (gg * L * L + 2 * d.y * v * v);
+                    float ang = disc > 0 ? std::atan((v * v - std::sqrt(disc)) / (gg * std::max(L, 0.1f))) : 0.6f;
+                    vec3 fdir = normalize(vec3(d.x, 0, d.z) + vec3(1e-5f, 0, 0));
+                    vec3 shot = fdir * std::cos(ang) + UP * std::sin(ang);
+                    shot += vec3(frand(-1, 1), frand(-1, 1), frand(-1, 1)) * 0.025f;
+                    fireArrow(origin, shot, v, def.meleeDamage, false);
+                }
+                if (a.attackT >= def.attackTime) { a.attackT = -1; a.cooldown = def.attackCooldown; a.draw = 0; }
+            }
+        } else {
+            if (a.attackT < 0) {
+                a.yaw = turnToward(a.yaw, want, dt * 7.f);
+                if (flat > def.meleeRange * 0.75f) wish = dir;
+                else if (a.cooldown <= 0 && std::fabs(to.y) < 2.0f) { a.attackT = 0; a.attackHitDone = false; a.attackSide = -a.attackSide; }
+            } else {
+                a.attackT += dt;
+                if (!a.attackHitDone && a.attackT >= def.attackHit) {
+                    a.attackHitDone = true;
+                    vec3 fw = yawDir(a.yaw);
+                    if (flat < def.meleeRange * 1.15f + 0.3f && std::fabs(to.y) < 2.2f && (flat < 0.4f || dot(vec3(to.x, 0, to.z) / flat, fw) > 0.3f))
+                        damageActor(player, def.meleeDamage, a.pos, a.kind == AK_TROLL ? 9.f : 3.f);
+                    if (a.kind == AK_TROLL) {
+                        vec3 hitp = a.pos + fw * 2.0f;
+                        burst(hitp + vec3(0, 0.1f, 0), 40, vec3(0.3f, 0.28f, 0.25f), 4.f, 0, 0.05f, 1.0f);
+                    }
+                }
+                if (a.attackT >= def.attackTime) { a.attackT = -1; a.cooldown = def.attackCooldown * frand(0.8f, 1.3f); }
+            }
+        }
+        // getting around obstacles
+        if (dot(wish, wish) > 0.01f) {
+            a.stuckT += dt;
+            if (a.stuckT > 0.5f) {
+                if (distance(a.pos, a.lastPos) < 0.2f) { a.strafeT = 0.9f; a.strafeDir = frand() < 0.5f ? -1.f : 1.f; if (a.onGround) a.vel.y = 5.5f; }
+                a.lastPos = a.pos; a.stuckT = 0;
+            }
+            if (a.strafeT > 0) { a.strafeT -= dt; wish = normalize(wish + cross(wish, UP) * a.strafeDir * 1.6f); }
+        }
+    } else {
+        // idle wander near home
+        if (a.aiTimer <= 0 && frand() < 0.1f) a.wanderYaw = frand(0, 6.28f);
+        vec3 hd = a.home - a.pos; hd.y = 0;
+        if (length(hd) > 4.f) a.wanderYaw = std::atan2(hd.x, hd.z);
+        if (std::fmod(time + a.home.x, 7.f) < 2.5f) { wish = yawDir(a.wanderYaw); speed *= 0.3f; a.yaw = turnToward(a.yaw, a.wanderYaw, dt * 3.f); }
+        a.attackT = -1; a.draw = 0;
+    }
+    vec3 tv = wish * speed;
+    float acc = a.onGround ? 10.f : 2.f;
+    a.vel.x += (tv.x - a.vel.x) * std::min(1.f, acc * dt);
+    a.vel.z += (tv.z - a.vel.z) * std::min(1.f, acc * dt);
+    moveActor(a, dt);
+}
+
+void Game::updateProjectiles(float dt) {
+    for (auto& p : projectiles) {
+        p.life -= dt;
+        if (p.stuck) continue;
+        if (p.type == 0) p.vel.y -= 9.8f * dt;
+        vec3 step = p.vel * dt;
+        float len = length(step);
+        if (len < 1e-6f) continue;
+        vec3 dir = step / len;
+        RayHit h = world->raycast(p.pos, dir, len, true);
+        float tHit = h.hit ? h.t : len;
+        // actors
+        Actor* victim = nullptr;
+        auto test = [&](Actor& a) {
+            if (!a.alive) return;
+            const ActorDef& d = defs[a.kind];
+            for (int k = 0; k < 3; ++k) {
+                vec3 c = a.pos + vec3(0, d.height * (0.25f + 0.3f * k), 0);
+                float rad = d.radius + (p.type == 1 ? 0.25f : 0.12f);
+                float al = clamp(dot(c - p.pos, dir), 0.f, tHit);
+                if (length(c - (p.pos + dir * al)) < rad) { tHit = al; victim = &a; return; }
+            }
+        };
+        if (p.fromPlayer) for (auto& e : enemies) test(e);
+        else test(player);
+        if (victim) {
+            vec3 hp = p.pos + dir * tHit;
+            if (p.type == 1) explode(hp);
+            else damageActor(*victim, p.damage, p.pos - dir, 2.5f);
+            p.life = 0;
+        } else if (h.hit) {
+            if (p.type == 1) { explode(h.pos - dir * 0.05f); p.life = 0; }
+            else { p.pos = h.pos - dir * 0.15f; p.stuck = true; p.life = std::min(p.life, 8.f); burst(h.pos, 4, vec3(0.5f, 0.45f, 0.35f), 1.5f, 0, 0.02f, 0.4f); }
+        } else {
+            p.pos += step;
+            if (p.type == 1 && particles.size() < 4000)
+                particles.push_back({ p.pos + vec3(frand(-0.1f, 0.1f), frand(-0.1f, 0.1f), frand(-0.1f, 0.1f)), vec3(0, 0.5f, 0), vec3(1.0f, 0.4f, 0.08f), 0.35f, 0.35f, 0.05f, 5.f, -1.f });
+        }
+        if (p.type == 1 && p.life <= 0 && !victim && !h.hit) explode(p.pos);
+    }
+    projectiles.erase(std::remove_if(projectiles.begin(), projectiles.end(), [](const Projectile& p) { return p.life <= 0; }), projectiles.end());
+}
+
+void Game::updateParticles(float dt) {
+    for (auto& p : particles) {
+        p.life -= dt;
+        p.vel.y -= p.gravity * dt;
+        vec3 np = p.pos + p.vel * dt;
+        ivec3 v = ivec3(floor(np * VOXELS_PER_METER));
+        if (world->solid(v.x, v.y, v.z)) { p.vel = vec3(p.vel.x * 0.4f, -p.vel.y * 0.25f, p.vel.z * 0.4f); if (std::fabs(p.vel.y) < 0.5f) p.vel = vec3(0), p.gravity = 0; }
+        else p.pos = np;
+    }
+    particles.erase(std::remove_if(particles.begin(), particles.end(), [](const Particle& p) { return p.life <= 0; }), particles.end());
+    for (auto& f : flashes) { f.color *= std::exp(-dt * 9.f); f.radius *= std::exp(-dt * 2.f); }
+    flashes.erase(std::remove_if(flashes.begin(), flashes.end(), [](const DynLight& l) { return l.color.r < 0.05f; }), flashes.end());
+}
+
+void Game::updateCamera(float dt) {
+    double mx, my;
+    glfwGetCursorPos(window, &mx, &my);
+    if (haveMouse && mouseCaptured) {
+        float sens = 0.0022f * (player.draw > 0 ? 0.6f : 1.f);
+        float dx = (float)(mx - lastMx) * sens, dy = (float)(my - lastMy) * sens;
+        if (flyMode) { flyCam.yaw -= dx; flyCam.pitch = clamp(flyCam.pitch - dy, -1.5f, 1.5f); }
+        else { camYaw -= dx; camPitch = clamp(camPitch - dy, -1.2f, 1.1f); }
+    }
+    lastMx = mx; lastMy = my; haveMouse = true;
+
+    auto dirFrom = [](float yaw, float pitch) { return vec3(std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)); };
+    if (overrideCam) {
+        camPos = camOverride.pos; camFwd = dirFrom(camOverride.yaw, camOverride.pitch); fov = 62.f;
+        return;
+    }
+    if (flyMode) {
+        vec3 f = dirFrom(flyCam.yaw, flyCam.pitch), rt = normalize(cross(f, UP));
+        float sp = (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ? 25.f : 7.f) * dt;
+        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) flyCam.pos += f * sp;
+        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) flyCam.pos -= f * sp;
+        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) flyCam.pos += rt * sp;
+        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) flyCam.pos -= rt * sp;
+        if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) flyCam.pos += UP * sp;
+        if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) flyCam.pos -= UP * sp;
+        camPos = flyCam.pos; camFwd = f; fov = 62.f;
+        return;
+    }
+    // over-the-shoulder follow camera
+    bool aiming = player.draw > 0;
+    float wantDist = aiming ? 1.6f : 2.9f, wantFov = aiming ? 46.f : 62.f;
+    fov += (wantFov - fov) * std::min(1.f, dt * 9.f);
+    vec3 f = dirFrom(camYaw, camPitch);
+    vec3 rt = normalize(cross(f, UP));
+    vec3 pivot = vec3(player.pos.x, player.visualY, player.pos.z) + vec3(0, 1.55f, 0);
+    vec3 shoulder = pivot + rt * (aiming ? 0.62f : 0.5f);
+    // keep the shoulder offset out of walls
+    RayHit hs = world->raycast(pivot, shoulder - pivot, distance(pivot, shoulder) + 0.2f, true);
+    if (hs.hit) shoulder = pivot + normalize(shoulder - pivot) * std::max(0.f, hs.t - 0.2f);
+    RayHit h = world->raycast(shoulder, -f, wantDist + 0.3f, true);
+    float d = h.hit ? std::max(0.25f, h.t - 0.3f) : wantDist;
+    camDist = d < camDist ? d : camDist + (d - camDist) * std::min(1.f, dt * 6.f);
+    camPos = shoulder - f * camDist;
+    camFwd = f;
+}
+
+// ---------------------------------------------------------------------------
+void Game::update(float dt) {
+    time += dt;
+    if (keyPressed(GLFW_KEY_ESCAPE)) {
+        if (mouseCaptured) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); mouseCaptured = false; }
+        else glfwSetWindowShouldClose(window, GLFW_TRUE);
+    }
+    if (!mouseCaptured && !overrideCam && opt.screenshot.empty() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED); mouseCaptured = true; haveMouse = false; prevLmb = true;
+    }
+    if (keyPressed(GLFW_KEY_TAB)) { flyMode = !flyMode; if (flyMode) { flyCam.pos = camPos; flyCam.yaw = camYaw; flyCam.pitch = camPitch; } }
+    if (keyPressed(GLFW_KEY_F1)) helpT = helpT > 0 ? 0.f : 1e9f;
+    if (keyPressed(GLFW_KEY_F3)) showDebug = !showDebug;
+    if (keyPressed(GLFW_KEY_F4)) debugMode = (debugMode + 1) % 4;
+    if (keyPressed(GLFW_KEY_F5)) shadows = !shadows;
+    if (keyPressed(GLFW_KEY_F6)) ao = !ao;
+    if (keyPressed(GLFW_KEY_L)) lantern = !lantern;
+    {
+        static const float scales[] = { 0.5f, 0.6f, 0.667f, 0.75f, 0.85f, 1.0f };
+        int cur = 5;
+        for (int i = 0; i < 6; ++i) if (std::fabs(scales[i] - renderScale) < 0.01f) cur = i;
+        if (keyPressed(GLFW_KEY_F7) && cur > 0) renderScale = scales[cur - 1];
+        if (keyPressed(GLFW_KEY_F8) && cur < 5) renderScale = scales[cur + 1];
+    }
+    if (keyPressed(GLFW_KEY_F9)) { spawnAll(); message = "ENEMIES RESPAWNED"; messageT = 2; trollSlain = false; }
+    if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS) sunAngle -= dt * 0.5f;
+    if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) sunAngle += dt * 0.5f;
+    helpT -= dt; messageT -= dt;
+    if (opt.bot) {
+        botLogT -= dt;
+        if (botLogT <= 0) {
+            botLogT = 5.f;
+            printf("[bot] t=%.0fs pos=(%.1f %.1f %.1f) hp=%.0f kills=%d deaths=%d waypoint=%d enemies=%zu bricks=%zu\n", time, player.pos.x, player.pos.y, player.pos.z,
+                   player.hp, kills, botDeaths, botWaypoint, enemies.size(), world->brickCount());
+            fflush(stdout);
+        }
+    }
+
+    // fixed-size simulation steps
+    float remaining = dt;
+    while (remaining > 1e-5f) {
+        float h = std::min(remaining, 1.f / 90.f);
+        remaining -= h;
+        updatePlayer(h);
+        for (auto& e : enemies) if (!e.removed) updateEnemy(e, h);
+        // keep characters from overlapping
+        auto separate = [&](Actor& a, Actor& b) {
+            if (!a.alive || !b.alive) return;
+            vec3 d = b.pos - a.pos; d.y = 0;
+            float need = defs[a.kind].radius + defs[b.kind].radius, len = length(d);
+            if (len < need && len > 1e-4f && std::fabs(a.pos.y - b.pos.y) < 1.5f) {
+                vec3 push = d / len * (need - len) * 0.5f;
+                vec3 pa = a.pos - push, pb = b.pos + push;
+                if (!bodyBlocked(*world, pa, defs[a.kind].radius, defs[a.kind].height)) a.pos = pa;
+                if (!bodyBlocked(*world, pb, defs[b.kind].radius, defs[b.kind].height)) b.pos = pb;
+            }
+        };
+        for (size_t i = 0; i < enemies.size(); ++i) {
+            separate(player, enemies[i]);
+            for (size_t j = i + 1; j < enemies.size(); ++j) separate(enemies[i], enemies[j]);
+        }
+        updateProjectiles(h);
+    }
+    enemies.erase(std::remove_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.removed; }), enemies.end());
+    updateParticles(dt);
+    updateCamera(dt);
+
+    // Terrain edits and background relighting. The light worker reads the voxel arrays,
+    // so carving waits until it has finished (a fraction of a second at most).
+    relightTimer -= dt;
+    if (pendingLight.valid() && pendingLight.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        *light = pendingLight.get();
+        r->uploadLightVolume(*light);
+    }
+    if (!pendingLight.valid()) {
+        for (auto& c : pendingCarves) carve(c);
+        pendingCarves.clear();
+        if (world->editVersion != lightEditVersion && relightTimer <= 0) {
+            lightEditVersion = world->editVersion;
+            relightTimer = 0.5f;
+            const VoxelWorld* w = world; std::vector<LightSource> ls = info->lights;
+            pendingLight = std::async(std::launch::async, [w, ls]() { LightVolume lv; computeLightVolume(*w, ls, lv); return lv; });
+        }
+    }
+
+    // eye adaptation from the sky light at the camera
+    vec4 L = light->sample(camPos);
+    float target = mix(2.6f, 1.0f, smoothstep(0.0f, 0.45f, L.a));
+    exposure += (target - exposure) * std::min(1.f, dt * 1.6f);
+}
+
+FrameParams Game::frameParams(float aspect) {
+    FrameParams p;
+    p.proj = perspective(radians(fov), aspect, 0.05f, 400.f);
+    p.view = lookAt(camPos, camPos + camFwd, UP);
+    p.camPos = camPos;
+    lastViewProj = p.proj * p.view;
+    float az = -2.45f + sunAngle, el = 0.95f;
+    p.sunDir = normalize(vec3(std::sin(az) * std::cos(el), std::sin(el), std::cos(az) * std::cos(el)));
+    p.time = time; p.shadows = shadows; p.ao = ao; p.debugMode = debugMode;
+    p.exposure = exposure;
+    vec4 L = light->sample(camPos);
+    float sky = smoothstep(0.f, 0.4f, L.a);
+    p.fogColor = mix(vec3(0.004f, 0.005f, 0.007f), p.horizonColor * 1.35f, sky);
+    p.fogDensity = mix(0.03f, 0.0032f, sky);
+    p.damage = player.alive ? clamp(player.hurtT * 4.f + (1.f - player.hp / defs[AK_PLAYER].maxHp) * 0.5f, 0.f, 1.f) : 1.f;
+    // dynamic lights: lantern, fireballs, explosion flashes
+    if (lantern && !overrideCam && !flyMode) {
+        float k = mix(1.0f, 0.25f, sky);
+        p.lights.push_back({ player.pos + vec3(0, 1.3f, 0) + yawDir(player.yaw) * 0.3f, 9.f, vec3(2.2f, 1.5f, 0.8f) * k * (0.93f + 0.07f * std::sin(time * 11.f)) });
+    }
+    if ((overrideCam || flyMode) && sky < 0.5f) p.lights.push_back({ camPos, 10.f, vec3(1.6f, 1.2f, 0.8f) * (1.f - sky) });
+    for (auto& pr : projectiles) if (pr.type == 1 && p.lights.size() < 8) p.lights.push_back({ pr.pos, 9.f, vec3(7, 3, 0.8f) });
+    for (auto& f : flashes) if (p.lights.size() < 8) p.lights.push_back(f);
+    // character shadow occluders
+    auto occ = [&](const Actor& a) {
+        if (a.removed || p.occluders.size() >= 15 || distance(a.pos, camPos) > 45.f) return;
+        const ActorDef& d = defs[a.kind];
+        if (a.alive) {
+            p.occluders.push_back(vec4(a.pos + vec3(0, d.height * 0.68f, 0), d.height * 0.2f));
+            p.occluders.push_back(vec4(a.pos + vec3(0, d.height * 0.3f, 0), d.height * 0.17f));
+        } else p.occluders.push_back(vec4(a.pos + vec3(0, 0.2f, 0), d.height * 0.25f));
+    };
+    if (!overrideCam || true) occ(player);
+    for (auto& e : enemies) occ(e);
+    return p;
+}
+
+// ---------------------------------------------------------------------------
+void Game::drawActor(const Actor& a) {
+    const ActorDef& d = defs[a.kind];
+    float s = std::sin(a.walkPhase), m = std::min(a.moveAmount, 1.2f);
+    float bob = std::fabs(std::cos(a.walkPhase)) * 0.035f * m;
+    mat4 body = translate(mat4(1), vec3(a.pos.x, a.visualY + bob, a.pos.z)) * rotY(a.yaw);
+    if (!a.alive) {
+        float k = ease(a.deathT / 0.7f);
+        body = body * rotX(-1.5f * k) * translate(mat4(1), vec3(0, d.radius * 0.6f * k, 0));
+    }
+    if (a.rollT >= 0) {
+        float k = a.rollT / 0.42f;
+        mat4 c = translate(mat4(1), vec3(0, d.height * 0.4f, 0));
+        float rel = wrapAngle(std::atan2(a.rollDir.x, a.rollDir.z) - a.yaw);
+        body = body * rotY(rel) * c * rotX(6.2832f * k) * scale(mat4(1), vec3(1, 0.8f, 1)) * inverse(c) * rotY(-rel);
+    }
+    float legSwing = s * 0.75f * m;
+    float armL = -s * 0.5f * m + 0.05f, armR = s * 0.5f * m + 0.12f;
+    float lean = 0.06f * m, twist = 0, spreadR = 0.06f, spreadL = -0.06f, weaponA = 1.15f, headPitch = 0;
+    bool bowDrawn = a.draw > 0 && d.offhand >= 0;
+    if (a.attackT >= 0 && !d.ranged) {
+        float t = a.attackT / d.attackTime, hitT = d.attackHit / d.attackTime;
+        float wind = hitT * 0.75f;
+        if (t < wind) { float k = ease(t / wind); armR = mix(armR, 2.75f, k); weaponA = mix(1.15f, 0.5f, k); twist = -0.35f * k * a.attackSide; lean = -0.08f * k; }
+        else if (t < hitT + 0.08f) { float k = ease((t - wind) / (hitT + 0.08f - wind)); armR = mix(2.75f, 0.55f, k); weaponA = mix(0.5f, 1.45f, k); twist = mix(-0.35f, 0.45f, k) * a.attackSide; lean = mix(-0.08f, 0.3f, k); }
+        else { float k = ease((t - hitT - 0.08f) / (1.f - hitT - 0.08f)); armR = mix(0.55f, 0.12f, k); weaponA = mix(1.45f, 1.15f, k); twist = 0.45f * (1 - k) * a.attackSide; lean = 0.3f * (1 - k); }
+        spreadR = 0.25f * a.attackSide * std::sin(t * 3.14f);
+    }
+    if (bowDrawn) { armL = 1.5f; armR = 1.25f - 0.35f * a.draw; spreadR = -0.35f; twist = 0.25f; }
+    if (a.hurtT > 0) lean -= a.hurtT * 1.2f;
+    vec4 tint(1.f, 0.15f, 0.1f, clamp(a.hurtT * 2.4f, 0.f, 0.6f));
+    if (!a.alive) tint = vec4(0.02f, 0.02f, 0.02f, clamp((a.deathT - 0.9f) / 0.7f, 0.f, 0.85f));
+
+    mat4 torso = body * translate(mat4(1), vec3(0, d.legLen, 0)) * rotX(lean) * rotY(twist);
+    r->drawMesh(d.torso, torso, tint);
+    r->drawMesh(d.head, torso * translate(mat4(1), vec3(0, d.neckY - d.legLen, 0)) * rotX(headPitch - lean * 0.5f), tint);
+    mat4 aR = torso * translate(mat4(1), vec3(-d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armR) * rotZ(spreadR);
+    mat4 aL = torso * translate(mat4(1), vec3(d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armL) * rotZ(spreadL);
+    r->drawMesh(d.arm, aR, tint);
+    r->drawMesh(d.arm, aL, tint);
+    if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, aR * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponA), tint);
+    if (d.offhand >= 0) {
+        // keep the bow upright in the world regardless of the arm angle
+        mat4 hand = aL * translate(mat4(1), vec3(0, -d.armLen, 0));
+        mat4 up = bowDrawn ? rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f) : rotZ(-spreadL) * fwd(-armL) * rotX(0.5f) * rotZ(0.25f);
+        r->drawMesh(d.offhand, hand * up, tint);
+    }
+    r->drawMesh(d.leg, body * translate(mat4(1), vec3(-d.hipX, d.legLen, 0)) * fwd(legSwing), tint);
+    r->drawMesh(d.leg, body * translate(mat4(1), vec3(d.hipX, d.legLen, 0)) * fwd(-legSwing), tint);
+}
+
+void Game::drawEntities() {
+    if (!overrideCam || true) drawActor(player);
+    for (auto& e : enemies) if (!e.removed && distance(e.pos, camPos) < 80.f) drawActor(e);
+    for (auto& p : projectiles) {
+        vec3 f = normalize(p.vel);
+        vec3 rt = normalize(cross(std::fabs(f.y) > 0.99f ? vec3(1, 0, 0) : UP, f));
+        vec3 u = cross(f, rt);
+        mat4 m(vec4(rt, 0), vec4(u, 0), vec4(f, 0), vec4(p.pos, 1));
+        if (p.type == 1) m = m * rotZ(time * 9.f) * rotX(time * 5.f);
+        r->drawMesh(p.type == 0 ? arrowMesh : fireballMesh, m);
+    }
+    std::vector<ParticleInst> inst;
+    inst.reserve(particles.size());
+    for (auto& p : particles) {
+        float k = clamp(p.life / (p.maxLife * 0.3f), 0.f, 1.f);
+        inst.push_back({ vec4(p.pos, p.size * k), vec4(p.color, p.emissive * k) });
+    }
+    r->drawParticles(inst);
+}
+
+void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& status) {
+    if (!opt.hud) return;
+    float s = std::max(1.f, std::floor(fbH / 540.f));
+    char buf[256];
+    // performance read-out (always visible: it is how the 60 fps target is verified)
+    snprintf(buf, sizeof(buf), "%.0f FPS  %.1f MS  GPU %.1f MS  %dx%d", fps, cpuMs, gpuMs, r->renderW, r->renderH);
+    vec4 fc = fps >= 59.5f ? vec4(0.5f, 1, 0.5f, 1) : (fps >= 30 ? vec4(1, 0.9f, 0.3f, 1) : vec4(1, 0.4f, 0.3f, 1));
+    r->hudText(8 * s, 8 * s, s * 1.5f, buf, fc);
+    if (showDebug) {
+        snprintf(buf, sizeof(buf), "POS %.1f %.1f %.1f  YAW %.0f PITCH %.0f", camPos.x, camPos.y, camPos.z, degrees(overrideCam ? camOverride.yaw : (flyMode ? flyCam.yaw : camYaw)), degrees(flyMode ? flyCam.pitch : camPitch));
+        r->hudText(8 * s, 24 * s, s, buf, vec4(1));
+        snprintf(buf, sizeof(buf), "BRICKS %zu  PAGES %zu  VOXEL DATA %.0f MB  PARTICLES %zu", world->brickCount(), world->pageCount(), world->memoryBytes() / 1048576.0, particles.size());
+        r->hudText(8 * s, 34 * s, s, buf, vec4(1));
+        snprintf(buf, sizeof(buf), "SHADOWS %s (F5)  AO %s (F6)  DEBUG VIEW %d (F4)  %s", shadows ? "ON" : "OFF", ao ? "ON" : "OFF", debugMode, r->gpuName.c_str());
+        r->hudText(8 * s, 44 * s, s, buf, vec4(1));
+    }
+    if (!status.empty()) r->hudText(fbW * 0.5f - Renderer::textWidth(status, s * 2) * 0.5f, 26 * s, s * 2, status, vec4(1, 0.9f, 0.5f, 1));
+    if (overrideCam) return;
+
+    // crosshair
+    float cx = fbW * 0.5f, cy = fbH * 0.5f;
+    if (!flyMode && player.alive) {
+        float g = (player.draw > 0 ? mix(10.f, 3.f, player.draw) : 5.f) * s, l = 4 * s;
+        vec4 cc(1, 1, 1, 0.8f);
+        r->hudRect(cx - g - l, cy - s * 0.5f, l, s, cc); r->hudRect(cx + g, cy - s * 0.5f, l, s, cc);
+        r->hudRect(cx - s * 0.5f, cy - g - l, s, l, cc); r->hudRect(cx - s * 0.5f, cy + g, s, l, cc);
+        r->hudRect(cx - s * 0.5f, cy - s * 0.5f, s, s, cc);
+    }
+    // enemy health bars
+    for (auto& e : enemies) {
+        if (!e.alive || (e.hp >= defs[e.kind].maxHp && !e.aware)) continue;
+        vec4 clip = lastViewProj * vec4(e.pos + vec3(0, defs[e.kind].height + 0.25f, 0), 1);
+        if (clip.w < 0.5f || clip.w > 40.f) continue;
+        float x = (clip.x / clip.w * 0.5f + 0.5f) * fbW, y = (1.f - (clip.y / clip.w * 0.5f + 0.5f)) * fbH;
+        float w = (e.kind == AK_TROLL ? 90.f : 44.f) * s, h = 4 * s;
+        r->hudRect(x - w / 2 - s, y - s, w + 2 * s, h + 2 * s, vec4(0, 0, 0, 0.6f));
+        r->hudRect(x - w / 2, y, w * clamp(e.hp / defs[e.kind].maxHp, 0.f, 1.f), h, vec4(0.85f, 0.15f, 0.1f, 0.95f));
+        if (e.kind == AK_TROLL) r->hudText(x - Renderer::textWidth(defs[e.kind].name, s) / 2, y - 10 * s, s, defs[e.kind].name, vec4(1, 0.85f, 0.6f, 1));
+    }
+    // player bars
+    float bw = 150 * s, bh = 9 * s, bx = 12 * s, by = fbH - 26 * s;
+    r->hudRect(bx - s, by - s, bw + 2 * s, bh + 2 * s, vec4(0, 0, 0, 0.6f));
+    r->hudRect(bx, by, bw * clamp(player.hp / defs[AK_PLAYER].maxHp, 0.f, 1.f), bh, vec4(0.8f, 0.12f, 0.1f, 0.95f));
+    snprintf(buf, sizeof(buf), "HP %d", (int)std::max(0.f, std::ceil(player.hp)));
+    r->hudText(bx + 3 * s, by + s, s, buf, vec4(1));
+    r->hudRect(bx - s, by + 12 * s - s, bw * 0.6f + 2 * s, 4 * s + 2 * s, vec4(0, 0, 0, 0.6f));
+    r->hudRect(bx, by + 12 * s, bw * 0.6f * (1.f - fireCooldown / 2.5f), 4 * s, fireCooldown > 0 ? vec4(0.5f, 0.3f, 0.1f, 0.9f) : vec4(1.0f, 0.55f, 0.1f, 0.95f));
+    r->hudText(bx + bw * 0.6f + 5 * s, by + 11 * s, s, "FIREBALL (Q)", vec4(1, 0.8f, 0.5f, 0.9f));
+    snprintf(buf, sizeof(buf), "KILLS %d   ENEMIES LEFT %d", kills, (int)std::count_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.alive; }));
+    r->hudText(fbW - Renderer::textWidth(buf, s) - 10 * s, fbH - 16 * s, s, buf, vec4(1, 1, 1, 0.9f));
+
+    if (messageT > 0 && !message.empty()) {
+        float ms = s * 3;
+        r->hudText(cx - Renderer::textWidth(message, ms) / 2, fbH * 0.3f, ms, message, vec4(1, 0.85f, 0.4f, 1));
+    }
+    if (helpT > 0) {
+        const char* lines[] = {
+            "WASD MOVE   MOUSE LOOK   SHIFT SPRINT   SPACE JUMP   CTRL/C DODGE ROLL",
+            "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   Q FIREBALL",
+            "L LANTERN   TAB FREE CAMERA   [ ] MOVE SUN   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
+            "F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
+            "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
+        };
+        for (int i = 0; i < 5; ++i)
+            r->hudText(cx - Renderer::textWidth(lines[i], s) / 2, fbH - (78 - i * 10) * s, s, lines[i], vec4(1, 1, 1, 0.92f));
+    }
+    if (flyMode) r->hudText(cx - Renderer::textWidth("FREE CAMERA (TAB TO RETURN)  WASD + Q/E, SHIFT = FAST", s) / 2, 28 * s, s, "FREE CAMERA (TAB TO RETURN)  WASD + Q/E, SHIFT = FAST", vec4(0.7f, 0.9f, 1, 1));
+}

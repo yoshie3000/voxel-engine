@@ -1,0 +1,51 @@
+#include "render/VoxelModel.h"
+#include "world/VoxelWorld.h"
+
+using namespace glm;
+
+MeshData VoxelModel::mesh() const {
+    static const ivec3 N[6] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
+    static const ivec3 U[6] = { {0,1,0},{0,0,1},{0,0,1},{1,0,0},{1,0,0},{0,1,0} };
+    static const ivec3 W[6] = { {0,0,1},{0,1,0},{1,0,0},{0,0,1},{0,1,0},{1,0,0} };
+    MeshData md;
+    for (int z = 0; z < dim.z; ++z) for (int y = 0; y < dim.y; ++y) for (int x = 0; x < dim.x; ++x) {
+        uint8_t m = get(x, y, z);
+        if (!m) continue;
+        ivec3 p(x, y, z);
+        for (int f = 0; f < 6; ++f) {
+            ivec3 o = p + N[f];
+            if (get(o.x, o.y, o.z)) continue;
+            ivec3 base = p + max(N[f], ivec3(0));
+            uint32_t i0 = (uint32_t)md.verts.size();
+            uint8_t aos[4];
+            for (int k = 0; k < 4; ++k) {
+                int i = (k == 1 || k == 2), j = (k >= 2);
+                ivec3 c = base + U[f] * i + W[f] * j;
+                ivec3 su = o + U[f] * (i ? 1 : -1), sw = o + W[f] * (j ? 1 : -1), sc = su + W[f] * (j ? 1 : -1);
+                bool s1 = get(su.x, su.y, su.z), s2 = get(sw.x, sw.y, sw.z), s3 = get(sc.x, sc.y, sc.z);
+                uint8_t ao = (s1 && s2) ? 0 : (uint8_t)(3 - (int)s1 - (int)s2 - (int)s3);
+                aos[k] = ao;
+                vec3 pos = (vec3(c) - pivot) * VOXEL_SIZE;
+                md.verts.push_back({ pos.x, pos.y, pos.z, (uint8_t)f, m, ao, 0 });
+            }
+            if (aos[0] + aos[2] >= aos[1] + aos[3]) {
+                for (uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) md.indices.push_back(i0 + k);
+            } else {
+                for (uint32_t k : { 1u, 2u, 3u, 1u, 3u, 0u }) md.indices.push_back(i0 + k);
+            }
+        }
+    }
+    return md;
+}
+
+void VoxelModel::surfaceVoxels(std::vector<glm::vec4>& out, int stride) const {
+    int n = 0;
+    for (int z = 0; z < dim.z; ++z) for (int y = 0; y < dim.y; ++y) for (int x = 0; x < dim.x; ++x) {
+        uint8_t m = get(x, y, z);
+        if (!m) continue;
+        if (get(x + 1, y, z) && get(x - 1, y, z) && get(x, y + 1, z) && get(x, y - 1, z) && get(x, y, z + 1) && get(x, y, z - 1)) continue;
+        if ((n++ % stride) != 0) continue;
+        vec3 p = (vec3(x + 0.5f, y + 0.5f, z + 0.5f) - pivot) * VOXEL_SIZE;
+        out.push_back(vec4(p, (float)m));
+    }
+}

@@ -1,0 +1,147 @@
+// Voxel engine demo: forest with a cave system, over-the-shoulder action RPG prototype.
+#include <glad/gl.h>
+#include <GLFW/glfw3.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "app/Options.h"
+#include "app/Benchmark.h"
+#include "game/Game.h"
+#include "render/Renderer.h"
+#include "world/Lighting.h"
+#include "world/VoxelWorld.h"
+#include "world/WorldGen.h"
+
+using namespace glm;
+
+static double now() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+static std::string findShaderDir(const char* argv0) {
+    std::vector<std::string> candidates;
+    std::string exe = argv0;
+    size_t slash = exe.find_last_of("/\\");
+    if (slash != std::string::npos) candidates.push_back(exe.substr(0, slash) + "/shaders");
+    candidates.push_back("shaders");
+    candidates.push_back(VE_SOURCE_SHADER_DIR);
+    for (auto& c : candidates) {
+        FILE* f = fopen((c + "/common.glsl").c_str(), "rb");
+        if (f) { fclose(f); return c; }
+    }
+    return "shaders";
+}
+
+int main(int argc, char** argv) {
+    Options opt;
+    if (!opt.parse(argc, argv)) return 0;
+
+    if (!glfwInit()) { fprintf(stderr, "GLFW init failed\n"); return 1; }
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+    glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_FALSE);
+
+    GLFWmonitor* monitor = opt.fullscreen ? glfwGetPrimaryMonitor() : nullptr;
+    int winW = opt.windowW, winH = opt.windowH;
+    if (monitor) { const GLFWvidmode* m = glfwGetVideoMode(monitor); winW = m->width; winH = m->height; }
+    GLFWwindow* window = glfwCreateWindow(winW, winH, "Voxel Engine - Forest & Cave Demo", monitor, nullptr);
+    if (!window) { fprintf(stderr, "Could not create an OpenGL 4.1 core window\n"); glfwTerminate(); return 1; }
+    glfwMakeContextCurrent(window);
+    if (!gladLoadGL(glfwGetProcAddress)) { fprintf(stderr, "Failed to load OpenGL\n"); return 1; }
+    bool uncapped = opt.benchmark || opt.noVsync || !opt.screenshot.empty();
+    glfwSwapInterval(uncapped ? 0 : 1);
+    printf("OpenGL %s on %s\n", glGetString(GL_VERSION), glGetString(GL_RENDERER));
+
+    Renderer renderer;
+    if (!renderer.init(opt.renderW, opt.renderH, findShaderDir(argv[0]))) { fprintf(stderr, "Renderer init failed\n"); return 1; }
+
+    // ---- world: load cache or generate ----
+    VoxelWorld world;
+    WorldInfo info;
+    std::string cache = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(worldgen::kVersion) + ".vxw";
+    std::vector<uint8_t> extra;
+    double t0 = now();
+    if (!opt.regen && world.load(cache, extra) && world.dim == worldgen::demoWorldSize()) {
+        worldgen::deserializeLights(extra, info);
+        worldgen::fillSpawns(world, info);
+        printf("[world] loaded %s in %.1fs (%zu bricks)\n", cache.c_str(), now() - t0, world.brickCount());
+    } else {
+        printf("[world] generating (first run only, the result is cached in %s)...\n", cache.c_str());
+        worldgen::generate(world, info, opt.seed);
+        if (!world.save(cache, worldgen::serializeLights(info))) printf("[world] could not write cache file\n");
+    }
+    t0 = now();
+    LightVolume lightVol;
+    computeLightVolume(world, info.lights, lightVol);
+    printf("[world] light volume %dx%dx%d in %.1fs\n", lightVol.dim.x, lightVol.dim.y, lightVol.dim.z, now() - t0);
+    renderer.uploadWorld(world);
+    renderer.uploadLightVolume(lightVol);
+
+    Game game;
+    game.init(window, &world, &info, &lightVol, &renderer, opt);
+
+    Benchmark bench;
+    if (opt.benchmark) bench.start(opt.benchSeconds, world);
+
+    double last = now(), fpsTimer = last;
+    int fpsFrames = 0, frameIndex = 0;
+    float fps = 0, cpuMs = 0;
+    while (!glfwWindowShouldClose(window)) {
+        double t = now();
+        float dt = (float)std::min(t - last, 0.1);
+        last = t;
+        glfwPollEvents();
+        int fbW, fbH;
+        glfwGetFramebufferSize(window, &fbW, &fbH);
+        if (fbW == 0 || fbH == 0) continue;
+
+        if (opt.benchmark) {
+            CamPose pose;
+            if (!bench.update(dt, renderer.gpuMs, pose)) break;
+            game.setCameraOverride(pose);
+        }
+        game.update(dt);
+        {
+            int w = std::max(160, (int)(opt.renderW * game.renderScale + 0.5f)), h = std::max(90, (int)(opt.renderH * game.renderScale + 0.5f));
+            if (w != renderer.renderW || h != renderer.renderH) renderer.resizeRender(w, h);
+        }
+        renderer.syncWorldEdits(world);
+
+        FrameParams fp = game.frameParams((float)renderer.renderW / (float)renderer.renderH);
+        renderer.beginFrame(fp);
+        game.drawEntities();
+        renderer.endFrame(fbW, fbH);
+        game.drawHud(fbW, fbH, fps, cpuMs, renderer.gpuMs, opt.benchmark ? bench.statusLine() : std::string());
+        renderer.flushHud(fbW, fbH);
+
+        ++frameIndex;
+        if (!opt.screenshot.empty() && frameIndex >= opt.screenshotFrame) {
+            glFinish();
+            if (renderer.screenshot(opt.screenshot, fbW, fbH)) printf("wrote %s (%dx%d window, %dx%d internal)\n", opt.screenshot.c_str(), fbW, fbH, renderer.renderW, renderer.renderH);
+            break;
+        }
+        glfwSwapBuffers(window);
+
+        ++fpsFrames;
+        if (t - fpsTimer >= 0.5) {
+            fps = (float)(fpsFrames / (t - fpsTimer));
+            cpuMs = (float)((t - fpsTimer) * 1000.0 / fpsFrames);
+            fpsFrames = 0; fpsTimer = t;
+        }
+    }
+    if (opt.benchmark) bench.report(renderer, world, fbSizeString(window));
+    glfwDestroyWindow(window);
+    glfwTerminate();
+    return 0;
+}

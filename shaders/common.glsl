@@ -1,0 +1,230 @@
+// Shared by the world tracer and the entity shader: world data access,
+// hierarchical DDA ray traversal, material lookup and lighting.
+uniform usamplerBuffer uCoarse;
+uniform usamplerBuffer uPages;
+uniform usamplerBuffer uBricks0;
+uniform usamplerBuffer uBricks1;
+uniform usamplerBuffer uBricks2;
+uniform usamplerBuffer uBricks3;
+uniform int uBrickShift;         // brick index >> shift selects the buffer
+uniform sampler3D uLight;
+uniform sampler2D uMaterials;
+uniform ivec3 uCoarseDim;
+uniform vec3 uWorldDim;          // voxels
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyColor;
+uniform vec3 uHorizonColor;
+uniform int uNumLights;
+uniform vec4 uLightPos[8];       // xyz voxels, w radius (voxels)
+uniform vec4 uLightCol[8];
+uniform int uNumOccluders;
+uniform vec4 uOccluders[16];     // xyz voxels, w radius
+uniform int uFlags;              // 1 shadows, 2 voxel AO
+uniform float uTime;
+
+const uint SOLID_BIT = 0x80000000u;
+const uint EMPTY_BIT = 0x40000000u;
+bool isEmpty(uint e) { return e == 0u || (e & 0xC0000000u) == EMPTY_BIT; }
+
+struct Hit {
+    float t;
+    vec3 n;
+    uint mat;
+    ivec3 voxel;
+    int steps;
+};
+
+uint brickWord(uint brick, int word) {
+    int buf = int(brick >> uint(uBrickShift));
+    int idx = int(brick & ((1u << uint(uBrickShift)) - 1u)) * 128 + word;
+    if (buf == 0) return texelFetch(uBricks0, idx).r;
+    if (buf == 1) return texelFetch(uBricks1, idx).r;
+    if (buf == 2) return texelFetch(uBricks2, idx).r;
+    return texelFetch(uBricks3, idx).r;
+}
+
+uint voxelAt(ivec3 v) {
+    if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, ivec3(uWorldDim)))) return 0u;
+    ivec3 c = v >> 6;
+    uint cv = texelFetch(uCoarse, c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z)).r;
+    if (isEmpty(cv)) return 0u;
+    if ((cv & SOLID_BIT) != 0u) return cv & 255u;
+    ivec3 bl = (v >> 3) & 7;
+    uint bv = texelFetch(uPages, int(cv) * 512 + bl.x + bl.y * 8 + bl.z * 64).r;
+    if (isEmpty(bv)) return 0u;
+    if ((bv & SOLID_BIT) != 0u) return bv & 255u;
+    ivec3 l = v & 7;
+    int i = l.x + l.y * 8 + l.z * 64;
+    return (brickWord(bv, i >> 2) >> uint((i & 3) * 8)) & 255u;
+}
+
+vec3 exitNormal(vec3 tm, vec3 sgn, out float te) {
+    if (tm.x <= tm.y && tm.x <= tm.z) { te = tm.x; return vec3(-sgn.x, 0.0, 0.0); }
+    if (tm.y <= tm.z) { te = tm.y; return vec3(0.0, -sgn.y, 0.0); }
+    te = tm.z; return vec3(0.0, 0.0, -sgn.z);
+}
+
+// One ray through the three-level grid: coarse cells (64 voxels), bricks (8), voxels.
+// ro in voxel units. Returns true on hit.
+bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, out Hit h) {
+    h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
+    rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
+    vec3 inv = 1.0 / rd;
+    vec3 sgn = sign(rd);
+    vec3 stp = step(vec3(0.0), rd);
+    vec3 t0 = -ro * inv, t1 = (uWorldDim - ro) * inv;
+    vec3 tmn = min(t0, t1), tmx = max(t0, t1);
+    float tEnter = max(max(tmn.x, tmn.y), max(tmn.z, 0.0));
+    float tExit = min(min(tmx.x, tmx.y), min(tmx.z, tMaxIn));
+    if (tEnter >= tExit) return false;
+    float t = tEnter;
+    vec3 n = vec3(0.0);
+    if (tEnter > 0.0) {
+        if (tmn.x >= tmn.y && tmn.x >= tmn.z) n = vec3(-sgn.x, 0.0, 0.0);
+        else if (tmn.y >= tmn.z) n = vec3(0.0, -sgn.y, 0.0);
+        else n = vec3(0.0, 0.0, -sgn.z);
+    }
+    ivec3 istep = ivec3(sgn);
+    vec3 tDelta = abs(inv);
+    ivec3 wmax = ivec3(uWorldDim) - 1;
+    for (int i = 0; i < maxIter; ++i) {
+        if (t >= tExit) break;
+        h.steps = i;
+        vec3 p = ro + rd * t - n * 0.01;
+        ivec3 v = clamp(ivec3(floor(p)), ivec3(0), wmax);
+        ivec3 c = v >> 6;
+        uint cv = texelFetch(uCoarse, c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z)).r;
+        float te;
+        if (isEmpty(cv)) {
+            // leap over the cube of coarse cells known to be empty
+            int d = max(int(cv & 15u), 1) - 1;
+            vec3 tm = (vec3((c - d) << 6) + stp * float((2 * d + 1) * 64) - ro) * inv;
+            n = exitNormal(tm, sgn, te);
+            t = max(te, t + 1e-3);
+            continue;
+        }
+        if ((cv & SOLID_BIT) != 0u) { h.t = t; h.n = n; h.mat = cv & 255u; h.voxel = v; return true; }
+        ivec3 b = v >> 3;
+        ivec3 bl = b & 7;
+        uint bv = texelFetch(uPages, int(cv) * 512 + bl.x + bl.y * 8 + bl.z * 64).r;
+        if (isEmpty(bv)) {
+            int d = max(int(bv & 15u), 1) - 1;
+            vec3 tm = (vec3((b - d) << 3) + stp * float((2 * d + 1) * 8) - ro) * inv;
+            n = exitNormal(tm, sgn, te);
+            t = max(te, t + 1e-3);
+            continue;
+        }
+        if ((bv & SOLID_BIT) != 0u) { h.t = t; h.n = n; h.mat = bv & 255u; h.voxel = v; return true; }
+        // voxel DDA inside the brick
+        vec3 tNext = (vec3(v) + stp - ro) * inv;
+        ivec3 bmin = b << 3;
+        float tv = t;
+        for (int k = 0; k < 24; ++k) {
+            ivec3 l = v - bmin;
+            if (any(lessThan(l, ivec3(0))) || any(greaterThan(l, ivec3(7)))) break;
+            int idx = l.x + l.y * 8 + l.z * 64;
+            uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
+            if (m != 0u) { h.t = tv; h.n = n; h.mat = m; h.voxel = v; return true; }
+            if (tNext.x < tNext.y && tNext.x < tNext.z) { v.x += istep.x; tv = tNext.x; tNext.x += tDelta.x; n = vec3(-sgn.x, 0.0, 0.0); }
+            else if (tNext.y < tNext.z) { v.y += istep.y; tv = tNext.y; tNext.y += tDelta.y; n = vec3(0.0, -sgn.y, 0.0); }
+            else { v.z += istep.z; tv = tNext.z; tNext.z += tDelta.z; n = vec3(0.0, 0.0, -sgn.z); }
+        }
+        t = max(tv, t + 1e-3);
+    }
+    return false;
+}
+
+float hash31(ivec3 p) {
+    uint h = uint(p.x) * 0x8da6b343u ^ uint(p.y) * 0xd8163841u ^ uint(p.z) * 0xcb1ab31fu;
+    h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+    return float(h & 0xFFFFu) / 65535.0;
+}
+
+void materialAt(uint m, ivec3 voxel, out vec3 albedo, out vec3 emissive) {
+    vec4 a = texelFetch(uMaterials, ivec2(int(m), 0), 0);
+    vec4 e = texelFetch(uMaterials, ivec2(int(m), 1), 0);
+    float r = hash31(voxel);
+    float r2 = fract(r * 37.31);
+    albedo = a.rgb * (1.0 + a.w * (r * 2.0 - 1.0)) * vec3(1.0 + a.w * 0.5 * (r2 - 0.5), 1.0, 1.0 - a.w * 0.5 * (r2 - 0.5));
+    emissive = e.rgb * (0.75 + 0.5 * r);
+}
+
+vec3 sampleLightVolume(vec3 pVox, out float sky) {
+    vec4 L = texture(uLight, pVox / uWorldDim);
+    L *= L;
+    sky = L.a;
+    return L.rgb * 4.0;
+}
+
+// Soft shadows from characters: analytic sphere occlusion along the sun direction.
+float occluderShadow(vec3 pVox) {
+    float s = 1.0;
+    for (int i = 0; i < uNumOccluders; ++i) {
+        vec3 d = uOccluders[i].xyz - pVox;
+        float along = dot(d, uSunDir);
+        if (along <= 0.0) continue;
+        float perp = length(d - uSunDir * along);
+        float r = uOccluders[i].w;
+        s *= mix(1.0, smoothstep(r * 0.55, r * 1.15, perp), clamp(1.6 - along / (r * 10.0), 0.0, 1.0));
+    }
+    return s;
+}
+
+float sunVisibility(vec3 pVox, vec3 n, float sky) {
+    if (dot(n, uSunDir) <= 0.0 || sky < 0.003) return 0.0;
+    float vis = occluderShadow(pVox);
+    if ((uFlags & 1) != 0) {
+        Hit s;
+        if (traceRay(pVox + n * 0.02, uSunDir, 3200.0, 96, s)) return 0.0;
+    } else {
+        vis *= smoothstep(0.15, 0.6, sky);
+    }
+    return vis;
+}
+
+vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
+    float sky;
+    vec3 block = sampleLightVolume(pVox + n * 9.0, sky);
+    float ndl = max(dot(n, uSunDir), 0.0);
+    float vis = sunVisibility(pVox, n, sky);
+    vec3 amb = mix(uHorizonColor, uSkyColor, n.y * 0.5 + 0.5) * sky;
+    vec3 bounce = uSunColor * vec3(0.05, 0.06, 0.03) * sky * (0.6 - 0.4 * n.y);
+    vec3 light = uSunColor * ndl * vis + (amb + bounce + block) * ao;
+    for (int i = 0; i < uNumLights; ++i) {
+        vec3 d = uLightPos[i].xyz - pVox;
+        float dist = length(d);
+        float r = uLightPos[i].w;
+        if (dist > r) continue;
+        float att = 1.0 - dist / r;
+        att = att * att / (1.0 + dist * dist / 1600.0);
+        float nl = max(dot(n, d / max(dist, 1e-3)) * 0.8 + 0.2, 0.0);
+        light += uLightCol[i].rgb * att * nl * ao;
+    }
+    return albedo * light + emissive;
+}
+
+float vnoise(vec2 p) {
+    ivec2 i = ivec2(floor(p));
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash31(ivec3(i, 7)), b = hash31(ivec3(i + ivec2(1, 0), 7));
+    float c = hash31(ivec3(i + ivec2(0, 1), 7)), d = hash31(ivec3(i + ivec2(1, 1), 7));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+vec3 skyColor(vec3 rd) {
+    float h = clamp(rd.y, 0.0, 1.0);
+    vec3 c = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), pow(h, 0.5));
+    float s = max(dot(rd, uSunDir), 0.0);
+    c += uSunColor * pow(s, 24.0) * 0.06;
+    if (rd.y > 0.02) {
+        vec2 uv = rd.xz / (rd.y + 0.12) * 1.3 + uTime * 0.004;
+        float n = vnoise(uv) * 0.55 + vnoise(uv * 2.3 + 3.1) * 0.3 + vnoise(uv * 5.1 + 9.7) * 0.15;
+        float cov = smoothstep(0.52, 0.78, n) * smoothstep(0.02, 0.2, rd.y);
+        vec3 cloud = mix(vec3(0.62, 0.68, 0.78), vec3(1.25, 1.2, 1.12), smoothstep(0.5, 0.95, n + s * 0.15));
+        c = mix(c, cloud, cov * 0.9);
+    }
+    c += uSunColor * pow(s, 700.0) * 5.0;
+    return c;
+}

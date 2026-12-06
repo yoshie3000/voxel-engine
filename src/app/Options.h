@@ -1,0 +1,63 @@
+#pragma once
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <glm/glm.hpp>
+
+struct CamPose { glm::vec3 pos{0}; float yaw = 0, pitch = 0; };
+
+struct Options {
+    int renderW = 2560, renderH = 1440;    // internal ray tracing resolution
+    int windowW = 1600, windowH = 900;
+    bool fullscreen = false, noVsync = false, regen = false;
+    bool benchmark = false; float benchSeconds = 40.f;
+    uint32_t seed = 1337;
+    std::string screenshot; int screenshotFrame = 3;
+    bool hasCam = false; CamPose cam;
+    bool fly = false, shadows = true, ao = true, enemies = true, hud = true, bot = false;
+    int debug = 0;
+
+    bool parse(int argc, char** argv) {
+        for (int i = 1; i < argc; ++i) {
+            std::string a = argv[i];
+            auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
+            if (a == "--res") { sscanf(next(), "%dx%d", &renderW, &renderH); }
+            else if (a == "--window") { sscanf(next(), "%dx%d", &windowW, &windowH); }
+            else if (a == "--fullscreen") fullscreen = true;
+            else if (a == "--novsync") noVsync = true;
+            else if (a == "--regen") regen = true;
+            else if (a == "--benchmark") { benchmark = true; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
+            else if (a == "--seed") seed = (uint32_t)atoi(next());
+            else if (a == "--screenshot") screenshot = next();
+            else if (a == "--frame") screenshotFrame = atoi(next());
+            else if (a == "--cam") { hasCam = true; fly = true; sscanf(next(), "%f,%f,%f,%f,%f", &cam.pos.x, &cam.pos.y, &cam.pos.z, &cam.yaw, &cam.pitch); cam.yaw = glm::radians(cam.yaw); cam.pitch = glm::radians(cam.pitch); }
+            else if (a == "--fly") fly = true;
+            else if (a == "--no-shadows") shadows = false;
+            else if (a == "--no-ao") ao = false;
+            else if (a == "--no-enemies") enemies = false;
+            else if (a == "--no-hud") hud = false;
+            else if (a == "--bot") bot = true;
+            else if (a == "--debug") debug = atoi(next());
+            else {
+                printf("Voxel engine demo\n"
+                       "  --res WxH          internal ray tracing resolution (default 2560x1440)\n"
+                       "  --window WxH       window size (default 1600x900)\n"
+                       "  --fullscreen       fullscreen on the primary monitor\n"
+                       "  --benchmark [sec]  fly a fixed camera path with vsync off and report fps (default 40 s)\n"
+                       "  --novsync          uncapped frame rate\n"
+                       "  --seed N           world seed (default 1337)\n"
+                       "  --regen            regenerate the world even if a cache file exists\n"
+                       "  --no-shadows / --no-ao   disable sun shadow rays / voxel ambient occlusion\n"
+                       "  --fly              start in free camera mode\n"
+                       "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"
+                       "  --screenshot f.png [--frame N]   render N frames, save a PNG and exit\n"
+                       "  --debug N          1 = traversal step heat map, 2 = normals, 3 = light volume\n"
+                       "  --no-enemies, --no-hud\n"
+                       "  --bot              the knight plays itself (automated gameplay test / attract mode)\n");
+                return false;
+            }
+        }
+        return true;
+    }
+};

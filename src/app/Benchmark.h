@@ -1,0 +1,100 @@
+#pragma once
+// Fixed camera fly-through used to measure frame rate at the target resolution.
+#include <GLFW/glfw3.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+#include "app/Options.h"
+#include "render/Renderer.h"
+#include "world/WorldGen.h"
+
+inline std::string fbSizeString(GLFWwindow* w) {
+    int a, b; glfwGetFramebufferSize(w, &a, &b);
+    return std::to_string(a) + "x" + std::to_string(b);
+}
+
+class Benchmark {
+public:
+    void start(float seconds, const VoxelWorld& world) {
+        duration = seconds;
+        // Forest overview, walk along the path, into the cave mouth, down to the halls.
+        pts = {
+            {8, 22, 3}, {14, 16.5f, 9}, {19, 14.2f, 15}, {26, 14.0f, 20.5f}, {34, 14.0f, 24.5f}, {42, 13.8f, 29}, {49, 13.9f, 33},
+            {53.5f, 13.9f, 37}, {54, 13.4f, 42}, {54, 12.9f, 47}, {52, 11.6f, 53}, {47.5f, 9.3f, 57.5f}, {43, 8.6f, 62},
+            {47, 8.3f, 64.3f}, {55, 8.0f, 67}, {60, 7.9f, 66.5f}, {63, 8.0f, 66}
+        };
+        // keep the camera at eye height above whatever ground the generator produced
+        for (size_t i = 2; i < pts.size(); ++i) {
+            float from = i < 8 ? 31.f : pts[i].y + 0.8f;
+            RayHit h = world.raycast(glm::vec3(pts[i].x, from, pts[i].z), glm::vec3(0, -1, 0), 30.f, true);
+            if (h.hit) pts[i].y = h.pos.y + 1.6f;
+        }
+        caveStart = 8.0f / (float)(pts.size() - 1);
+        t = 0; frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear();
+    }
+    bool update(float dt, double gpuMs, CamPose& pose) {
+        if (t > warmup) {
+            frames.push_back(dt * 1000.f);
+            if (gpuMs > 0) gpu.push_back((float)gpuMs);
+            (t / duration > caveStart ? caveFrames : forestFrames).push_back(dt * 1000.f);
+        }
+        t += dt;
+        float u = std::min(t / duration, 1.f);
+        glm::vec3 p = spline(u), q = spline(std::min(u + 0.035f, 1.0f) + 1e-4f);
+        glm::vec3 d = glm::normalize(q - p + glm::vec3(0, 0, 1e-5f));
+        pose.pos = p; pose.yaw = std::atan2(d.x, d.z); pose.pitch = std::asin(glm::clamp(d.y, -1.f, 1.f));
+        return t < duration;
+    }
+    std::string statusLine() const {
+        char b[128]; snprintf(b, sizeof(b), "BENCHMARK %.0f / %.0f S", t, duration); return b;
+    }
+    void report(const Renderer& r, const VoxelWorld& w, const std::string& fb) {
+        if (frames.empty()) return;
+        auto stats = [](std::vector<float> v, float& avg, float& low1, float& worst) {
+            if (v.empty()) { avg = low1 = worst = 0; return; }
+            double s = 0; for (float f : v) s += f;
+            avg = (float)(s / v.size());
+            std::sort(v.begin(), v.end());
+            size_t n = std::max<size_t>(1, v.size() / 100);
+            double l = 0; for (size_t i = v.size() - n; i < v.size(); ++i) l += v[i];
+            low1 = (float)(l / n); worst = v.back();
+        };
+        float avg, low, worst, favg, flow, fw, cavg, clow, cw, gavg = 0, gl, gw;
+        stats(frames, avg, low, worst); stats(forestFrames, favg, flow, fw); stats(caveFrames, cavg, clow, cw);
+        stats(gpu, gavg, gl, gw);
+        char buf[2048];
+        snprintf(buf, sizeof(buf),
+            "==== Voxel engine benchmark ====\n"
+            "GPU:                 %s\n"
+            "Ray tracing res:     %dx%d (one primary ray per pixel), window framebuffer %s\n"
+            "World:               %dx%dx%d voxels at 2.5 cm, %zu bricks\n"
+            "Frames measured:     %zu over %.1f s\n"
+            "Average:             %.1f fps (%.2f ms)\n"
+            "1%% low:              %.1f fps (%.2f ms)\n"
+            "Worst frame:         %.2f ms\n"
+            "Forest section:      %.1f fps avg, %.1f fps 1%% low\n"
+            "Cave section:        %.1f fps avg, %.1f fps 1%% low\n"
+            "GPU time per frame:  %.2f ms avg\n"
+            "60 fps target:       %s\n",
+            r.gpuName.c_str(), r.renderW, r.renderH, fb.c_str(), w.dim.x, w.dim.y, w.dim.z, w.brickCount(),
+            frames.size(), duration - warmup, 1000.f / avg, avg, 1000.f / low, low, worst,
+            favg > 0 ? 1000.f / favg : 0, flow > 0 ? 1000.f / flow : 0, cavg > 0 ? 1000.f / cavg : 0, clow > 0 ? 1000.f / clow : 0,
+            gavg, (1000.f / low >= 60.f) ? "MET (1% low is at or above 60 fps)" : (1000.f / avg >= 60.f ? "average met, 1% low below 60 fps" : "NOT met"));
+        fputs(buf, stdout);
+        if (FILE* f = fopen("benchmark_results.txt", "w")) { fputs(buf, f); fclose(f); printf("(saved to benchmark_results.txt)\n"); }
+    }
+private:
+    glm::vec3 spline(float u) const {
+        float f = glm::clamp(u, 0.f, 1.f) * (float)(pts.size() - 1);
+        int i = std::min((int)f, (int)pts.size() - 2);
+        float s = f - i;
+        auto P = [&](int k) { return pts[std::clamp(k, 0, (int)pts.size() - 1)]; };
+        glm::vec3 p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
+        return 0.5f * ((2.f * p1) + (-p0 + p2) * s + (2.f * p0 - 5.f * p1 + 4.f * p2 - p3) * s * s + (-p0 + 3.f * p1 - 3.f * p2 + p3) * s * s * s);
+    }
+    std::vector<glm::vec3> pts;
+    std::vector<float> frames, gpu, caveFrames, forestFrames;
+    float duration = 40, t = 0, warmup = 1.0f, caveStart = 0.5f;
+};

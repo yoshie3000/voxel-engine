@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.16)
+project(VoxelEngine C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+include(FetchContent)
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(glfw URL https://github.com/glfw/glfw/releases/download/3.4/glfw-3.4.zip)
+FetchContent_Declare(glm GIT_REPOSITORY https://github.com/g-truc/glm.git GIT_TAG 1.0.1 GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(glfw glm)
+
+find_package(Threads REQUIRED)
+
+add_library(glad STATIC external/glad/src/gl.c)
+target_include_directories(glad PUBLIC external/glad/include)
+
+file(GLOB_RECURSE VE_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h)
+add_executable(voxelgame ${VE_SOURCES})
+target_include_directories(voxelgame PRIVATE src)
+target_link_libraries(voxelgame PRIVATE glfw glm::glm glad Threads::Threads)
+target_compile_definitions(voxelgame PRIVATE GLM_ENABLE_EXPERIMENTAL VE_SOURCE_SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders")
+if(MSVC)
+  target_compile_options(voxelgame PRIVATE /W3 /O2)
+else()
+  target_compile_options(voxelgame PRIVATE -Wall -Wno-unused-parameter -Wno-unused-variable -O3)
+endif()
+
+add_custom_command(TARGET voxelgame POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/shaders $<TARGET_FILE_DIR:voxelgame>/shaders)

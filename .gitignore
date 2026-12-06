@@ -1,0 +1,6 @@
+build*/
+*.vxw
+benchmark_results.txt
+*.png
+!docs/*.png
+.DS_Store

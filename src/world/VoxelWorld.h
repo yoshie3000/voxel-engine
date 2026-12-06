@@ -1,0 +1,104 @@
+#pragma once
+// Sparse two-level brick grid.
+//
+//   coarse cell = 8x8x8 bricks = 64^3 voxels (1.6 m)
+//   brick       = 8x8x8 voxels             (20 cm)
+//   voxel       = 1 byte material id       (2.5 cm)
+//
+// coarse[]  : one uint32 per coarse cell. empty, SOLID_BIT|mat = uniform, else page index.
+// pages[]   : 512 uint32 per page (one per brick). empty, SOLID_BIT|mat = uniform, else brick index.
+// An empty entry is 0 or EMPTY_BIT|d, where d is the Chebyshev distance (in cells of that
+// level, capped at 8) to the nearest non-empty cell. Rays use d to leap over open space:
+// the cube of cells within d-1 of an empty cell is guaranteed empty.
+// bricks[]  : 512 bytes per brick (x + y*8 + z*64).
+// Index 0 of pages and bricks is a reserved dummy so 0 can mean "empty".
+// The GPU uses exactly the same arrays (bricks are read as packed uint32).
+#include <cstdint>
+#include <string>
+#include <vector>
+#include <mutex>
+#include <glm/glm.hpp>
+
+constexpr int BRICK = 8;
+constexpr int BRICK_VOXELS = 512;
+constexpr int COARSE_VOX = 64;
+constexpr uint32_t SOLID_BIT = 0x80000000u;
+constexpr uint32_t EMPTY_BIT = 0x40000000u;
+inline bool entryEmpty(uint32_t e) { return e == 0 || (e & 0xC0000000u) == EMPTY_BIT; }
+constexpr float VOXEL_SIZE = 0.025f;       // meters
+constexpr float VOXELS_PER_METER = 40.0f;
+
+struct RayHit {
+    bool hit = false;
+    float t = 0;               // meters along the ray
+    glm::vec3 pos{0};          // meters
+    glm::ivec3 voxel{0};
+    glm::ivec3 normal{0};
+    uint8_t mat = 0;
+};
+
+class VoxelWorld {
+public:
+    void init(glm::ivec3 dimVoxels);
+    glm::ivec3 dim{0};    // voxels
+    glm::ivec3 cdim{0};   // coarse cells
+
+    std::vector<uint32_t> coarse;
+    std::vector<uint32_t> pages;
+    std::vector<uint8_t>  bricks;
+
+    int coarseIndex(int cx, int cy, int cz) const { return cx + cdim.x * (cy + cdim.y * cz); }
+    static int localIndex(int x, int y, int z) { return x + y * 8 + z * 64; }
+    bool inBounds(int x, int y, int z) const {
+        return (unsigned)x < (unsigned)dim.x && (unsigned)y < (unsigned)dim.y && (unsigned)z < (unsigned)dim.z;
+    }
+
+    uint8_t get(int x, int y, int z) const {
+        if (!inBounds(x, y, z)) return 0;
+        uint32_t c = coarse[coarseIndex(x >> 6, y >> 6, z >> 6)];
+        if (entryEmpty(c)) return 0;
+        if (c & SOLID_BIT) return (uint8_t)(c & 0xFF);
+        uint32_t b = pages[(size_t)c * 512 + localIndex((x >> 3) & 7, (y >> 3) & 7, (z >> 3) & 7)];
+        if (entryEmpty(b)) return 0;
+        if (b & SOLID_BIT) return (uint8_t)(b & 0xFF);
+        return bricks[(size_t)b * 512 + localIndex(x & 7, y & 7, z & 7)];
+    }
+    uint8_t get(glm::ivec3 p) const { return get(p.x, p.y, p.z); }
+    bool solid(int x, int y, int z) const;   // collidable
+
+    void set(int x, int y, int z, uint8_t m);
+
+    // Fills the empty-space distances described above. Call after generation.
+    void computeDistanceField(int threads = 0);
+
+    // Parallel generation support: append a page / brick (thread-safe).
+    uint32_t addPage(const uint32_t* entries);
+    uint32_t addBrick(const uint8_t* data);
+    std::mutex allocMutex;
+
+    // Ray cast in meters. collidableOnly ignores foliage/flames.
+    RayHit raycast(glm::vec3 origin, glm::vec3 dir, float maxDist, bool collidableOnly = true) const;
+
+    // Edits since last GPU sync.
+    std::vector<uint32_t> dirtyBricks, dirtyPages;
+    bool coarseDirty = false;
+    bool structureGrew = false; // pages/bricks were appended
+    uint32_t editVersion = 0;
+    void clearDirty() { dirtyBricks.clear(); dirtyPages.clear(); coarseDirty = false; structureGrew = false; }
+
+    size_t pageCount() const { return pages.size() / 512; }
+    size_t brickCount() const { return bricks.size() / 512; }
+    size_t memoryBytes() const { return coarse.size() * 4 + pages.size() * 4 + bricks.size(); }
+
+    // Count of solid voxels inside a brick-grid cell (for lighting).
+    int brickSolidCount(int bx, int by, int bz) const;
+
+private:
+    void onBrickFilled(int bx, int by, int bz);
+    void onCoarseFilled(int cx, int cy, int cz);
+    bool distancesValid = false;
+public:
+
+    bool save(const std::string& path, const std::vector<uint8_t>& extra) const;
+    bool load(const std::string& path, std::vector<uint8_t>& extra);
+};

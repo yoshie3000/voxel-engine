@@ -1,0 +1,482 @@
+#include "render/Renderer.h"
+#include "world/Materials.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <glm/gtc/type_ptr.hpp>
+
+using namespace glm;
+
+static std::string readFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { fprintf(stderr, "cannot open %s\n", path.c_str()); return ""; }
+    std::stringstream ss; ss << f.rdbuf();
+    return ss.str();
+}
+
+static GLuint compileStage(GLenum type, const std::string& src, const char* name) {
+    GLuint s = glCreateShader(type);
+    const char* c = src.c_str();
+    glShaderSource(s, 1, &c, nullptr);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[8192];
+        glGetShaderInfoLog(s, sizeof(log), nullptr, log);
+        fprintf(stderr, "shader compile error in %s:\n%s\n", name, log);
+    }
+    return s;
+}
+
+GLuint Renderer::compile(const std::string& vsName, const std::string& fsName, bool withCommon) {
+    const std::string header = "#version 410 core\n";
+    std::string common = withCommon ? readFile(shaderDir + "/common.glsl") : "";
+    std::string vs = header + readFile(shaderDir + "/" + vsName);
+    std::string fs = header + common + "\n#line 1\n" + readFile(shaderDir + "/" + fsName);
+    GLuint v = compileStage(GL_VERTEX_SHADER, vs, vsName.c_str());
+    GLuint f = compileStage(GL_FRAGMENT_SHADER, fs, fsName.c_str());
+    GLuint p = glCreateProgram();
+    glAttachShader(p, v); glAttachShader(p, f);
+    glLinkProgram(p);
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[8192];
+        glGetProgramInfoLog(p, sizeof(log), nullptr, log);
+        fprintf(stderr, "program link error (%s + %s):\n%s\n", vsName.c_str(), fsName.c_str(), log);
+        return 0;
+    }
+    glDeleteShader(v); glDeleteShader(f);
+    return p;
+}
+
+static GLint U(GLuint p, const char* n) { return glGetUniformLocation(p, n); }
+
+bool Renderer::init(int w, int h, const std::string& dir) {
+    shaderDir = dir;
+    gpuName = (const char*)glGetString(GL_RENDERER);
+    progTrace = compile("fullscreen.vert", "trace.frag", true);
+    progEntity = compile("entity.vert", "entity.frag", true);
+    progParticle = compile("particle.vert", "particle.frag", true);
+    progPost = compile("fullscreen.vert", "post.frag", false);
+    progHud = compile("hud.vert", "hud.frag", false);
+    if (!progTrace || !progEntity || !progParticle || !progPost || !progHud) return false;
+
+    glGenVertexArrays(1, &vaoEmpty);
+    glGenFramebuffers(1, &fbo);
+    resizeRender(w, h);
+
+    // material table: row 0 albedo + variation, row 1 emissive + flags
+    std::vector<float> mt(256 * 2 * 4);
+    const auto& mats = materials();
+    for (int i = 0; i < 256; ++i) {
+        mt[i * 4 + 0] = mats[i].albedo.r; mt[i * 4 + 1] = mats[i].albedo.g; mt[i * 4 + 2] = mats[i].albedo.b; mt[i * 4 + 3] = mats[i].variation;
+        int j = 256 + i;
+        mt[j * 4 + 0] = mats[i].emissive.r; mt[j * 4 + 1] = mats[i].emissive.g; mt[j * 4 + 2] = mats[i].emissive.b; mt[j * 4 + 3] = (float)mats[i].flags;
+    }
+    glGenTextures(1, &matTex);
+    glBindTexture(GL_TEXTURE_2D, matTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 256, 2, 0, GL_RGBA, GL_FLOAT, mt.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    // unit cube for particles
+    static const float cube[] = {
+        // pos, normal
+        0.5f,-0.5f,-0.5f, 1,0,0,  0.5f,0.5f,-0.5f, 1,0,0,  0.5f,0.5f,0.5f, 1,0,0,  0.5f,-0.5f,-0.5f, 1,0,0,  0.5f,0.5f,0.5f, 1,0,0,  0.5f,-0.5f,0.5f, 1,0,0,
+        -0.5f,-0.5f,-0.5f, -1,0,0, -0.5f,0.5f,0.5f, -1,0,0, -0.5f,0.5f,-0.5f, -1,0,0, -0.5f,-0.5f,-0.5f, -1,0,0, -0.5f,-0.5f,0.5f, -1,0,0, -0.5f,0.5f,0.5f, -1,0,0,
+        -0.5f,0.5f,-0.5f, 0,1,0,  -0.5f,0.5f,0.5f, 0,1,0,  0.5f,0.5f,0.5f, 0,1,0,  -0.5f,0.5f,-0.5f, 0,1,0,  0.5f,0.5f,0.5f, 0,1,0,  0.5f,0.5f,-0.5f, 0,1,0,
+        -0.5f,-0.5f,-0.5f, 0,-1,0, 0.5f,-0.5f,0.5f, 0,-1,0, -0.5f,-0.5f,0.5f, 0,-1,0, -0.5f,-0.5f,-0.5f, 0,-1,0, 0.5f,-0.5f,-0.5f, 0,-1,0, 0.5f,-0.5f,0.5f, 0,-1,0,
+        -0.5f,-0.5f,0.5f, 0,0,1,  0.5f,-0.5f,0.5f, 0,0,1,  0.5f,0.5f,0.5f, 0,0,1,  -0.5f,-0.5f,0.5f, 0,0,1,  0.5f,0.5f,0.5f, 0,0,1,  -0.5f,0.5f,0.5f, 0,0,1,
+        -0.5f,-0.5f,-0.5f, 0,0,-1, 0.5f,0.5f,-0.5f, 0,0,-1, 0.5f,-0.5f,-0.5f, 0,0,-1, -0.5f,-0.5f,-0.5f, 0,0,-1, -0.5f,0.5f,-0.5f, 0,0,-1, 0.5f,0.5f,-0.5f, 0,0,-1,
+    };
+    glGenVertexArrays(1, &cubeVao);
+    glBindVertexArray(cubeVao);
+    glGenBuffers(1, &cubeVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, cubeVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(cube), cube, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 24, (void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 24, (void*)12);
+    glGenBuffers(1, &instVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, instVbo);
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 32, (void*)0); glVertexAttribDivisor(2, 1);
+    glEnableVertexAttribArray(3); glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 32, (void*)16); glVertexAttribDivisor(3, 1);
+
+    glGenVertexArrays(1, &hudVao);
+    glBindVertexArray(hudVao);
+    glGenBuffers(1, &hudVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, hudVbo);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 24, (void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 24, (void*)8);
+    glBindVertexArray(0);
+
+    glGenQueries(4, queries);
+    return true;
+}
+
+void Renderer::resizeRender(int w, int h) {
+    renderW = w; renderH = h;
+    if (colorTex) { glDeleteTextures(1, &colorTex); glDeleteTextures(1, &depthTex); }
+    glGenTextures(1, &colorTex);
+    glBindTexture(GL_TEXTURE_2D, colorTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenTextures(1, &depthTex);
+    glBindTexture(GL_TEXTURE_2D, depthTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, w, h, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTex, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) fprintf(stderr, "framebuffer incomplete\n");
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+static void makeTbo(GLuint& buf, GLuint& tex, size_t bytes, const void* data) {
+    if (!buf) { glGenBuffers(1, &buf); glGenTextures(1, &tex); }
+    glBindBuffer(GL_TEXTURE_BUFFER, buf);
+    glBufferData(GL_TEXTURE_BUFFER, (GLsizeiptr)bytes, data, GL_DYNAMIC_DRAW);
+    glBindTexture(GL_TEXTURE_BUFFER, tex);
+    glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, buf);
+}
+
+void Renderer::createBrickBuffers(const VoxelWorld& world, size_t capacity) {
+    GLint maxTexels = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
+    size_t maxBricks = (size_t)maxTexels / 128;
+    brickShift = 0;
+    while (((size_t)1 << (brickShift + 1)) <= maxBricks && brickShift < 24) ++brickShift;
+    bricksPerBuf = (size_t)1 << brickShift;
+    capacity = std::min(capacity, bricksPerBuf * 4);
+    brickCapacity = capacity;
+    size_t have = world.brickCount();
+    if (have > capacity) fprintf(stderr, "WARNING: world has %zu bricks but this GPU can address only %zu\n", have, capacity);
+    for (int i = 0; i < 4; ++i) {
+        size_t first = (size_t)i * bricksPerBuf;
+        size_t cap = capacity > first ? std::min(bricksPerBuf, capacity - first) : 1;
+        makeTbo(brickBuf[i], brickTex[i], cap * 512, nullptr);
+        if (have > first) {
+            size_t n = std::min(have - first, cap);
+            glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(n * 512), world.bricks.data() + first * 512);
+        }
+    }
+}
+
+void Renderer::uploadWorld(const VoxelWorld& world) {
+    coarseDim = world.cdim;
+    worldDim = vec3(world.dim);
+    makeTbo(coarseBuf, coarseTex, world.coarse.size() * 4, world.coarse.data());
+    pageCapacity = world.pageCount() + 2048;
+    makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
+    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pages.size() * 4), world.pages.data());
+    createBrickBuffers(world, world.brickCount() + 65536);
+    gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * 512;
+    printf("[renderer] world on GPU: %.1f MB (%zu bricks, %zu per buffer)\n", gpuWorldBytes / 1048576.0, world.brickCount(), bricksPerBuf);
+}
+
+void Renderer::syncWorldEdits(VoxelWorld& world) {
+    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty) return;
+    if (world.pageCount() > pageCapacity || world.brickCount() > brickCapacity) {
+        uploadWorld(world);
+        world.clearDirty();
+        return;
+    }
+    auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
+    uniq(world.dirtyBricks); uniq(world.dirtyPages);
+    for (uint32_t b : world.dirtyBricks) {
+        int bi = (int)(b >> brickShift);
+        size_t local = b & (bricksPerBuf - 1);
+        glBindBuffer(GL_TEXTURE_BUFFER, brickBuf[bi]);
+        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)(local * 512), 512, &world.bricks[(size_t)b * 512]);
+    }
+    glBindBuffer(GL_TEXTURE_BUFFER, pageBuf);
+    for (uint32_t p : world.dirtyPages)
+        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)p * 2048), 2048, &world.pages[(size_t)p * 512]);
+    if (world.coarseDirty) {
+        glBindBuffer(GL_TEXTURE_BUFFER, coarseBuf);
+        glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.coarse.size() * 4), world.coarse.data());
+    }
+    world.clearDirty();
+}
+
+void Renderer::uploadLightVolume(const LightVolume& lv) {
+    if (!lightTex) glGenTextures(1, &lightTex);
+    glBindTexture(GL_TEXTURE_3D, lightTex);
+    glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, lv.dim.x, lv.dim.y, lv.dim.z, 0, GL_RGBA, GL_UNSIGNED_BYTE, lv.rgba.data());
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+}
+
+int Renderer::addMesh(const MeshData& md) {
+    Mesh m{};
+    glGenVertexArrays(1, &m.vao);
+    glBindVertexArray(m.vao);
+    glGenBuffers(1, &m.vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(md.verts.size() * sizeof(MeshVertex)), md.verts.data(), GL_STATIC_DRAW);
+    glGenBuffers(1, &m.ibo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(md.indices.size() * 4), md.indices.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), (void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribIPointer(1, 4, GL_UNSIGNED_BYTE, sizeof(MeshVertex), (void*)12);
+    glBindVertexArray(0);
+    m.count = (GLsizei)md.indices.size();
+    meshes.push_back(m);
+    return (int)meshes.size() - 1;
+}
+
+void Renderer::bindWorldTextures() {
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_BUFFER, coarseTex);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_BUFFER, pageTex);
+    for (int i = 0; i < 4; ++i) { glActiveTexture(GL_TEXTURE2 + i); glBindTexture(GL_TEXTURE_BUFFER, brickTex[i]); }
+    glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_3D, lightTex);
+    glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, matTex);
+    glActiveTexture(GL_TEXTURE0);
+}
+
+void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
+    glUseProgram(prog);
+    glUniform1i(U(prog, "uCoarse"), 0);
+    glUniform1i(U(prog, "uPages"), 1);
+    glUniform1i(U(prog, "uBricks0"), 2); glUniform1i(U(prog, "uBricks1"), 3);
+    glUniform1i(U(prog, "uBricks2"), 4); glUniform1i(U(prog, "uBricks3"), 5);
+    glUniform1i(U(prog, "uLight"), 6);
+    glUniform1i(U(prog, "uMaterials"), 7);
+    glUniform1i(U(prog, "uBrickShift"), brickShift);
+    glUniform3i(U(prog, "uCoarseDim"), coarseDim.x, coarseDim.y, coarseDim.z);
+    glUniform3fv(U(prog, "uWorldDim"), 1, value_ptr(worldDim));
+    glUniform3fv(U(prog, "uSunDir"), 1, value_ptr(p.sunDir));
+    glUniform3fv(U(prog, "uSunColor"), 1, value_ptr(p.sunColor));
+    glUniform3fv(U(prog, "uSkyColor"), 1, value_ptr(p.skyColor));
+    glUniform3fv(U(prog, "uHorizonColor"), 1, value_ptr(p.horizonColor));
+    vec4 lp[8], lc[8];
+    int nl = std::min((int)p.lights.size(), 8);
+    for (int i = 0; i < nl; ++i) {
+        lp[i] = vec4(p.lights[i].pos * VOXELS_PER_METER, p.lights[i].radius * VOXELS_PER_METER);
+        lc[i] = vec4(p.lights[i].color, 1);
+    }
+    glUniform1i(U(prog, "uNumLights"), nl);
+    if (nl) { glUniform4fv(U(prog, "uLightPos"), nl, value_ptr(lp[0])); glUniform4fv(U(prog, "uLightCol"), nl, value_ptr(lc[0])); }
+    vec4 oc[16];
+    int no = std::min((int)p.occluders.size(), 16);
+    for (int i = 0; i < no; ++i) oc[i] = p.occluders[i] * VOXELS_PER_METER;
+    glUniform1i(U(prog, "uNumOccluders"), no);
+    if (no) glUniform4fv(U(prog, "uOccluders"), no, value_ptr(oc[0]));
+    glUniform1i(U(prog, "uFlags"), (p.shadows ? 1 : 0) | (p.ao ? 2 : 0));
+    glUniform1f(U(prog, "uTime"), p.time);
+    vec3 camVox = p.camPos * VOXELS_PER_METER;
+    glUniform3fv(U(prog, "uCamPos"), 1, value_ptr(camVox));
+    glUniform3fv(U(prog, "uFogColor"), 1, value_ptr(p.fogColor));
+    glUniform1f(U(prog, "uFogDensity"), p.fogDensity / VOXELS_PER_METER);
+    glUniformMatrix4fv(U(prog, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
+}
+
+void Renderer::beginFrame(const FrameParams& p) {
+    cur = p;
+    viewProj = p.proj * p.view;
+    // read back an old timer query (non-blocking)
+    int qi = queryFrame % 4;
+    if (queryFrame >= 4) {
+        GLint avail = 0;
+        glGetQueryObjectiv(queries[qi], GL_QUERY_RESULT_AVAILABLE, &avail);
+        if (avail) { GLuint64 ns = 0; glGetQueryObjectui64v(queries[qi], GL_QUERY_RESULT, &ns); gpuMs = ns / 1e6; }
+    }
+    glBeginQuery(GL_TIME_ELAPSED, queries[qi]);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, renderW, renderH);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_ALWAYS);
+    glDepthMask(GL_TRUE);
+    bindWorldTextures();
+    setCommonUniforms(progTrace, p);
+    mat4 inv = inverse(viewProj);
+    glUniformMatrix4fv(U(progTrace, "uInvViewProj"), 1, GL_FALSE, value_ptr(inv));
+    glUniform1i(U(progTrace, "uDebug"), p.debugMode);
+    glBindVertexArray(vaoEmpty);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    glDepthFunc(GL_LESS);
+    glEnable(GL_CULL_FACE);
+    setCommonUniforms(progEntity, p);
+    setCommonUniforms(progParticle, p);
+    glUseProgram(progEntity);
+}
+
+void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
+    if (mesh < 0 || mesh >= (int)meshes.size()) return;
+    glUseProgram(progEntity);
+    glUniformMatrix4fv(U(progEntity, "uModel"), 1, GL_FALSE, value_ptr(model));
+    glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(tint));
+    glBindVertexArray(meshes[mesh].vao);
+    glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
+}
+
+void Renderer::drawParticles(const std::vector<ParticleInst>& parts) {
+    if (parts.empty()) return;
+    glUseProgram(progParticle);
+    glBindVertexArray(cubeVao);
+    glBindBuffer(GL_ARRAY_BUFFER, instVbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(parts.size() * sizeof(ParticleInst)), parts.data(), GL_STREAM_DRAW);
+    glDrawArraysInstanced(GL_TRIANGLES, 0, 36, (GLsizei)parts.size());
+}
+
+void Renderer::endFrame(int fbW, int fbH) {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, fbW, fbH);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glUseProgram(progPost);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, colorTex);
+    glUniform1i(U(progPost, "uScene"), 0);
+    glUniform1f(U(progPost, "uExposure"), cur.exposure);
+    glUniform1f(U(progPost, "uDamage"), cur.damage);
+    glBindVertexArray(vaoEmpty);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glEndQuery(GL_TIME_ELAPSED);
+    ++queryFrame;
+}
+
+// ---------------------------------------------------------------------------
+// HUD
+// ---------------------------------------------------------------------------
+void Renderer::hudRect(float x, float y, float w, float h, vec4 c) {
+    float v[] = { x, y, c.r, c.g, c.b, c.a,  x + w, y, c.r, c.g, c.b, c.a,  x + w, y + h, c.r, c.g, c.b, c.a,
+                  x, y, c.r, c.g, c.b, c.a,  x + w, y + h, c.r, c.g, c.b, c.a,  x, y + h, c.r, c.g, c.b, c.a };
+    hudVerts.insert(hudVerts.end(), v, v + 36);
+}
+
+static const uint8_t* glyph(char ch) {
+    struct G { char c; uint8_t r[7]; };
+    static const G table[] = {
+        {'0',{0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}}, {'1',{0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}}, {'2',{0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}},
+        {'3',{0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}}, {'4',{0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}}, {'5',{0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}},
+        {'6',{0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}}, {'7',{0x1F,0x01,0x02,0x04,0x08,0x08,0x08}}, {'8',{0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}},
+        {'9',{0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}},
+        {'A',{0x0E,0x11,0x11,0x11,0x1F,0x11,0x11}}, {'B',{0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}}, {'C',{0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}},
+        {'D',{0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}}, {'E',{0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}}, {'F',{0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}},
+        {'G',{0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}}, {'H',{0x11,0x11,0x11,0x1F,0x11,0x11,0x11}}, {'I',{0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}},
+        {'J',{0x07,0x02,0x02,0x02,0x02,0x12,0x0C}}, {'K',{0x11,0x12,0x14,0x18,0x14,0x12,0x11}}, {'L',{0x10,0x10,0x10,0x10,0x10,0x10,0x1F}},
+        {'M',{0x11,0x1B,0x15,0x15,0x11,0x11,0x11}}, {'N',{0x11,0x11,0x19,0x15,0x13,0x11,0x11}}, {'O',{0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}},
+        {'P',{0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}}, {'Q',{0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}}, {'R',{0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}},
+        {'S',{0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}}, {'T',{0x1F,0x04,0x04,0x04,0x04,0x04,0x04}}, {'U',{0x11,0x11,0x11,0x11,0x11,0x11,0x0E}},
+        {'V',{0x11,0x11,0x11,0x11,0x11,0x0A,0x04}}, {'W',{0x11,0x11,0x11,0x15,0x15,0x15,0x0A}}, {'X',{0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}},
+        {'Y',{0x11,0x11,0x11,0x0A,0x04,0x04,0x04}}, {'Z',{0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}},
+        {'.',{0,0,0,0,0,0x0C,0x0C}}, {',',{0,0,0,0,0x0C,0x04,0x08}}, {':',{0,0x0C,0x0C,0,0x0C,0x0C,0}}, {'-',{0,0,0,0x1F,0,0,0}},
+        {'+',{0,0x04,0x04,0x1F,0x04,0x04,0}}, {'/',{0x01,0x01,0x02,0x04,0x08,0x10,0x10}}, {'%',{0x18,0x19,0x02,0x04,0x08,0x13,0x03}},
+        {'(',{0x02,0x04,0x08,0x08,0x08,0x04,0x02}}, {')',{0x08,0x04,0x02,0x02,0x02,0x04,0x08}}, {'!',{0x04,0x04,0x04,0x04,0x04,0,0x04}},
+        {'=',{0,0,0x1F,0,0x1F,0,0}}, {'[',{0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}}, {']',{0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}},
+        {'\'',{0x04,0x04,0x08,0,0,0,0}}, {'>',{0x08,0x04,0x02,0x01,0x02,0x04,0x08}}, {'<',{0x02,0x04,0x08,0x10,0x08,0x04,0x02}},
+        {'?',{0x0E,0x11,0x01,0x02,0x04,0,0x04}}, {'_',{0,0,0,0,0,0,0x1F}}, {'*',{0,0x04,0x15,0x0E,0x15,0x04,0}},
+    };
+    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+    for (const G& g : table) if (g.c == ch) return g.r;
+    return nullptr;
+}
+
+void Renderer::hudText(float x, float y, float s, const std::string& str, vec4 color, bool shadow) {
+    if (shadow) hudText(x + s, y + s, s, str, vec4(0, 0, 0, color.a * 0.7f), false);
+    float cx = x;
+    for (char ch : str) {
+        const uint8_t* g = glyph(ch);
+        if (g) {
+            for (int r = 0; r < 7; ++r) {
+                // merge horizontal runs into one quad
+                int c = 0;
+                while (c < 5) {
+                    if (g[r] & (0x10 >> c)) {
+                        int e = c;
+                        while (e < 5 && (g[r] & (0x10 >> e))) ++e;
+                        hudRect(cx + c * s, y + r * s, (e - c) * s, s, color);
+                        c = e;
+                    } else ++c;
+                }
+            }
+        }
+        cx += 6 * s;
+    }
+}
+
+void Renderer::flushHud(int fbW, int fbH) {
+    if (hudVerts.empty()) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, fbW, fbH);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(progHud);
+    glUniform2f(U(progHud, "uScreen"), (float)fbW, (float)fbH);
+    glBindVertexArray(hudVao);
+    glBindBuffer(GL_ARRAY_BUFFER, hudVbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(hudVerts.size() * 4), hudVerts.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(hudVerts.size() / 6));
+    glDisable(GL_BLEND);
+    hudVerts.clear();
+}
+
+// ---------------------------------------------------------------------------
+// PNG screenshot (stored deflate, no external library)
+// ---------------------------------------------------------------------------
+static uint32_t crc32(const uint8_t* d, size_t n, uint32_t crc = 0) {
+    static uint32_t table[256]; static bool init = false;
+    if (!init) { for (uint32_t i = 0; i < 256; ++i) { uint32_t c = i; for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1; table[i] = c; } init = true; }
+    crc = ~crc;
+    for (size_t i = 0; i < n; ++i) crc = table[(crc ^ d[i]) & 255] ^ (crc >> 8);
+    return ~crc;
+}
+
+bool Renderer::screenshot(const std::string& path, int w, int h) {
+    std::vector<uint8_t> px((size_t)w * h * 3);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadBuffer(GL_BACK);
+    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, px.data());
+    std::vector<uint8_t> raw;
+    raw.reserve((size_t)(w * 3 + 1) * h);
+    for (int y = h - 1; y >= 0; --y) { raw.push_back(0); raw.insert(raw.end(), px.begin() + (size_t)y * w * 3, px.begin() + (size_t)(y + 1) * w * 3); }
+    std::vector<uint8_t> z = { 0x78, 0x01 };
+    uint32_t a = 1, b = 0;
+    for (size_t off = 0; off < raw.size();) {
+        size_t n = std::min<size_t>(65535, raw.size() - off);
+        z.push_back(off + n == raw.size() ? 1 : 0);
+        z.push_back(n & 255); z.push_back((n >> 8) & 255); z.push_back(~n & 255); z.push_back((~n >> 8) & 255);
+        z.insert(z.end(), raw.begin() + off, raw.begin() + off + n);
+        for (size_t i = 0; i < n; ++i) { a = (a + raw[off + i]) % 65521; b = (b + a) % 65521; }
+        off += n;
+    }
+    uint32_t ad = (b << 16) | a;
+    for (int i = 3; i >= 0; --i) z.push_back((ad >> (i * 8)) & 255);
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    auto be = [](uint32_t v, uint8_t* o) { o[0] = v >> 24; o[1] = (v >> 16) & 255; o[2] = (v >> 8) & 255; o[3] = v & 255; };
+    auto chunk = [&](const char* type, const std::vector<uint8_t>& data) {
+        uint8_t len[4]; be((uint32_t)data.size(), len);
+        fwrite(len, 1, 4, f);
+        std::vector<uint8_t> td(type, type + 4);
+        td.insert(td.end(), data.begin(), data.end());
+        fwrite(td.data(), 1, td.size(), f);
+        uint8_t c[4]; be(crc32(td.data(), td.size()), c);
+        fwrite(c, 1, 4, f);
+    };
+    static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+    fwrite(sig, 1, 8, f);
+    std::vector<uint8_t> ihdr(13);
+    be((uint32_t)w, &ihdr[0]); be((uint32_t)h, &ihdr[4]);
+    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    chunk("IHDR", ihdr); chunk("IDAT", z); chunk("IEND", {});
+    fclose(f);
+    return true;
+}

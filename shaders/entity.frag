@@ -1,0 +1,23 @@
+// Characters, weapons and projectiles: rasterized voxel meshes lit by the same
+// light volume and sun shadow rays as the world.
+in vec3 vWorld;
+in vec3 vLocal;
+in float vAO;
+flat in vec3 vNormalW;
+flat in vec3 vNormalL;
+flat in uint vMat;
+out vec4 oColor;
+uniform vec4 uTint;          // rgb flash colour, a = amount
+uniform vec3 uCamPos;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+void main() {
+    ivec3 voxel = ivec3(floor(vLocal * 40.0 - vNormalL * 0.5));
+    vec3 albedo, emissive;
+    materialAt(vMat, voxel, albedo, emissive);
+    vec3 p = vWorld * 40.0;
+    vec3 col = shadeSurface(p, vNormalW, albedo, emissive, 0.5 + 0.5 * vAO);
+    col = mix(col, uTint.rgb, uTint.a);
+    float fog = 1.0 - exp(-length(p - uCamPos) * uFogDensity);
+    oColor = vec4(mix(col, uFogColor, fog), 1.0);
+}

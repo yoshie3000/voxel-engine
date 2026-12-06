@@ -1,0 +1,122 @@
+#pragma once
+// Gameplay layer of the demo: over-the-shoulder camera, player and enemy
+// melee/ranged combat, projectiles, particles and HUD.
+#include <future>
+#include <string>
+#include <vector>
+#include <glm/glm.hpp>
+#include "app/Options.h"
+#include "render/Renderer.h"
+#include "world/Lighting.h"
+#include "world/VoxelWorld.h"
+#include "world/WorldGen.h"
+
+struct GLFWwindow;
+
+enum ActorKind { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_COUNT };
+
+struct ActorDef {
+    int torso = -1, head = -1, arm = -1, leg = -1, weapon = -1, offhand = -1;   // mesh ids
+    float hipX, legLen, shoulderX, shoulderY, neckY, armLen;                   // meters
+    float radius, height, speed, maxHp;
+    float meleeRange, meleeDamage, attackTime, attackHit, attackCooldown;
+    bool ranged = false;
+    std::vector<uint8_t> debrisMats;
+    const char* name = "";
+};
+
+struct Actor {
+    ActorKind kind = AK_GOBLIN;
+    glm::vec3 pos{0}, vel{0};
+    float yaw = 0, hp = 1;
+    bool onGround = false, alive = true, removed = false;
+    float walkPhase = 0, moveAmount = 0;
+    float attackT = -1; bool attackHitDone = false; int attackSide = 1;
+    float cooldown = 0, hurtT = 0, deathT = 0, draw = 0, rollT = -1;
+    glm::vec3 rollDir{0};
+    // AI
+    bool aware = false; float aiTimer = 0, strafeT = 0, strafeDir = 1, stuckT = 0, wanderYaw = 0;
+    glm::vec3 lastPos{0}, home{0};
+    float visualY = 0;
+};
+
+struct Projectile {
+    glm::vec3 pos, vel;
+    int type;            // 0 arrow, 1 fireball
+    bool fromPlayer, stuck;
+    float life, damage;
+};
+
+struct Particle {
+    glm::vec3 pos, vel, color;
+    float life, maxLife, size, emissive, gravity;
+};
+
+class Game {
+public:
+    void init(GLFWwindow* window, VoxelWorld* world, WorldInfo* info, LightVolume* light, Renderer* renderer, const Options& opt);
+    void update(float dt);
+    FrameParams frameParams(float aspect);
+    void drawEntities();
+    void drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& statusLine);
+    void setCameraOverride(const CamPose& p) { overrideCam = true; camOverride = p; }
+    float renderScale = 1.0f;      // fraction of the base resolution, changed with F7/F8
+
+private:
+    void buildModels();
+    void spawnAll();
+    void respawnPlayer();
+    void updatePlayer(float dt);
+    void updateEnemy(Actor& a, float dt);
+    void moveActor(Actor& a, float dt);
+    void updateProjectiles(float dt);
+    void updateParticles(float dt);
+    void updateCamera(float dt);
+    void damageActor(Actor& a, float dmg, glm::vec3 from, float knock);
+    void fireArrow(glm::vec3 origin, glm::vec3 dir, float speed, float damage, bool fromPlayer);
+    void explode(glm::vec3 pos);
+    void carve(glm::vec3 pos);
+    void burst(glm::vec3 pos, int n, glm::vec3 color, float speed, float emissive, float size = 0.03f, float life = 0.8f);
+    void drawActor(const Actor& a);
+    bool keyPressed(int key);
+    void botInput(glm::vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire);
+    bool botHop = false; int botWaypoint = 0, botDeaths = 0; float botStuckT = 0, botLogT = 0; glm::vec3 botLastPos{0};
+
+    GLFWwindow* window = nullptr;
+    VoxelWorld* world = nullptr;
+    WorldInfo* info = nullptr;
+    LightVolume* light = nullptr;
+    Renderer* r = nullptr;
+    Options opt;
+
+    ActorDef defs[AK_COUNT];
+    int arrowMesh = -1, fireballMesh = -1;
+    Actor player;
+    std::vector<Actor> enemies;
+    std::vector<Projectile> projectiles;
+    std::vector<Particle> particles;
+    std::vector<DynLight> flashes;
+    std::vector<glm::vec3> pendingCarves;
+    std::future<LightVolume> pendingLight;
+
+    // camera
+    float camYaw = 0.6f, camPitch = -0.15f, camDist = 2.9f, fov = 62.f;
+    glm::vec3 camPos{0}, camFwd{0, 0, 1};
+    bool flyMode = false, overrideCam = false, mouseCaptured = false;
+    CamPose camOverride, flyCam;
+    double lastMx = 0, lastMy = 0; bool haveMouse = false;
+    bool prevKeys[400] = {}; bool prevLmb = false, prevRmb = false;
+
+    float time = 0, exposure = 1, sunAngle = 0, fireCooldown = 0, sinceDamage = 10, messageT = 0, helpT = 14;
+    std::string message;
+    bool shadows = true, ao = true, lantern = true, showDebug = false, trollSlain = false;
+    int debugMode = 0, kills = 0;
+    glm::mat4 lastViewProj{1};
+    uint32_t lightEditVersion = 0; float relightTimer = 0;
+    uint32_t rng = 12345;
+    float frand() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (rng & 0xFFFFFF) / 16777216.f; }
+    float frand(float a, float b) { return a + (b - a) * frand(); }
+};
+
+// Models.cpp
+void buildActorModels(Renderer& r, ActorDef defs[AK_COUNT], int& arrowMesh, int& fireballMesh);

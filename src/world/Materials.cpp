@@ -1,0 +1,61 @@
+#include "world/Materials.h"
+#include <cmath>
+
+static glm::vec3 srgb(uint32_t hex) {
+    auto c = [](float v) { v /= 255.f; return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+    return { c((float)((hex >> 16) & 255)), c((float)((hex >> 8) & 255)), c((float)(hex & 255)) };
+}
+
+static std::array<Material, 256> build() {
+    std::array<Material, 256> m{};
+    for (auto& x : m) x = { glm::vec3(1, 0, 1), 0.f, glm::vec3(0), MF_SOLID };
+    auto def = [&](uint8_t id, uint32_t hex, float var, uint8_t flags = MF_SOLID, glm::vec3 em = glm::vec3(0)) {
+        m[id] = { srgb(hex), var, em, (uint8_t)(flags | (em != glm::vec3(0) ? MF_EMISSIVE : 0)) };
+    };
+    using namespace Mat;
+    m[Air] = { glm::vec3(0), 0, glm::vec3(0), 0 };
+    def(Stone, 0x7d7a74, 0.10f); def(StoneDark, 0x6a6660, 0.10f); def(StoneLight, 0x8d887f, 0.08f);
+    def(Dirt, 0x6b4a2f, 0.12f); def(DirtDark, 0x4e3522, 0.12f); def(Soil, 0x5a4a2a, 0.15f);
+    def(Litter, 0x7a5a32, 0.20f); def(Path, 0x8b7355, 0.12f); def(Gravel, 0x8a857c, 0.18f);
+    def(Moss, 0x4f6b2a, 0.15f); def(Clay, 0xa0805a, 0.08f);
+    def(Grass0, 0x2f4a17, 0.12f, MF_FOLIAGE); def(Grass1, 0x44661f, 0.12f, MF_FOLIAGE);
+    def(Grass2, 0x4f7a26, 0.12f, MF_FOLIAGE); def(Grass3, 0x69902f, 0.10f, MF_FOLIAGE);
+    def(GrassDry, 0x858040, 0.12f, MF_FOLIAGE);
+    def(FlowerRed, 0xc8262a, 0.08f, MF_FOLIAGE); def(FlowerYellow, 0xe8c22a, 0.08f, MF_FOLIAGE);
+    def(FlowerBlue, 0x5a6ad8, 0.08f, MF_FOLIAGE); def(FlowerWhite, 0xe8e6dc, 0.05f, MF_FOLIAGE);
+    def(Bark, 0x5a4330, 0.14f); def(BarkDark, 0x3a2a1e, 0.12f); def(Wood, 0xa07a50, 0.08f);
+    def(Leaf0, 0x2c5a1c, 0.16f, MF_FOLIAGE); def(Leaf1, 0x3d7224, 0.16f, MF_FOLIAGE);
+    def(Leaf2, 0x568a2e, 0.14f, MF_FOLIAGE); def(LeafAutumn, 0x9a7a24, 0.18f, MF_FOLIAGE);
+    def(Needle0, 0x1e3f22, 0.14f, MF_FOLIAGE); def(Needle1, 0x2b5530, 0.14f, MF_FOLIAGE);
+    def(CaveRock, 0x5a5650, 0.12f); def(CaveRockDark, 0x494540, 0.12f); def(CaveWet, 0x3c4042, 0.10f);
+    def(Limestone, 0xb8ad94, 0.08f); def(LimestoneDark, 0x8e826c, 0.08f);
+    def(CrystalBlue, 0x4aa8ff, 0.10f, MF_SOLID, glm::vec3(0.08f, 0.32f, 0.95f));
+    def(CrystalPurple, 0xb060ff, 0.10f, MF_SOLID, glm::vec3(0.55f, 0.15f, 0.95f));
+    def(CrystalCore, 0xe0f0ff, 0.05f, MF_SOLID, glm::vec3(0.9f, 1.0f, 1.5f));
+    def(TorchWood, 0x4a3420, 0.10f); def(Iron, 0x3a3a3e, 0.08f);
+    def(Flame, 0xff9a30, 0.15f, MF_FOLIAGE, glm::vec3(6.0f, 2.4f, 0.5f));
+    def(FlameCore, 0xfff0a0, 0.05f, MF_FOLIAGE, glm::vec3(10.f, 7.f, 2.5f));
+    def(MushCap, 0xb02a20, 0.10f, MF_FOLIAGE); def(MushStem, 0xe0d8c0, 0.05f, MF_FOLIAGE);
+    def(MushSpot, 0xf2efe6, 0.03f, MF_FOLIAGE);
+    def(GlowShroom, 0x60e0c0, 0.10f, MF_FOLIAGE, glm::vec3(0.12f, 0.7f, 0.5f));
+    def(Skin, 0xd8a47e, 0.04f); def(SkinDark, 0xa87452, 0.04f);
+    def(Steel, 0xb4bac2, 0.06f); def(SteelDark, 0x6a7078, 0.06f); def(Chain, 0x8a9098, 0.22f);
+    def(Leather, 0x7a4a26, 0.08f); def(LeatherDark, 0x4a2c16, 0.08f);
+    def(ClothRed, 0x8a1c1c, 0.08f); def(ClothBlue, 0x1e3a7a, 0.08f); def(Gold, 0xd8a838, 0.05f);
+    def(GoblinSkin, 0x6a8a32, 0.07f); def(GoblinDark, 0x4a6224, 0.07f);
+    def(EyeGlow, 0xffe040, 0.0f, MF_SOLID, glm::vec3(4.f, 3.f, 0.5f));
+    def(EyeRed, 0xff3020, 0.0f, MF_SOLID, glm::vec3(5.f, 0.6f, 0.3f));
+    def(Bone, 0xd8d0b8, 0.06f); def(BoneDark, 0xa49a80, 0.06f);
+    def(BowWood, 0x8a5a2a, 0.06f); def(String, 0xe0dcc8, 0.0f); def(Hair, 0x4a3020, 0.08f);
+    def(Black, 0x101010, 0.0f); def(White, 0xeeeeee, 0.0f);
+    def(TrollSkin, 0x6c7660, 0.07f); def(TrollDark, 0x48503e, 0.07f);
+    def(FireCore, 0xfff4c0, 0.05f, MF_FOLIAGE, glm::vec3(12.f, 9.f, 4.f));
+    def(FireOuter, 0xff6a10, 0.15f, MF_FOLIAGE, glm::vec3(8.f, 2.5f, 0.4f));
+    def(ArrowFletch, 0xe8e8e0, 0.04f); def(Rust, 0x8a4a2a, 0.12f);
+    return m;
+}
+
+const std::array<Material, 256>& materials() {
+    static const std::array<Material, 256> table = build();
+    return table;
+}
