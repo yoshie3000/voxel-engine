@@ -28,7 +28,7 @@ struct Options {
             else if (a == "--novsync") noVsync = true;
             else if (a == "--regen") regen = true;
             else if (a == "--benchmark") { benchmark = true; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
-            else if (a == "--profile") { benchmark = true; profile = true; }
+            else if (a == "--profile") { benchmark = true; profile = true; benchSeconds = 20.f; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
             else if (a == "--seed") seed = (uint32_t)atoi(next());
             else if (a == "--screenshot") screenshot = next();
             else if (a == "--frame") screenshotFrame = atoi(next());
@@ -46,7 +46,7 @@ struct Options {
                        "  --window WxH       window size (default 1600x900)\n"
                        "  --fullscreen       fullscreen on the primary monitor\n"
                        "  --benchmark [sec]  fly a fixed camera path with vsync off and report fps (default 40 s)\n"
-                       "  --profile          benchmark, then repeat it with shadows off, AO off and both off\n"
+                       "  --profile [sec]    benchmark (default 20 s per pass), then repeat it with shadows off, AO off and both off\n"
                        "  --novsync          uncapped frame rate\n"
                        "  --seed N           world seed (default 1337)\n"
                        "  --regen            regenerate the world even if a cache file exists\n"
