@@ -6,6 +6,7 @@ uniform usamplerBuffer uBricks0;
 uniform usamplerBuffer uBricks1;
 uniform usamplerBuffer uBricks2;
 uniform usamplerBuffer uBricks3;
+uniform usamplerBuffer uMasks;    // 2 words per brick: 4x4x4 mask of 2-voxel cells
 uniform int uBrickShift;         // brick index >> shift selects the buffer
 uniform sampler3D uLight;
 uniform sampler2D uMaterials;
@@ -67,7 +68,7 @@ vec3 exitNormal(vec3 tm, vec3 sgn, out float te) {
 
 // One ray through the three-level grid: coarse cells (64 voxels), bricks (8), voxels.
 // ro in voxel units. Returns true on hit.
-bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, out Hit h) {
+bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit h) {
     h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
@@ -116,19 +117,39 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, out Hit h) {
             continue;
         }
         if ((bv & SOLID_BIT) != 0u) { h.t = t; h.n = n; h.mat = bv & 255u; h.voxel = v; return true; }
-        // voxel DDA inside the brick
-        vec3 tNext = (vec3(v) + stp - ro) * inv;
+        // Inside the brick: DDA over the 4x4x4 mask of 2-voxel cells, descending to
+        // voxels only where the mask is set. Shadow rays (anyHit) stop at the mask level.
         ivec3 bmin = b << 3;
+        uint mlo = texelFetch(uMasks, int(bv) * 2).r, mhi = texelFetch(uMasks, int(bv) * 2 + 1).r;
+        ivec3 cell = (v - bmin) >> 1;
+        vec3 tNextC = (vec3(bmin + cell * 2) + stp * 2.0 - ro) * inv;
+        vec3 tDeltaC = tDelta * 2.0;
         float tv = t;
-        for (int k = 0; k < 24; ++k) {
-            ivec3 l = v - bmin;
-            if (any(lessThan(l, ivec3(0))) || any(greaterThan(l, ivec3(7)))) break;
-            int idx = l.x + l.y * 8 + l.z * 64;
-            uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
-            if (m != 0u) { h.t = tv; h.n = n; h.mat = m; h.voxel = v; return true; }
-            if (tNext.x < tNext.y && tNext.x < tNext.z) { v.x += istep.x; tv = tNext.x; tNext.x += tDelta.x; n = vec3(-sgn.x, 0.0, 0.0); }
-            else if (tNext.y < tNext.z) { v.y += istep.y; tv = tNext.y; tNext.y += tDelta.y; n = vec3(0.0, -sgn.y, 0.0); }
-            else { v.z += istep.z; tv = tNext.z; tNext.z += tDelta.z; n = vec3(0.0, 0.0, -sgn.z); }
+        for (int k = 0; k < 10; ++k) {
+            if (any(lessThan(cell, ivec3(0))) || any(greaterThan(cell, ivec3(3)))) break;
+            int bit = cell.x + cell.y * 4 + cell.z * 16;
+            uint occ = bit < 32 ? (mlo >> uint(bit)) : (mhi >> uint(bit - 32));
+            if ((occ & 1u) != 0u) {
+                if (anyHit && tv > 6.0) { h.t = tv; h.n = n; return true; }
+                ivec3 cmin = bmin + cell * 2;
+                ivec3 vv = clamp(ivec3(floor(ro + rd * tv - n * 0.01)), cmin, cmin + 1);
+                vec3 tNext = (vec3(vv) + stp - ro) * inv;
+                float tq = tv;
+                vec3 nq = n;
+                for (int j = 0; j < 4; ++j) {
+                    ivec3 l = vv - bmin;
+                    int idx = l.x + l.y * 8 + l.z * 64;
+                    uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
+                    if (m != 0u) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
+                    if (tNext.x < tNext.y && tNext.x < tNext.z) { vv.x += istep.x; tq = tNext.x; tNext.x += tDelta.x; nq = vec3(-sgn.x, 0.0, 0.0); }
+                    else if (tNext.y < tNext.z) { vv.y += istep.y; tq = tNext.y; tNext.y += tDelta.y; nq = vec3(0.0, -sgn.y, 0.0); }
+                    else { vv.z += istep.z; tq = tNext.z; tNext.z += tDelta.z; nq = vec3(0.0, 0.0, -sgn.z); }
+                    if (any(lessThan(vv, cmin)) || any(greaterThan(vv, cmin + 1))) break;
+                }
+            }
+            if (tNextC.x < tNextC.y && tNextC.x < tNextC.z) { cell.x += istep.x; tv = tNextC.x; tNextC.x += tDeltaC.x; n = vec3(-sgn.x, 0.0, 0.0); }
+            else if (tNextC.y < tNextC.z) { cell.y += istep.y; tv = tNextC.y; tNextC.y += tDeltaC.y; n = vec3(0.0, -sgn.y, 0.0); }
+            else { cell.z += istep.z; tv = tNextC.z; tNextC.z += tDeltaC.z; n = vec3(0.0, 0.0, -sgn.z); }
         }
         t = max(tv, t + 1e-3);
     }
@@ -176,7 +197,7 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
     float vis = occluderShadow(pVox);
     if ((uFlags & 1) != 0) {
         Hit s;
-        if (traceRay(pVox + n * 0.02, uSunDir, 3200.0, 96, s)) return 0.0;
+        if (traceRay(pVox + n * 0.05, uSunDir, 3200.0, 96, true, s)) return 0.0;
     } else {
         vis *= smoothstep(0.15, 0.6, sky);
     }

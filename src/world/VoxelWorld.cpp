@@ -28,6 +28,8 @@ uint32_t VoxelWorld::addBrick(const uint8_t* data) {
     std::lock_guard<std::mutex> lk(allocMutex);
     uint32_t idx = (uint32_t)(bricks.size() / 512);
     bricks.insert(bricks.end(), data, data + 512);
+    masks.resize((size_t)(idx + 1) * 2, 0u);
+    updateBrickMask(idx);
     return idx;
 }
 
@@ -64,9 +66,33 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
     uint8_t& v = bricks[(size_t)b * 512 + localIndex(x & 7, y & 7, z & 7)];
     if (v != m) {
         v = m;
+        if (masks.size() >= (size_t)(b + 1) * 2) updateBrickMask(b);
         dirtyBricks.push_back(b);
         ++editVersion;
     }
+}
+
+void VoxelWorld::updateBrickMask(uint32_t b) {
+    const uint8_t* p = &bricks[(size_t)b * 512];
+    uint32_t lo = 0, hi = 0;
+    for (int i = 0; i < 512; ++i) {
+        if (!p[i]) continue;
+        int x = i & 7, y = (i >> 3) & 7, z = i >> 6;
+        int bit = (x >> 1) + (y >> 1) * 4 + (z >> 1) * 16;
+        if (bit < 32) lo |= 1u << bit; else hi |= 1u << (bit - 32);
+    }
+    masks[(size_t)b * 2] = lo; masks[(size_t)b * 2 + 1] = hi;
+}
+
+void VoxelWorld::computeMasks(int threads) {
+    if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
+    size_t n = brickCount();
+    masks.assign(n * 2, 0u);
+    std::atomic<size_t> next{0};
+    auto work = [&]() { for (size_t b; (b = next.fetch_add(4096)) < n;) for (size_t i = b; i < std::min(n, b + 4096); ++i) updateBrickMask((uint32_t)i); };
+    std::vector<std::thread> th;
+    for (int i = 0; i < threads; ++i) th.emplace_back(work);
+    for (auto& t : th) t.join();
 }
 
 int VoxelWorld::brickSolidCount(int bx, int by, int bz) const {
@@ -246,6 +272,7 @@ bool VoxelWorld::load(const std::string& path, std::vector<uint8_t>& extra) {
              fread(pages.data(), 4, pages.size(), f) == pages.size() &&
              fread(bricks.data(), 1, bricks.size(), f) == bricks.size() &&
              (ex == 0 || fread(extra.data(), 1, ex, f) == ex);
+        if (ok) computeMasks();
     }
     fclose(f);
     return ok;

@@ -904,6 +904,7 @@ void generate(VoxelWorld& world, WorldInfo& info, uint32_t seed, int threads) {
     decorateCaves(world, info, seed);
     printf("[worldgen] empty-space distance field...\n");
     world.computeDistanceField(threads);
+    world.computeMasks(threads);
     world.clearDirty();
     fillSpawns(world, info);
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

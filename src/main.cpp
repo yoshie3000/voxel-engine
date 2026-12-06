@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
     if (opt.benchmark) bench.start(opt.benchSeconds, world);
 
     double last = now(), fpsTimer = last;
-    int fpsFrames = 0, frameIndex = 0;
+    int fpsFrames = 0, frameIndex = 0, benchPass = 0;
     float fps = 0, cpuMs = 0;
     while (!glfwWindowShouldClose(window)) {
         double t = now();
@@ -108,7 +108,14 @@ int main(int argc, char** argv) {
 
         if (opt.benchmark) {
             CamPose pose;
-            if (!bench.update(dt, renderer.gpuMs, pose)) break;
+            if (!bench.update(dt, renderer.gpuMs, pose)) {
+                static const char* labels[] = { "full quality", "sun shadows off", "voxel AO off", "shadows and AO off" };
+                bench.report(renderer, world, fbSizeString(window), labels[benchPass], benchPass > 0);
+                if (!opt.profile || ++benchPass >= 4) break;
+                game.setQuality(opt.shadows && !(benchPass & 1), opt.ao && !(benchPass & 2));
+                bench.start(opt.benchSeconds, world);
+                continue;
+            }
             game.setCameraOverride(pose);
         }
         game.update(dt);
@@ -140,7 +147,6 @@ int main(int argc, char** argv) {
             fpsFrames = 0; fpsTimer = t;
         }
     }
-    if (opt.benchmark) bench.report(renderer, world, fbSizeString(window));
     glfwDestroyWindow(window);
     glfwTerminate();
     return 0;

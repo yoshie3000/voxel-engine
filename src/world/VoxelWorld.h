@@ -46,6 +46,11 @@ public:
     std::vector<uint32_t> coarse;
     std::vector<uint32_t> pages;
     std::vector<uint8_t>  bricks;
+    // Two uint32 per brick: a 4x4x4 occupancy mask of 2x2x2-voxel cells (bit = x + y*4 + z*16).
+    // Rays test it before touching voxel data, which makes sparse bricks (grass, leaves) cheap.
+    std::vector<uint32_t> masks;
+    void computeMasks(int threads = 0);
+    void updateBrickMask(uint32_t brick);
 
     int coarseIndex(int cx, int cy, int cz) const { return cx + cdim.x * (cy + cdim.y * cz); }
     static int localIndex(int x, int y, int z) { return x + y * 8 + z * 64; }

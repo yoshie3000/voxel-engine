@@ -69,7 +69,7 @@ private:
     GLuint vaoEmpty = 0;
     GLuint coarseBuf = 0, coarseTex = 0, pageBuf = 0, pageTex = 0;
     GLuint brickBuf[4] = {0, 0, 0, 0}, brickTex[4] = {0, 0, 0, 0};
-    GLuint lightTex = 0, matTex = 0;
+    GLuint lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     int brickShift = 20;
     size_t bricksPerBuf = 0, pageCapacity = 0, brickCapacity = 0;
     glm::ivec3 coarseDim{0}; glm::vec3 worldDim{0};

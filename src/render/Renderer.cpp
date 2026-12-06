@@ -177,6 +177,8 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
     glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pages.size() * 4), world.pages.data());
     createBrickBuffers(world, world.brickCount() + 65536);
+    makeTbo(maskBuf, maskTex, brickCapacity * 8, nullptr);
+    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(std::min(world.masks.size(), brickCapacity * 2) * 4), world.masks.data());
     gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * 512;
     printf("[renderer] world on GPU: %.1f MB (%zu bricks, %zu per buffer)\n", gpuWorldBytes / 1048576.0, world.brickCount(), bricksPerBuf);
 }
@@ -196,6 +198,9 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         glBindBuffer(GL_TEXTURE_BUFFER, brickBuf[bi]);
         glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)(local * 512), 512, &world.bricks[(size_t)b * 512]);
     }
+    glBindBuffer(GL_TEXTURE_BUFFER, maskBuf);
+    for (uint32_t b : world.dirtyBricks)
+        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)b * 8), 8, &world.masks[(size_t)b * 2]);
     glBindBuffer(GL_TEXTURE_BUFFER, pageBuf);
     for (uint32_t p : world.dirtyPages)
         glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)p * 2048), 2048, &world.pages[(size_t)p * 512]);
@@ -241,6 +246,7 @@ void Renderer::bindWorldTextures() {
     for (int i = 0; i < 4; ++i) { glActiveTexture(GL_TEXTURE2 + i); glBindTexture(GL_TEXTURE_BUFFER, brickTex[i]); }
     glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_3D, lightTex);
     glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, matTex);
+    glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_BUFFER, maskTex);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -252,6 +258,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uBricks2"), 4); glUniform1i(U(prog, "uBricks3"), 5);
     glUniform1i(U(prog, "uLight"), 6);
     glUniform1i(U(prog, "uMaterials"), 7);
+    glUniform1i(U(prog, "uMasks"), 8);
     glUniform1i(U(prog, "uBrickShift"), brickShift);
     glUniform3i(U(prog, "uCoarseDim"), coarseDim.x, coarseDim.y, coarseDim.z);
     glUniform3fv(U(prog, "uWorldDim"), 1, value_ptr(worldDim));

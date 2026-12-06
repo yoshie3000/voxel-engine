@@ -43,7 +43,7 @@ void main() {
     Hit h;
     vec3 col;
     float depth = 1.0;
-    bool hit = traceRay(ro, rd, 1e9, 220, h);
+    bool hit = traceRay(ro, rd, 1e9, 220, false, h);
     if (hit) {
         vec3 p = ro + rd * h.t;
         vec3 n = h.n;
@@ -51,7 +51,7 @@ void main() {
         vec3 albedo, emissive;
         materialAt(h.mat, h.voxel, albedo, emissive);
         float ao = 1.0;
-        if ((uFlags & 2) != 0 && h.t < 1400.0 && dot(h.n, h.n) > 0.5) ao = voxelAO(h.voxel, n, p);
+        if ((uFlags & 2) != 0 && h.t < 800.0 && dot(h.n, h.n) > 0.5) ao = mix(voxelAO(h.voxel, n, p), 1.0, smoothstep(600.0, 800.0, h.t));
         col = shadeSurface(p, n, albedo, emissive, ao);
         float fog = 1.0 - exp(-h.t * uFogDensity);
         col = mix(col, uFogColor, fog);

@@ -50,7 +50,7 @@ public:
     std::string statusLine() const {
         char b[128]; snprintf(b, sizeof(b), "BENCHMARK %.0f / %.0f S", t, duration); return b;
     }
-    void report(const Renderer& r, const VoxelWorld& w, const std::string& fb) {
+    void report(const Renderer& r, const VoxelWorld& w, const std::string& fb, const std::string& label = "full quality", bool append = false) {
         if (frames.empty()) return;
         auto stats = [](std::vector<float> v, float& avg, float& low1, float& worst) {
             if (v.empty()) { avg = low1 = worst = 0; return; }
@@ -66,7 +66,7 @@ public:
         stats(gpu, gavg, gl, gw);
         char buf[2048];
         snprintf(buf, sizeof(buf),
-            "==== Voxel engine benchmark ====\n"
+            "==== Voxel engine benchmark: %s ====\n"
             "GPU:                 %s\n"
             "Ray tracing res:     %dx%d (one primary ray per pixel), window framebuffer %s\n"
             "World:               %dx%dx%d voxels at 2.5 cm, %zu bricks\n"
@@ -78,12 +78,13 @@ public:
             "Cave section:        %.1f fps avg, %.1f fps 1%% low\n"
             "GPU time per frame:  %.2f ms avg\n"
             "60 fps target:       %s\n",
-            r.gpuName.c_str(), r.renderW, r.renderH, fb.c_str(), w.dim.x, w.dim.y, w.dim.z, w.brickCount(),
+            label.c_str(), r.gpuName.c_str(), r.renderW, r.renderH, fb.c_str(), w.dim.x, w.dim.y, w.dim.z, w.brickCount(),
             frames.size(), duration - warmup, 1000.f / avg, avg, 1000.f / low, low, worst,
             favg > 0 ? 1000.f / favg : 0, flow > 0 ? 1000.f / flow : 0, cavg > 0 ? 1000.f / cavg : 0, clow > 0 ? 1000.f / clow : 0,
             gavg, (1000.f / low >= 60.f) ? "MET (1% low is at or above 60 fps)" : (1000.f / avg >= 60.f ? "average met, 1% low below 60 fps" : "NOT met"));
         fputs(buf, stdout);
-        if (FILE* f = fopen("benchmark_results.txt", "w")) { fputs(buf, f); fclose(f); printf("(saved to benchmark_results.txt)\n"); }
+        if (FILE* f = fopen("benchmark_results.txt", append ? "a" : "w")) { fputs(buf, f); fputs("\n", f); fclose(f); printf("(saved to benchmark_results.txt)\n\n"); }
+        fflush(stdout);
     }
 private:
     glm::vec3 spline(float u) const {
