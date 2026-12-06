@@ -311,6 +311,8 @@ void Renderer::beginFrame(const FrameParams& p) {
     mat4 inv = inverse(viewProj);
     glUniformMatrix4fv(U(progTrace, "uInvViewProj"), 1, GL_FALSE, value_ptr(inv));
     glUniform1i(U(progTrace, "uDebug"), p.debugMode);
+    // distance at which one voxel covers one pixel: proj[1][1] = 1 / tan(fov / 2)
+    glUniform1f(U(progTrace, "uLodDist"), p.lod ? p.proj[1][1] * (float)renderH * 0.5f : 1e9f);
     glBindVertexArray(vaoEmpty);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 

@@ -27,7 +27,7 @@ struct FrameParams {
     float exposure = 1.0f;
     float damage = 0.0f;
     float time = 0;
-    bool shadows = true, ao = true;
+    bool shadows = true, ao = true, lod = true;
     int debugMode = 0;
     std::vector<DynLight> lights;
     std::vector<glm::vec4> occluders;  // meters xyz, radius
