@@ -6,6 +6,7 @@
 #include <vector>
 #include <glm/glm.hpp>
 #include "app/Options.h"
+#include "game/Destruction.h"
 #include "render/Renderer.h"
 #include "world/Lighting.h"
 #include "world/SunShadow.h"
@@ -62,6 +63,7 @@ public:
     void drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& statusLine);
     void setCameraOverride(const CamPose& p) { overrideCam = true; camOverride = p; }
     void setQuality(int sunShadowMode, bool voxelAO) { shadowMode = sunShadowMode; ao = voxelAO; }
+    int shotRequest = 0;           // --chop: numbered screenshots wanted so far
     int variant = 0;               // experimental renderer switches (--variant)
     float renderScale = 1.0f;      // fraction of the base resolution, changed with F7/F8
 
@@ -103,6 +105,12 @@ private:
     std::future<LightVolume> pendingLight;
     SunShadowMap sunMap;
     std::future<SunShadowMap> pendingSun;
+    Destruction destruction;
+    struct SunJob { glm::ivec4 rect; int row; };
+    std::vector<SunJob> sunQueue;       // shadow map areas waiting for a refresh
+    std::vector<glm::vec4> sunLater;    // changes made while the whole map was being rebuilt
+    bool worldWritable = true;
+    float shotT = 0, chopWorst = 0; bool chopFound = false; int chopMiss = 0; float chopYaw = 0, chopLogT = 0; glm::vec3 chopStand{0};
     float sunStill = 0;            // seconds since the sun last moved
     glm::vec3 sunDirection() const;
 

@@ -51,6 +51,10 @@ public:
     std::vector<uint32_t> masks;
     void computeMasks(int threads = 0);
     void updateBrickMask(uint32_t brick);
+    // Worker threads (lighting, shadows, support analysis) read the arrays while the game edits
+    // voxels. That is only safe while appending never reallocates, so room is reserved up front.
+    void reserveForEdits();
+    bool editHeadroom() const;
 
     int coarseIndex(int cx, int cy, int cz) const { return cx + cdim.x * (cy + cdim.y * cz); }
     static int localIndex(int x, int y, int z) { return x + y * 8 + z * 64; }

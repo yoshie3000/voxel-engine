@@ -14,6 +14,8 @@ struct MeshData {
     std::vector<uint32_t> indices;
 };
 
+struct ModelCell { int16_t x, y, z; uint8_t mat, pad; };
+
 struct VoxelModel {
     glm::ivec3 dim;
     glm::vec3 pivot;            // voxels
@@ -43,6 +45,9 @@ struct VoxelModel {
         }
     }
     MeshData mesh() const;
+    // Same, visiting only the listed cells (large sparse models such as a falling tree).
+    MeshData meshCells(const ModelCell* cells, size_t n) const;
+    void emitFaces(MeshData& md, int x, int y, int z, uint8_t m) const;
     // Surface voxels (position in meters relative to pivot, material) for debris effects.
     void surfaceVoxels(std::vector<glm::vec4>& out, int stride) const;
 };

@@ -3,14 +3,10 @@
 
 using namespace glm;
 
-MeshData VoxelModel::mesh() const {
+void VoxelModel::emitFaces(MeshData& md, int x, int y, int z, uint8_t m) const {
     static const ivec3 N[6] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
     static const ivec3 U[6] = { {0,1,0},{0,0,1},{0,0,1},{1,0,0},{1,0,0},{0,1,0} };
     static const ivec3 W[6] = { {0,0,1},{0,1,0},{1,0,0},{0,0,1},{0,1,0},{1,0,0} };
-    MeshData md;
-    for (int z = 0; z < dim.z; ++z) for (int y = 0; y < dim.y; ++y) for (int x = 0; x < dim.x; ++x) {
-        uint8_t m = get(x, y, z);
-        if (!m) continue;
         ivec3 p(x, y, z);
         for (int f = 0; f < 6; ++f) {
             ivec3 o = p + N[f];
@@ -34,7 +30,20 @@ MeshData VoxelModel::mesh() const {
                 for (uint32_t k : { 1u, 2u, 3u, 1u, 3u, 0u }) md.indices.push_back(i0 + k);
             }
         }
+}
+
+MeshData VoxelModel::mesh() const {
+    MeshData md;
+    for (int z = 0; z < dim.z; ++z) for (int y = 0; y < dim.y; ++y) for (int x = 0; x < dim.x; ++x) {
+        uint8_t m = get(x, y, z);
+        if (m) emitFaces(md, x, y, z, m);
     }
+    return md;
+}
+
+MeshData VoxelModel::meshCells(const ModelCell* cells, size_t n) const {
+    MeshData md;
+    for (size_t i = 0; i < n; ++i) emitFaces(md, cells[i].x, cells[i].y, cells[i].z, cells[i].mat);
     return md;
 }
 

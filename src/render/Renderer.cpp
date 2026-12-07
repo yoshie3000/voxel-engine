@@ -192,6 +192,7 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
     }
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
     uniq(world.dirtyBricks); uniq(world.dirtyPages);
+    for (uint32_t b : world.dirtyBricks) world.updateBrickMask(b);
     for (uint32_t b : world.dirtyBricks) {
         int bi = (int)(b >> brickShift);
         size_t local = b & (bricksPerBuf - 1);
@@ -257,8 +258,18 @@ int Renderer::addMesh(const MeshData& md) {
     glEnableVertexAttribArray(1); glVertexAttribIPointer(1, 4, GL_UNSIGNED_BYTE, sizeof(MeshVertex), (void*)12);
     glBindVertexArray(0);
     m.count = (GLsizei)md.indices.size();
+    if (!freeMeshes.empty()) { int id = freeMeshes.back(); freeMeshes.pop_back(); meshes[id] = m; return id; }
     meshes.push_back(m);
     return (int)meshes.size() - 1;
+}
+
+void Renderer::freeMesh(int id) {
+    if (id < 0 || id >= (int)meshes.size() || !meshes[id].vao) return;
+    glDeleteVertexArrays(1, &meshes[id].vao);
+    glDeleteBuffers(1, &meshes[id].vbo);
+    glDeleteBuffers(1, &meshes[id].ibo);
+    meshes[id] = Mesh{};
+    freeMeshes.push_back(id);
 }
 
 void Renderer::bindWorldTextures() {
@@ -350,7 +361,7 @@ void Renderer::beginFrame(const FrameParams& p) {
 }
 
 void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
-    if (mesh < 0 || mesh >= (int)meshes.size()) return;
+    if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
     glUseProgram(progEntity);
     glUniformMatrix4fv(U(progEntity, "uModel"), 1, GL_FALSE, value_ptr(model));
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(tint));

@@ -16,7 +16,7 @@ struct Options {
     std::string screenshot; int screenshotFrame = 3;
     bool hasCam = false; CamPose cam;
     int shadowMode = 1;
-    bool fly = false, ao = true, enemies = true, hud = true, bot = false;
+    bool fly = false, ao = true, enemies = true, hud = true, bot = false, chop = false;
     int debug = 0, variant = 0;
 
     bool parse(int argc, char** argv) {
@@ -41,6 +41,7 @@ struct Options {
             else if (a == "--no-enemies") enemies = false;
             else if (a == "--no-hud") hud = false;
             else if (a == "--bot") bot = true;
+            else if (a == "--chop") chop = true;
             else if (a == "--debug") debug = atoi(next());
             else if (a == "--variant") variant = atoi(next());
             else {
@@ -63,7 +64,8 @@ struct Options {
                        "  --variant N        cost experiments, bit flags: 1 = 4-tap AO, 2 = traced shadows within 30 m only,\n"
                        "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
                        "  --no-enemies, --no-hud\n"
-                       "  --bot              the knight plays itself (automated gameplay test / attract mode)\n");
+                       "  --bot              the knight plays itself (automated gameplay test / attract mode)\n"
+                       "  --chop             the knight walks to the nearest tree and fells it (destruction test)\n");
                 return false;
             }
         }

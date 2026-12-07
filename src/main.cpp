@@ -140,7 +140,14 @@ int main(int argc, char** argv) {
         renderer.flushHud(fbW, fbH);
 
         ++frameIndex;
-        if (!opt.screenshot.empty() && frameIndex >= opt.screenshotFrame) {
+        if (opt.chop && !opt.screenshot.empty()) {       // a numbered sequence of the tree coming down
+            static int taken = 0;
+            if (game.shotRequest > taken) {
+                glFinish();
+                renderer.screenshot(opt.screenshot + "_" + std::to_string(taken) + ".png", fbW, fbH);
+                if (++taken >= 12) break;
+            }
+        } else if (!opt.screenshot.empty() && frameIndex >= opt.screenshotFrame) {
             glFinish();
             if (renderer.screenshot(opt.screenshot, fbW, fbH)) printf("wrote %s (%dx%d window, %dx%d internal)\n", opt.screenshot.c_str(), fbW, fbH, renderer.renderW, renderer.renderH);
             break;

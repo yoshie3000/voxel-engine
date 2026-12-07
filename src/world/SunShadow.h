@@ -19,4 +19,7 @@ struct SunShadowMap {
     // Recompute texels whose rays pass near a sphere (voxels). Returns x0, y0, x1, y1 (exclusive).
     glm::ivec4 rebake(const VoxelWorld& world, glm::vec3 centerVox, float radiusVox);
     float cast(const VoxelWorld& world, int x, int y) const;
+    // Texel rectangle (x0, y0, x1, y1 exclusive) covering a sphere, and a partial refresh of rows of it.
+    glm::ivec4 rectFor(glm::vec3 centerVox, float radiusVox) const;
+    void rebakeRows(const VoxelWorld& world, glm::ivec4 rect, int row0, int row1);
 };

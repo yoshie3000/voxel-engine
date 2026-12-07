@@ -65,11 +65,20 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
     }
     uint8_t& v = bricks[(size_t)b * 512 + localIndex(x & 7, y & 7, z & 7)];
     if (v != m) {
-        v = m;
-        if (masks.size() >= (size_t)(b + 1) * 2) updateBrickMask(b);
+        v = m;   // the occupancy mask is refreshed once per frame by the renderer
         dirtyBricks.push_back(b);
         ++editVersion;
     }
+}
+
+void VoxelWorld::reserveForEdits() {
+    bricks.reserve(bricks.size() + (size_t)40000 * 512);
+    masks.reserve(bricks.capacity() / 512 * 2 + 2);
+    pages.reserve(pages.size() + (size_t)1024 * 512);
+}
+bool VoxelWorld::editHeadroom() const {
+    return bricks.capacity() - bricks.size() >= (size_t)6000 * 512 && pages.capacity() - pages.size() >= (size_t)64 * 512 &&
+           masks.capacity() >= (bricks.size() / 512 + 6000) * 2;
 }
 
 void VoxelWorld::updateBrickMask(uint32_t b) {

@@ -85,6 +85,19 @@ void SunShadowMap::bake(const VoxelWorld& world, vec3 sunDir, int threads) {
     for (auto& t : th) t.join();
 }
 
+glm::ivec4 SunShadowMap::rectFor(vec3 c, float radius) const {
+    glm::vec2 q(glm::dot(c, u), glm::dot(c, v));
+    float r = radius + 2.f * texel;
+    int x0 = std::max(0, (int)std::floor((q.x - r - org.x) / texel)), x1 = std::min(w, (int)std::ceil((q.x + r - org.x) / texel) + 1);
+    int y0 = std::max(0, (int)std::floor((q.y - r - org.y) / texel)), y1 = std::min(h, (int)std::ceil((q.y + r - org.y) / texel) + 1);
+    return glm::ivec4(x0, y0, std::max(x0, x1), std::max(y0, y1));
+}
+
+void SunShadowMap::rebakeRows(const VoxelWorld& world, glm::ivec4 r, int row0, int row1) {
+    for (int y = std::max(row0, r.y); y < std::min(row1, r.w); ++y)
+        for (int x = r.x; x < r.z; ++x) depth[(size_t)y * w + x] = cast(world, x, y);
+}
+
 glm::ivec4 SunShadowMap::rebake(const VoxelWorld& world, vec3 c, float radius) {
     glm::vec2 q(glm::dot(c, u), glm::dot(c, v));
     float r = radius + 2.f * texel;

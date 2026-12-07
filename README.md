@@ -61,6 +61,7 @@ and `F4` cycles to a traversal-cost heat map.
 | Left click | Sword swing |
 | Hold right click, release | Draw the bow and shoot (longer draw = faster arrow) |
 | Q | Fireball: area damage, and it blasts a crater out of the voxel world |
+| Left mouse (on the world) | The sword cuts grass, leaves, wood and soil. Stone only sparks. Notch a trunk and the tree falls toward the notch |
 | L | Lantern on/off |
 | Tab | Free camera (W A S D, Q/E down/up, Shift fast) |
 | [ and ] | Move the sun |
@@ -102,3 +103,18 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full description. In sh
 ./build/voxelgame --bot                    # the knight plays itself: walks the path, fights, enters the cave
 ./build/voxelgame --screenshot out.png --cam 13,13.6,9,40,-12 --no-hud
 ```
+
+## Destruction and physics
+
+Everything except stone can be cut with the sword and with arrows; the fireball removes stone too.
+After each cut a background job checks what the removed voxels were holding up:
+
+- Wood that no longer reaches the ground becomes a rigid body, together with the leaves it carries.
+- A trunk that is cut part of the way is tested for bending: the weight above the thinnest layer times
+  its lever arm, against the section modulus of the wood that is left. When it fails, the tree hinges
+  on the edge of the remaining wood, so it falls toward the notch (or toward its lean).
+- Bodies get mass, centre of mass and inertia tensor from their voxels, collide with the world through
+  sample points on their wooden surface, and are written back into the voxel grid when they come to rest.
+  Falling trees hurt whoever is underneath.
+
+`./build/voxelgame --chop` runs an automated lumberjack as a test (`src/game/Destruction.cpp`).

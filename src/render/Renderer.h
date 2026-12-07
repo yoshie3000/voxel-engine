@@ -49,6 +49,7 @@ public:
     int addMesh(const MeshData& md);
 
     void beginFrame(const FrameParams& p);                         // world pass
+    void freeMesh(int mesh);
     void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
     void drawParticles(const std::vector<ParticleInst>& parts);
     void endFrame(int fbW, int fbH);                               // post + start HUD
@@ -82,6 +83,7 @@ private:
     glm::ivec3 coarseDim{0}; glm::vec3 worldDim{0};
     struct Mesh { GLuint vao, vbo, ibo; GLsizei count; };
     std::vector<Mesh> meshes;
+    std::vector<int> freeMeshes;
     GLuint cubeVao = 0, cubeVbo = 0, instVbo = 0;
     GLuint hudVao = 0, hudVbo = 0;
     std::vector<float> hudVerts;

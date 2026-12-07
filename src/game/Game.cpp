@@ -65,6 +65,8 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     window = win; world = w; info = inf; light = lv; r = ren; opt = o;
     shadowMode = o.shadowMode; ao = o.ao; debugMode = o.debug; variant = o.variant;
     flyMode = o.fly;
+    world->reserveForEdits();
+    destruction.init(world, r);
     buildActorModels(*r, defs, arrowMesh, fireballMesh);
     {
         double t0 = glfwGetTime();
@@ -182,6 +184,7 @@ void Game::carve(vec3 pos) {
             ++debris;
         }
     }
+    destruction.checkAround(pos, (float)rv);
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +247,34 @@ void Game::updatePlayer(float dt) {
     }
     bool jumpKey = keyPressed(GLFW_KEY_SPACE), fireKey = keyPressed(GLFW_KEY_Q);
     if (opt.bot && !flyMode && !overrideCam) botInput(wish, lmb, rmb, jumpKey, fireKey);
+    if (opt.chop) {      // destruction test: stand in front of the nearest trunk and keep swinging
+        if (!chopFound) {
+            float best = 1e9f;
+            for (int i = 0; i < 96; ++i) {
+                float a = i / 96.f * 6.2832f;
+                RayHit h = world->raycast(p.pos + vec3(0, 1.0f, 0), yawDir(a), 14.f, true);
+                if (h.hit && cutClass(h.mat) == CC_WOOD && h.t < best) { best = h.t; chopYaw = a; chopStand = h.pos - yawDir(a) * 1.15f; }
+            }
+            chopFound = best < 1e8f;
+            if (chopFound) { p.pos = vec3(chopStand.x, p.pos.y + 0.5f, chopStand.z); p.visualY = p.pos.y; printf("[chop] tree at %.1f m, standing at (%.1f %.1f %.1f)\n", best, p.pos.x, p.pos.y, p.pos.z); }
+        }
+        p.yaw = chopYaw;
+        if (!flyMode) { camYaw = chopYaw; camPitch = -0.12f; }
+        shotT -= dt;
+        bool big = false;
+        for (auto& b : destruction.bodies) big = big || b.vox.size() > 50000;
+        if ((big || shotRequest > 0) && shotT <= 0) { ++shotRequest; shotT = 0.45f; }
+        wish = vec3(0);
+        lmb = std::fmod(time, 0.12f) < 0.06f;
+        chopLogT -= dt; chopWorst = std::max(chopWorst, dt);
+        if (chopLogT <= 0) {
+            chopLogT = 1.f;
+            printf("[chop] t=%.1f worst frame %.1f ms, bodies=%zu", time, chopWorst * 1000.f, destruction.bodies.size());
+            chopWorst = 0;
+            for (auto& b : destruction.bodies) printf(" [%zu vox pos=(%.1f %.1f %.1f) hinge=%d theta=%.2f |v|=%.2f |w|=%.2f %s]", b.vox.size(), b.pos.x, b.pos.y, b.pos.z, (int)b.hinge, b.theta, length(b.vel), length(b.angVel), b.stamping ? "stamping" : "");
+            printf(" hp=%.0f bricks=%zu\n", p.hp, world->brickCount());
+        }
+    }
     bool moving = dot(wish, wish) > 0.01f;
     if (moving) wish = normalize(wish);
     bool aiming = rmb && !flyMode && !overrideCam && p.rollT < 0;
@@ -272,7 +303,7 @@ void Game::updatePlayer(float dt) {
 
     p.cooldown = std::max(0.f, p.cooldown - dt);
     fireCooldown = std::max(0.f, fireCooldown - dt);
-    bool canAct = !flyMode && !overrideCam && p.rollT < 0 && (mouseCaptured || opt.bot);
+    bool canAct = (!flyMode && !overrideCam && p.rollT < 0 && (mouseCaptured || opt.bot)) || opt.chop;
 
     // ---- melee ----
     if (canAct && lmb && !prevLmb && !aiming && p.attackT < 0 && p.cooldown <= 0) {
@@ -294,9 +325,24 @@ void Game::updatePlayer(float dt) {
                 burst(e.pos + vec3(0, defs[e.kind].height * 0.65f, 0), 8, vec3(1.0f, 0.8f, 0.4f), 4.f, 4.f, 0.02f, 0.3f);
                 any = true;
             }
-            if (!any) {   // sparks when the blade strikes the world
-                RayHit h = world->raycast(p.pos + vec3(0, 1.2f, 0), fw + vec3(0, -0.25f, 0), 1.9f, true);
-                if (h.hit) burst(h.pos, 10, vec3(1.0f, 0.75f, 0.35f), 3.f, 5.f, 0.02f, 0.35f);
+            if (opt.chop && ++chopMiss >= 2) { chopFound = false; chopMiss = 0; }   // nothing left in reach: find the trunk again
+            // The blade sweeps an arc and cuts what it meets: grass and leaves fall, wood is notched,
+            // soil is scraped. Stone only throws sparks. Looking up or down aims the stroke.
+            if (worldWritable) {
+                float dy = opt.chop ? -0.12f : clamp(camFwd.y, -0.85f, 0.45f), ch = std::sqrt(1.f - dy * dy);
+                vec3 origin = p.pos + vec3(0, 1.15f, 0);
+                bool sparks = false;
+                for (int k = -3; k <= 3; ++k) {
+                    float a = p.yaw + 0.17f * k;
+                    vec3 dir(std::sin(a) * ch, dy, std::cos(a) * ch);
+                    CutClass cc = destruction.slash(origin, dir, 1.75f, k == 0 ? 3.6f : 3.1f);
+                    if (cc == CC_WOOD) chopMiss = -1;
+                    if (cc == CC_STONE && !sparks && !any) {
+                        RayHit h = world->raycast(origin, dir, 1.9f, true);
+                        if (h.hit) burst(h.pos, 10, vec3(1.0f, 0.75f, 0.35f), 3.f, 5.f, 0.02f, 0.35f);
+                        sparks = true;
+                    }
+                }
             }
         }
         if (p.attackT >= def.attackTime) { p.attackT = -1; p.cooldown = def.attackCooldown; }
@@ -525,9 +571,19 @@ void Game::updateProjectiles(float dt) {
             p.life = 0;
         } else if (h.hit) {
             if (p.type == 1) { explode(h.pos - dir * 0.05f); p.life = 0; }
-            else { p.pos = h.pos - dir * 0.15f; p.stuck = true; p.life = std::min(p.life, 8.f); burst(h.pos, 4, vec3(0.5f, 0.45f, 0.35f), 1.5f, 0, 0.02f, 0.4f); }
+            else {
+                CutClass cc = cutClass(h.mat);     // arrows splinter wood and dig into soil, stone stops them
+                if (worldWritable && cc == CC_WOOD) destruction.cut(h.pos + dir * 0.04f, 2.6f, CUT_WOOD | CUT_PLANT | CUT_LEAF, true);
+                else if (worldWritable && cc == CC_SOIL) destruction.cut(h.pos, 3.2f, CUT_SOIL | CUT_PLANT);
+                p.pos = h.pos - dir * 0.15f; p.stuck = true; p.life = std::min(p.life, 8.f); burst(h.pos, 4, vec3(0.5f, 0.45f, 0.35f), 1.5f, 0, 0.02f, 0.4f);
+            }
         } else {
             p.pos += step;
+            if (p.type == 0 && worldWritable) {       // arrows clip the leaves and grass they fly through
+                ivec3 v = ivec3(floor(p.pos * VOXELS_PER_METER));
+                CutClass cc = cutClass(world->get(v.x, v.y, v.z));
+                if (cc == CC_PLANT || cc == CC_LEAF) destruction.cut(p.pos, 1.8f, CUT_PLANT | CUT_LEAF);
+            }
             if (p.type == 1 && particles.size() < 4000)
                 particles.push_back({ p.pos + vec3(frand(-0.1f, 0.1f), frand(-0.1f, 0.1f), frand(-0.1f, 0.1f)), vec3(0, 0.5f, 0), vec3(1.0f, 0.4f, 0.08f), 0.35f, 0.35f, 0.05f, 5.f, -1.f });
         }
@@ -663,8 +719,12 @@ void Game::update(float dt) {
     updateParticles(dt);
     updateCamera(dt);
 
-    // Terrain edits and background relighting. The light worker reads the voxel arrays,
-    // so carving waits until it has finished (a fraction of a second at most).
+    // Background workers (relighting, shadow map, support analysis) read the voxel arrays while
+    // the game edits them, which is safe as long as the arrays have room and never reallocate.
+    bool readers = pendingLight.valid() || pendingSun.valid() || destruction.busy();
+    if (!world->editHeadroom() && !readers) world->reserveForEdits();
+    worldWritable = world->editHeadroom();
+
     relightTimer -= dt;
     if (pendingLight.valid() && pendingLight.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         *light = pendingLight.get();
@@ -676,19 +736,62 @@ void Game::update(float dt) {
     if (pendingSun.valid() && pendingSun.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         sunMap = pendingSun.get();
         r->uploadSunMap(sunMap);
+        sunQueue.clear();
+        for (auto& c : sunLater) sunQueue.push_back({ sunMap.rectFor(vec3(c), c.w), -1 });
+        sunLater.clear();
     } else if (!pendingSun.valid() && sunMoved && sunStill > 0.4f) {
         const VoxelWorld* w = world; vec3 sd = sunDirection();
         pendingSun = std::async(std::launch::async, [w, sd]() { SunShadowMap m; m.bake(*w, sd); return m; });
     }
-    if (!pendingLight.valid() && !pendingSun.valid()) {
-        for (auto& c : pendingCarves) { carve(c); r->updateSunMap(sunMap, sunMap.rebake(*world, c * VOXELS_PER_METER, 0.75f * VOXELS_PER_METER + 2.f)); }
+    if (worldWritable) {
+        for (auto& c : pendingCarves) carve(c);
         pendingCarves.clear();
-        if (world->editVersion != lightEditVersion && relightTimer <= 0) {
-            lightEditVersion = world->editVersion;
-            relightTimer = 0.5f;
-            const VoxelWorld* w = world; std::vector<LightSource> ls = info->lights;
-            pendingLight = std::async(std::launch::async, [w, ls]() { LightVolume lv; computeLightVolume(*w, ls, lv); return lv; });
-        }
+    }
+
+    // Falling pieces, and what they do when they land.
+    destruction.update(dt, worldWritable);
+    for (auto& c : destruction.chips) {
+        if (particles.size() >= 4000) break;
+        vec3 d = normalize(vec3(frand(-1, 1), frand(0.1f, 1.2f), frand(-1, 1)) + vec3(1e-4f));
+        particles.push_back({ c.pos, d * frand(0.6f, 2.6f), materials()[c.mat].albedo, frand(0.7f, 1.6f), 1.6f, frand(0.022f, 0.04f), 0, 11.f });
+    }
+    destruction.chips.clear();
+    for (auto& im : destruction.impacts) {
+        burst(im.pos, 16, vec3(0.42f, 0.36f, 0.26f), 2.6f, 0, 0.05f, 1.0f);
+        auto crush = [&](Actor& a) {
+            if (!a.alive) return;
+            vec3 c = a.pos + vec3(0, defs[a.kind].height * 0.5f, 0);
+            if (destruction.bodyNear(im.body, c, defs[a.kind].radius + 0.55f)) damageActor(a, std::min(90.f, im.speed * 9.f), im.pos, 3.f);
+        };
+        crush(player);
+        for (auto& e : enemies) crush(e);
+    }
+    destruction.impacts.clear();
+    if (destruction.felled) { message = "TIMBER!"; messageT = 2.5f; destruction.felled = 0; }
+    for (auto& c : destruction.changed) {
+        if (pendingSun.valid() || sunMoved) sunLater.push_back(c);
+        else sunQueue.push_back({ sunMap.rectFor(vec3(c), c.w), -1 });
+    }
+    destruction.changed.clear();
+    // refresh the shadow map a slice per frame
+    int texels = 24000;
+    while (!sunQueue.empty() && texels > 0 && !pendingSun.valid() && !sunMoved) {
+        SunJob& j = sunQueue.front();
+        if (j.row < 0) j.row = j.rect.y;
+        int wdt = std::max(1, j.rect.z - j.rect.x);
+        int rows = std::max(1, std::min(j.rect.w - j.row, texels / wdt));
+        sunMap.rebakeRows(*world, j.rect, j.row, j.row + rows);
+        r->updateSunMap(sunMap, ivec4(j.rect.x, j.row, j.rect.z, std::min(j.rect.w, j.row + rows)));
+        texels -= rows * wdt;
+        j.row += rows;
+        if (j.row >= j.rect.w) sunQueue.erase(sunQueue.begin());
+    }
+
+    if (!pendingLight.valid() && world->editVersion != lightEditVersion && relightTimer <= 0) {
+        lightEditVersion = world->editVersion;
+        relightTimer = 0.5f;
+        const VoxelWorld* w = world; std::vector<LightSource> ls = info->lights;
+        pendingLight = std::async(std::launch::async, [w, ls]() { LightVolume lv; computeLightVolume(*w, ls, lv); return lv; });
     }
 
     // eye adaptation from the sky light at the camera
@@ -793,6 +896,7 @@ void Game::drawActor(const Actor& a) {
 void Game::drawEntities() {
     if (!overrideCam || true) drawActor(player);
     for (auto& e : enemies) if (!e.removed && distance(e.pos, camPos) < 80.f) drawActor(e);
+    destruction.draw();
     for (auto& p : projectiles) {
         vec3 f = normalize(p.vel);
         vec3 rt = normalize(cross(std::fabs(f.y) > 0.99f ? vec3(1, 0, 0) : UP, f));
@@ -869,6 +973,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         const char* lines[] = {
             "WASD MOVE   MOUSE LOOK   SHIFT SPRINT   SPACE JUMP   CTRL/C DODGE ROLL",
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   Q FIREBALL",
+            "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
             "L LANTERN   TAB FREE CAMERA   [ ] MOVE SUN   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
             "F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
