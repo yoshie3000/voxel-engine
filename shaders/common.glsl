@@ -21,7 +21,7 @@ uniform vec4 uLightPos[8];       // xyz voxels, w radius (voxels)
 uniform vec4 uLightCol[8];
 uniform int uNumOccluders;
 uniform vec4 uOccluders[16];     // xyz voxels, w radius
-uniform int uFlags;              // 1 shadows, 2 voxel AO
+uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 use the sun shadow map, 8 trace rays at shadow edges
 uniform int uVariant;            // experimental cost switches, see --variant
 uniform vec3 uCamPos;            // voxels
 uniform float uTime;
@@ -209,8 +209,9 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
     // variant 2: only trace shadows near the camera, blend to the sky-visibility proxy beyond
     float far = (uVariant & 2) != 0 ? smoothstep(1000.0, 1300.0, distance(pVox, uCamPos)) : 0.0;
     if (far >= 1.0) return vis * proxy;
-    if (uSunMapOn != 0 && (uVariant & 48) != 0) {
-        // Four map texels around the point. If they agree the answer is known; shadow edges get a real ray.
+    if (uSunMapOn != 0 && (uFlags & 4) != 0) {
+        // Four map texels around the point. If they agree the answer is known. Shadow edges are either
+        // blended between the texels (about one voxel wide) or resolved exactly with a real ray.
         vec3 q = pVox + n * 0.05;
         float D = uSunMapParams.z - dot(q, uSunDir);
         vec2 tc = (vec2(dot(q, uSunMapU), dot(q, uSunMapV)) - uSunMapParams.xy) * uSunMapParams.w;
@@ -221,7 +222,12 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
         float sum = l4.x + l4.y + l4.z + l4.w;
         if (sum > 3.5) { gShadowPath = 1; return vis * mix(1.0, proxy, far); }
         if (sum < 0.5) { gShadowPath = 2; return vis * mix(0.0, proxy, far); }
-        if ((uVariant & 32) != 0) { gShadowPath = 1; return vis * mix(sum * 0.25, proxy, far); }
+        if ((uFlags & 8) == 0) {
+            vec2 f = fract(tc - 0.5);
+            float s = mix(mix(l4.w, l4.z, f.x), mix(l4.x, l4.y, f.x), f.y);
+            gShadowPath = 1;
+            return vis * mix(smoothstep(0.25, 0.75, s), proxy, far);
+        }
     }
     gShadowPath = 3;
     Hit s;

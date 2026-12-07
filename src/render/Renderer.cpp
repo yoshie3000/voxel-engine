@@ -306,7 +306,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     for (int i = 0; i < no; ++i) oc[i] = p.occluders[i] * VOXELS_PER_METER;
     glUniform1i(U(prog, "uNumOccluders"), no);
     if (no) glUniform4fv(U(prog, "uOccluders"), no, value_ptr(oc[0]));
-    glUniform1i(U(prog, "uFlags"), (p.shadows ? 1 : 0) | (p.ao ? 2 : 0));
+    glUniform1i(U(prog, "uFlags"), (p.shadowMode ? 1 : 0) | (p.ao ? 2 : 0) | ((p.shadowMode == 1 || p.shadowMode == 2) ? 4 : 0) | (p.shadowMode == 2 ? 8 : 0));
     glUniform1f(U(prog, "uTime"), p.time);
     glUniform1i(U(prog, "uVariant"), p.variant);
     vec3 camVox = p.camPos * VOXELS_PER_METER;

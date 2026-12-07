@@ -109,14 +109,14 @@ int main(int argc, char** argv) {
         if (opt.benchmark) {
             CamPose pose;
             if (!bench.update(dt, renderer.gpuMs, pose)) {
-                struct Pass { const char* label; bool shadows, ao; int variant; };
+                struct Pass { const char* label; int shadows; bool ao; int variant; };
                 static const Pass passes[] = {
-                    { "full quality", true, true, 0 }, { "sun shadows off", false, true, 0 },
-                    { "variant 16: sun shadow map, traced edges", true, true, 16 }, { "variant 32: sun shadow map only", true, true, 32 },
-                    { "variants 16+1: shadow map and 4-tap AO", true, true, 17 }, { "variant 1: 4-tap AO", true, true, 1 },
-                    { "shadows and AO off", false, false, 0 }, { "full quality (repeat)", true, true, 0 } };
+                    { "default (sun shadow map)", 1, true, 0 }, { "shadow map with traced edges", 2, true, 0 },
+                    { "fully traced shadows", 3, true, 0 }, { "sun shadows off", 0, true, 0 },
+                    { "shadow map, 4-tap AO", 1, true, 1 }, { "shadow map, AO off", 1, false, 0 },
+                    { "default (repeat)", 1, true, 0 } };
                 const int nPasses = (int)(sizeof(passes) / sizeof(passes[0]));
-                bench.report(renderer, world, fbSizeString(window), opt.profile ? passes[benchPass].label : "full quality", benchPass > 0);
+                bench.report(renderer, world, fbSizeString(window), opt.profile ? passes[benchPass].label : "current settings", benchPass > 0);
                 if (!opt.profile || ++benchPass >= nPasses) break;
                 game.setQuality(passes[benchPass].shadows, passes[benchPass].ao);
                 game.variant = passes[benchPass].variant;

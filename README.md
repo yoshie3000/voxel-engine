@@ -66,7 +66,7 @@ and `F4` cycles to a traversal-cost heat map.
 | [ and ] | Move the sun |
 | F1 / F3 | Help / engine statistics |
 | F4 | Debug view: traversal steps, normals, light volume |
-| F5 / F6 | Sun shadows / voxel AO |
+| F5 / F6 | Sun shadow mode (map, map plus rays, rays, off) / voxel AO |
 | F7 / F8 | Lower / raise internal resolution |
 | F9 | Respawn enemies |
 | R | Respawn after death |

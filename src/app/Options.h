@@ -15,7 +15,8 @@ struct Options {
     uint32_t seed = 1337;
     std::string screenshot; int screenshotFrame = 3;
     bool hasCam = false; CamPose cam;
-    bool fly = false, shadows = true, ao = true, enemies = true, hud = true, bot = false;
+    int shadowMode = 1;
+    bool fly = false, ao = true, enemies = true, hud = true, bot = false;
     int debug = 0, variant = 0;
 
     bool parse(int argc, char** argv) {
@@ -34,7 +35,8 @@ struct Options {
             else if (a == "--frame") screenshotFrame = atoi(next());
             else if (a == "--cam") { hasCam = true; fly = true; sscanf(next(), "%f,%f,%f,%f,%f", &cam.pos.x, &cam.pos.y, &cam.pos.z, &cam.yaw, &cam.pitch); cam.yaw = glm::radians(cam.yaw); cam.pitch = glm::radians(cam.pitch); }
             else if (a == "--fly") fly = true;
-            else if (a == "--no-shadows") shadows = false;
+            else if (a == "--no-shadows") shadowMode = 0;
+            else if (a == "--shadows") { std::string m = next(); shadowMode = m == "off" ? 0 : m == "edges" ? 2 : m == "traced" ? 3 : 1; }
             else if (a == "--no-ao") ao = false;
             else if (a == "--no-enemies") enemies = false;
             else if (a == "--no-hud") hud = false;
@@ -51,14 +53,15 @@ struct Options {
                        "  --novsync          uncapped frame rate\n"
                        "  --seed N           world seed (default 1337)\n"
                        "  --regen            regenerate the world even if a cache file exists\n"
-                       "  --no-shadows / --no-ao   disable sun shadow rays / voxel ambient occlusion\n"
+                       "  --shadows MODE     off, map (default: baked sun shadow map), edges (map plus exact rays at shadow edges),\n"
+                       "                     traced (one shadow ray per pixel)\n"
+                       "  --no-shadows / --no-ao   disable sun shadows / voxel ambient occlusion\n"
                        "  --fly              start in free camera mode\n"
                        "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"
                        "  --screenshot f.png [--frame N]   render N frames, save a PNG and exit\n"
                        "  --debug N          1 = traversal step heat map, 2 = normals, 3 = light volume\n"
                        "  --variant N        cost experiments, bit flags: 1 = 4-tap AO, 2 = traced shadows within 30 m only,\n"
-                       "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm,\n"
-                       "                     16 = sun shadow map with traced edges, 32 = sun shadow map only\n"
+                       "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
                        "  --no-enemies, --no-hud\n"
                        "  --bot              the knight plays itself (automated gameplay test / attract mode)\n");
                 return false;

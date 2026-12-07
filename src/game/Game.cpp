@@ -63,7 +63,7 @@ bool bodyBlocked(const VoxelWorld& w, vec3 p, float radius, float height) {
 // ---------------------------------------------------------------------------
 void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv, Renderer* ren, const Options& o) {
     window = win; world = w; info = inf; light = lv; r = ren; opt = o;
-    shadows = o.shadows; ao = o.ao; debugMode = o.debug; variant = o.variant;
+    shadowMode = o.shadowMode; ao = o.ao; debugMode = o.debug; variant = o.variant;
     flyMode = o.fly;
     buildActorModels(*r, defs, arrowMesh, fireballMesh);
     {
@@ -610,7 +610,7 @@ void Game::update(float dt) {
     if (keyPressed(GLFW_KEY_F1)) helpT = helpT > 0 ? 0.f : 1e9f;
     if (keyPressed(GLFW_KEY_F3)) showDebug = !showDebug;
     if (keyPressed(GLFW_KEY_F4)) debugMode = (debugMode + 1) % 4;
-    if (keyPressed(GLFW_KEY_F5)) shadows = !shadows;
+    if (keyPressed(GLFW_KEY_F5)) shadowMode = (shadowMode + 1) % 4;
     if (keyPressed(GLFW_KEY_F6)) ao = !ao;
     if (keyPressed(GLFW_KEY_L)) lantern = !lantern;
     {
@@ -710,7 +710,7 @@ FrameParams Game::frameParams(float aspect) {
     lastViewProj = p.proj * p.view;
     p.sunDir = sunDirection();
     p.sunMapValid = sunMap.w > 0 && dot(p.sunDir, sunMap.s) > 0.9999999f;
-    p.variant = variant; p.time = time; p.shadows = shadows; p.ao = ao; p.debugMode = debugMode;
+    p.variant = variant; p.time = time; p.shadowMode = shadowMode; p.ao = ao; p.debugMode = debugMode;
     p.exposure = exposure;
     vec4 L = light->sample(camPos);
     float sky = smoothstep(0.f, 0.4f, L.a);
@@ -823,7 +823,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         r->hudText(8 * s, 24 * s, s, buf, vec4(1));
         snprintf(buf, sizeof(buf), "BRICKS %zu  PAGES %zu  VOXEL DATA %.0f MB  PARTICLES %zu", world->brickCount(), world->pageCount(), world->memoryBytes() / 1048576.0, particles.size());
         r->hudText(8 * s, 34 * s, s, buf, vec4(1));
-        snprintf(buf, sizeof(buf), "SHADOWS %s (F5)  AO %s (F6)  DEBUG VIEW %d (F4)  %s", shadows ? "ON" : "OFF", ao ? "ON" : "OFF", debugMode, r->gpuName.c_str());
+        snprintf(buf, sizeof(buf), "SHADOWS %s (F5)  AO %s (F6)  DEBUG VIEW %d (F4)  %s", (shadowMode == 0 ? "OFF" : shadowMode == 1 ? "MAP" : shadowMode == 2 ? "MAP+RAYS" : "RAYS"), ao ? "ON" : "OFF", debugMode, r->gpuName.c_str());
         r->hudText(8 * s, 44 * s, s, buf, vec4(1));
     }
     if (!status.empty()) r->hudText(fbW * 0.5f - Renderer::textWidth(status, s * 2) * 0.5f, 26 * s, s * 2, status, vec4(1, 0.9f, 0.5f, 1));
