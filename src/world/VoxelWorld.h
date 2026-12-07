@@ -55,6 +55,10 @@ public:
     // voxels. That is only safe while appending never reallocates, so room is reserved up front.
     void reserveForEdits();
     bool editHeadroom() const;
+    // Bricks emptied by edits go back to open space (and to a free list), so rays skip them again.
+    void releaseEmptyBricks();
+    std::vector<uint32_t> brickOwner;   // page entry index of every brick (built lazily)
+    std::vector<uint32_t> freeBricks;
 
     int coarseIndex(int cx, int cy, int cz) const { return cx + cdim.x * (cy + cdim.y * cz); }
     static int localIndex(int x, int y, int z) { return x + y * 8 + z * 64; }

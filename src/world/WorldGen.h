@@ -16,7 +16,7 @@ struct WorldInfo {
 };
 
 namespace worldgen {
-constexpr int kVersion = 6;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 7;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 // Generates the world. Prints progress. threads = 0 -> hardware concurrency.

@@ -50,6 +50,7 @@ public:
 
     void beginFrame(const FrameParams& p);                         // world pass
     void freeMesh(int mesh);
+    void drawMeshDepth(int mesh, const glm::mat4& model);   // depth only; follow with drawMesh
     void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
     void drawParticles(const std::vector<ParticleInst>& parts);
     void endFrame(int fbW, int fbH);                               // post + start HUD
@@ -72,6 +73,7 @@ private:
     void createBrickBuffers(const VoxelWorld& world, size_t brickCapacity);
     std::string shaderDir;
     GLuint progTrace = 0, progEntity = 0, progParticle = 0, progPost = 0, progHud = 0;
+    GLuint progDepth = 0;
     GLuint fbo = 0, colorTex = 0, depthTex = 0;
     GLuint vaoEmpty = 0;
     GLuint coarseBuf = 0, coarseTex = 0, pageBuf = 0, pageTex = 0;

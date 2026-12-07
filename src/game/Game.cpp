@@ -75,6 +75,12 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
         printf("[world] sun shadow map %dx%d in %.1fs\n", sunMap.w, sunMap.h, glfwGetTime() - t0);
     }
     spawnAll();
+    {
+        auto pr = [](const char* n, const std::vector<vec3>& v) { if (!v.empty()) printf(" %s (%.1f %.1f %.1f)", n, v[0].x, v[0].y, v[0].z); };
+        printf("[game] spawn (%.1f %.1f %.1f)", info->spawn.x, info->spawn.y, info->spawn.z);
+        pr("goblin", info->goblinSpawns); pr("archer", info->archerSpawns); pr("troll", info->trollSpawns);
+        printf("\n");
+    }
     flyCam = o.hasCam ? o.cam : CamPose{ info->spawn + vec3(-3, 4, -5), 0.6f, -0.3f };
     if (o.hasCam) { camYaw = o.cam.yaw; camPitch = o.cam.pitch; }
     if (!o.benchmark && o.screenshot.empty()) {

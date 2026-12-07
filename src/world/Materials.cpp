@@ -52,6 +52,15 @@ static std::array<Material, 256> build() {
     def(FireCore, 0xfff4c0, 0.05f, MF_FOLIAGE, glm::vec3(12.f, 9.f, 4.f));
     def(FireOuter, 0xff6a10, 0.15f, MF_FOLIAGE, glm::vec3(8.f, 2.5f, 0.4f));
     def(ArrowFletch, 0xe8e8e0, 0.04f); def(Rust, 0x8a4a2a, 0.12f);
+    def(SteelLight, 0xd8dde4, 0.04f); def(GoldDark, 0x9a7420, 0.05f);
+    def(ClothRedDark, 0x5a1010, 0.08f); def(ClothBlueDark, 0x122450, 0.08f);
+    def(Gem, 0xff3050, 0.0f, MF_SOLID, glm::vec3(2.2f, 0.25f, 0.4f));
+    def(WoodRing, 0x86623c, 0.06f); def(Lichen, 0xa9a85a, 0.14f);
+    def(Fruit, 0xc0281c, 0.06f, MF_FOLIAGE);
+    def(Fern, 0x2a6428, 0.14f, MF_FOLIAGE); def(FernLight, 0x4c8c34, 0.14f, MF_FOLIAGE);
+    def(Cobweb, 0xd4d4d0, 0.05f, MF_FOLIAGE);
+    def(Ore, 0xd0a040, 0.20f, MF_SOLID, glm::vec3(0.10f, 0.07f, 0.02f));
+    def(Pebble, 0x9a968c, 0.20f); def(LeafLitter, 0x8a5a26, 0.22f);
     return m;
 }
 

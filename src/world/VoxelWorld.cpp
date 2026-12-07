@@ -26,11 +26,37 @@ uint32_t VoxelWorld::addPage(const uint32_t* entries) {
 }
 uint32_t VoxelWorld::addBrick(const uint8_t* data) {
     std::lock_guard<std::mutex> lk(allocMutex);
+    if (!freeBricks.empty()) {
+        uint32_t idx = freeBricks.back(); freeBricks.pop_back();
+        memcpy(&bricks[(size_t)idx * 512], data, 512);
+        updateBrickMask(idx);
+        return idx;
+    }
     uint32_t idx = (uint32_t)(bricks.size() / 512);
     bricks.insert(bricks.end(), data, data + 512);
     masks.resize((size_t)(idx + 1) * 2, 0u);
     updateBrickMask(idx);
     return idx;
+}
+
+void VoxelWorld::releaseEmptyBricks() {
+    if (dirtyBricks.empty()) return;
+    if (brickOwner.size() < brickCount()) {
+        brickOwner.assign(brickCount() + 65536, 0xFFFFFFFFu);
+        for (size_t i = 512; i < pages.size(); ++i) { uint32_t e = pages[i]; if (!entryEmpty(e) && !(e & SOLID_BIT) && e < brickOwner.size()) brickOwner[e] = (uint32_t)i; }
+    }
+    for (uint32_t b : dirtyBricks) {
+        if (b == 0 || b >= brickOwner.size()) continue;
+        const uint64_t* q = reinterpret_cast<const uint64_t*>(&bricks[(size_t)b * 512]);
+        bool empty = true;
+        for (int i = 0; i < 64 && empty; ++i) empty = q[i] == 0;
+        uint32_t owner = brickOwner[b];
+        if (!empty || owner == 0xFFFFFFFFu || pages[owner] != b) continue;
+        pages[owner] = EMPTY_BIT | 1u;
+        dirtyPages.push_back(owner / 512);
+        brickOwner[b] = 0xFFFFFFFFu;
+        freeBricks.push_back(b);
+    }
 }
 
 void VoxelWorld::set(int x, int y, int z, uint8_t m) {
@@ -59,6 +85,7 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
         memset(fill, cur, 512);
         b = addBrick(fill);
         pages[pi] = b;
+        if (b < brickOwner.size()) brickOwner[b] = (uint32_t)pi; else if (!brickOwner.empty()) brickOwner.clear();   // rebuilt on demand
         dirtyPages.push_back(c);
         structureGrew = true;
         if (wasEmpty && distancesValid) onBrickFilled(x >> 3, y >> 3, z >> 3);

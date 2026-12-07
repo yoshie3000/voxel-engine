@@ -60,6 +60,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     gpuName = (const char*)glGetString(GL_RENDERER);
     progTrace = compile("fullscreen.vert", "trace.frag", true);
     progEntity = compile("entity.vert", "entity.frag", true);
+    progDepth = compile("entity.vert", "depth.frag", false);
     progParticle = compile("particle.vert", "particle.frag", true);
     progPost = compile("fullscreen.vert", "post.frag", false);
     progHud = compile("hud.vert", "hud.frag", false);
@@ -191,7 +192,9 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         return;
     }
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
-    uniq(world.dirtyBricks); uniq(world.dirtyPages);
+    uniq(world.dirtyBricks);
+    world.releaseEmptyBricks();
+    uniq(world.dirtyPages);
     for (uint32_t b : world.dirtyBricks) world.updateBrickMask(b);
     for (uint32_t b : world.dirtyBricks) {
         int bi = (int)(b >> brickShift);
@@ -353,8 +356,10 @@ void Renderer::beginFrame(const FrameParams& p) {
     glBindVertexArray(vaoEmpty);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
-    glDepthFunc(GL_LESS);
+    glDepthFunc(GL_LEQUAL);
     glEnable(GL_CULL_FACE);
+    glUseProgram(progDepth);
+    glUniformMatrix4fv(U(progDepth, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
     setCommonUniforms(progEntity, p);
     setCommonUniforms(progParticle, p);
     glUseProgram(progEntity);
@@ -367,6 +372,16 @@ void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(tint));
     glBindVertexArray(meshes[mesh].vao);
     glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
+}
+
+void Renderer::drawMeshDepth(int mesh, const mat4& model) {
+    if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao || !progDepth) return;
+    glUseProgram(progDepth);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glUniformMatrix4fv(U(progDepth, "uModel"), 1, GL_FALSE, value_ptr(model));
+    glBindVertexArray(meshes[mesh].vao);
+    glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 }
 
 void Renderer::drawParticles(const std::vector<ParticleInst>& parts) {

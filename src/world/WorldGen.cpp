@@ -148,7 +148,7 @@ float caveSdf(vec3 p, const std::vector<int>& elems) {
 // ---------------------------------------------------------------------------
 // Primitives (trees, rocks, decorations), voxel units.
 // ---------------------------------------------------------------------------
-enum PrimType { P_LEAVES, P_CONE, P_TRUNK, P_ROCK, P_LOG, P_MUSHROOM, P_SPIKE, P_CRYSTAL, P_TORCH, P_GLOWSHROOM, P_BUSH };
+enum PrimType { P_LEAVES, P_CONE, P_TRUNK, P_ROCK, P_LOG, P_MUSHROOM, P_SPIKE, P_CRYSTAL, P_TORCH, P_GLOWSHROOM, P_BUSH, P_FERN, P_BONE, P_SKULL };
 struct Prim {
     PrimType type;
     vec3 a, b;
@@ -162,6 +162,8 @@ std::vector<Prim> gPrims;
 void finishPrim(Prim& p) {
     float r = std::max(p.ra, p.rb);
     switch (p.type) {
+        case P_FERN: p.bmin = p.a - vec3(p.ra + 1, 2, p.ra + 1); p.bmax = p.a + vec3(p.ra + 1, p.rb + 2, p.ra + 1); break;
+        case P_SKULL: p.bmin = p.a - vec3(p.ra * 1.3f); p.bmax = p.a + vec3(p.ra * 1.3f); break;
         case P_LEAVES: case P_BUSH: p.bmin = p.a - vec3(p.ra * 1.1f); p.bmax = p.a + vec3(p.ra * 1.1f); break;
         case P_CONE: p.bmin = vec3(p.b.x - p.ra * 1.2f, p.b.y - 0.1f * p.ra, p.b.z - p.ra * 1.2f);
                      p.bmax = vec3(p.b.x + p.ra * 1.2f, p.a.y + 2, p.b.z + p.ra * 1.2f); break;
@@ -193,8 +195,11 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         uint32_t h = noise::hash3i(ix, iy, iz, pr.seed);
         if ((h & 7) == 0) return 0;
         // darker inside, lighter on top
-        float shade = (d.y / pr.ra) * 0.5f + 0.5f + 0.25f * noise::hashToFloat(h >> 8);
+        float shade = (d.y / pr.ra) * 0.5f + 0.5f + 0.25f * noise::hashToFloat(h >> 8) + 0.22f * perlin3(p.x * 0.07f, p.y * 0.07f + sp, p.z * 0.07f);
         if (pr.mat2 && ((h >> 4) & 15) < 3) return pr.mat2;
+        // some trees carry fruit on the underside of the canopy, some have a few yellowing sprays
+        if (pr.type == P_LEAVES && (pr.seed % 3) == 0 && d.y < 0 && dist > edge * 0.8f && ((h >> 12) % 43) == 0) return Mat::Fruit;
+        if (pr.type == P_LEAVES && (pr.seed % 5) == 1 && perlin3(p.x * 0.05f + sp, p.y * 0.05f, p.z * 0.05f) > 0.42f && ((h >> 9) & 3) == 0) return Mat::LeafAutumn;
         return shade < 0.45f ? Mat::Leaf0 : (shade < 0.8f ? Mat::Leaf1 : Mat::Leaf2);
     }
     case P_CONE: {
@@ -213,6 +218,7 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         if (d < rr * wob - 10.f || n < mix(0.15f, -0.4f, shell)) return 0;
         uint32_t h = noise::hash3i(ix, iy, iz, pr.seed);
         if ((h & 7) == 0) return 0;
+        if (((h >> 10) % 131) == 0 && shell > 0.75f && t > 0.5f) return Mat::BarkDark;      // pine cones
         return (h >> 5) & 1 ? Mat::Needle0 : Mat::Needle1;
     }
     case P_TRUNK: case P_LOG: {
@@ -225,20 +231,30 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         vec3 rel = p - q;
         float along = dot(p, dir);
         float ridge = perlin3(rel.x * 0.35f + sp, along * 0.05f, rel.z * 0.35f + rel.y * 0.35f);
-        float d = length(rel) - r - ridge * std::min(2.0f, r * 0.15f);
+        float fine = perlin3(rel.x * 0.9f + sp, along * 0.12f, rel.z * 0.9f + rel.y * 0.9f);    // narrow furrows inside the big ridges
+        float d = length(rel) - r - ridge * std::min(3.0f, r * 0.2f) - (r > 5.f ? fine * 0.9f : 0.f);
         if (d > 0) return 0;
-        if (d < -2.5f) return Mat::Wood;
+        if (d < -2.5f) return ((int)(length(rel) * 0.42f + 0.6f * perlin3(p.x * 0.05f, p.y * 0.02f, p.z * 0.05f)) & 1) ? Mat::WoodRing : Mat::Wood;   // annual rings
+        if (r > 5.f) {
+            float knot = perlin3(p.x * 0.085f + sp, p.y * 0.085f, p.z * 0.085f);
+            if (knot > 0.60f) return knot > 0.68f ? Mat::Wood : Mat::BarkDark;                  // knots and scars
+            if (pr.type == P_TRUNK && knot < -0.52f && rel.x + rel.z > 0 && (noise::hash3i(ix, iy, iz, 41) & 1)) return Mat::Lichen;
+        }
         if (pr.type == P_LOG && rel.y > r * 0.35f && perlin3(p.x * 0.1f, p.y * 0.1f, p.z * 0.1f + sp) > -0.1f) return Mat::Moss;
         if (pr.type == P_TRUNK && p.y < pr.a.y + 30 && rel.y >= -1 && perlin3(p.x * 0.15f + sp, p.y * 0.1f, p.z * 0.15f) > 0.25f) return Mat::Moss;
-        return ridge > 0.25f ? Mat::BarkDark : Mat::Bark;
+        return (ridge > 0.25f || fine > 0.45f) ? Mat::BarkDark : Mat::Bark;
     }
     case P_ROCK: {
         vec3 q = (p - pr.a) / pr.b;
         float k = length(q);
         float sp = (float)(pr.seed & 255);
         float s = (k - 1.f) * std::min(pr.b.x, std::min(pr.b.y, pr.b.z));
-        s += 4.f * fbm3(p.x * 0.05f + sp, p.y * 0.05f, p.z * 0.05f, 3) + 0.8f * perlin3(p.x * 0.3f, p.y * 0.3f, p.z * 0.3f);
+        float big = std::min(1.f, std::min(pr.b.x, std::min(pr.b.y, pr.b.z)) / 16.f);
+        s += big * (4.f * fbm3(p.x * 0.05f + sp, p.y * 0.05f, p.z * 0.05f, 3) + 0.8f * perlin3(p.x * 0.3f, p.y * 0.3f, p.z * 0.3f));
         if (s > 0) return 0;
+        if (pr.mat == Mat::Pebble) return (noise::hash3i(ix, iy, iz, pr.seed) & 3) == 0 ? Mat::StoneDark : Mat::Pebble;
+        if (std::fabs(perlin3(p.x * 0.06f + sp, p.y * 0.13f, p.z * 0.06f)) < 0.02f) return Mat::StoneDark;        // cracks
+        if (s > -2.5f && q.y > -0.2f && perlin3(p.x * 0.11f, p.y * 0.11f, p.z * 0.11f + sp) > 0.42f) return Mat::Lichen;
         if (q.y > 0.3f && perlin3(p.x * 0.08f, p.y * 0.08f + sp, p.z * 0.08f) > -0.15f && s > -3) return Mat::Moss;
         uint32_t h = noise::hash3i(ix >> 2, iy >> 2, iz >> 2, pr.seed);
         return (h & 3) == 0 ? Mat::StoneDark : ((h & 3) == 1 ? Mat::StoneLight : pr.mat);
@@ -255,6 +271,39 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
             return Mat::MushCap;
         }
         return 0;
+    }
+    case P_FERN: {
+        vec3 d = p - pr.a;
+        float R = pr.ra, H = pr.rb;
+        float r = std::sqrt(d.x * d.x + d.z * d.z);
+        if (r > R || d.y < -1.f || d.y > H + 1.f) return 0;
+        if (r < 1.3f && d.y >= 0 && d.y < H * 0.45f) return Mat::Fern;
+        int nf = 6 + (int)(pr.seed & 3);
+        float k = (std::atan2(d.z, d.x) + (float)(pr.seed & 255) * 0.02f) / 6.2832f * nf;
+        float fk = k - std::floor(k + 0.5f);
+        float lateral = std::fabs(fk) * 6.2832f / nf * r;       // distance from the frond's midrib
+        float t = r / R;
+        float y = H * (1.9f * t - 1.5f * t * t);               // fronds arch up and droop at the tip
+        float width = (1.f - t) * 2.4f + 0.5f;
+        if (lateral > width || std::fabs(d.y - y) > 0.8f) return 0;
+        if (lateral > 0.7f && ((int)r & 1)) return 0;          // separate leaflets
+        return lateral < 0.7f ? Mat::Fern : Mat::FernLight;
+    }
+    case P_BONE: {
+        float t = segT(p, pr.a, pr.b);
+        if (length(p - mix(pr.a, pr.b, t)) < pr.ra) return Mat::Bone;
+        if (length(p - pr.a) < pr.ra * 1.8f || length(p - pr.b) < pr.ra * 1.8f) return Mat::BoneDark;
+        return 0;
+    }
+    case P_SKULL: {
+        vec3 d = (p - pr.a) / pr.ra;
+        float a = (float)(pr.seed & 255) * 0.0246f, ca = std::cos(a), sa = std::sin(a);
+        vec3 q(d.x * ca + d.z * sa, d.y, -d.x * sa + d.z * ca);
+        if (length(q * vec3(1.f, 1.1f, 0.9f)) > 1.f || q.y < -0.75f) return 0;
+        if (q.z > 0.45f && q.y > -0.1f && q.y < 0.4f && std::fabs(std::fabs(q.x) - 0.38f) < 0.24f) return Mat::Black;   // eye sockets
+        if (q.z > 0.7f && q.y <= -0.1f && q.y > -0.45f && std::fabs(q.x) < 0.14f) return Mat::Black;                     // nose
+        if (q.y < -0.45f) return ((ix + iz) & 1) ? Mat::BoneDark : Mat::Bone;                                             // teeth
+        return (noise::hash3i(ix, iy, iz, pr.seed) % 11) == 0 ? Mat::BoneDark : Mat::Bone;
     }
     case P_SPIKE: {
         float t = segT(p, pr.a, pr.b);
@@ -328,6 +377,7 @@ uint8_t strata(int x, int y, int z) {
     float cr = perlin3(x * 0.045f, y * 0.11f, z * 0.045f);
     if (std::fabs(cr) < 0.022f) m = Mat::StoneDark;
     else if (cr > 0.5f && (noise::hash3i(x, y, z, 17) & 3) == 0) m = Mat::Moss;
+    else if (cr < -0.48f && (noise::hash3i(x, y, z, 19) & 1) == 0) m = Mat::Lichen;
     return m;
 }
 
@@ -338,9 +388,21 @@ uint8_t terrainMat(const Gen& g, int x, int y, int z, const Column& c) {
     uint32_t h = noise::hash3i(x, y, z, 77);
     if (d < 2.f) {
         switch (c.surf) {
-            case S_PATH: return (h & 7) == 0 ? Mat::Gravel : Mat::Path;
-            case S_LITTER: return (h & 3) == 0 ? Mat::Soil : ((h & 3) == 1 ? Mat::DirtDark : Mat::Litter);
-            default: return (h & 15) == 0 ? Mat::Moss : Mat::Soil;
+            case S_PATH: {
+                if ((h & 7) == 0) return Mat::Gravel;
+                if ((h & 63) == 1) return Mat::Pebble;
+                // darker, damp earth in the wheel ruts and hollows
+                return perlin2(x * 0.06f, z * 0.06f) > 0.28f ? Mat::Clay : Mat::Path;
+            }
+            case S_LITTER: {
+                int k = h & 15;
+                if (k < 4) return Mat::Soil;
+                if (k < 7) return Mat::DirtDark;
+                if (k < 10) return Mat::LeafLitter;
+                if (k == 10) return Mat::Gravel;
+                return Mat::Litter;
+            }
+            default: return (h & 15) == 0 ? Mat::Moss : ((h & 255) == 1 ? Mat::Pebble : ((h & 31) == 2 ? Mat::DirtDark : Mat::Soil));
         }
     }
     float dirtDepth = 22.f + 10.f * perlin2(x * 0.02f, z * 0.02f);
@@ -359,6 +421,8 @@ uint8_t caveWallMat(int x, int y, int z, float sdf, float gy, vec3 pm) {
     }
     if (gy > 0.6f) return perlin3(x * 0.07f, y * 0.07f, z * 0.07f) > 0.42f ? Mat::LimestoneDark : Mat::CaveRockDark;
     if (entranceDist < 6.f && perlin3(x * 0.04f, y * 0.04f, z * 0.04f) > 0.15f) return Mat::Moss;
+    if (std::fabs(perlin3(x * 0.031f, y * 0.031f, z * 0.031f)) < 0.018f && perlin3(x * 0.009f + 7.f, y * 0.009f, z * 0.009f) > 0.12f)
+        return (h & 3) == 0 ? Mat::CaveRockDark : Mat::Ore;      // thin ore veins in some walls
     float band = y + 26.f * perlin3(x * 0.012f, y * 0.012f, z * 0.012f) + 6.f * perlin3(x * 0.06f, y * 0.06f, z * 0.06f);
     int bi = (int)std::floor(band / 13.f);
     return (noise::hash32((uint32_t)bi * 31u) % 3) == 0 ? Mat::CaveRockDark : Mat::CaveRock;
@@ -480,6 +544,13 @@ void placeTrees(Gen& g, uint32_t seed) {
                 addPrim(P_LEAVES, en + vec3(0, 0.3f * VPM, 0), vec3(0), rng.range(1.3f, 1.9f) * VPM, 0, Mat::Leaf1, tint, s + 40 + i);
             }
             addPrim(P_LEAVES, top + vec3(0, 0.6f * VPM, 0), vec3(0), rng.range(1.9f, 2.4f) * VPM, 0, Mat::Leaf1, tint, s + 60);
+            int stubs = rng.irange(1, 3);                       // broken-off branch stubs on the trunk
+            for (int i = 0; i < stubs; ++i) {
+                float a = rng.f() * 6.2832f;
+                vec3 st = base + vec3(0, H * rng.range(0.22f, 0.5f), 0) + lean * 0.2f;
+                vec3 dir = normalize(vec3(std::cos(a), 0.45f, std::sin(a)));
+                addPrim(P_TRUNK, st, st + dir * (r0 + rng.range(0.12f, 0.3f) * VPM), r0 * 0.24f, r0 * 0.16f, Mat::Bark, 0, s + 80 + i);
+            }
         } else {
             float H = rng.range(8.f, 11.f) * VPM, r0 = rng.range(0.28f, 0.38f) * VPM;
             vec3 top = base + vec3(0, H, 0);
@@ -528,6 +599,30 @@ void placeTrees(Gen& g, uint32_t seed) {
         float h = terrainHeight(x, z);
         float r = rng.range(0.5f, 0.95f);
         addPrim(P_BUSH, vec3(x, h + r * 0.35f, z) * VPM, vec3(0), r * VPM, 0, Mat::Leaf0, rng.f() < 0.3f ? Mat::FlowerWhite : 0, rng.next());
+    }
+    // ferns in the shade, pebbles, fallen twigs
+    for (int i = 0; i < 420; ++i) {
+        float x = rng.range(3, 74), z = rng.range(3, 74);
+        if (distToPath(vec2(x, z)) < 1.6f || hillAmount(x, z) > 0.3f || length(vec2(x, z) - vec2(kEntrance.x, kEntrance.z)) < 4.f) continue;
+        if (fbm2(x * 0.08f, z * 0.08f, 2) < 0.02f && rng.f() < 0.7f) continue;       // mostly on the leaf litter under trees
+        float h = terrainHeight(x, z);
+        addPrim(P_FERN, vec3(x, h, z) * VPM, vec3(0), rng.range(7.f, 15.f), rng.range(5.f, 11.f), Mat::Fern, 0, rng.next());
+    }
+    for (int i = 0; i < 700; ++i) {
+        float x = rng.range(3, 74), z = rng.range(3, 74);
+        float dp = distToPath(vec2(x, z));
+        if (dp > 3.5f && rng.f() < 0.7f) continue;
+        if (hillAmount(x, z) > 0.3f) continue;
+        float h = terrainHeight(x, z), r = rng.range(1.6f, 5.0f);
+        addPrim(P_ROCK, vec3(x * VPM, h * VPM + r * 0.2f, z * VPM), vec3(r, r * rng.range(0.5f, 0.8f), r * rng.range(0.7f, 1.2f)), 0, 0, Mat::Pebble, 0, rng.next());
+    }
+    for (int i = 0; i < 160; ++i) {
+        float x = rng.range(4, 72), z = rng.range(4, 72);
+        if (distToPath(vec2(x, z)) < 1.4f || hillAmount(x, z) > 0.25f) continue;
+        float a = rng.f() * 3.14f, L = rng.range(0.35f, 1.0f), r = rng.range(0.9f, 1.7f);
+        vec2 d(std::cos(a) * L * 0.5f, std::sin(a) * L * 0.5f);
+        float h1 = terrainHeight(x - d.x, z - d.y), h2 = terrainHeight(x + d.x, z + d.y);
+        addPrim(P_LOG, vec3((x - d.x) * VPM, h1 * VPM + r * 0.5f, (z - d.y) * VPM), vec3((x + d.x) * VPM, h2 * VPM + r * 0.5f, (z + d.y) * VPM), r, r * 0.6f, Mat::Bark, 0, rng.next());
     }
     // fallen logs
     for (int i = 0; i < 6; ++i) {
@@ -833,6 +928,20 @@ void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
                 for (int j = 0; j < 5; ++j)
                     mk(P_GLOWSHROOM, hp + vec3(rng.range(-12, 12), 0, rng.range(-12, 12)), vec3(0), rng.range(2.f, 4.f), rng.range(2.f, 5.f), Mat::GlowShroom);
                 info.lights.push_back({ (hp + vec3(0, 10, 0)) / VPM, vec3(0.2f, 0.9f, 0.7f) });
+            }
+            // old bones on the floor: a heap in the troll's lair, a few elsewhere
+            for (int k = 0; k < (lair ? 9 : 2); ++k) {
+                vec3 o = c + vec3(rng.range(-0.6f, 0.6f) * ext.x, 0, rng.range(-0.6f, 0.6f) * ext.z);
+                RayHit h = w.raycast(o / VPM, vec3(0, -1, 0), 8.f);
+                if (!h.hit || h.normal.y != 1) continue;
+                vec3 hp = vec3(h.voxel) + vec3(0.5f, 1.f, 0.5f);
+                int nb = rng.irange(3, 7);
+                for (int j = 0; j < nb; ++j) {
+                    vec3 a = hp + vec3(rng.range(-14, 14), 1.2f, rng.range(-14, 14));
+                    float an = rng.f() * 6.2832f, L = rng.range(6.f, 15.f);
+                    mk(P_BONE, a, a + vec3(std::cos(an) * L, rng.range(0.f, 2.f), std::sin(an) * L), rng.range(0.8f, 1.3f), 0, Mat::Bone);
+                }
+                if (rng.f() < (lair ? 0.8f : 0.4f)) mk(P_SKULL, hp + vec3(rng.range(-8, 8), 3.4f, rng.range(-8, 8)), vec3(0), rng.range(4.0f, 5.2f), 0, Mat::Bone);
             }
         }
         // torches along tunnels

@@ -27,6 +27,8 @@ enum : uint8_t {
     Skin, SkinDark, Steel, SteelDark, Leather, LeatherDark, ClothRed, ClothBlue, Gold,
     GoblinSkin, GoblinDark, EyeGlow, EyeRed, Bone, BoneDark, BowWood, String, Hair, Black, White,
     TrollSkin, TrollDark, FireCore, FireOuter, ArrowFletch, Rust, Chain,
+    // detail pass (appended so ids stored in world caches stay valid)
+    SteelLight, GoldDark, ClothRedDark, ClothBlueDark, Gem, WoodRing, Lichen, Fruit, Fern, FernLight, Cobweb, Ore, Pebble, LeafLitter,
     Count
 };
 }

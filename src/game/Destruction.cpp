@@ -13,10 +13,10 @@ using namespace glm;
 CutClass cutClass(uint8_t m) {
     using namespace Mat;
     if (m == Air) return CC_AIR;
-    if (m == Dirt || m == DirtDark || m == Soil || m == Litter || m == Path || m == Clay) return CC_SOIL;
-    if ((m >= Grass0 && m <= FlowerWhite) || m == MushCap || m == MushStem || m == MushSpot || m == GlowShroom) return CC_PLANT;
-    if (m >= Leaf0 && m <= Needle1) return CC_LEAF;
-    if (m == Bark || m == BarkDark || m == Wood || m == Moss) return CC_WOOD;
+    if (m == Dirt || m == DirtDark || m == Soil || m == Litter || m == Path || m == Clay || m == LeafLitter) return CC_SOIL;
+    if ((m >= Grass0 && m <= FlowerWhite) || m == MushCap || m == MushStem || m == MushSpot || m == GlowShroom || m == Fern || m == FernLight || m == Cobweb) return CC_PLANT;
+    if ((m >= Leaf0 && m <= Needle1) || m == Fruit) return CC_LEAF;
+    if (m == Bark || m == BarkDark || m == Wood || m == Moss || m == WoodRing) return CC_WOOD;
     return CC_STONE;
 }
 
@@ -547,14 +547,15 @@ void Destruction::update(float dt, bool worldWritable) {
         seeds.clear(); chops.clear();
     }
     int steps = std::min(4, std::max(1, (int)std::ceil(dt * 120.f)));
-    int stampBudget = 9000;
+    auto stampStart = std::chrono::steady_clock::now();
+    int stampBudget = 1;
     for (size_t i = 0; i < bodies.size(); ++i) {
         RigidBody& b = bodies[i];
         if (!b.stamping) { for (int s = 0; s < steps && !b.stamping; ++s) simulate(b, dt / steps, (int)i); continue; }
         if (!worldWritable || stampBudget <= 0) continue;
-        size_t before = b.stampCursor;
-        bool done = stamp(b, stampBudget);
-        stampBudget -= (int)(b.stampCursor - before);
+        bool done = false;       // a couple of milliseconds per frame, so landing never costs a visible hitch
+        while (!done && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stampStart).count() < 2.5) done = stamp(b, 600);
+        if (!done) stampBudget = 0;
         if (done) {
             changed.push_back(vec4(b.pos * VOXELS_PER_METER, b.radius * VOXELS_PER_METER + 2.f));
             r->freeMesh(b.mesh);
@@ -567,6 +568,7 @@ void Destruction::update(float dt, bool worldWritable) {
 void Destruction::draw() {
     for (auto& b : bodies) {
         mat4 m = translate(mat4(1), b.pos) * mat4_cast(b.rot);
+        if (b.vox.size() > 20000) r->drawMeshDepth(b.mesh, m);   // big canopies overlap themselves many times
         r->drawMesh(b.mesh, m);
     }
 }

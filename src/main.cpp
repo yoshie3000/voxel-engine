@@ -159,6 +159,7 @@ int main(int argc, char** argv) {
             fps = (float)(fpsFrames / (t - fpsTimer));
             cpuMs = (float)((t - fpsTimer) * 1000.0 / fpsFrames);
             fpsFrames = 0; fpsTimer = t;
+            if (opt.chop) printf("[perf] %.0f fps, frame %.1f ms, GPU %.1f ms\n", fps, cpuMs, renderer.gpuMs);
         }
     }
     glfwDestroyWindow(window);
