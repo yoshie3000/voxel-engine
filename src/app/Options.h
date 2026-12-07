@@ -10,7 +10,14 @@ struct CamPose { glm::vec3 pos{0}; float yaw = 0, pitch = 0; };
 struct Options {
     int renderW = 2560, renderH = 1440;    // internal ray tracing resolution
     int windowW = 1600, windowH = 900;
-    bool fullscreen = false, noVsync = false, regen = false;
+    // macOS composites every window, so nothing tears with vsync off, and with it on a frame that
+    // misses a refresh by a hair is held for a whole extra one (50 fps on a 100 Hz display).
+#ifdef __APPLE__
+    bool noVsync = true;
+#else
+    bool noVsync = false;
+#endif
+    bool fullscreen = false, regen = false;
     bool benchmark = false, profile = false; float benchSeconds = 40.f;
     uint32_t seed = 1337;
     std::string screenshot; int screenshotFrame = 3;
@@ -28,6 +35,7 @@ struct Options {
             else if (a == "--window") { sscanf(next(), "%dx%d", &windowW, &windowH); }
             else if (a == "--fullscreen") fullscreen = true;
             else if (a == "--novsync") noVsync = true;
+            else if (a == "--vsync") noVsync = false;
             else if (a == "--regen") regen = true;
             else if (a == "--benchmark") { benchmark = true; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
             else if (a == "--profile") { benchmark = true; profile = true; benchSeconds = 14.f; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
@@ -53,7 +61,7 @@ struct Options {
                        "  --fullscreen       fullscreen on the primary monitor\n"
                        "  --benchmark [sec]  fly a fixed camera path with vsync off and report fps (default 40 s)\n"
                        "  --profile [sec]    benchmark (default 14 s per pass) repeated with features and --variant switches toggled\n"
-                       "  --novsync          uncapped frame rate\n"
+                       "  --vsync / --novsync   wait for the display refresh or not (default: off on macOS, on elsewhere)\n"
                        "  --seed N           world seed (default 1337)\n"
                        "  --regen            regenerate the world even if a cache file exists\n"
                        "  --shadows MODE     off, map (default: baked sun shadow map), edges (map plus exact rays at shadow edges),\n"

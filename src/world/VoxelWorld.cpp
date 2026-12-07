@@ -202,6 +202,47 @@ static void chebyshev(std::vector<uint8_t>& d, glm::ivec3 n, int threads) {
     }
 }
 
+void VoxelWorld::compactRegion(glm::ivec3 mn, glm::ivec3 mx) {
+    glm::ivec3 bd = dim / 8;
+    glm::ivec3 b0 = glm::clamp(mn >> 3, glm::ivec3(0), bd - 1), b1 = glm::clamp(mx >> 3, glm::ivec3(0), bd - 1);
+    auto entry = [&](int x, int y, int z) -> uint32_t* {
+        uint32_t c = coarse[coarseIndex(x >> 3, y >> 3, z >> 3)];
+        if (entryEmpty(c) || (c & SOLID_BIT)) return nullptr;
+        return &pages[(size_t)c * 512 + localIndex(x & 7, y & 7, z & 7)];
+    };
+    for (int z = b0.z; z <= b1.z; ++z) for (int y = b0.y; y <= b1.y; ++y) for (int x = b0.x; x <= b1.x; ++x) {
+        uint32_t* e = entry(x, y, z);
+        if (!e || entryEmpty(*e) || (*e & SOLID_BIT)) continue;
+        uint32_t b = *e;
+        const uint64_t* q = reinterpret_cast<const uint64_t*>(&bricks[(size_t)b * 512]);
+        bool empty = true;
+        for (int i = 0; i < 64 && empty; ++i) empty = q[i] == 0;
+        if (!empty) continue;
+        *e = EMPTY_BIT | 1u;
+        if (b < brickOwner.size()) brickOwner[b] = 0xFFFFFFFFu;
+        freeBricks.push_back(b);
+        dirtyBricks.push_back(b);
+        dirtyPages.push_back(coarse[coarseIndex(x >> 3, y >> 3, z >> 3)]);
+    }
+    // Distances are valid up to 8 cells, so a 16-cell margin of context is enough to rewrite an 8-cell margin.
+    glm::ivec3 g0 = glm::max(b0 - 16, glm::ivec3(0)), g1 = glm::min(b1 + 16, bd - 1), n = g1 - g0 + 1;
+    std::vector<uint8_t> d((size_t)n.x * n.y * n.z, 8);
+    auto di = [&](int x, int y, int z) { return (size_t)(x - g0.x) + (size_t)n.x * ((size_t)(y - g0.y) + (size_t)n.y * (z - g0.z)); };
+    for (int z = g0.z; z <= g1.z; ++z) for (int y = g0.y; y <= g1.y; ++y) for (int x = g0.x; x <= g1.x; ++x) {
+        uint32_t c = coarse[coarseIndex(x >> 3, y >> 3, z >> 3)];
+        if (entryEmpty(c)) continue;
+        if ((c & SOLID_BIT) || !entryEmpty(pages[(size_t)c * 512 + localIndex(x & 7, y & 7, z & 7)])) d[di(x, y, z)] = 0;
+    }
+    chebyshev(d, n, std::max(1u, std::min(4u, std::thread::hardware_concurrency() / 2)));
+    glm::ivec3 w0 = glm::max(b0 - 8, glm::ivec3(0)), w1 = glm::min(b1 + 8, bd - 1);
+    for (int z = w0.z; z <= w1.z; ++z) for (int y = w0.y; y <= w1.y; ++y) for (int x = w0.x; x <= w1.x; ++x) {
+        uint32_t* e = entry(x, y, z);
+        if (!e || !entryEmpty(*e)) continue;
+        uint32_t v = EMPTY_BIT | std::max<uint32_t>(1, d[di(x, y, z)]);
+        if (*e != v) { *e = v; dirtyPages.push_back(coarse[coarseIndex(x >> 3, y >> 3, z >> 3)]); }
+    }
+}
+
 void VoxelWorld::computeDistanceField(int threads) {
     if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
     // coarse level

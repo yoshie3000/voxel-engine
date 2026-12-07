@@ -394,6 +394,11 @@ void Destruction::applyBuild(Build& b) {
         if (chips.size() < 900) chips.push_back({ (vec3(p) + 0.5f) * VOXEL_SIZE, m });
     }
     if (b.debrisOnly || b.cells.empty()) return;
+    {
+        ivec3 mn(1 << 30), mx(-(1 << 30));
+        for (auto& p : b.cells) { mn = min(mn, p); mx = max(mx, p); }
+        w->compactRegion(mn, mx);
+    }
     RigidBody body = std::move(b.body);
     body.mesh = r->addMesh(b.mesh);
     changed.push_back(vec4(body.pos * VOXELS_PER_METER, body.radius * VOXELS_PER_METER + 2.f));

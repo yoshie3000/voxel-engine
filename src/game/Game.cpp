@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <future>
+#include <thread>
 #include <glm/gtc/matrix_transform.hpp>
 
 using namespace glm;
@@ -746,7 +747,7 @@ void Game::update(float dt) {
         sunLater.clear();
     } else if (!pendingSun.valid() && sunMoved && sunStill > 0.4f) {
         const VoxelWorld* w = world; vec3 sd = sunDirection();
-        pendingSun = std::async(std::launch::async, [w, sd]() { SunShadowMap m; m.bake(*w, sd); return m; });
+        pendingSun = std::async(std::launch::async, [w, sd]() { SunShadowMap m; m.bake(*w, sd, std::max(1u, std::thread::hardware_concurrency() / 2)); return m; });
     }
     if (worldWritable) {
         for (auto& c : pendingCarves) carve(c);
@@ -796,7 +797,8 @@ void Game::update(float dt) {
         lightEditVersion = world->editVersion;
         relightTimer = 0.5f;
         const VoxelWorld* w = world; std::vector<LightSource> ls = info->lights;
-        pendingLight = std::async(std::launch::async, [w, ls]() { LightVolume lv; computeLightVolume(*w, ls, lv); return lv; });
+        // half the cores: the frame must keep its own
+        pendingLight = std::async(std::launch::async, [w, ls]() { LightVolume lv; computeLightVolume(*w, ls, lv, std::max(1u, std::thread::hardware_concurrency() / 2)); return lv; });
     }
 
     // eye adaptation from the sky light at the camera

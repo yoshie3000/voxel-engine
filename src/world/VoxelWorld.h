@@ -57,6 +57,9 @@ public:
     bool editHeadroom() const;
     // Bricks emptied by edits go back to open space (and to a free list), so rays skip them again.
     void releaseEmptyBricks();
+    // After a large removal (a tree leaving the grid): free its emptied bricks and restore the
+    // empty-space distances around them, so rays leap through the gap again. Voxel coordinates.
+    void compactRegion(glm::ivec3 mn, glm::ivec3 mx);
     std::vector<uint32_t> brickOwner;   // page entry index of every brick (built lazily)
     std::vector<uint32_t> freeBricks;
 
