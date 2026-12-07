@@ -63,7 +63,7 @@ bool bodyBlocked(const VoxelWorld& w, vec3 p, float radius, float height) {
 // ---------------------------------------------------------------------------
 void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv, Renderer* ren, const Options& o) {
     window = win; world = w; info = inf; light = lv; r = ren; opt = o;
-    shadows = o.shadows; ao = o.ao; debugMode = o.debug;
+    shadows = o.shadows; ao = o.ao; debugMode = o.debug; variant = o.variant;
     flyMode = o.fly;
     buildActorModels(*r, defs, arrowMesh, fireballMesh);
     spawnAll();
@@ -689,7 +689,7 @@ FrameParams Game::frameParams(float aspect) {
     lastViewProj = p.proj * p.view;
     float az = -2.45f + sunAngle, el = 0.95f;
     p.sunDir = normalize(vec3(std::sin(az) * std::cos(el), std::sin(el), std::cos(az) * std::cos(el)));
-    p.time = time; p.shadows = shadows; p.ao = ao; p.debugMode = debugMode;
+    p.variant = variant; p.time = time; p.shadows = shadows; p.ao = ao; p.debugMode = debugMode;
     p.exposure = exposure;
     vec4 L = light->sample(camPos);
     float sky = smoothstep(0.f, 0.4f, L.a);

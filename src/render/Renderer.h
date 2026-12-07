@@ -29,6 +29,7 @@ struct FrameParams {
     float time = 0;
     bool shadows = true, ao = true;
     int debugMode = 0;
+    int variant = 0;
     std::vector<DynLight> lights;
     std::vector<glm::vec4> occluders;  // meters xyz, radius
 };

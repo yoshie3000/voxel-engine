@@ -22,6 +22,8 @@ uniform vec4 uLightCol[8];
 uniform int uNumOccluders;
 uniform vec4 uOccluders[16];     // xyz voxels, w radius
 uniform int uFlags;              // 1 shadows, 2 voxel AO
+uniform int uVariant;            // experimental cost switches, see --variant
+uniform vec3 uCamPos;            // voxels
 uniform float uTime;
 
 const uint SOLID_BIT = 0x80000000u;
@@ -69,6 +71,7 @@ vec3 exitNormal(vec3 tm, vec3 sgn, out float te) {
 // One ray through the three-level grid: coarse cells (64 voxels), bricks (8), voxels.
 // ro in voxel units. Returns true on hit.
 bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit h) {
+    float coarseFrom = (uVariant & 8) != 0 ? 2.0 : 6.0;
     h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
@@ -130,7 +133,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
             int bit = cell.x + cell.y * 4 + cell.z * 16;
             uint occ = bit < 32 ? (mlo >> uint(bit)) : (mhi >> uint(bit - 32));
             if ((occ & 1u) != 0u) {
-                if (anyHit && tv > 6.0) { h.t = tv; h.n = n; return true; }
+                if (anyHit && tv > coarseFrom) { h.t = tv; h.n = n; return true; }
                 ivec3 cmin = bmin + cell * 2;
                 ivec3 vv = clamp(ivec3(floor(ro + rd * tv - n * 0.01)), cmin, cmin + 1);
                 vec3 tNext = (vec3(vv) + stp - ro) * inv;
@@ -195,13 +198,14 @@ float occluderShadow(vec3 pVox) {
 float sunVisibility(vec3 pVox, vec3 n, float sky) {
     if (dot(n, uSunDir) <= 0.0 || sky < 0.003) return 0.0;
     float vis = occluderShadow(pVox);
-    if ((uFlags & 1) != 0) {
-        Hit s;
-        if (traceRay(pVox + n * 0.05, uSunDir, 3200.0, 96, true, s)) return 0.0;
-    } else {
-        vis *= smoothstep(0.15, 0.6, sky);
-    }
-    return vis;
+    float proxy = smoothstep(0.15, 0.6, sky);
+    if ((uFlags & 1) == 0) return vis * proxy;
+    // variant 2: only trace shadows near the camera, blend to the sky-visibility proxy beyond
+    float far = (uVariant & 2) != 0 ? smoothstep(1000.0, 1300.0, distance(pVox, uCamPos)) : 0.0;
+    if (far >= 1.0) return vis * proxy;
+    Hit s;
+    float lit = traceRay(pVox + n * 0.05, uSunDir, 3200.0, (uVariant & 4) != 0 ? 40 : 96, true, s) ? 0.0 : 1.0;
+    return vis * mix(lit, proxy, far);
 }
 
 vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {

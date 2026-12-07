@@ -109,10 +109,18 @@ int main(int argc, char** argv) {
         if (opt.benchmark) {
             CamPose pose;
             if (!bench.update(dt, renderer.gpuMs, pose)) {
-                static const char* labels[] = { "full quality", "sun shadows off", "voxel AO off", "shadows and AO off" };
-                bench.report(renderer, world, fbSizeString(window), labels[benchPass], benchPass > 0);
-                if (!opt.profile || ++benchPass >= 4) break;
-                game.setQuality(opt.shadows && !(benchPass & 1), opt.ao && !(benchPass & 2));
+                struct Pass { const char* label; bool shadows, ao; int variant; };
+                static const Pass passes[] = {
+                    { "full quality", true, true, 0 }, { "sun shadows off", false, true, 0 }, { "voxel AO off", true, false, 0 },
+                    { "shadows and AO off", false, false, 0 }, { "variant 1: 4-tap AO", true, true, 1 },
+                    { "variant 2: traced shadows within 30 m", true, true, 2 }, { "variant 4: 40-step shadow rays", true, true, 4 },
+                    { "variant 8: shadow rays coarse after 5 cm", true, true, 8 }, { "variants 1+2+4+8", true, true, 15 },
+                    { "full quality (repeat)", true, true, 0 } };
+                const int nPasses = (int)(sizeof(passes) / sizeof(passes[0]));
+                bench.report(renderer, world, fbSizeString(window), opt.profile ? passes[benchPass].label : "full quality", benchPass > 0);
+                if (!opt.profile || ++benchPass >= nPasses) break;
+                game.setQuality(passes[benchPass].shadows, passes[benchPass].ao);
+                game.variant = passes[benchPass].variant;
                 bench.start(opt.benchSeconds, world);
                 continue;
             }

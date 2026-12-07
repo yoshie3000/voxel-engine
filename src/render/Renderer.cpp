@@ -281,6 +281,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     if (no) glUniform4fv(U(prog, "uOccluders"), no, value_ptr(oc[0]));
     glUniform1i(U(prog, "uFlags"), (p.shadows ? 1 : 0) | (p.ao ? 2 : 0));
     glUniform1f(U(prog, "uTime"), p.time);
+    glUniform1i(U(prog, "uVariant"), p.variant);
     vec3 camVox = p.camPos * VOXELS_PER_METER;
     glUniform3fv(U(prog, "uCamPos"), 1, value_ptr(camVox));
     glUniform3fv(U(prog, "uFogColor"), 1, value_ptr(p.fogColor));

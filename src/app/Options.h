@@ -16,7 +16,7 @@ struct Options {
     std::string screenshot; int screenshotFrame = 3;
     bool hasCam = false; CamPose cam;
     bool fly = false, shadows = true, ao = true, enemies = true, hud = true, bot = false;
-    int debug = 0;
+    int debug = 0, variant = 0;
 
     bool parse(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
@@ -28,7 +28,7 @@ struct Options {
             else if (a == "--novsync") noVsync = true;
             else if (a == "--regen") regen = true;
             else if (a == "--benchmark") { benchmark = true; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
-            else if (a == "--profile") { benchmark = true; profile = true; benchSeconds = 20.f; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
+            else if (a == "--profile") { benchmark = true; profile = true; benchSeconds = 14.f; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
             else if (a == "--seed") seed = (uint32_t)atoi(next());
             else if (a == "--screenshot") screenshot = next();
             else if (a == "--frame") screenshotFrame = atoi(next());
@@ -40,13 +40,14 @@ struct Options {
             else if (a == "--no-hud") hud = false;
             else if (a == "--bot") bot = true;
             else if (a == "--debug") debug = atoi(next());
+            else if (a == "--variant") variant = atoi(next());
             else {
                 printf("Voxel engine demo\n"
                        "  --res WxH          internal ray tracing resolution (default 2560x1440)\n"
                        "  --window WxH       window size (default 1600x900)\n"
                        "  --fullscreen       fullscreen on the primary monitor\n"
                        "  --benchmark [sec]  fly a fixed camera path with vsync off and report fps (default 40 s)\n"
-                       "  --profile [sec]    benchmark (default 20 s per pass), then repeat it with shadows off, AO off and both off\n"
+                       "  --profile [sec]    benchmark (default 14 s per pass) repeated with features and --variant switches toggled\n"
                        "  --novsync          uncapped frame rate\n"
                        "  --seed N           world seed (default 1337)\n"
                        "  --regen            regenerate the world even if a cache file exists\n"
@@ -55,6 +56,8 @@ struct Options {
                        "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"
                        "  --screenshot f.png [--frame N]   render N frames, save a PNG and exit\n"
                        "  --debug N          1 = traversal step heat map, 2 = normals, 3 = light volume\n"
+                       "  --variant N        cost experiments, bit flags: 1 = 4-tap AO, 2 = traced shadows within 30 m only,\n"
+                       "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
                        "  --no-enemies, --no-hud\n"
                        "  --bot              the knight plays itself (automated gameplay test / attract mode)\n");
                 return false;

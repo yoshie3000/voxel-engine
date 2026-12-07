@@ -3,7 +3,6 @@ in vec2 vUV;
 out vec4 oColor;
 uniform mat4 uInvViewProj;
 uniform mat4 uViewProj;
-uniform vec3 uCamPos;        // voxels
 uniform vec3 uFogColor;
 uniform float uFogDensity;   // per voxel
 uniform int uDebug;
@@ -25,8 +24,11 @@ float voxelAO(ivec3 v, vec3 n, vec3 p) {
     vec2 f = clamp(vec2(dot(f3, vec3(u)), dot(f3, vec3(w))), 0.0, 1.0);
     bool up = voxelAt(o + u) != 0u, un = voxelAt(o - u) != 0u;
     bool wp = voxelAt(o + w) != 0u, wn = voxelAt(o - w) != 0u;
-    bool cpp = voxelAt(o + u + w) != 0u, cpn = voxelAt(o + u - w) != 0u;
-    bool cnp = voxelAt(o - u + w) != 0u, cnn = voxelAt(o - u - w) != 0u;
+    bool cpp = false, cpn = false, cnp = false, cnn = false;
+    if ((uVariant & 1) == 0) {   // variant 1 drops the four corner lookups
+        cpp = voxelAt(o + u + w) != 0u; cpn = voxelAt(o + u - w) != 0u;
+        cnp = voxelAt(o - u + w) != 0u; cnn = voxelAt(o - u - w) != 0u;
+    }
     float a00 = cornerAO(un, wn, cnn), a10 = cornerAO(up, wn, cpn);
     float a01 = cornerAO(un, wp, cnp), a11 = cornerAO(up, wp, cpp);
     float a = mix(mix(a00, a10, f.x), mix(a01, a11, f.x), f.y) / 3.0;

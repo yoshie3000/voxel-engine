@@ -8,7 +8,6 @@ flat in vec3 vNormalL;
 flat in uint vMat;
 out vec4 oColor;
 uniform vec4 uTint;          // rgb flash colour, a = amount
-uniform vec3 uCamPos;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
 void main() {
