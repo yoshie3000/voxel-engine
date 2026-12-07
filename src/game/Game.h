@@ -89,7 +89,7 @@ private:
     void drawActor(const Actor& a);
     bool keyPressed(int key);
     void botInput(glm::vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire);
-    bool botHop = false; int botWaypoint = 0, botDeaths = 0; float botStuckT = 0, botLogT = 0; glm::vec3 botLastPos{0};
+    bool botHop = false; int botWaypoint = 0, botDeaths = 0; float botStuckT = 0, botLogT = 0, botBlockedT = 0, botRouteT = 0; glm::vec3 botLastPos{0};
 
     GLFWwindow* window = nullptr;
     VoxelWorld* world = nullptr;

@@ -31,6 +31,7 @@ uniform vec3 uSunMapV;
 uniform vec4 uSunMapParams;      // origin u, origin v, top plane, texels per voxel
 uniform int uSunMapOn;           // 0 when the map does not match the current sun direction
 int gShadowPath = 0;
+float gSky = 1.0, gVis = 1.0;    // sky visibility and sun visibility of the last shaded point
 int gMatFlags = 0;               // flags of the material last read by materialAt (8 = water, bits 4-6 flow direction)             // debug: 1 lit from map, 2 shadowed from map, 3 traced
 
 const uint SOLID_BIT = 0x80000000u;
@@ -245,6 +246,7 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     vec3 amb = mix(uHorizonColor, uSkyColor, n.y * 0.5 + 0.5) * sky;
     vec3 bounce = uSunColor * vec3(0.05, 0.06, 0.03) * sky * (0.6 - 0.4 * n.y);
     vec3 light = uSunColor * ndl * vis + (amb + bounce + block) * ao;
+    gSky = sky; gVis = vis;
     for (int i = 0; i < uNumLights; ++i) {
         vec3 d = uLightPos[i].xyz - pVox;
         float dist = length(d);
@@ -283,9 +285,10 @@ vec3 skyColor(vec3 rd) {
     return c;
 }
 
-// Water surface: ripples carried along by the current, sky reflection that grows at grazing angles,
-// a sun glint, and paler water where the bed is close under the surface. Still one ray per pixel.
-vec3 shadeWater(vec3 p, vec3 n, vec3 rd, ivec3 voxel, int flags) {
+// Water surface: ripples carried along by the current and paler water where the bed is close under
+// the surface. It only prepares a normal and a colour; the lighting is the same code as for any
+// other voxel, and the caller adds the sky reflection and the sun glint. Still one ray per pixel.
+void waterSurface(vec3 p, vec3 n, ivec3 voxel, int flags, out vec3 wn, out vec3 albedo, out float shallow) {
     float ang = float((flags >> 4) & 7) * 0.7853982;
     vec2 fd = vec2(cos(ang), sin(ang)), sd = vec2(-fd.y, fd.x);
     vec2 a1 = p.xz - fd * uTime * 13.0, a2 = p.xz - fd * uTime * 22.0 + vec2(37.0, 11.0);
@@ -294,36 +297,15 @@ vec3 shadeWater(vec3 p, vec3 n, vec3 rd, ivec3 voxel, int flags) {
     const float e = 0.35;
     float du = (vnoise(q1 + vec2(e, 0.0)) - h1) + 0.5 * (vnoise(q2 + vec2(e, 0.0)) - h2);
     float dv = (vnoise(q1 + vec2(0.0, e)) - h1) + 0.5 * (vnoise(q2 + vec2(0.0, e)) - h2);
-    vec3 wn = n;
-    if (n.y > 0.5) wn = normalize(vec3(-(fd.x * du + sd.x * dv) * 3.2, 1.0, -(fd.y * du + sd.y * dv) * 3.2));
-    float sky;
-    vec3 block = sampleLightVolume(p + vec3(0.0, 9.0, 0.0), sky);
-    float vis = sunVisibility(p, vec3(0.0, 1.0, 0.0), sky);
-    // how much water lies under this point
-    float shallow = 0.0;
+    wn = n;
+    shallow = 0.0;
     if (n.y > 0.5) {
+        wn = normalize(vec3(-(fd.x * du + sd.x * dv) * 3.2, 1.0, -(fd.y * du + sd.y * dv) * 3.2));
         uint b1 = voxelAt(voxel - ivec3(0, 4, 0)), b2 = voxelAt(voxel - ivec3(0, 12, 0));
         bool w1 = (int(texelFetch(uMaterials, ivec2(int(b1), 1), 0).w) & 8) != 0;
         bool w2 = (int(texelFetch(uMaterials, ivec2(int(b2), 1), 0).w) & 8) != 0;
         shallow = w1 ? (w2 ? 0.0 : 0.45) : 1.0;
     }
-    vec3 body = mix(vec3(0.020, 0.075, 0.085), vec3(0.11, 0.20, 0.15), shallow);
-    vec3 amb = mix(uHorizonColor, uSkyColor, 0.8) * sky;
-    vec3 col = body * (uSunColor * max(uSunDir.y, 0.0) * (0.25 + 0.75 * vis) * 0.6 + amb * 1.4 + block * 2.0);
     float foam = smoothstep(0.74, 0.92, vnoise(q2 * 1.9 + 5.0) * 0.6 + h1 * 0.4 + shallow * 0.22);
-    col += foam * (uSunColor * (0.15 + 0.5 * vis) + amb) * 0.22;
-    vec3 rr = reflect(rd, wn);
-    rr.y = abs(rr.y);
-    col *= 0.75 + 0.5 * (h1 * 0.6 + h2 * 0.4);
-    float fres = 0.03 + 0.62 * pow(1.0 - clamp(dot(-rd, wn), 0.0, 1.0), 4.0);
-    col = mix(col, skyColor(rr) * vec3(0.62, 0.78, 0.85) * (0.25 + 0.75 * sky), fres * (1.0 - 0.5 * shallow));
-    col += uSunColor * pow(max(dot(rr, uSunDir), 0.0), 180.0) * vis * 1.6;
-    for (int i = 0; i < uNumLights; ++i) {                       // torches and lanterns glitter on it
-        vec3 d = uLightPos[i].xyz - p;
-        float dist = length(d), r = uLightPos[i].w;
-        if (dist > r) continue;
-        float att = 1.0 - dist / r;
-        col += uLightCol[i].rgb * att * att * (body * 0.6 + 0.25 * pow(max(dot(rr, d / max(dist, 1e-3)), 0.0), 30.0));
-    }
-    return col;
+    albedo = mix(vec3(0.022, 0.085, 0.10), vec3(0.13, 0.24, 0.18), shallow) * (0.75 + 0.5 * (h1 * 0.6 + h2 * 0.4)) + foam * 0.09;
 }

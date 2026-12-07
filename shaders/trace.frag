@@ -55,8 +55,19 @@ void main() {
         int mflags = gMatFlags;
         float ao = 1.0;
         if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(voxelAO(h.voxel, n, p), 1.0, smoothstep(480.0, 640.0, h.t));
-        if ((mflags & 8) != 0) col = shadeWater(p, n, rd, h.voxel, mflags);
-        else col = shadeSurface(p, n, albedo, emissive, ao);
+        bool water = (mflags & 8) != 0 && (uVariant & 1) == 0;
+        vec3 sn = n;
+        float shallow = 0.0;
+        if (water) waterSurface(p, n, h.voxel, mflags, sn, albedo, shallow);
+        col = shadeSurface(p, sn, albedo, emissive, ao);
+        if (water) {
+            vec3 rr = reflect(rd, sn);
+            rr.y = abs(rr.y);
+            float fres = 0.03 + 0.62 * pow(1.0 - clamp(dot(-rd, sn), 0.0, 1.0), 4.0);
+            vec3 skyRefl = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0)));
+            col = mix(col, skyRefl * vec3(0.62, 0.78, 0.85) * (0.25 + 0.75 * gSky), fres * (1.0 - 0.5 * shallow));
+            col += uSunColor * pow(max(dot(rr, uSunDir), 0.0), 180.0) * gVis * 1.6;
+        }
         float fog = 1.0 - exp(-h.t * uFogDensity);
         col = mix(col, uFogColor, fog);
         vec4 clip = uViewProj * vec4(p / 40.0, 1.0);

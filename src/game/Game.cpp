@@ -216,6 +216,9 @@ void Game::moveActor(Actor& a, float dt) {
     vec3 delta = vec3(a.vel.x, 0, a.vel.z) * dt;
     int steps = std::max(1, (int)std::ceil(length(delta) / 0.06f));
     vec3 stepv = delta / (float)steps;
+    // Fallen debris can come to rest against a body (a chopped beam, say). Never leave an actor wedged:
+    // while it overlaps something it may still walk, so it can always step out.
+    bool wedged = !def.flying && bodyBlocked(*world, a.pos, def.radius, def.height);
     for (int i = 0; i < steps; ++i) {
         for (int axis = 0; axis < 2; ++axis) {
             vec3 np = a.pos;
@@ -224,7 +227,7 @@ void Game::moveActor(Actor& a, float dt) {
             np.z = clamp(np.z, 1.0f, world->dim.z * VOXEL_SIZE - 1.0f);
             float g;
             if (a.onGround && groundHeight(*world, np, def.radius, STEP_HEIGHT, 0.1f, g) && g > np.y) np.y = g;
-            if (bodyBlocked(*world, np, def.radius, def.height)) { if (axis == 0) a.vel.x *= 0.5f; else a.vel.z *= 0.5f; continue; }
+            if (!wedged && bodyBlocked(*world, np, def.radius, def.height)) { if (axis == 0) a.vel.x *= 0.5f; else a.vel.z *= 0.5f; continue; }
             a.pos = np;
         }
     }
@@ -432,7 +435,14 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
     for (auto& e : enemies) {
         if (!e.alive) continue;
         float d = distance(e.pos, p.pos);
-        if (d < best && (e.aware || d < 9.f)) { best = d; tgt = &e; }
+        if (d < best && (e.aware || d < 9.f)) {
+            if (d > 3.f) {      // only chase what can be seen: rock in the way means there is no straight path either
+                vec3 from = p.pos + vec3(0, 1.4f, 0), to = e.pos + vec3(0, defs[e.kind].height * 0.6f, 0);
+                RayHit h = world->raycast(from, normalize(to - from), length(to - from), true);
+                if (h.hit && h.t < length(to - from) - 0.4f) continue;
+            }
+            best = d; tgt = &e;
+        }
     }
     lmb = rmb = fire = false;
     vec3 goal;
@@ -443,14 +453,18 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         camPitch = std::asin(clamp(normalize(aim).y, -0.9f, 0.9f));
         float reach = defs[AK_PLAYER].meleeRange + defs[tgt->kind].radius - 0.5f;
         bool overhead = defs[tgt->kind].flying && tgt->pos.y - p.pos.y > 2.0f;      // out of the sword's reach: shoot it
-        if (overhead) { rmb = std::fmod(time, 1.2f) < 0.9f; goal = p.pos; }
+        if (overhead || (botBlockedT > 1.5f && best > 2.5f)) { rmb = std::fmod(time, 1.2f) < 0.9f; goal = p.pos; }   // cannot get there: shoot
         else if (best < reach) { lmb = std::fmod(time, 0.5f) < 0.25f; goal = p.pos; }
         else if (best > 7.f && fireCooldown <= 0) fire = true;
         else if (best > 4.5f && fireCooldown > 0.3f) { rmb = std::fmod(time, 1.2f) < 0.9f; }
     } else {
         if (botWaypoint < (int)(sizeof(route) / sizeof(route[0]))) {
             goal = route[botWaypoint];
-            if (length(vec2(goal.x - p.pos.x, goal.z - p.pos.z)) < 1.2f) ++botWaypoint;
+            const int nRoute = (int)(sizeof(route) / sizeof(route[0]));
+            auto flat = [&](int i) { return length(vec2(route[i].x - p.pos.x, route[i].z - p.pos.z)); };
+            // a fight can carry the player past a waypoint (down a ledge, say): carry on from the nearer one
+            if (flat(botWaypoint) < 1.6f || (botWaypoint + 1 < nRoute && flat(botWaypoint + 1) < flat(botWaypoint))) ++botWaypoint;
+            if (botWaypoint < nRoute) goal = route[botWaypoint];
         } else goal = p.pos;
         vec3 d = goal - p.pos;
         if (length(vec2(d.x, d.z)) > 0.1f) camYaw = turnToward(camYaw, std::atan2(d.x, d.z), 0.08f);
@@ -460,7 +474,14 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
     if (length(d) > 0.3f && !rmb) wish = normalize(d);
     // hop when stuck
     botStuckT += 1.f / 90.f;
-    if (botStuckT > 0.5f) { botHop = distance(p.pos, botLastPos) < 0.3f && length(d) > 0.5f; botLastPos = p.pos; botStuckT = 0; }
+    if (botStuckT > 0.5f) {
+        bool still = length(vec2(p.pos.x - botLastPos.x, p.pos.z - botLastPos.z)) < 0.3f;
+        botHop = still && length(d) > 0.5f;
+        botBlockedT = (still && length(d) > 0.5f && botBlockedT < 6.f) ? botBlockedT + 0.5f : 0.f;   // blocked on the way to something; after a volley, try walking again
+        botRouteT = (!tgt && still && length(d) > 0.5f) ? botRouteT + 0.5f : 0.f;
+        if (botRouteT > 4.f && botWaypoint + 1 < (int)(sizeof(route) / sizeof(route[0]))) { ++botWaypoint; botRouteT = 0; }   // this waypoint cannot be reached from here
+        botLastPos = p.pos; botStuckT = 0;
+    }
     if (botHop && p.onGround) { jump = true; botHop = false; }
     prevLmb = prevLmb && lmb;
 }

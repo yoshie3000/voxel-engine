@@ -1939,13 +1939,13 @@ void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
             for (int i = 0; i < n; ++i) {
                 float t = (i + 0.5f) / n, r = mix(e.ra, e.rb, t);
                 vec3 c = mix(e.a, e.b, t);
-                float fy = c.y - 0.62f * r - 6.f, ty = c.y + 0.5f * r;
-                vec3 l = c + side * r * 0.74f, rr = c - side * r * 0.74f;
+                float fy = c.y - 0.62f * r - 6.f, ty = c.y + 0.64f * r;
+                vec3 l = c + side * r * 0.9f, rr = c - side * r * 0.9f;
                 mk(P_BEAM, vec3(l.x, fy, l.z), vec3(l.x, ty, l.z), 3.4f, 0, i & 1 ? Mat::Plank : Mat::PlankDark);
                 mk(P_BEAM, vec3(rr.x, fy, rr.z), vec3(rr.x, ty, rr.z), 3.4f, 0, i & 1 ? Mat::PlankDark : Mat::Plank);
                 mk(P_BEAM, vec3(l.x, ty, l.z) + side * 8.f, vec3(rr.x, ty, rr.z) - side * 8.f, 3.6f, 0, Mat::Plank);
-                mk(P_BEAM, vec3(l.x, ty - 18.f, l.z), vec3(l.x, ty, l.z) - side * 18.f, 2.2f, 0, Mat::PlankDark);       // braces
-                mk(P_BEAM, vec3(rr.x, ty - 18.f, rr.z), vec3(rr.x, ty, rr.z) + side * 18.f, 2.2f, 0, Mat::PlankDark);
+                mk(P_BEAM, vec3(l.x, ty - 11.f, l.z), vec3(l.x, ty, l.z) - side * 11.f, 2.2f, 0, Mat::PlankDark);       // braces
+                mk(P_BEAM, vec3(rr.x, ty - 11.f, rr.z), vec3(rr.x, ty, rr.z) + side * 11.f, 2.2f, 0, Mat::PlankDark);
                 ++frames;
             }
             for (int i = 0; i < 16; ++i) {                       // roots through the roof
@@ -1954,8 +1954,8 @@ void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
                 if (!h.hit) continue;
                 vec3 top = vec3(h.voxel) + vec3(0.5f, 2.f, 0.5f);
                 vec3 mid = top + vec3(rng.range(-4, 4), -rng.range(8.f, 22.f), rng.range(-4, 4));
-                mk(P_BEAM, top, mid, 1.3f, 0, Mat::Bark);
-                mk(P_BEAM, mid, mid + vec3(rng.range(-5, 5), -rng.range(6.f, 18.f), rng.range(-5, 5)), 0.9f, 0, Mat::BarkDark);
+                mk(P_BEAM, top, mid, 1.3f, 0, Mat::ReedHead);      // soft material: roots brush past, they do not block the way
+                mk(P_BEAM, mid, mid + vec3(rng.range(-5, 5), -rng.range(6.f, 18.f), rng.range(-5, 5)), 0.9f, 0, Mat::ReedHead);
             }
         }
         for (int i = 0; i < 2; ++i) {                            // cobwebs high in the corners
