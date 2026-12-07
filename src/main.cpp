@@ -80,6 +80,8 @@ int main(int argc, char** argv) {
         printf("[world] generating (first run only, the result is cached in %s)...\n", cache.c_str());
         worldgen::generate(world, info, opt.seed);
         if (!world.save(cache, worldgen::serializeLights(info))) printf("[world] could not write cache file\n");
+        else for (int v = 1; v < worldgen::kVersion; ++v)      // caches written by older generator versions are dead weight
+            std::remove(("world_" + std::to_string(opt.seed) + "_v" + std::to_string(v) + ".vxw").c_str());
     }
     t0 = now();
     LightVolume lightVol;
@@ -99,6 +101,8 @@ int main(int argc, char** argv) {
     float fps = 0, cpuMs = 0;
     while (!glfwWindowShouldClose(window)) {
         double t = now();
+        static double worstFrame = 0;
+        worstFrame = std::max(worstFrame, t - last);
         float dt = (float)std::min(t - last, 0.1);
         last = t;
         glfwPollEvents();
@@ -159,7 +163,8 @@ int main(int argc, char** argv) {
             fps = (float)(fpsFrames / (t - fpsTimer));
             cpuMs = (float)((t - fpsTimer) * 1000.0 / fpsFrames);
             fpsFrames = 0; fpsTimer = t;
-            if (opt.chop) printf("[perf] %.0f fps, frame %.1f ms, GPU %.1f ms\n", fps, cpuMs, renderer.gpuMs);
+            if (opt.chop) printf("[perf] %.0f fps, frame %.1f ms, worst %.1f ms, GPU %.1f ms\n", fps, cpuMs, worstFrame * 1000.0, renderer.gpuMs);
+            worstFrame = 0;
         }
     }
     glfwDestroyWindow(window);

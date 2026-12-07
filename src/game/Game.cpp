@@ -272,11 +272,10 @@ void Game::updatePlayer(float dt) {
         if ((big || shotRequest > 0) && shotT <= 0) { ++shotRequest; shotT = 0.45f; }
         wish = vec3(0);
         lmb = std::fmod(time, 0.12f) < 0.06f;
-        chopLogT -= dt; chopWorst = std::max(chopWorst, dt);
+        chopLogT -= dt;
         if (chopLogT <= 0) {
             chopLogT = 1.f;
-            printf("[chop] t=%.1f worst frame %.1f ms, bodies=%zu", time, chopWorst * 1000.f, destruction.bodies.size());
-            chopWorst = 0;
+            printf("[chop] t=%.1f bodies=%zu", time, destruction.bodies.size());
             for (auto& b : destruction.bodies) printf(" [%zu vox pos=(%.1f %.1f %.1f) hinge=%d theta=%.2f |v|=%.2f |w|=%.2f %s]", b.vox.size(), b.pos.x, b.pos.y, b.pos.z, (int)b.hinge, b.theta, length(b.vel), length(b.angVel), b.stamping ? "stamping" : "");
             printf(" hp=%.0f bricks=%zu\n", p.hp, world->brickCount());
         }

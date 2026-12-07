@@ -501,6 +501,13 @@ void Destruction::simulate(RigidBody& b, float dt, int index) {
     float wl = length(b.angVel);
     if (wl > 1e-5f) b.rot = normalize(angleAxis(wl * dt, b.angVel / wl) * b.rot);
 
+    // Rest: a body that has hardly moved for a second is done, even if the solver still jitters
+    // (a tree leaning in another tree's crown never gets perfectly still).
+    b.checkT += dt;
+    if (b.checkT > 1.0f) {
+        if (distance(b.pos, b.checkPos) < 0.04f && std::fabs(dot(b.rot, b.checkRot)) > 0.9997f && nc) b.stamping = true;
+        b.checkT = 0; b.checkPos = b.pos; b.checkRot = b.rot;
+    }
     bool slow = length(b.vel) < 0.35f && wl < 0.5f;
     b.restT = (nc && slow) ? b.restT + dt : 0;
     if (b.restT > 0.5f || b.age > (b.vox.size() < 5000 ? 6.f : 14.f) || b.pos.y < 0.5f) b.stamping = true;

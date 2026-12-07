@@ -53,7 +53,7 @@ void main() {
         vec3 albedo, emissive;
         materialAt(h.mat, h.voxel, albedo, emissive);
         float ao = 1.0;
-        if ((uFlags & 2) != 0 && h.t < 800.0 && dot(h.n, h.n) > 0.5) ao = mix(voxelAO(h.voxel, n, p), 1.0, smoothstep(600.0, 800.0, h.t));
+        if ((uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(voxelAO(h.voxel, n, p), 1.0, smoothstep(480.0, 640.0, h.t));
         col = shadeSurface(p, n, albedo, emissive, ao);
         float fog = 1.0 - exp(-h.t * uFogDensity);
         col = mix(col, uFogColor, fog);

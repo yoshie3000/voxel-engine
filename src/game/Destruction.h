@@ -39,6 +39,7 @@ struct RigidBody {
     glm::vec3 pivot{0}, axis{1, 0, 0}, pos0{0};
     float theta = 0, omega = 0, hingeInertia = 1;
     float age = 0, restT = 0, impactCooldown = 0;
+    float checkT = 0; glm::vec3 checkPos{0}; glm::quat checkRot{1, 0, 0, 0};
     bool stamping = false; size_t stampCursor = 0;
     bool wood = false;
 };

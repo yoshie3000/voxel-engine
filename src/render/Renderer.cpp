@@ -196,18 +196,33 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
     world.releaseEmptyBricks();
     uniq(world.dirtyPages);
     for (uint32_t b : world.dirtyBricks) world.updateBrickMask(b);
-    for (uint32_t b : world.dirtyBricks) {
-        int bi = (int)(b >> brickShift);
-        size_t local = b & (bricksPerBuf - 1);
+    // Upload in runs: neighbouring dirty bricks (a felled tree touches thousands) go up in one call,
+    // small gaps included, because many tiny buffer updates stall some drivers.
+    const std::vector<uint32_t>& db = world.dirtyBricks;
+    for (size_t i = 0; i < db.size();) {
+        size_t j = i;
+        while (j + 1 < db.size() && db[j + 1] - db[j] <= 16 && (db[j + 1] >> brickShift) == (db[i] >> brickShift)) ++j;
+        int bi = (int)(db[i] >> brickShift);
+        size_t local = db[i] & (bricksPerBuf - 1), count = db[j] - db[i] + 1;
         glBindBuffer(GL_TEXTURE_BUFFER, brickBuf[bi]);
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)(local * 512), 512, &world.bricks[(size_t)b * 512]);
+        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)(local * 512), (GLsizeiptr)(count * 512), &world.bricks[(size_t)db[i] * 512]);
+        i = j + 1;
     }
     glBindBuffer(GL_TEXTURE_BUFFER, maskBuf);
-    for (uint32_t b : world.dirtyBricks)
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)b * 8), 8, &world.masks[(size_t)b * 2]);
+    for (size_t i = 0; i < db.size();) {
+        size_t j = i;
+        while (j + 1 < db.size() && db[j + 1] - db[j] <= 256) ++j;
+        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)db[i] * 8), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 8), &world.masks[(size_t)db[i] * 2]);
+        i = j + 1;
+    }
     glBindBuffer(GL_TEXTURE_BUFFER, pageBuf);
-    for (uint32_t p : world.dirtyPages)
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)p * 2048), 2048, &world.pages[(size_t)p * 512]);
+    const std::vector<uint32_t>& dp = world.dirtyPages;
+    for (size_t i = 0; i < dp.size();) {
+        size_t j = i;
+        while (j + 1 < dp.size() && dp[j + 1] - dp[j] <= 2) ++j;
+        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)dp[i] * 2048), (GLsizeiptr)((size_t)(dp[j] - dp[i] + 1) * 2048), &world.pages[(size_t)dp[i] * 512]);
+        i = j + 1;
+    }
     if (world.coarseDirty) {
         glBindBuffer(GL_TEXTURE_BUFFER, coarseBuf);
         glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.coarse.size() * 4), world.coarse.data());

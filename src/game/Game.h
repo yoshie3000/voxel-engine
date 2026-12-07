@@ -110,7 +110,7 @@ private:
     std::vector<SunJob> sunQueue;       // shadow map areas waiting for a refresh
     std::vector<glm::vec4> sunLater;    // changes made while the whole map was being rebuilt
     bool worldWritable = true;
-    float shotT = 0, chopWorst = 0; bool chopFound = false; int chopMiss = 0; float chopYaw = 0, chopLogT = 0; glm::vec3 chopStand{0};
+    float shotT = 0; bool chopFound = false; int chopMiss = 0; float chopYaw = 0, chopLogT = 0; glm::vec3 chopStand{0};
     float sunStill = 0;            // seconds since the sun last moved
     glm::vec3 sunDirection() const;
 
