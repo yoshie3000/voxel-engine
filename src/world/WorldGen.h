@@ -12,11 +12,12 @@ struct WorldInfo {
     glm::vec3 spawn{16, 14, 12};          // meters
     glm::vec3 caveEntrance{54, 12, 40};
     std::vector<LightSource> lights;
-    std::vector<glm::vec3> goblinSpawns, archerSpawns, trollSpawns;
+    std::vector<glm::vec3> goblinSpawns, archerSpawns, trollSpawns, batSpawns;
+    glm::vec3 castle{118, 12.3f, 38};     // centre of the castle yard
 };
 
 namespace worldgen {
-constexpr int kVersion = 7;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 8;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 // Generates the world. Prints progress. threads = 0 -> hardware concurrency.

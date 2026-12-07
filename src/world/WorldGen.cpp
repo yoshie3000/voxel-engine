@@ -17,24 +17,67 @@ namespace {
 constexpr float VPM = VOXELS_PER_METER;
 
 // ---------------------------------------------------------------------------
-// Layout (meters). World is 76.8 x 32 x 76.8 m.
+// Layout (meters). World is 153.6 x 32 x 76.8 m: the forest and the cave hill in the west half,
+// the castle with its moat, the river and the meadows in the east half.
 // ---------------------------------------------------------------------------
+const float kWorldX = 153.6f, kWorldZ = 76.8f;
+const vec2 kCastle(118.f, 38.f);      // centre of the castle
+const float kWaterY = 11.25f;         // river and moat surface
+const float kYardY = 12.3f;           // castle ground level
+const float kMoatBox = 13.5f;         // the castle platform is a square of this half size, the moat lies around it
+const int kWaterTop = 450;            // kWaterY in voxels
 const vec2 kHillCenter(54.f, 62.f);
 const vec2 kSpawn(16.f, 12.f);
 const vec3 kEntrance(54.f, 13.2f, 43.f);
 
 // Path from spawn to cave mouth (xz, meters).
 const vec2 kPath[] = { {16, 12}, {22, 18}, {30, 22}, {38, 27}, {46, 31}, {52, 35}, {54, 39}, {54, 44} };
+// Road from the fork to the castle bridge.
+const vec2 kPath2[] = { {46, 31}, {58, 29.5f}, {70, 31}, {82, 35}, {92, 38}, {98.4f, 38} };
+// The river runs into the moat in the north-east and leaves it in the south-west.
+const vec2 kRiverIn[] = { {141, -3}, {138, 7}, {133.5f, 15}, {130, 21.5f} };
+const vec2 kRiverOut[] = { {111, 54.5f}, {107.5f, 62}, {101, 69.5f}, {96.5f, 80} };
 
-float distToPath(vec2 p) {
+template <size_t N> float distToLine(const vec2 (&pts)[N], vec2 p, vec2* dirOut = nullptr) {
     float best = 1e9f;
-    for (size_t i = 0; i + 1 < sizeof(kPath) / sizeof(kPath[0]); ++i) {
-        vec2 a = kPath[i], b = kPath[i + 1];
+    for (size_t i = 0; i + 1 < N; ++i) {
+        vec2 a = pts[i], b = pts[i + 1];
         vec2 ab = b - a;
         float t = clamp(dot(p - a, ab) / dot(ab, ab), 0.f, 1.f);
-        best = std::min(best, length(p - (a + ab * t)));
+        float d = length(p - (a + ab * t));
+        if (d < best) { best = d; if (dirOut) *dirOut = normalize(ab); }
     }
     return best;
+}
+float distToPath(vec2 p) { return std::min(distToLine(kPath, p), distToLine(kPath2, p)); }
+
+inline float sdBox2(vec2 q, float half) {
+    vec2 d = abs(q) - vec2(half);
+    return length(max(d, vec2(0.f))) + std::min(std::max(d.x, d.y), 0.f);
+}
+inline float castleBox(float x, float z) { return sdBox2(vec2(x, z) - kCastle, kMoatBox); }
+
+// Distance to the centre line of the nearest water channel (river or moat) and the direction it flows.
+struct Channel { float d; vec2 flow; bool moat; };
+Channel channelAt(float x, float z) {
+    vec2 p(x, z);
+    Channel c{ 1e9f, vec2(1, 0), false };
+    vec2 dir;
+    float d = distToLine(kRiverIn, p, &dir);
+    if (d < c.d) { c.d = d; c.flow = dir; }
+    d = distToLine(kRiverOut, p, &dir);
+    if (d < c.d) { c.d = d; c.flow = dir; }
+    vec2 q = p - kCastle;
+    float dB = sdBox2(q, kMoatBox);
+    float dM = dB < 3.2f ? (3.2f - dB) * 0.5f : dB - 3.2f;      // stays deep right up to the castle wall
+    if (dM < c.d) {
+        vec2 e = abs(q) - vec2(kMoatBox), n;
+        if (e.x > 0 && e.y > 0) n = normalize(e) * vec2(q.x < 0 ? -1.f : 1.f, q.y < 0 ? -1.f : 1.f);
+        else if (e.x > e.y) n = vec2(q.x < 0 ? -1.f : 1.f, 0);
+        else n = vec2(0, q.y < 0 ? -1.f : 1.f);
+        c.d = dM; c.flow = vec2(n.y, -n.x); c.moat = true;       // around the castle, from the inflow to the outflow
+    }
+    return c;
 }
 
 float hillAmount(float x, float z) {
@@ -64,6 +107,20 @@ float terrainHeight(float x, float z, float* hillOut = nullptr) {
     float dp = distToPath(vec2(x, z));
     h -= 0.07f * (1.f - smoothstep(0.8f, 1.6f, dp)) * (1.f - hill);
     if (hillOut) *hillOut = hill;
+    if (x > 82.f) {
+        float dB = castleBox(x, z);
+        if (dB <= 0.15f) return kYardY;                          // the castle stands on a walled platform
+        Channel c = channelAt(x, z);
+        if (c.d < 13.f) {
+            // banks are pulled just above the water, the channel is cut into them
+            float bank = clamp(h, kWaterY + 0.35f, kWaterY + 1.3f);
+            float bridgehead = 1.f - smoothstep(2.5f, 7.f, length(vec2(x, z) - vec2(kCastle.x - kMoatBox - 6.8f, kCastle.y)));
+            bank = mix(bank, kYardY - 0.03f, bridgehead);
+            h = mix(h, bank, 1.f - smoothstep(3.4f, 13.f, c.d));
+            float bed = kWaterY - (c.moat ? 1.25f : 0.8f) + 0.12f * perlin2(x * 0.7f, z * 0.7f);
+            h = mix(bed, h, smoothstep(1.5f, 3.4f, c.d));
+        }
+    }
     return std::min(h, 30.5f);
 }
 
@@ -148,7 +205,8 @@ float caveSdf(vec3 p, const std::vector<int>& elems) {
 // ---------------------------------------------------------------------------
 // Primitives (trees, rocks, decorations), voxel units.
 // ---------------------------------------------------------------------------
-enum PrimType { P_LEAVES, P_CONE, P_TRUNK, P_ROCK, P_LOG, P_MUSHROOM, P_SPIKE, P_CRYSTAL, P_TORCH, P_GLOWSHROOM, P_BUSH, P_FERN, P_BONE, P_SKULL };
+enum PrimType { P_LEAVES, P_CONE, P_TRUNK, P_ROCK, P_LOG, P_MUSHROOM, P_SPIKE, P_CRYSTAL, P_TORCH, P_GLOWSHROOM, P_BUSH, P_FERN, P_BONE, P_SKULL,
+                P_WALL, P_TOWER, P_AIR, P_ROOF, P_BOXM, P_CYLM, P_BEAM, P_STAIRS, P_BRIDGE, P_GRAVE, P_FENCE, P_CAMPFIRE, P_LAMP, P_DISC, P_STALK, P_WEB };
 struct Prim {
     PrimType type;
     vec3 a, b;
@@ -170,6 +228,18 @@ void finishPrim(Prim& p) {
         case P_ROCK: p.bmin = p.a - p.b * 1.3f; p.bmax = p.a + p.b * 1.3f; break;
         case P_MUSHROOM: case P_GLOWSHROOM: p.bmin = p.a - vec3(p.ra + 2, 1, p.ra + 2); p.bmax = p.a + vec3(p.ra + 2, p.rb + p.ra + 2, p.ra + 2); break;
         case P_TORCH: p.bmin = p.a - vec3(5, 2, 5); p.bmax = p.a + vec3(5, 26, 5); break;
+        case P_WALL: p.bmin = p.a - vec3(1); p.bmax = p.b + vec3(1, p.ra + 1, 1); break;
+        case P_TOWER: p.bmin = p.a - vec3(p.ra + 5, 1, p.ra + 5); p.bmax = p.a + vec3(p.ra + 5, p.rb + p.b.x + 1, p.ra + 5); break;
+        case P_AIR: case P_BOXM: case P_STAIRS: p.bmin = p.a - vec3(1); p.bmax = p.b + vec3(1); break;
+        case P_ROOF: case P_CYLM: p.bmin = p.a - vec3(p.ra + 3, 1, p.ra + 3); p.bmax = p.a + vec3(p.ra + 3, p.rb + 1, p.ra + 3); break;
+        case P_BRIDGE: p.bmin = vec3(p.a.x - 1, p.a.y - 152, p.a.z - p.ra - 1); p.bmax = vec3(p.b.x + 1, p.a.y + 46, p.a.z + p.ra + 1); break;
+        case P_GRAVE: p.bmin = p.a - vec3(p.ra + 6, 7, p.ra + 6); p.bmax = p.a + vec3(p.ra + 6, p.rb + 2, p.ra + 6); break;
+        case P_FENCE: p.bmin = min(p.a, p.b) - vec3(5, 8, 5); p.bmax = max(p.a, p.b) + vec3(5, 42, 5); break;
+        case P_CAMPFIRE: p.bmin = p.a - vec3(23, 4, 23); p.bmax = p.a + vec3(23, 27, 23); break;
+        case P_LAMP: p.bmin = p.a - vec3(17, 5, 17); p.bmax = p.a + vec3(17, p.rb + 5, 17); break;
+        case P_DISC: p.bmin = p.a - vec3(p.ra + 1); p.bmax = p.a + vec3(p.ra + 1); break;
+        case P_STALK: p.bmin = p.a - vec3(4, 1, 4); p.bmax = p.a + vec3(4, p.rb + 1, 4); break;
+        case P_WEB: p.bmin = p.a - vec3(p.ra + 1); p.bmax = p.a + vec3(p.ra + 1); break;
         default: p.bmin = min(p.a, p.b) - vec3(r + 3); p.bmax = max(p.a, p.b) + vec3(r + 3); break;
     }
 }
@@ -179,9 +249,385 @@ void addPrim(PrimType t, vec3 a, vec3 b, float ra, float rb, uint8_t mat, uint8_
     gPrims.push_back(p);
 }
 
+// ---------------------------------------------------------------------------
+// Built structures (castle, bridge, props): masonry, timber and cloth patterns.
+// ---------------------------------------------------------------------------
+const uint8_t kAir = 255;      // a primitive returns this to clear whatever was there
+
+inline int imod(int a, int b) { int m = a % b; return m < 0 ? m + b : m; }
+inline int idiv(int a, int b) { return (a - imod(a, b)) / b; }
+
+// Coursed ashlar: 20 cm courses, staggered joints, mortar lines, weathering. `along` runs along the wall face.
+uint8_t masonry(int x, int y, int z, int along) {
+    int course = idiv(y, 8);
+    int a = along + ((course & 1) ? 11 : 0) + (int)(noise::hash32((uint32_t)course * 2654435761u) % 5u);
+    if (imod(y, 8) == 0 || imod(a, 22) == 0) return Mat::Mortar;
+    uint32_t h = noise::hash3i(idiv(a, 22), course, 0, 911);
+    float n = perlin3(x * 0.02f, y * 0.035f, z * 0.02f);
+    if (n > 0.5f && (noise::hash3i(x, y, z, 5) % 6u) == 0) return Mat::Lichen;
+    if (n < -0.52f) return Mat::CastleStoneDark;                                 // damp streaks
+    if ((noise::hash3i(x >> 1, y >> 1, z >> 1, 77) % 53u) == 0) return Mat::Mortar;   // chips and pits
+    return (h & 7) < 2 ? Mat::CastleStoneDark : ((h & 7) < 4 ? Mat::CastleStoneLight : Mat::CastleStone);
+}
+// Flagstones for wall walks, floors and the bridge deck.
+uint8_t paving(int x, int z) {
+    int row = idiv(z, 14);
+    int a = x + ((row & 1) ? 10 : 0);
+    if (imod(z, 14) == 0 || imod(a, 20) == 0) return Mat::Mortar;
+    uint32_t h = noise::hash3i(idiv(a, 20), row, 3, 77);
+    if ((noise::hash3i(x, 1, z, 9) % 41u) == 0) return Mat::CastleStoneDark;
+    return (h & 3) == 0 ? Mat::CastleStoneDark : ((h & 3) == 1 ? Mat::CastleStoneLight : Mat::CastleStone);
+}
+// Rounded cobbles in staggered rows with dark, sometimes mossy joints. Returns the material and whether the stone is proud.
+uint8_t cobble(int x, int z, bool* raised = nullptr) {
+    int row = idiv(z, 6);
+    int a = x + ((row & 1) ? 3 : 0);
+    int lx = imod(a, 7), lz = imod(z, 6);
+    uint32_t h = noise::hash3i(idiv(a, 7), row, 1, 313);
+    bool joint = lx == 0 || lz == 0 || ((lx == 1 || lx == 6) && (lz == 1 || lz == 5));
+    if (raised) *raised = !joint && (h & 3) != 0;
+    if (joint) return (noise::hash3i(x, 2, z, 7) % 22u) == 0 ? Mat::Moss : Mat::CobbleDark;
+    return (h & 7) < 4 ? Mat::Cobble : ((h & 7) < 6 ? Mat::CastleStoneLight : Mat::StoneDark);
+}
+uint8_t planks(int across, int along, int y) {
+    if (imod(across, 7) == 0) return Mat::PlankDark;
+    uint32_t h = noise::hash3i(idiv(across, 7), 7, 0, 31);
+    if (imod(along + (int)(h % 40u), 64) == 0) return Mat::PlankDark;            // butt joints
+    if ((noise::hash3i(across, y, along, 5) % 89u) == 0) return Mat::PlankDark;  // knots and nail heads
+    return (h & 3) == 0 ? Mat::WoodRing : Mat::Plank;
+}
+
+enum BoxStyle : uint8_t { BS_PLAIN, BS_PLANKS_X, BS_PLANKS_Z, BS_CRATE, BS_HAY, BS_BANNER, BS_THATCH, BS_AWNING, BS_GRID, BS_DOOR, BS_WINDOW, BS_PAVED, BS_MASON, BS_PLANKS_Y };
+enum CylStyle : uint8_t { CS_PLAIN, CS_BARREL, CS_WELL, CS_HAYSTACK, CS_STUMP, CS_MASON };
+
 inline float segT(vec3 p, vec3 a, vec3 b) { vec3 ab = b - a; return clamp(dot(p - a, ab) / std::max(dot(ab, ab), 1e-6f), 0.f, 1.f); }
 
+// Structures. Coordinates are voxels; boxes are [a, b).
+uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
+    switch (pr.type) {
+    case P_WALL: {
+        ivec3 a(pr.a), b(pr.b);
+        int ph = (int)pr.ra, pt = (int)pr.rb;
+        if (ix < a.x || ix >= b.x || iz < a.z || iz >= b.z || iy < a.y || iy >= b.y + ph) return 0;
+        if (iy < b.y) return iy == b.y - 1 ? paving(ix, iz) : masonry(ix, iy, iz, ix + iz);
+        int n = 0, along = 0;
+        if ((pr.mat2 & 1) && ix < a.x + pt) { ++n; along = iz; }
+        if ((pr.mat2 & 2) && ix >= b.x - pt) { ++n; along = iz; }
+        if ((pr.mat2 & 4) && iz < a.z + pt) { ++n; along = ix; }
+        if ((pr.mat2 & 8) && iz >= b.z - pt) { ++n; along = ix; }
+        if (!n) return 0;
+        if ((pr.mat & 1) && n == 1 && imod(along, 40) >= 24 && iy >= b.y + ph * 2 / 5) return 0;    // crenels
+        if (iy == b.y + ph - 1) return Mat::CastleStoneLight;                                         // coping
+        return masonry(ix, iy, iz, ix + iz);
+    }
+    case P_TOWER: {
+        float dx = p.x - pr.a.x, dz = p.z - pr.a.z, r = std::sqrt(dx * dx + dz * dz), R = pr.ra;
+        int y0 = (int)pr.a.y, H = (int)pr.rb, ph = (int)pr.b.x, pt = (int)pr.b.y, top = y0 + H;
+        if (iy < y0 || iy >= top + ph || r > R + 4.f) return 0;
+        float ang = std::atan2(dz, dx);
+        int arc = (int)std::floor((ang + 3.14159265f) * R);
+        if (iy < top) {
+            bool corbel = iy >= top - 12, band = imod(iy - y0, 136) >= 128 && iy - y0 > 100;
+            if (r > R + (corbel ? std::min(3.f, (float)(iy - (top - 12)) * 0.5f + 1.f) : (band ? 1.2f : 0.f))) return 0;
+            if (iy == top - 1) return paving(ix, iz);
+            if (pr.mat2) {                                       // arrow slits in two rings
+                float sector = 6.2831853f / (float)pr.mat2;
+                float rel = ang - sector * std::floor(ang / sector + 0.5f);
+                int hy = iy - y0;
+                bool ring1 = hy >= H * 45 / 100 && hy < H * 45 / 100 + 28, ring2 = hy >= H * 72 / 100 && hy < H * 72 / 100 + 28;
+                float rel2 = ang + sector * 0.5f; rel2 -= sector * std::floor(rel2 / sector + 0.5f);
+                if (r > R - 7.f && ((ring1 && std::fabs(rel) * R < 1.6f) || (ring2 && std::fabs(rel2) * R < 1.6f))) return r > R - 5.f ? kAir : (uint8_t)Mat::Black;
+            }
+            if (r > R) return corbel && ((arc / 6) & 1) ? Mat::CastleStoneDark : Mat::CastleStoneLight;
+            return masonry(ix, iy, iz, arc);
+        }
+        float Rp = R + 3.f;
+        if (r > Rp || r < Rp - (float)pt) return 0;
+        if (imod(arc, 40) >= 24 && iy >= top + ph * 2 / 5) return 0;
+        if (iy == top + ph - 1) return Mat::CastleStoneLight;
+        return masonry(ix, iy, iz, arc);
+    }
+    case P_AIR: {
+        if (p.x < pr.a.x || p.x >= pr.b.x || p.y < pr.a.y || p.y >= pr.b.y || p.z < pr.a.z || p.z >= pr.b.z) return 0;
+        if (pr.mat2 == 1) {          // passage along x under a round arch
+            float hw = (pr.b.z - pr.a.z) * 0.5f, c = (pr.a.z + pr.b.z) * 0.5f, sy = pr.b.y - hw;
+            if (p.y > sy && (p.z - c) * (p.z - c) + (p.y - sy) * (p.y - sy) > hw * hw) return 0;
+        } else if (pr.mat2 == 2) {   // passage along z
+            float hw = (pr.b.x - pr.a.x) * 0.5f, c = (pr.a.x + pr.b.x) * 0.5f, sy = pr.b.y - hw;
+            if (p.y > sy && (p.x - c) * (p.x - c) + (p.y - sy) * (p.y - sy) > hw * hw) return 0;
+        }
+        return kAir;
+    }
+    case P_ROOF: {
+        float t = (p.y - pr.a.y) / pr.rb;
+        if (t < 0.f || t >= 1.f) return 0;
+        float dx = p.x - pr.a.x, dz = p.z - pr.a.z;
+        float d = pr.mat2 == 1 ? std::max(std::fabs(dx), std::fabs(dz)) : std::sqrt(dx * dx + dz * dz);
+        float R = pr.ra * (1.f - t) + 0.8f;
+        if (d > R) return 0;
+        if (t > 0.93f) return Mat::Brass;                        // finial
+        int row = iy - (int)pr.a.y;
+        if (pr.mat == Mat::Thatch) return (noise::hash3i(ix, iy, iz, 4) & 3) == 0 ? Mat::HayDark : ((row % 7) == 0 ? Mat::HayDark : Mat::Thatch);
+        if (row % 5 == 0) return Mat::RoofTileDark;              // rows of tiles
+        uint32_t h = noise::hash3i(ix >> 1, row / 5, iz >> 1, 9);
+        if (((ix + iz + (row / 5) * 3) % 6) == 0) return Mat::RoofTileDark;
+        return (h % 61u) == 0 ? Mat::Lichen : ((h & 7) == 1 ? Mat::RoofTileDark : Mat::RoofTile);
+    }
+    case P_BOXM: {
+        ivec3 a(pr.a), b(pr.b);
+        if (ix < a.x || ix >= b.x || iy < a.y || iy >= b.y || iz < a.z || iz >= b.z) return 0;
+        bool longX = (b.x - a.x) >= (b.z - a.z);
+        switch (pr.mat2) {
+        case BS_PLANKS_X: return planks(iz, ix, iy);
+        case BS_PLANKS_Z: return planks(ix, iz, iy);
+        case BS_PLANKS_Y: return planks(longX ? ix : iz, iy, longX ? iz : ix);
+        case BS_PAVED: return iy == b.y - 1 ? paving(ix, iz) : masonry(ix, iy, iz, ix + iz);
+        case BS_MASON: return masonry(ix, iy, iz, ix + iz);
+        case BS_CRATE: {
+            int ex = std::min(ix - a.x, b.x - 1 - ix), ey = std::min(iy - a.y, b.y - 1 - iy), ez = std::min(iz - a.z, b.z - 1 - iz);
+            int edges = (ex < 3) + (ey < 3) + (ez < 3);
+            if (edges >= 2) return Mat::PlankDark;
+            if ((ex == 0 && std::abs((iy - a.y) - (iz - a.z)) < 2) || (ez == 0 && std::abs((iy - a.y) - (ix - a.x)) < 2)) return Mat::PlankDark;   // diagonal brace
+            return imod(iy - a.y, 6) == 0 ? Mat::PlankDark : ((noise::hash3i(ix, iy / 6, iz, 3) & 7) == 0 ? Mat::WoodRing : Mat::Plank);
+        }
+        case BS_HAY: {
+            int along = longX ? ix - a.x : iz - a.z, len = longX ? b.x - a.x : b.z - a.z;
+            if (along == len / 3 || along == len * 2 / 3) return Mat::Rope;
+            return (noise::hash3i(ix, iy, iz, 2) & 3) == 0 ? Mat::HayDark : Mat::Hay;
+        }
+        case BS_THATCH: return (noise::hash3i(ix, iy, iz, 4) & 3) == 0 ? Mat::HayDark : Mat::Thatch;
+        case BS_BANNER: {
+            int u = longX ? ix - a.x : iz - a.z, w = longX ? b.x - a.x : b.z - a.z, v = iy - a.y, hgt = b.y - a.y;
+            int cu = w / 2;
+            if (v < w / 2 && std::abs(u - cu) < w / 2 - v) return 0;                         // swallow tail
+            if (u < 2 || u >= w - 2 || v >= hgt - 3) return Mat::Gold;
+            int ev = hgt * 6 / 10;
+            if (std::abs(u - cu) + std::abs(v - ev) < w / 4) return Mat::Gold;               // lozenge
+            if (std::abs(u - cu) < 2 && v > ev - w / 2 && v < ev + w / 2) return Mat::GoldDark;
+            return pr.mat ? pr.mat : (uint8_t)(imod(u, 6) == 3 ? Mat::ClothRedDark : Mat::ClothRed);
+        }
+        case BS_AWNING: {
+            int u = longX ? iz : ix;
+            if (iy == a.y && ((ix + iz) & 3) == 0) return 0;                                 // scalloped edge
+            return (idiv(u, 10) & 1) ? Mat::White : Mat::ClothRed;
+        }
+        case BS_GRID: {
+            int u = longX ? ix : iz;
+            if (iy < a.y + 5) return imod(u, 10) < 2 ? Mat::Iron : 0;                        // spikes
+            return imod(u, 10) < 2 || imod(iy - a.y, 12) < 2 ? ((noise::hash3i(ix, iy, iz, 6) & 7) == 0 ? Mat::Rust : Mat::Iron) : 0;
+        }
+        case BS_DOOR: {
+            int u = longX ? ix - a.x : iz - a.z, v = iy - a.y, hgt = b.y - a.y;
+            if (std::abs(v - hgt / 5) < 2 || std::abs(v - hgt * 4 / 5) < 2) return (u % 8) == 3 ? Mat::SteelLight : Mat::Iron;   // straps with studs
+            if (u % 9 == 0) return Mat::PlankDark;
+            return (noise::hash3i(u / 9, v / 30, 0, 12) & 3) == 0 ? Mat::WoodRing : Mat::Plank;
+        }
+        case BS_WINDOW: {
+            int u = longX ? ix - a.x : iz - a.z, w = longX ? b.x - a.x : b.z - a.z, v = iy - a.y, hgt = b.y - a.y;
+            float hw = w * 0.5f;
+            if (v > hgt - hw) { float du = u + 0.5f - hw, dv = v + 0.5f - (hgt - hw); if (du * du + dv * dv > hw * hw) return 0; }   // round head
+            if (u == w / 2 || imod(v, 9) == 0) return Mat::Iron;                             // leading
+            return Mat::WindowGlow;
+        }
+        default: return pr.mat;
+        }
+    }
+    case P_CYLM: {
+        float dx = p.x - pr.a.x, dz = p.z - pr.a.z, r = std::sqrt(dx * dx + dz * dz), R = pr.ra, H = pr.rb;
+        float t = (p.y - pr.a.y) / H;
+        if (t < 0.f || t >= 1.f || r > R + 2.f) return 0;
+        int hy = iy - (int)pr.a.y;
+        float ang = std::atan2(dz, dx);
+        switch (pr.mat2) {
+        case CS_BARREL: {
+            float Rb = R * (0.86f + 0.14f * std::sin(3.14159f * t));
+            if (r > Rb) return 0;
+            if (r > Rb - 1.3f && (std::fabs(t - 0.16f) < 0.035f || std::fabs(t - 0.5f) < 0.03f || std::fabs(t - 0.84f) < 0.035f)) return Mat::Iron;
+            if (hy == (int)H - 1) return r > Rb - 2.f ? Mat::PlankDark : (imod(ix, 5) == 0 ? Mat::PlankDark : Mat::Plank);
+            return imod((int)std::floor(ang * R * 1.2f), 5) == 0 ? Mat::PlankDark : Mat::Plank;
+        }
+        case CS_WELL: {
+            if (r > R) return 0;
+            if (r > R - 7.f) return hy == (int)H - 1 ? Mat::CastleStoneLight : masonry(ix, iy, iz, (int)std::floor(ang * R));
+            return hy < (int)H - 12 ? (uint8_t)Mat::Water0 : (uint8_t)0;
+        }
+        case CS_HAYSTACK: {
+            if (r > R * std::sqrt(std::max(0.f, 1.f - t * t)) * (0.92f + 0.08f * perlin3(p.x * 0.2f, p.y * 0.2f, p.z * 0.2f))) return 0;
+            return (noise::hash3i(ix, iy, iz, 2) & 3) == 0 ? Mat::HayDark : ((noise::hash3i(ix, iy >> 2, iz, 3) & 7) == 0 ? Mat::Thatch : Mat::Hay);
+        }
+        case CS_STUMP: {
+            float Rb = R * (1.f + 0.25f * (1.f - t) * (1.f - t)) + 1.2f * perlin3(p.x * 0.3f, p.y * 0.06f, p.z * 0.3f);
+            if (r > Rb) return 0;
+            if (hy >= (int)H - 1 - (int)(1.5f + 1.5f * perlin2(p.x * 0.2f, p.z * 0.2f))) return r > Rb - 1.5f ? Mat::BarkDark : (((int)(r * 0.6f) & 1) ? Mat::WoodRing : Mat::Wood);
+            if (r < Rb - 2.f) return Mat::Wood;
+            return perlin3(p.x * 0.15f, p.y * 0.1f, p.z * 0.15f) > 0.2f ? Mat::Moss : (((int)std::floor(ang * R * 1.3f) % 3) == 0 ? Mat::BarkDark : Mat::Bark);
+        }
+        case CS_MASON: return r > R ? 0 : (hy == (int)H - 1 ? paving(ix, iz) : masonry(ix, iy, iz, (int)std::floor(ang * R)));
+        default: return r > R ? 0 : pr.mat;
+        }
+    }
+    case P_BEAM: {
+        float t = segT(p, pr.a, pr.b);
+        if (length(p - mix(pr.a, pr.b, t)) > pr.ra) return 0;
+        if (pr.mat2 == 1) return ((int)(t * length(pr.b - pr.a) * 0.5f) & 1) ? Mat::Chain : Mat::SteelDark;
+        return pr.mat;
+    }
+    case P_STAIRS: {
+        ivec3 a(pr.a), b(pr.b);
+        if (ix < a.x || ix >= b.x || iy < a.y || iy >= b.y || iz < a.z || iz >= b.z) return 0;
+        int len = (pr.mat2 < 2) ? b.x - a.x : b.z - a.z;
+        int along = pr.mat2 == 0 ? ix - a.x : (pr.mat2 == 1 ? b.x - 1 - ix : (pr.mat2 == 2 ? iz - a.z : b.z - 1 - iz));
+        int steps = std::max(1, (b.y - a.y) / 8);
+        int run = std::max(1, len / steps);
+        int topY = a.y + std::min(steps, along / run + 1) * 8;
+        if (iy >= topY) return 0;
+        if (iy == topY - 1) return (along % run) == run - 1 ? Mat::CastleStoneDark : Mat::CastleStoneLight;   // worn treads
+        return masonry(ix, iy, iz, ix + iz);
+    }
+    case P_BRIDGE: {
+        // Stone bridge along x from a.x to b.x, deck top at a.y, half width ra. Three arches on two piers.
+        float u = p.x - pr.a.x, L = pr.b.x - pr.a.x, dz = std::fabs(p.z - pr.a.z);
+        int top = (int)pr.a.y;
+        if (u < 0 || u >= L || dz > pr.ra || iy >= top + 44) return 0;
+        if (iy >= top) {                                         // parapets with posts
+            if (dz < pr.ra - 8.f) return 0;
+            bool post = imod((int)u + 10, 68) < 10;
+            if (iy >= top + (post ? 44 : 34)) return 0;
+            if (iy == top + (post ? 43 : 33)) return Mat::CastleStoneLight;
+            if (post && iy >= top + 40 && dz < pr.ra - 6.f) return 0;
+            return masonry(ix, iy, iz, ix);
+        }
+        if (iy >= top - 12) return iy == top - 1 ? paving(ix, iz) : masonry(ix, iy, iz, ix);
+        float S = L / 3.f, s = u - S * std::floor(u / S) - S * 0.5f, R = S * 0.5f - 15.f;
+        if (std::fabs(s) >= R) return iy > top - 150 ? masonry(ix, iy, iz, iz) : 0;          // piers and abutments
+        float spring = (float)kWaterTop - 8.f;
+        float open = spring + ((float)(top - 20) - spring) * std::sqrt(1.f - (s / R) * (s / R));
+        if (p.y < open) return 0;
+        if (p.y < open + 5.f) return ((int)std::floor((s + R) / 9.f) & 1) ? Mat::CastleStoneLight : Mat::CastleStone;   // voussoirs
+        return masonry(ix, iy, iz, ix);
+    }
+    case P_GRAVE: {
+        // Headstone: slab of half width ra and height rb, facing along z when (seed & 1), with a rounded top.
+        vec3 d = p - pr.a;
+        if (pr.seed & 1) std::swap(d.x, d.z);
+        float lean = ((float)((pr.seed >> 4) & 15) - 7.5f) * 0.012f;
+        d.z -= d.y * lean;
+        if (std::fabs(d.z) > 2.5f || d.y < -6.f) return 0;
+        float w = pr.ra, hgt = pr.rb;
+        if (((pr.seed >> 8) & 3) == 0) {                         // a cross instead of a slab
+            bool stem = std::fabs(d.x) < 2.5f && d.y < hgt, arm = std::fabs(d.x) < w && std::fabs(d.y - hgt * 0.68f) < 2.5f;
+            if (!stem && !arm) return 0;
+        } else {
+            if (std::fabs(d.x) > w || d.y > hgt) return 0;
+            if (d.y > hgt - w && d.x * d.x + (d.y - (hgt - w)) * (d.y - (hgt - w)) > w * w) return 0;
+            if (std::fabs(d.z) > 1.5f && d.y > 4.f && d.y < hgt - 5.f && std::fabs(d.x) < w - 3.f && ((int)d.y % 5) == 0 && (noise::hash3i(ix, iy, iz, pr.seed) & 3)) return Mat::StoneDark;   // worn inscription
+        }
+        float n = perlin3(p.x * 0.11f, p.y * 0.11f, p.z * 0.11f + (float)(pr.seed & 63));
+        if (n > 0.3f && d.y < hgt * 0.5f) return Mat::Moss;
+        if (n < -0.38f) return Mat::Lichen;
+        return (noise::hash3i(ix >> 1, iy >> 1, iz >> 1, pr.seed) & 3) == 0 ? Mat::StoneDark : Mat::StoneLight;
+    }
+    case P_FENCE: {
+        // Post-and-rail fence from a to b (ground points): a post every 1.5 m, two rails.
+        vec3 ab = pr.b - pr.a;
+        float L = std::sqrt(ab.x * ab.x + ab.z * ab.z);
+        vec2 dir(ab.x / L, ab.z / L);
+        float u = (p.x - pr.a.x) * dir.x + (p.z - pr.a.z) * dir.y, v = std::fabs(-(p.x - pr.a.x) * dir.y + (p.z - pr.a.z) * dir.x);
+        if (u < -3.f || u > L + 3.f || v > 3.f) return 0;
+        float gy = pr.a.y + ab.y * clamp(u / L, 0.f, 1.f), hy = p.y - gy;
+        if (hy < -6.f || hy > 40.f) return 0;
+        float pu = u - 60.f * std::floor(u / 60.f + 0.5f);
+        if (std::fabs(pu) < 2.5f && v < 2.5f) return hy > 38.f ? Mat::PlankDark : (((int)hy % 11) == 0 ? Mat::BarkDark : Mat::Bark);
+        if (v < 1.3f && (std::fabs(hy - 16.f) < 1.8f || std::fabs(hy - 30.f) < 1.8f)) return (noise::hash3i(ix, iy, iz, 8) & 7) == 0 ? Mat::PlankDark : Mat::Plank;
+        return 0;
+    }
+    case P_CAMPFIRE: {
+        vec3 d = p - pr.a;
+        float r = std::sqrt(d.x * d.x + d.z * d.z);
+        if (r > 22.f || d.y < -3.f || d.y > 26.f) return 0;
+        float ang = std::atan2(d.z, d.x);
+        if (r > 13.f && r < 20.f && d.y < 6.f) {                 // ring of stones
+            float k = ang / 6.2832f * 9.f, fk = k - std::floor(k);
+            if (fk > 0.12f && d.y < 3.f + 3.f * noise::hashToFloat(noise::hash32((uint32_t)std::floor(k + 20.f) * 97u))) return ((int)std::floor(k + 20.f) & 1) ? Mat::Stone : Mat::StoneDark;
+            return 0;
+        }
+        if (r < 12.f && d.y < 1.5f) return (noise::hash3i(ix, iy, iz, 3) & 3) == 0 ? Mat::Ember : Mat::Black;           // ash and embers
+        for (int i = 0; i < 3; ++i) {                            // leaning logs
+            float a = i * 2.094f + 0.4f;
+            vec3 base(std::cos(a) * 11.f, 1.f, std::sin(a) * 11.f), tip(-std::cos(a) * 2.f, 13.f, -std::sin(a) * 2.f);
+            float t = segT(d, base, tip);
+            if (length(d - mix(base, tip, t)) < 2.2f) return t > 0.75f ? Mat::Ember : ((noise::hash3i(ix, iy, iz, 5) & 3) == 0 ? Mat::Black : Mat::BarkDark);
+        }
+        vec3 f = d - vec3(0, 14.f, 0);
+        float fl = length(f * vec3(1.f, 0.45f, 1.f)) + 1.5f * perlin3(p.x * 0.4f, p.y * 0.3f, p.z * 0.4f);
+        if (fl < 2.2f) return Mat::FlameCore;
+        if (fl < 5.f && (noise::hash3i(ix, iy, iz, pr.seed) & 3)) return Mat::Flame;
+        return 0;
+    }
+    case P_LAMP: {
+        // Lamp post: a = foot, height rb, the arm points along (seed & 3).
+        vec3 d = p - pr.a;
+        float H = pr.rb;
+        static const vec2 dirs[4] = { {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
+        vec2 ad = dirs[pr.seed & 3];
+        float along = d.x * ad.x + d.z * ad.y, side = std::fabs(-d.x * ad.y + d.z * ad.x);
+        if (d.y < -4.f || d.y > H + 4.f || std::fabs(along) > 16.f || side > 5.f) return 0;
+        if (d.x * d.x + d.z * d.z < 2.3f * 2.3f && d.y < H) return d.y < 8.f ? Mat::StoneDark : (((int)d.y % 13) == 0 ? Mat::BarkDark : Mat::Bark);
+        if (side < 1.2f && along >= 0 && along < 12.f && std::fabs(d.y - (H - 3.f)) < 1.2f) return Mat::Iron;       // arm
+        if (side < 1.2f && along >= 0 && along < 9.f && std::fabs((d.y - (H - 12.f)) - along) < 1.0f) return Mat::Iron;   // brace
+        vec3 l = d - vec3(ad.x * 11.f, H - 12.f, ad.y * 11.f);   // lantern hangs from the arm
+        if (std::fabs(l.x) < 0.8f && std::fabs(l.z) < 0.8f && l.y > 4.f && l.y < 9.f) return Mat::Chain;
+        if (std::fabs(l.x) > 3.5f || std::fabs(l.z) > 3.5f || l.y < -4.f || l.y > 4.5f) return 0;
+        if (l.y > 3.f || l.y < -3.f) return Mat::Iron;
+        bool cx = std::fabs(l.x) > 2.5f, cz = std::fabs(l.z) > 2.5f;
+        if (cx && cz) return Mat::Iron;
+        return (cx || cz) ? Mat::WindowGlow : Mat::FlameCore;
+    }
+    case P_DISC: {
+        // Wheel: centre a, radius ra, half thickness rb, axle along x (mat2 0) or z (mat2 1).
+        vec3 d = p - pr.a;
+        float ax = pr.mat2 == 0 ? d.x : d.z, u = pr.mat2 == 0 ? d.z : d.x;
+        if (std::fabs(ax) > pr.rb) return 0;
+        float r = std::sqrt(u * u + d.y * d.y);
+        if (r > pr.ra) return 0;
+        if (r > pr.ra - 1.5f) return Mat::Iron;                  // tyre
+        if (r > pr.ra - 4.5f) return Mat::Plank;
+        if (r < 3.f) return Mat::PlankDark;                      // hub
+        float k = std::atan2(d.y, u) / 6.2832f * 8.f;
+        return std::fabs(k - std::floor(k + 0.5f)) * 6.2832f / 8.f * r < 1.2f ? Mat::Plank : (uint8_t)0;   // spokes
+    }
+    case P_STALK: {
+        // Tall flower spike: stem with bells (foxglove, lupin) up the top half.
+        vec3 d = p - pr.a;
+        float H = pr.rb;
+        if (d.y < 0 || d.y > H || std::fabs(d.x) > 3.f || std::fabs(d.z) > 3.f) return 0;
+        float bend = 2.f * (d.y / H) * (d.y / H) * ((pr.seed & 1) ? 1.f : -1.f);
+        float dx = d.x - bend, dz = d.z;
+        if (std::fabs(dx) < 0.6f && std::fabs(dz) < 0.6f) return d.y > H - 2.f ? pr.mat : (uint8_t)Mat::Grass2;
+        if (d.y < H * 0.25f) return (std::fabs(dx) + std::fabs(dz) < 2.6f && ((iy + (int)(pr.seed & 3)) % 4) == 0) ? (uint8_t)Mat::Grass1 : (uint8_t)0;   // leaves
+        if (d.y > H * 0.4f && std::fabs(dx) + std::fabs(dz) < 2.2f - (d.y / H - 0.4f) * 1.5f && ((iy + ix + iz) % 3) != 0) return pr.mat;
+        return 0;
+    }
+    case P_WEB: {
+        // Cobweb: radial threads and rings in the plane through a with normal b.
+        vec3 d = p - pr.a, n = pr.b;
+        if (std::fabs(dot(d, n)) > 0.6f) return 0;
+        vec3 u = normalize(cross(n, vec3(0, 1, 0))), v = cross(n, u);
+        float x = dot(d, u), y = dot(d, v), r = std::sqrt(x * x + y * y);
+        if (r > pr.ra) return 0;
+        if (r < 1.2f) return Mat::Cobweb;
+        float k = std::atan2(y, x) / 6.2832f * 11.f;
+        float arc = std::fabs(k - std::floor(k + 0.5f)) * 6.2832f / 11.f * r;
+        float ring = r + 0.8f * std::sin(k * 6.2832f) - 4.f * std::floor(r / 4.f + 0.5f);
+        if (arc < 0.55f || std::fabs(ring) < 0.5f) return (noise::hash3i(ix, iy, iz, pr.seed) % 6u) == 0 ? (uint8_t)0 : (uint8_t)Mat::Cobweb;
+        return 0;
+    }
+    default: return 0;
+    }
+}
+
 uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
+    if (pr.type >= P_WALL) return evalStructure(pr, p, ix, iy, iz);
     switch (pr.type) {
     case P_LEAVES: case P_BUSH: {
         vec3 d = p - pr.a;
@@ -235,6 +681,12 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         float d = length(rel) - r - ridge * std::min(3.0f, r * 0.2f) - (r > 5.f ? fine * 0.9f : 0.f);
         if (d > 0) return 0;
         if (d < -2.5f) return ((int)(length(rel) * 0.42f + 0.6f * perlin3(p.x * 0.05f, p.y * 0.02f, p.z * 0.05f)) & 1) ? Mat::WoodRing : Mat::Wood;   // annual rings
+        if (pr.mat == Mat::Birch) {       // white bark with dark lenticels and scars
+            if ((noise::hash3i(ix >> 2, iy, iz >> 2, 3) % 7u) == 0 && (noise::hash3i(ix >> 2, iy >> 2, iz >> 2, 4) & 1)) return Mat::BirchMark;
+            return perlin3(p.x * 0.09f + sp, p.y * 0.05f, p.z * 0.09f) > 0.5f ? Mat::BirchMark : Mat::Birch;
+        }
+        if (pr.type == P_TRUNK && r > 5.f && (pr.seed % 5u) < 2 && d > -1.6f && perlin3(p.x * 0.06f + sp, p.y * 0.035f, p.z * 0.06f) > 0.12f && (noise::hash3i(ix, iy, iz, 43) & 3))
+            return Mat::Ivy;                                                         // ivy climbing some trunks
         if (r > 5.f) {
             float knot = perlin3(p.x * 0.085f + sp, p.y * 0.085f, p.z * 0.085f);
             if (knot > 0.60f) return knot > 0.68f ? Mat::Wood : Mat::BarkDark;                  // knots and scars
@@ -252,6 +704,8 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         float big = std::min(1.f, std::min(pr.b.x, std::min(pr.b.y, pr.b.z)) / 16.f);
         s += big * (4.f * fbm3(p.x * 0.05f + sp, p.y * 0.05f, p.z * 0.05f, 3) + 0.8f * perlin3(p.x * 0.3f, p.y * 0.3f, p.z * 0.3f));
         if (s > 0) return 0;
+        if (pr.mat == Mat::Gold) { uint32_t hg = noise::hash3i(ix, iy, iz, pr.seed); return (hg % 23u) == 0 ? Mat::Gem : ((hg & 3) == 0 ? Mat::GoldDark : Mat::Gold); }   // a heap of coins
+        if (std::fabs(perlin3(p.x * 0.045f, p.y * 0.045f + sp, p.z * 0.09f)) < 0.012f && big > 0.6f) return Mat::Limestone;      // quartz vein
         if (pr.mat == Mat::Pebble) return (noise::hash3i(ix, iy, iz, pr.seed) & 3) == 0 ? Mat::StoneDark : Mat::Pebble;
         if (std::fabs(perlin3(p.x * 0.06f + sp, p.y * 0.13f, p.z * 0.06f)) < 0.02f) return Mat::StoneDark;        // cracks
         if (s > -2.5f && q.y > -0.2f && perlin3(p.x * 0.11f, p.y * 0.11f, p.z * 0.11f + sp) > 0.42f) return Mat::Lichen;
@@ -339,6 +793,7 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         if (fl < 2.8f && (noise::hash3i(ix, iy, iz, pr.seed) & 3)) return Mat::Flame;
         return 0;
     }
+    default: break;
     }
     return 0;
 }
@@ -346,13 +801,15 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
 // ---------------------------------------------------------------------------
 // Column data
 // ---------------------------------------------------------------------------
-enum Surf : uint8_t { S_GRASS, S_PATH, S_ROCK, S_LITTER, S_MOSSROCK };
+enum Surf : uint8_t { S_GRASS, S_PATH, S_ROCK, S_LITTER, S_MOSSROCK, S_BED, S_SHORE, S_COBBLE, S_MASON, S_LAWN };
 struct Column {
     float h;          // voxels
     uint8_t surf;
     uint8_t blade;    // grass blade height in voxels (0 = none)
     uint8_t flower;   // flower material on blade tip (0 = none)
     uint8_t dry;
+    uint8_t water;    // 0 = none, else 1 + flow direction (45 degree steps)
+    uint8_t kind;     // 0 grass, 1 reeds, 2 still water that may carry lily pads
 };
 
 struct Gen {
@@ -384,6 +841,19 @@ uint8_t strata(int x, int y, int z) {
 uint8_t terrainMat(const Gen& g, int x, int y, int z, const Column& c) {
     float d = c.h - (float)y;
     if (c.surf == S_ROCK) return strata(x, y, z);
+    if (c.surf == S_MASON) return masonry(x, y, z, x + z);
+    if (c.surf == S_COBBLE && d < 3.f) return cobble(x, z);
+    if (c.surf == S_BED && d < 4.f) {
+        uint32_t hb = noise::hash3i(x, y, z, 55);
+        float n = perlin2(x * 0.05f, z * 0.05f);
+        if (n > 0.3f) return (hb & 3) == 0 ? Mat::Pebble : Mat::Gravel;
+        if (n < -0.3f) return (hb & 7) == 0 ? Mat::DirtDark : Mat::Mud;
+        return (hb & 7) == 0 ? Mat::Pebble : ((hb & 7) < 3 ? Mat::Mud : Mat::Sand);
+    }
+    if (c.surf == S_SHORE && d < 3.f) {
+        uint32_t hb = noise::hash3i(x, y, z, 56);
+        return (hb & 15) == 0 ? Mat::Pebble : ((hb & 3) == 0 ? Mat::Mud : Mat::Sand);
+    }
     if (c.surf == S_MOSSROCK) return d < 2.5f ? ((noise::hash3i(x, y, z, 3) & 7) == 0 ? Mat::Soil : Mat::Moss) : strata(x, y, z);
     uint32_t h = noise::hash3i(x, y, z, 77);
     if (d < 2.f) {
@@ -392,7 +862,9 @@ uint8_t terrainMat(const Gen& g, int x, int y, int z, const Column& c) {
                 if ((h & 7) == 0) return Mat::Gravel;
                 if ((h & 63) == 1) return Mat::Pebble;
                 // darker, damp earth in the wheel ruts and hollows
-                return perlin2(x * 0.06f, z * 0.06f) > 0.28f ? Mat::Clay : Mat::Path;
+                float rut = perlin2(x * 0.06f, z * 0.06f);
+                if (rut > 0.5f) return (h & 3) == 0 ? Mat::DirtDark : Mat::Mud;       // muddy hollows
+                return rut > 0.28f ? Mat::Clay : Mat::Path;
             }
             case S_LITTER: {
                 int k = h & 15;
@@ -426,6 +898,19 @@ uint8_t caveWallMat(int x, int y, int z, float sdf, float gy, vec3 pm) {
     float band = y + 26.f * perlin3(x * 0.012f, y * 0.012f, z * 0.012f) + 6.f * perlin3(x * 0.06f, y * 0.06f, z * 0.06f);
     int bi = (int)std::floor(band / 13.f);
     return (noise::hash32((uint32_t)bi * 31u) % 3) == 0 ? Mat::CaveRockDark : Mat::CaveRock;
+}
+
+// Lily pads float on the still water of the moat, a few of them in flower.
+uint8_t lilyAt(int x, int z) {
+    if (perlin2(x * 0.012f, z * 0.012f) < 0.12f) return 0;
+    int cx = idiv(x, 18), cz = idiv(z, 18);
+    uint32_t h = noise::hash3i(cx, 0, cz, 515);
+    if (h & 1) return 0;
+    int px = cx * 18 + 5 + (int)((h >> 4) % 8u), pz = cz * 18 + 5 + (int)((h >> 8) % 8u), r = 3 + (int)((h >> 12) % 3u);
+    int dx = x - px, dz = z - pz;
+    if (dx * dx + dz * dz > r * r) return 0;
+    if (dx > 0 && dz == 0) return 0;                             // the notch in the pad
+    return ((h >> 16) % 5u) == 0 && dx * dx + dz * dz <= 1 ? Mat::LilyFlower : Mat::LilyPad;
 }
 
 // Generates one brick. Returns true if any voxel is non-air. out[512].
@@ -467,12 +952,17 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
             if ((float)wy < c.h) m = terrainMat(g, wx, wy, wz, c);
             else if (c.blade && wy >= yTop && wy < yTop + c.blade) {
                 int k = wy - yTop;
-                if (c.flower && k >= c.blade - 2) m = c.flower;
+                if (c.kind == 1) m = (c.flower && k >= c.blade - 5 && k < c.blade - 1) ? (uint8_t)Mat::ReedHead : (uint8_t)Mat::Reed;
+                else if (c.flower && k >= c.blade - 2) m = c.flower;
                 else {
                     float f = (float)k / c.blade;
                     m = f < 0.25f ? Mat::Grass0 : (f < 0.5f ? Mat::Grass1 : (f < 0.8f ? Mat::Grass2 : Mat::Grass3));
                     if (c.dry && f > 0.4f) m = Mat::GrassDry;
                 }
+            }
+            else if (c.water) {
+                if (wy < kWaterTop) m = (uint8_t)(Mat::Water0 + c.water - 1);
+                else if (wy == kWaterTop && c.kind == 2) m = lilyAt(wx, wz);
             }
             if (hasCave) {
                 float fx = (x + 0.5f) / 4.f, fy = (y + 0.5f) / 4.f, fz = (z + 0.5f) / 4.f;
@@ -493,11 +983,475 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
                 vec3 p(wx + 0.5f, wy + 0.5f, wz + 0.5f);
                 for (int i = 0; i < nl; ++i) {
                     uint8_t pm = evalPrim(gPrims[local[i]], p, wx, wy, wz);
-                    if (pm) m = pm;
+                    if (pm) m = pm == kAir ? (uint8_t)0 : pm;
                 }
             }
             out[x + y * 8 + z * 64] = m;
         }
+    }
+}
+
+const vec3 kTorchLight(3.2f, 1.5f, 0.45f), kLampLight(2.4f, 1.5f, 0.6f);
+
+void makeTree(noise::Rng& rng, float x, float z, float h, bool pine, uint8_t blossom = 0) {
+    uint32_t s = rng.next();
+    vec3 base = vec3(x, h - 0.4f, z) * VPM;
+    if (!pine) {
+        float H = rng.range(4.5f, 6.5f) * VPM, r0 = rng.range(0.32f, 0.48f) * VPM;
+        vec3 lean(rng.range(-0.4f, 0.4f) * VPM, 0, rng.range(-0.4f, 0.4f) * VPM);
+        vec3 mid = base + vec3(0, H * 0.5f, 0) + lean * 0.4f;
+        vec3 top = base + vec3(0, H, 0) + lean;
+        addPrim(P_TRUNK, base, mid, r0, r0 * 0.78f, Mat::Bark, 0, s);
+        addPrim(P_TRUNK, mid, top, r0 * 0.78f, r0 * 0.5f, Mat::Bark, 0, s + 1);
+        int nr = rng.irange(4, 6);
+        for (int i = 0; i < nr; ++i) {
+            float a = (i + rng.f() * 0.5f) / nr * 6.2832f;
+            vec3 dir(std::cos(a), -0.55f, std::sin(a));
+            vec3 start = base + vec3(0, 0.45f * VPM, 0);
+            addPrim(P_TRUNK, start, start + dir * rng.range(1.0f, 1.6f) * VPM, r0 * 0.45f, 0.05f * VPM, Mat::Bark, 0, s + 10 + i);
+        }
+        uint8_t tint = rng.f() < 0.2f ? Mat::LeafAutumn : 0;
+        if (blossom) tint = blossom;
+        int nb = rng.irange(3, 5);
+        for (int i = 0; i < nb; ++i) {
+            float a = rng.f() * 6.2832f, pitch = rng.range(0.45f, 0.95f);
+            float len = rng.range(1.6f, 2.8f) * VPM;
+            vec3 st = base + vec3(0, H * rng.range(0.55f, 0.9f), 0) + lean * 0.7f;
+            vec3 dir = normalize(vec3(std::cos(a), pitch, std::sin(a)));
+            vec3 en = st + dir * len;
+            addPrim(P_TRUNK, st, en, r0 * 0.38f, 0.06f * VPM, Mat::Bark, 0, s + 20 + i);
+            addPrim(P_LEAVES, en + vec3(0, 0.3f * VPM, 0), vec3(0), rng.range(1.3f, 1.9f) * VPM, 0, Mat::Leaf1, tint, s + 40 + i);
+        }
+        addPrim(P_LEAVES, top + vec3(0, 0.6f * VPM, 0), vec3(0), rng.range(1.9f, 2.4f) * VPM, 0, Mat::Leaf1, tint, s + 60);
+        int stubs = rng.irange(1, 3);                       // broken-off branch stubs on the trunk
+        for (int i = 0; i < stubs; ++i) {
+            float a = rng.f() * 6.2832f;
+            vec3 st = base + vec3(0, H * rng.range(0.22f, 0.5f), 0) + lean * 0.2f;
+            vec3 dir = normalize(vec3(std::cos(a), 0.45f, std::sin(a)));
+            addPrim(P_TRUNK, st, st + dir * (r0 + rng.range(0.12f, 0.3f) * VPM), r0 * 0.24f, r0 * 0.16f, Mat::Bark, 0, s + 80 + i);
+        }
+    } else {
+        float H = rng.range(8.f, 11.f) * VPM, r0 = rng.range(0.28f, 0.38f) * VPM;
+        vec3 top = base + vec3(0, H, 0);
+        addPrim(P_TRUNK, base, top, r0, 0.06f * VPM, Mat::Bark, 0, s);
+        for (int i = 0; i < 3; ++i) {
+            float a = (i + rng.f() * 0.5f) / 3 * 6.2832f;
+            vec3 st = base + vec3(0, 0.3f * VPM, 0);
+            addPrim(P_TRUNK, st, st + vec3(std::cos(a), -0.6f, std::sin(a)) * 1.0f * VPM, r0 * 0.4f, 0.04f * VPM, Mat::Bark, 0, s + 5 + i);
+        }
+        int layers = rng.irange(5, 7);
+        float y0 = 2.2f * VPM;
+        for (int i = 0; i < layers; ++i) {
+            float f = (float)i / layers;
+            float yb = mix(y0, H * 0.92f, f);
+            float lh = (H - y0) / layers * 1.7f;
+            float rad = (std::pow(1.f - f, 0.9f) * 1.7f + 0.45f) * VPM;
+            addPrim(P_CONE, base + vec3(0, yb + lh, 0), base + vec3(0, yb, 0), rad, 0, Mat::Needle0, 0, s + 30 + i);
+        }
+    }
+}
+
+// Areas that stay free of trees and clutter: castle and moat, water, roads, paddock, graveyard.
+bool keepClear(float x, float z, float m) {
+    if (x > 82.f - m) {
+        if (castleBox(x, z) < 8.5f + m) return true;
+        if (channelAt(x, z).d < 3.8f + m) return true;
+        if (x > 83.f - m && x < 97.f + m && z > 49.f - m && z < 64.f + m) return true;
+        if (x > 136.f - m && x < 150.f + m && z > 41.f - m && z < 57.f + m) return true;
+    }
+    return distToPath(vec2(x, z)) < 1.6f + m;
+}
+
+void makeBirch(noise::Rng& rng, float x, float z, float h) {
+    uint32_t s = rng.next();
+    vec3 base = vec3(x, h - 0.3f, z) * VPM;
+    float H = rng.range(5.5f, 8.f) * VPM, r0 = rng.range(0.16f, 0.24f) * VPM;
+    vec3 lean(rng.range(-0.5f, 0.5f) * VPM, 0, rng.range(-0.5f, 0.5f) * VPM);
+    vec3 mid = base + vec3(0, H * 0.55f, 0) + lean * 0.5f, top = base + vec3(0, H, 0) + lean;
+    addPrim(P_TRUNK, base, mid, r0, r0 * 0.7f, Mat::Birch, 0, s);
+    addPrim(P_TRUNK, mid, top, r0 * 0.7f, r0 * 0.3f, Mat::Birch, 0, s + 1);
+    int nb = rng.irange(5, 8);
+    for (int i = 0; i < nb; ++i) {
+        float a = rng.f() * 6.2832f, f = rng.range(0.5f, 0.98f);
+        vec3 st = base + vec3(0, H * f, 0) + lean * f;
+        vec3 en = st + normalize(vec3(std::cos(a), rng.range(0.2f, 0.7f), std::sin(a))) * rng.range(0.8f, 1.6f) * VPM;
+        addPrim(P_TRUNK, st, en, r0 * 0.3f, 0.04f * VPM, Mat::Birch, 0, s + 20 + i);
+        addPrim(P_LEAVES, en - vec3(0, 0.15f * VPM, 0), vec3(0), rng.range(0.8f, 1.25f) * VPM, 0, Mat::Leaf2, (s & 3) == 0 ? Mat::LeafAutumn : 0, s + 40 + i);
+    }
+    addPrim(P_LEAVES, top, vec3(0), rng.range(0.9f, 1.3f) * VPM, 0, Mat::Leaf2, 0, s + 60);
+}
+
+void makeDeadTree(noise::Rng& rng, float x, float z, float h) {
+    uint32_t s = rng.next();
+    vec3 base = vec3(x, h - 0.3f, z) * VPM;
+    float H = rng.range(3.5f, 5.f) * VPM, r0 = rng.range(0.26f, 0.36f) * VPM;
+    vec3 top = base + vec3(rng.range(-0.4f, 0.4f) * VPM, H, rng.range(-0.4f, 0.4f) * VPM);
+    addPrim(P_TRUNK, base, top, r0, r0 * 0.4f, Mat::BarkDark, 0, s);
+    for (int i = 0; i < 6; ++i) {
+        float a = rng.f() * 6.2832f, f = rng.range(0.45f, 1.f);
+        vec3 st = mix(base, top, f);
+        vec3 mid = st + normalize(vec3(std::cos(a), rng.range(0.3f, 0.9f), std::sin(a))) * rng.range(0.7f, 1.3f) * VPM;
+        addPrim(P_TRUNK, st, mid, r0 * 0.3f, r0 * 0.16f, Mat::BarkDark, 0, s + 3 + i);
+        addPrim(P_TRUNK, mid, mid + vec3(std::cos(a + 0.9f) * 0.5f, 0.55f, std::sin(a + 0.9f) * 0.5f) * VPM, r0 * 0.16f, 1.f, Mat::BarkDark, 0, s + 13 + i);
+    }
+}
+
+// Second pass over the old forest and first pass over the new land: more kinds of things to find.
+void placeDetails(WorldInfo& info, uint32_t seed) {
+    noise::Rng rng(seed ^ 0xD37A11u);
+    auto gh = [](float x, float z) { return terrainHeight(x, z) * VPM; };
+    auto ground = [&](float x, float z) { return vec3(x * VPM, gh(x, z), z * VPM); };
+    // ---- trees of the east half: sparser, with birches by the water and a few blossom trees ----
+    int n = 0;
+    float cell = 7.6f;
+    for (float gz = 2.f; gz < 74.f; gz += cell) for (float gx = 78.f; gx < 150.f; gx += cell) {
+        float x = gx + rng.range(0.5f, cell - 0.5f), z = gz + rng.range(0.5f, cell - 0.5f);
+        uint32_t pick = rng.next();
+        if (x > kWorldX - 2.f || z > kWorldZ - 2.f || keepClear(x, z, 2.2f) || castleBox(x, z) < 13.5f || hillAmount(x, z) > 0.15f) continue;
+        if ((pick & 15) < 4) continue;
+        float h = terrainHeight(x, z);
+        float wet = channelAt(x, z).d;
+        if (wet < 11.f || ((pick >> 4) & 7) == 0) makeBirch(rng, x, z, h);
+        else makeTree(rng, x, z, h, ((pick >> 8) & 7) < 3, ((pick >> 12) & 7) == 0 ? (uint8_t)Mat::Blossom : (uint8_t)0);
+        if (((pick >> 16) & 3) == 0) {
+            int nm = rng.irange(2, 5);
+            for (int i = 0; i < nm; ++i) {
+                float a = rng.f() * 6.28f, d = rng.range(0.6f, 1.4f);
+                vec3 mp = ground(x + std::cos(a) * d, z + std::sin(a) * d);
+                addPrim(P_MUSHROOM, mp, vec3(0), rng.range(2.5f, 6.f), rng.range(3.f, 7.f), Mat::MushCap, 0, rng.next());
+            }
+        }
+        ++n;
+    }
+    // birch clumps and saplings in the old forest's clearings, without touching its big trees
+    for (int i = 0; i < 46; ++i) {
+        float x = rng.range(3, 150), z = rng.range(3, 74);
+        if (keepClear(x, z, 1.5f) || hillAmount(x, z) > 0.2f || castleBox(x, z) < 12.f) continue;
+        float h = terrainHeight(x, z);
+        uint32_t s = rng.next();
+        vec3 base = vec3(x, h - 0.1f, z) * VPM, top = base + vec3(rng.range(-6, 6), rng.range(0.9f, 1.7f) * VPM, rng.range(-6, 6));
+        addPrim(P_TRUNK, base, top, 2.2f, 1.2f, Mat::Bark, 0, s);
+        addPrim(P_LEAVES, top + vec3(0, 6, 0), vec3(0), rng.range(0.32f, 0.55f) * VPM, 0, Mat::Leaf2, 0, s + 1);
+    }
+    for (int i = 0; i < 44; ++i) {      // boulders
+        float x = rng.range(78, 151), z = rng.range(3, 74);
+        if (keepClear(x, z, 1.0f)) continue;
+        float h = terrainHeight(x, z), r = rng.range(0.3f, 1.0f);
+        addPrim(P_ROCK, vec3(x, h - r * 0.2f, z) * VPM, vec3(r * rng.range(0.9f, 1.4f), r * rng.range(0.55f, 0.9f), r * rng.range(0.9f, 1.4f)) * VPM, 0, 0, Mat::Stone, 0, rng.next());
+    }
+    for (int i = 0; i < 60; ++i) {      // bushes, some in flower, some with berries
+        float x = rng.range(78, 151), z = rng.range(3, 74);
+        if (keepClear(x, z, 0.8f)) continue;
+        float h = terrainHeight(x, z), r = rng.range(0.45f, 0.9f);
+        uint32_t k = rng.next() % 5u;
+        addPrim(P_BUSH, vec3(x, h + r * 0.35f, z) * VPM, vec3(0), r * VPM, 0, Mat::Leaf0, k == 0 ? Mat::FlowerWhite : (k == 1 ? Mat::Fruit : (k == 2 ? Mat::Blossom : 0)), rng.next());
+    }
+    for (int i = 0; i < 380; ++i) {     // ferns
+        float x = rng.range(78, 151), z = rng.range(3, 74);
+        if (keepClear(x, z, 0.4f) || castleBox(x, z) < 10.f) continue;
+        if (fbm2(x * 0.08f, z * 0.08f, 2) < 0.02f && rng.f() < 0.75f) continue;
+        addPrim(P_FERN, ground(x, z), vec3(0), rng.range(7.f, 15.f), rng.range(5.f, 11.f), Mat::Fern, 0, rng.next());
+    }
+    for (int i = 0; i < 900; ++i) {     // pebbles: along the road, the river banks and the moat
+        float x = rng.range(78, 151), z = rng.range(3, 74);
+        float dp = std::min(distToPath(vec2(x, z)), std::fabs(channelAt(x, z).d - 3.6f));
+        if (dp > 3.f && rng.f() < 0.8f) continue;
+        if (castleBox(x, z) < 0.5f) continue;
+        float r = rng.range(1.6f, 5.0f);
+        addPrim(P_ROCK, ground(x, z) + vec3(0, r * 0.2f, 0), vec3(r, r * rng.range(0.5f, 0.8f), r * rng.range(0.7f, 1.2f)), 0, 0, Mat::Pebble, 0, rng.next());
+    }
+    for (int i = 0; i < 170; ++i) {     // twigs and a few fallen logs
+        float x = rng.range(79, 150), z = rng.range(4, 73);
+        if (keepClear(x, z, 0.6f)) continue;
+        bool big = i < 8;
+        float a = rng.f() * 3.14f, L = big ? rng.range(2.2f, 4.f) : rng.range(0.35f, 1.0f), r = big ? rng.range(0.2f, 0.32f) * VPM : rng.range(0.9f, 1.7f);
+        if (big && keepClear(x, z, 3.f)) continue;
+        vec2 d(std::cos(a) * L * 0.5f, std::sin(a) * L * 0.5f);
+        addPrim(P_LOG, ground(x - d.x, z - d.y) + vec3(0, r * 0.55f, 0), ground(x + d.x, z + d.y) + vec3(0, r * 0.55f, 0), r, r * (big ? 0.9f : 0.6f), Mat::Bark, 0, rng.next());
+    }
+    // ---- everywhere: tall flower spikes, stumps ----
+    static const uint8_t spikes[5] = { Mat::Blossom, Mat::FlowerBlue, Mat::FlowerWhite, Mat::FlowerYellow, Mat::FlowerRed };
+    for (int i = 0; i < 150; ++i) {
+        float x = rng.range(3, 151), z = rng.range(3, 74);
+        if (keepClear(x, z, 0.3f) || hillAmount(x, z) > 0.25f) continue;
+        uint8_t col = spikes[rng.next() % 5u];
+        int cnt = rng.irange(3, 8);
+        for (int k = 0; k < cnt; ++k) {
+            float sx = x + rng.range(-0.5f, 0.5f), sz = z + rng.range(-0.5f, 0.5f);
+            addPrim(P_STALK, ground(sx, sz), vec3(0), 0, rng.range(16.f, 34.f), col, 0, rng.next());
+        }
+    }
+    for (int i = 0; i < 26; ++i) {
+        float x = rng.range(4, 150), z = rng.range(4, 73);
+        if (keepClear(x, z, 1.2f) || hillAmount(x, z) > 0.2f) continue;
+        vec3 g0 = ground(x, z);
+        float R = rng.range(9.f, 15.f), H = rng.range(9.f, 20.f);
+        addPrim(P_CYLM, g0 - vec3(0, 6, 0), vec3(0), R, H + 6, 0, CS_STUMP, rng.next());
+        for (int k = 0; k < 4; ++k) {
+            float a = k * 1.571f + rng.f();
+            addPrim(P_TRUNK, g0 + vec3(0, 5, 0), g0 + vec3(std::cos(a) * R * 2.1f, -5, std::sin(a) * R * 2.1f), R * 0.38f, 1.5f, Mat::Bark, 0, rng.next());
+        }
+        for (int k = 0; k < 3; ++k) {
+            float a = rng.f() * 6.28f;
+            addPrim(P_MUSHROOM, ground(x + std::cos(a) * (R + 5) / VPM, z + std::sin(a) * (R + 5) / VPM), vec3(0), rng.range(2.f, 4.f), rng.range(2.f, 5.f), Mat::MushCap, 0, rng.next());
+        }
+    }
+    // ---- camp at the start: fire, log seats, bedroll and pack ----
+    {
+        float fx = 18.8f, fz = 9.6f;
+        addPrim(P_CAMPFIRE, ground(fx, fz), vec3(0), 0, 0, 0, 0, rng.next());
+        info.lights.push_back({ vec3(fx, terrainHeight(fx, fz) + 0.45f, fz), vec3(3.4f, 1.5f, 0.4f) });
+        addPrim(P_LOG, ground(fx - 1.0f, fz - 0.9f) + vec3(0, 6, 0), ground(fx + 0.6f, fz - 1.2f) + vec3(0, 6, 0), 7, 7, Mat::Bark, 0, rng.next());
+        addPrim(P_LOG, ground(fx + 1.2f, fz + 0.1f) + vec3(0, 6, 0), ground(fx + 0.9f, fz + 1.3f) + vec3(0, 6, 0), 7, 6.5f, Mat::Bark, 0, rng.next());
+        vec3 b = ground(fx - 1.3f, fz + 0.8f);
+        addPrim(P_BOXM, b + vec3(-10, 0, -34), b + vec3(12, 3, 34), 0, 0, Mat::ClothBlue, BS_PLAIN, rng.next());
+        addPrim(P_BOXM, b + vec3(-10, 3, 26), b + vec3(12, 7, 34), 0, 0, Mat::ClothBlueDark, BS_PLAIN, rng.next());
+        addPrim(P_BOXM, b + vec3(18, 0, -30), b + vec3(34, 14, -16), 0, 0, Mat::Leather, BS_PLAIN, rng.next());
+        addPrim(P_BOXM, b + vec3(18, 14, -30), b + vec3(34, 16, -16), 0, 0, Mat::LeatherDark, BS_PLAIN, rng.next());
+    }
+    // ---- signpost where the castle road leaves the cave path ----
+    {
+        vec3 s0 = ground(47.6f, 29.0f);
+        addPrim(P_BEAM, s0 - vec3(0, 4, 0), s0 + vec3(0, 74, 0), 2.3f, 2.3f, Mat::Bark, 0, rng.next());
+        addPrim(P_BOXM, s0 + vec3(3, 56, -1), s0 + vec3(44, 67, 1), 0, 0, Mat::Plank, BS_PLANKS_Y, rng.next());
+        addPrim(P_BOXM, s0 + vec3(44, 59, -1), s0 + vec3(48, 64, 1), 0, 0, Mat::Plank, BS_PLAIN, rng.next());
+        addPrim(P_BOXM, s0 + vec3(-1, 40, 3), s0 + vec3(1, 51, 40), 0, 0, Mat::Plank, BS_PLANKS_Y, rng.next());
+        addPrim(P_BOXM, s0 + vec3(10, 60, 1), s0 + vec3(36, 63, 2), 0, 0, Mat::Black, BS_PLAIN, rng.next());
+    }
+    // ---- lamp posts along the castle road ----
+    {
+        float carry = 5.f; int side = 1;
+        for (size_t i = 0; i + 1 < sizeof(kPath2) / sizeof(kPath2[0]); ++i) {
+            vec2 a = kPath2[i], b = kPath2[i + 1], d = normalize(b - a), nrm(-d.y, d.x);
+            float L = length(b - a);
+            for (float t = carry; t < L; t += 9.5f) {
+                vec2 p = a + d * t + nrm * (1.9f * side);
+                if (p.x > kCastle.x - 24.5f) break;
+                float h = terrainHeight(p.x, p.y);
+                uint32_t dir = std::fabs(nrm.x) > std::fabs(nrm.y) ? (nrm.x * side > 0 ? 1u : 0u) : (nrm.y * side > 0 ? 3u : 2u);   // arm reaches over the road
+                addPrim(P_LAMP, vec3(p.x, h, p.y) * VPM, vec3(0), 0, 88, 0, 0, (rng.next() & ~3u) | dir);
+                static const vec2 dv[4] = { {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
+                info.lights.push_back({ vec3(p.x + dv[dir].x * 0.28f, h + 1.9f, p.y + dv[dir].y * 0.28f), kLampLight });
+                side = -side;
+                carry = t + 9.5f - L;
+            }
+        }
+    }
+    // ---- paddock with hay stacks and a scarecrow ----
+    {
+        auto fence = [&](vec2 a, vec2 b) {
+            float L = length(b - a);
+            int pieces = std::max(1, (int)std::round(L / 3.f));
+            for (int i = 0; i < pieces; ++i) {
+                vec2 p0 = mix(a, b, (float)i / pieces), p1 = mix(a, b, (float)(i + 1) / pieces);
+                addPrim(P_FENCE, ground(p0.x, p0.y), ground(p1.x, p1.y), 0, 0, 0, 0, rng.next());
+            }
+        };
+        fence({83, 49}, {88.5f, 49}); fence({91.5f, 49}, {97, 49}); fence({97, 49}, {97, 64}); fence({97, 64}, {83, 64}); fence({83, 64}, {83, 49});
+        for (int i = 0; i < 5; ++i) {
+            float x = rng.range(85.5f, 94.5f), z = rng.range(52.f, 62.f);
+            addPrim(P_CYLM, ground(x, z) - vec3(0, 3, 0), vec3(0), rng.range(30.f, 42.f), rng.range(42.f, 58.f), 0, CS_HAYSTACK, rng.next());
+        }
+        vec3 sc = ground(90.f, 57.f);
+        addPrim(P_BEAM, sc, sc + vec3(0, 70, 0), 2.2f, 2.2f, Mat::Plank, 0, rng.next());
+        addPrim(P_BEAM, sc + vec3(-24, 52, 0), sc + vec3(24, 52, 0), 1.8f, 1.8f, Mat::Plank, 0, rng.next());
+        addPrim(P_BOXM, sc + vec3(-10, 26, -4), sc + vec3(10, 56, 4), 0, 0, Mat::ClothRedDark, BS_PLAIN, rng.next());
+        addPrim(P_BOXM, sc + vec3(-22, 49, -3), sc + vec3(22, 55, 3), 0, 0, Mat::ClothRedDark, BS_PLAIN, rng.next());
+        addPrim(P_CYLM, sc + vec3(0, 58, 0), vec3(0), 8, 13, 0, CS_HAYSTACK, rng.next());
+        addPrim(P_ROOF, sc + vec3(0, 68, 0), vec3(0), 13, 10, Mat::Thatch, 0, rng.next());
+        for (int i = 0; i < 6; ++i) {       // bales waiting by the gate
+            vec3 b0 = ground(86.f + (i % 3) * 1.1f, 50.6f + (i / 3) * 0.7f);
+            addPrim(P_BOXM, b0, b0 + vec3(38, 18, 24), 0, 0, 0, BS_HAY, rng.next());
+        }
+    }
+    // ---- graveyard beyond the castle ----
+    {
+        for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) {
+            if (rng.f() < 0.18f) continue;
+            float x = 138.8f + i * 2.7f + rng.range(-0.3f, 0.3f), z = 44.f + j * 3.3f + rng.range(-0.3f, 0.3f);
+            addPrim(P_GRAVE, ground(x, z), vec3(0), rng.range(6.5f, 9.5f), rng.range(20.f, 32.f), 0, 0, rng.next() & ~1u);
+            vec3 m0 = ground(x + 0.9f, z);
+            addPrim(P_ROCK, m0 + vec3(0, -2, 0), vec3(34, 6, 16), 0, 0, Mat::Pebble, 0, rng.next());     // grave mound
+            if (rng.f() < 0.25f) addPrim(P_SKULL, m0 + vec3(rng.range(-10, 10), 6, rng.range(-8, 8)), vec3(0), 4.4f, 0, Mat::Bone, 0, rng.next());
+        }
+        auto fence = [&](vec2 a, vec2 b) {
+            int pieces = std::max(1, (int)std::round(length(b - a) / 3.f));
+            for (int i = 0; i < pieces; ++i) {
+                vec2 p0 = mix(a, b, (float)i / pieces), p1 = mix(a, b, (float)(i + 1) / pieces);
+                addPrim(P_FENCE, ground(p0.x, p0.y), ground(p1.x, p1.y), 0, 0, 0, 0, rng.next());
+            }
+        };
+        fence({137, 42}, {149, 42}); fence({149, 42}, {149, 56}); fence({149, 56}, {137, 56}); fence({137, 56}, {137, 51}); fence({137, 47}, {137, 42});
+        makeDeadTree(rng, 147.3f, 43.8f, terrainHeight(147.3f, 43.8f));
+        makeDeadTree(rng, 139.f, 54.6f, terrainHeight(139.f, 54.6f));
+        float lh = terrainHeight(136.4f, 46.6f);
+        addPrim(P_LAMP, vec3(136.4f, lh, 46.6f) * VPM, vec3(0), 0, 80, 0, 0, (rng.next() & ~3u) | 2u);
+        info.lights.push_back({ vec3(136.4f, lh + 1.7f, 46.9f), vec3(1.2f, 1.6f, 1.4f) });
+    }
+    printf("  second pass: %d more trees, %zu primitives in all\n", n, gPrims.size());
+}
+
+// ---------------------------------------------------------------------------
+// The castle: curtain wall with corner towers, gatehouse, keep, courtyard, and the bridge over the moat.
+// ---------------------------------------------------------------------------
+
+void buildCastle(WorldInfo& info, uint32_t seed) {
+    noise::Rng rng(seed ^ 0xCA571Eu);
+    const float cx = kCastle.x * VPM, cz = kCastle.y * VPM, y0 = kYardY * VPM;
+    auto P = [&](float x, float y, float z) { return vec3(cx + x, y0 + y, cz + z); };
+    auto wall = [&](float x0, float z0, float x1, float z1, float h, int sides) { addPrim(P_WALL, P(x0, -24, z0), P(x1, h, z1), 36, 12, 1, (uint8_t)sides, rng.next()); };
+    auto air = [&](float x0, float ya, float z0, float x1, float yb, float z1, int arch = 0) { addPrim(P_AIR, P(x0, ya, z0), P(x1, yb, z1), 0, 0, 0, (uint8_t)arch, rng.next()); };
+    auto box = [&](int style, uint8_t mat, float x0, float ya, float z0, float x1, float yb, float z1) { addPrim(P_BOXM, P(x0, ya, z0), P(x1, yb, z1), 0, 0, mat, (uint8_t)style, rng.next()); };
+    auto cyl = [&](int style, uint8_t mat, float x, float y, float z, float R, float H) { addPrim(P_CYLM, P(x, y, z), vec3(0), R, H, mat, (uint8_t)style, rng.next()); };
+    auto beam = [&](uint8_t mat, vec3 a, vec3 b, float r, int style = 0) { addPrim(P_BEAM, a, b, r, r, mat, (uint8_t)style, rng.next()); };
+    auto tower = [&](float x, float z, float R, float base, float top, float parapet, int slits) { addPrim(P_TOWER, P(x, base, z), vec3(parapet, 12, 0), R, top - base, 0, (uint8_t)slits, rng.next()); };
+    auto roof = [&](float x, float y, float z, float R, float H, int pyramid = 0, uint8_t mat = Mat::RoofTile) { addPrim(P_ROOF, P(x, y, z), vec3(0), R, H, mat, (uint8_t)pyramid, rng.next()); };
+    auto torch = [&](float x, float y, float z) {
+        addPrim(P_TORCH, P(x, y, z), vec3(0), 0, 0, Mat::TorchWood, 0, rng.next());
+        info.lights.push_back({ P(x, y + 19, z) / VPM, kTorchLight });
+    };
+    auto flag = [&](float x, float y, float z, uint8_t cloth) {
+        beam(Mat::BowWood, P(x, y, z), P(x, y + 70, z), 1.3f);
+        box(BS_PLAIN, cloth, x + 1, y + 44, z, x + 34, y + 68, z + 2);
+        box(BS_PLAIN, Mat::Gold, x + 1, y + 54, z, x + 34, y + 58, z + 2);
+        box(BS_PLAIN, Mat::Brass, x - 1, y + 70, z - 1, x + 2, y + 73, z + 2);
+    };
+
+    // ---- curtain wall, 6 m high with a crenellated wall walk ----
+    wall(-480, -480, 480, -416, 240, 4);
+    wall(-480, 416, 480, 480, 240, 8);
+    wall(416, -480, 480, 480, 240, 2);
+    wall(-480, -480, -416, 480, 240, 1);
+    // ---- corner towers standing in the moat: two with battlements, two with conical roofs ----
+    for (int i = 0; i < 4; ++i) {
+        float tx = (i & 1) ? 470.f : -470.f, tz = (i & 2) ? 470.f : -470.f;
+        bool roofed = i == 1 || i == 2;
+        tower(tx, tz, 120, -104, 360, roofed ? 0 : 36, 6);
+        if (roofed) { roof(tx, 360, tz, 134, 210); flag(tx, 562, tz, i == 1 ? Mat::ClothRed : Mat::ClothBlue); }
+    }
+    // ---- gatehouse on the west side ----
+    wall(-530, -150, -380, 150, 340, 15);
+    for (int s = -1; s <= 1; s += 2) {
+        tower(-530, s * 150.f, 66, -104, 420, 0, 4);
+        roof(-530, 420, s * 150.f, 78, 140);
+        flag(-530, 552, s * 150.f, Mat::ClothRed);
+    }
+    air(-545, 0, -56, -370, 150, 56, 1);                                     // gate passage
+    box(BS_GRID, Mat::Iron, -500, 98, -56, -496, 150, 56);                   // raised portcullis
+    box(BS_DOOR, Mat::Plank, -470, 0, -56, -396, 124, -52);                  // doors folded back against the passage walls
+    box(BS_DOOR, Mat::Plank, -470, 0, 52, -396, 124, 56);
+    box(BS_BANNER, 0, -533, 176, -46, -530, 296, -14);
+    box(BS_BANNER, 0, -533, 176, 14, -530, 296, 46);
+    torch(-374, 96, -84); torch(-374, 96, 84);
+    beam(Mat::Chain, P(-532, 206, -52), P(-650, 34, -60), 1.3f, 1);          // drawbridge chains
+    beam(Mat::Chain, P(-532, 206, 52), P(-650, 34, 60), 1.3f, 1);
+    // ---- keep: 8.5 m square, 13 m high, with a hall on the ground floor ----
+    wall(60, -170, 400, 170, 520, 15);
+    air(100, 0, -130, 360, 150, 130);
+    air(40, 0, -30, 104, 104, 30, 1);                                        // doorway
+    for (int s = -1; s <= 1; s += 2) {
+        air(190, 64, s > 0 ? 126.f : -176.f, 206, 120, s > 0 ? 176.f : -126.f, 2);   // hall windows
+        air(270, 64, s > 0 ? 126.f : -176.f, 286, 120, s > 0 ? 176.f : -126.f, 2);
+    }
+    for (int row = 0; row < 2; ++row) {
+        float wy = row ? 390.f : 236.f;
+        for (int k = -1; k <= 1; ++k) {
+            box(BS_WINDOW, 0, 60, wy, k * 100.f - 11, 63, wy + 56, k * 100.f + 11);
+            box(BS_WINDOW, 0, 397, wy, k * 100.f - 11, 400, wy + 56, k * 100.f + 11);
+            box(BS_WINDOW, 0, 230 + k * 100.f - 11, wy, -170, 230 + k * 100.f + 11, wy + 56, -167);
+            box(BS_WINDOW, 0, 230 + k * 100.f - 11, wy, 167, 230 + k * 100.f + 11, wy + 56, 170);
+        }
+    }
+    for (int i = 0; i < 4; ++i) {                                            // corner turrets
+        float tx = (i & 1) ? 400.f : 60.f, tz = (i & 2) ? 170.f : -170.f;
+        tower(tx, tz, 46, 400, 610, 0, 4);
+        roof(tx, 610, tz, 54, 110);
+    }
+    roof(230, 520, 0, 122, 120, 1);
+    flag(230, 632, 0, Mat::ClothBlue);
+    box(BS_BANNER, 0, 57, 110, -66, 60, 216, -38);
+    box(BS_BANNER, Mat::ClothBlue, 57, 110, 38, 60, 216, 66);
+    torch(56, 76, -50); torch(56, 76, 50);
+    // hall furniture: long table and benches, hearth, throne, casks
+    box(BS_PLANKS_X, Mat::Plank, 150, 28, -18, 300, 32, 18);
+    for (int i = 0; i < 4; ++i) box(BS_PLAIN, Mat::PlankDark, (i & 1) ? 292.f : 154.f, 0, (i & 2) ? 10.f : -14.f, (i & 1) ? 296.f : 158.f, 28, (i & 2) ? 14.f : -10.f);
+    for (int s = -1; s <= 1; s += 2) {
+        box(BS_PLANKS_X, Mat::Plank, 156, 15, s * 36.f - 6, 294, 18, s * 36.f + 6);
+        box(BS_PLAIN, Mat::PlankDark, 160, 0, s * 36.f - 4, 164, 15, s * 36.f + 4);
+        box(BS_PLAIN, Mat::PlankDark, 286, 0, s * 36.f - 4, 290, 15, s * 36.f + 4);
+    }
+    box(BS_PLAIN, Mat::Gold, 176, 32, -3, 181, 40, 3); box(BS_PLAIN, Mat::Brass, 222, 32, -6, 234, 34, 6);   // goblet and platter
+    box(BS_PLAIN, Mat::FlowerRed, 225, 34, -3, 231, 37, 3); box(BS_PLAIN, Mat::Steel, 262, 32, -2, 266, 39, 2);
+    air(360, 0, -44, 384, 64, 44, 2);                                        // hearth in the east wall
+    box(BS_PLAIN, Mat::Ember, 363, 0, -26, 380, 4, 26);
+    beam(Mat::BarkDark, P(366, 6, -22), P(376, 9, 20), 3.2f); beam(Mat::Black, P(372, 7, -18), P(364, 11, 16), 2.6f);
+    box(BS_PLAIN, Mat::Flame, 366, 10, -12, 376, 20, 12); box(BS_PLAIN, Mat::FlameCore, 369, 9, -6, 374, 16, 6);
+    box(BS_PLAIN, Mat::CastleStoneLight, 352, 64, -52, 362, 72, 52);          // mantel
+    info.lights.push_back({ P(340, 30, 0) / VPM, vec3(3.6f, 1.6f, 0.4f) });
+    box(BS_PLAIN, Mat::PlankDark, 316, 0, -112, 344, 20, -86);               // throne on a dais
+    box(BS_PLAIN, Mat::ClothRed, 318, 20, -110, 342, 24, -88); box(BS_PLAIN, Mat::PlankDark, 316, 0, -118, 344, 70, -112);
+    box(BS_PLAIN, Mat::Gold, 316, 70, -118, 344, 74, -112); box(BS_PLAIN, Mat::Gem, 328, 60, -112, 332, 64, -111);
+    box(BS_PAVED, 0, 300, 0, -130, 360, 6, -70);
+    cyl(CS_BARREL, 0, 120, 0, 104, 14, 38); cyl(CS_BARREL, 0, 150, 0, 110, 14, 38); cyl(CS_BARREL, 0, 134, 38, 106, 12, 32);
+    box(BS_CRATE, 0, 110, 0, -124, 140, 28, -94); box(BS_CRATE, 0, 116, 28, -120, 138, 48, -98);
+    torch(110, 70, 122); torch(350, 70, 122); torch(110, 70, -124);
+    box(BS_PLAIN, Mat::ClothRedDark, 150, 0, -64, 300, 1, 64);               // carpet with a gold border
+    box(BS_PLAIN, Mat::Gold, 150, 0, -64, 300, 1, -61); box(BS_PLAIN, Mat::Gold, 150, 0, 61, 300, 1, 64);
+    // ---- stair up to the wall walk along the north wall ----
+    addPrim(P_STAIRS, P(-330, 0, -416), P(30, 240, -372), 0, 0, 0, 0, rng.next());
+    // ---- courtyard ----
+    cyl(CS_WELL, 0, -190, 0, 240, 34, 34);
+    beam(Mat::Plank, P(-222, 0, 240), P(-222, 92, 240), 2.6f); beam(Mat::Plank, P(-158, 0, 240), P(-158, 92, 240), 2.6f);
+    beam(Mat::PlankDark, P(-224, 84, 240), P(-156, 84, 240), 2.2f);
+    roof(-190, 90, 240, 50, 36, 1, Mat::Thatch);
+    beam(Mat::Rope, P(-190, 84, 240), P(-190, 44, 240), 0.8f); cyl(CS_BARREL, 0, -190, 34, 240, 6, 10);
+    // market stall
+    for (int i = 0; i < 4; ++i) beam(Mat::Plank, P((i & 1) ? -150.f : -250.f, 0, (i & 2) ? -212.f : -290.f), P((i & 1) ? -150.f : -250.f, 84, (i & 2) ? -212.f : -290.f), 2.2f);
+    box(BS_AWNING, 0, -258, 80, -298, -142, 84, -204);
+    box(BS_AWNING, 0, -258, 74, -207, -142, 80, -204);
+    box(BS_PLANKS_X, Mat::Plank, -246, 0, -286, -154, 34, -262);
+    box(BS_PLAIN, Mat::Fruit, -240, 34, -282, -222, 38, -266); box(BS_PLAIN, Mat::FlowerYellow, -216, 34, -282, -198, 37, -266);
+    box(BS_PLAIN, Mat::Leaf2, -192, 34, -282, -176, 39, -266); box(BS_PLAIN, Mat::Bone, -170, 34, -280, -158, 37, -268);
+    box(BS_CRATE, 0, -140, 0, -280, -112, 26, -252); box(BS_CRATE, 0, -136, 26, -276, -116, 44, -256); box(BS_CRATE, 0, -108, 0, -272, -84, 22, -248);
+    cyl(CS_BARREL, 0, -268, 0, -236, 13, 36);
+    // barrels and sacks by the keep
+    cyl(CS_BARREL, 0, 30, 0, -230, 14, 38); cyl(CS_BARREL, 0, 2, 0, -222, 14, 38); cyl(CS_BARREL, 0, 18, 0, -256, 14, 38); cyl(CS_BARREL, 0, 16, 38, -238, 12, 34);
+    box(BS_HAY, 0, 40, 0, -290, 76, 16, -266); box(BS_HAY, 0, 44, 16, -288, 72, 30, -268);
+    // training ground: straw dummies and hay bales
+    for (int i = 0; i < 3; ++i) {
+        float dx = -120.f + i * 70.f, dzz = 330.f + (i & 1) * 26.f;
+        beam(Mat::Plank, P(dx, 0, dzz), P(dx, 60, dzz), 2.4f);
+        beam(Mat::Plank, P(dx - 18, 46, dzz), P(dx + 18, 46, dzz), 2.0f);
+        box(BS_HAY, 0, dx - 8, 22, dzz - 5, dx + 8, 50, dzz + 5);
+        cyl(CS_HAYSTACK, 0, dx, 58, dzz, 8, 12);
+        box(BS_PLAIN, Mat::ClothRedDark, dx - 8, 34, dzz + 5, dx + 8, 38, dzz + 6);
+    }
+    box(BS_HAY, 0, -220, 0, 350, -180, 20, 374); box(BS_HAY, 0, -216, 20, 352, -184, 38, 372); box(BS_HAY, 0, -170, 0, 356, -146, 18, 396);
+    box(BS_PLANKS_X, Mat::Plank, -300, 0, 392, -240, 4, 414);                // weapon rack against the south wall
+    for (int i = 0; i < 5; ++i) beam(i & 1 ? Mat::Steel : Mat::BowWood, P(-294 + i * 12.f, 4, 404), P(-294 + i * 12.f, 70, 413), 1.0f);
+    beam(Mat::PlankDark, P(-300, 50, 412), P(-240, 50, 412), 1.6f);
+    // stable lean-to against the south wall
+    for (int i = 0; i < 3; ++i) beam(Mat::Plank, P(150.f + i * 115.f, 0, 330), P(150.f + i * 115.f, 96, 330), 2.8f);
+    box(BS_THATCH, 0, 138, 94, 318, 392, 101, 352); box(BS_THATCH, 0, 138, 101, 352, 392, 108, 386); box(BS_THATCH, 0, 138, 108, 386, 392, 115, 416);
+    cyl(CS_HAYSTACK, 0, 340, 0, 384, 36, 46);
+    box(BS_HAY, 0, 270, 0, 380, 300, 18, 410); box(BS_HAY, 0, 236, 0, 384, 266, 18, 412); box(BS_HAY, 0, 252, 18, 386, 284, 34, 410);
+    box(BS_PLANKS_X, Mat::Plank, 160, 0, 392, 226, 14, 412); box(BS_PLAIN, Mat::Water0, 163, 5, 395, 223, 12, 409);   // water trough
+    beam(Mat::PlankDark, P(150, 40, 330), P(380, 40, 330), 1.8f);            // hitching rail
+    // cart inside the gate
+    box(BS_PLANKS_X, Mat::Plank, -340, 22, 150, -250, 26, 196);
+    box(BS_PLANKS_Y, Mat::Plank, -340, 26, 150, -250, 42, 153); box(BS_PLANKS_Y, Mat::Plank, -340, 26, 193, -250, 42, 196);
+    box(BS_PLANKS_Y, Mat::Plank, -343, 26, 150, -340, 42, 196);
+    addPrim(P_DISC, P(-312, 19, 146), vec3(0), 19, 2, 0, 1, rng.next()); addPrim(P_DISC, P(-312, 19, 200), vec3(0), 19, 2, 0, 1, rng.next());
+    beam(Mat::PlankDark, P(-312, 19, 146), P(-312, 19, 200), 1.8f);
+    beam(Mat::Plank, P(-250, 24, 156), P(-196, 6, 156), 1.8f); beam(Mat::Plank, P(-250, 24, 190), P(-196, 6, 190), 1.8f);
+    box(BS_HAY, 0, -332, 26, 156, -296, 44, 190); cyl(CS_BARREL, 0, -272, 26, 173, 12, 30);
+    torch(-200, 0, 60); torch(40, 0, 300);                                   // standing torches in the yard
+    // ---- bridge over the moat ----
+    addPrim(P_BRIDGE, P(-828, 0, 0), P(-536, 0, 0), 64, 0, 0, 0, rng.next());
+    for (int s = -1; s <= 1; s += 2) {
+        float lx = kCastle.x - 21.2f, lz = kCastle.y + s * 2.3f, lh = terrainHeight(lx, lz);
+        addPrim(P_LAMP, vec3(lx, lh, lz) * VPM, vec3(0), 0, 88, 0, 0, (rng.next() & ~3u) | (s > 0 ? 3u : 2u));
+        info.lights.push_back({ vec3(lx, lh + 2.0f, lz - s * 0.28f), kLampLight });
     }
 }
 
@@ -516,60 +1470,7 @@ void placeTrees(Gen& g, uint32_t seed) {
         if (length(vec2(x, z) - vec2(kEntrance.x, kEntrance.z)) < 8.f) continue;
         if (rng.f() < 0.12f) continue;
         bool pine = rng.f() < 0.4f || hill > 0.5f;
-        uint32_t s = rng.next();
-        vec3 base = vec3(x, h - 0.4f, z) * VPM;
-        if (!pine) {
-            float H = rng.range(4.5f, 6.5f) * VPM, r0 = rng.range(0.32f, 0.48f) * VPM;
-            vec3 lean(rng.range(-0.4f, 0.4f) * VPM, 0, rng.range(-0.4f, 0.4f) * VPM);
-            vec3 mid = base + vec3(0, H * 0.5f, 0) + lean * 0.4f;
-            vec3 top = base + vec3(0, H, 0) + lean;
-            addPrim(P_TRUNK, base, mid, r0, r0 * 0.78f, Mat::Bark, 0, s);
-            addPrim(P_TRUNK, mid, top, r0 * 0.78f, r0 * 0.5f, Mat::Bark, 0, s + 1);
-            int nr = rng.irange(4, 6);
-            for (int i = 0; i < nr; ++i) {
-                float a = (i + rng.f() * 0.5f) / nr * 6.2832f;
-                vec3 dir(std::cos(a), -0.55f, std::sin(a));
-                vec3 start = base + vec3(0, 0.45f * VPM, 0);
-                addPrim(P_TRUNK, start, start + dir * rng.range(1.0f, 1.6f) * VPM, r0 * 0.45f, 0.05f * VPM, Mat::Bark, 0, s + 10 + i);
-            }
-            uint8_t tint = rng.f() < 0.2f ? Mat::LeafAutumn : 0;
-            int nb = rng.irange(3, 5);
-            for (int i = 0; i < nb; ++i) {
-                float a = rng.f() * 6.2832f, pitch = rng.range(0.45f, 0.95f);
-                float len = rng.range(1.6f, 2.8f) * VPM;
-                vec3 st = base + vec3(0, H * rng.range(0.55f, 0.9f), 0) + lean * 0.7f;
-                vec3 dir = normalize(vec3(std::cos(a), pitch, std::sin(a)));
-                vec3 en = st + dir * len;
-                addPrim(P_TRUNK, st, en, r0 * 0.38f, 0.06f * VPM, Mat::Bark, 0, s + 20 + i);
-                addPrim(P_LEAVES, en + vec3(0, 0.3f * VPM, 0), vec3(0), rng.range(1.3f, 1.9f) * VPM, 0, Mat::Leaf1, tint, s + 40 + i);
-            }
-            addPrim(P_LEAVES, top + vec3(0, 0.6f * VPM, 0), vec3(0), rng.range(1.9f, 2.4f) * VPM, 0, Mat::Leaf1, tint, s + 60);
-            int stubs = rng.irange(1, 3);                       // broken-off branch stubs on the trunk
-            for (int i = 0; i < stubs; ++i) {
-                float a = rng.f() * 6.2832f;
-                vec3 st = base + vec3(0, H * rng.range(0.22f, 0.5f), 0) + lean * 0.2f;
-                vec3 dir = normalize(vec3(std::cos(a), 0.45f, std::sin(a)));
-                addPrim(P_TRUNK, st, st + dir * (r0 + rng.range(0.12f, 0.3f) * VPM), r0 * 0.24f, r0 * 0.16f, Mat::Bark, 0, s + 80 + i);
-            }
-        } else {
-            float H = rng.range(8.f, 11.f) * VPM, r0 = rng.range(0.28f, 0.38f) * VPM;
-            vec3 top = base + vec3(0, H, 0);
-            addPrim(P_TRUNK, base, top, r0, 0.06f * VPM, Mat::Bark, 0, s);
-            for (int i = 0; i < 3; ++i) {
-                float a = (i + rng.f() * 0.5f) / 3 * 6.2832f;
-                vec3 st = base + vec3(0, 0.3f * VPM, 0);
-                addPrim(P_TRUNK, st, st + vec3(std::cos(a), -0.6f, std::sin(a)) * 1.0f * VPM, r0 * 0.4f, 0.04f * VPM, Mat::Bark, 0, s + 5 + i);
-            }
-            int layers = rng.irange(5, 7);
-            float y0 = 2.2f * VPM;
-            for (int i = 0; i < layers; ++i) {
-                float f = (float)i / layers;
-                float yb = mix(y0, H * 0.92f, f);
-                float lh = (H - y0) / layers * 1.7f;
-                float rad = (std::pow(1.f - f, 0.9f) * 1.7f + 0.45f) * VPM;
-                addPrim(P_CONE, base + vec3(0, yb + lh, 0), base + vec3(0, yb, 0), rad, 0, Mat::Needle0, 0, s + 30 + i);
-            }
-        }
+        makeTree(rng, x, z, h, pine);
         // mushrooms near some trees
         if (rng.f() < 0.35f) {
             int nm = rng.irange(2, 5);
@@ -646,14 +1547,61 @@ void buildColumns(Gen& g, int threads) {
                 float mx = (x + 0.5f) / VPM, mz = (z + 0.5f) / VPM;
                 float hill;
                 float h = terrainHeight(mx, mz, &hill);
-                Column c{ h * VPM, S_GRASS, 0, 0, 0 };
+                Column c{ h * VPM, S_GRASS, 0, 0, 0, 0, 0 };
+                bool special = false;
+                if (mx > 82.f) {
+                    float dB = castleBox(mx, mz);
+                    vec2 q = abs(vec2(mx, mz) - kCastle);
+                    if (dB <= 0.15f) {
+                        special = true;
+                        float inner = std::max(q.x, q.y);
+                        if (dB > -0.6f) c.surf = S_MASON;
+                        else if (inner < 12.2f) {
+                            bool raised;
+                            cobble(x, z, &raised);
+                            c.surf = S_COBBLE;
+                            if (raised) c.h += 1.f;
+                            if (!raised && inner < 10.3f && (noise::hash2i(x, z, 21) % 23u) == 0 && fbm2(mx * 0.4f, mz * 0.4f, 2) > 0.22f) c.blade = (uint8_t)(1 + noise::hash2i(x, z, 22) % 4u);   // weeds in the joints
+                        } else {
+                            c.surf = S_LAWN;
+                            if (noise::hash2f(x, z, 23) < 0.6f) c.blade = (uint8_t)(1 + noise::hash2i(x, z, 24) % 3u);
+                        }
+                    } else if (c.h < (float)kWaterTop) {
+                        special = true;
+                        Channel ch = channelAt(mx, mz);
+                        c.surf = S_BED;
+                        int dir = (int)std::floor(std::atan2(ch.flow.y, ch.flow.x) / 0.7853982f + 0.5f) & 7;
+                        c.water = (uint8_t)(1 + dir);
+                        float depth = (float)kWaterTop - c.h;
+                        uint32_t hh = noise::hash2i(x, z, 31);
+                        float clump = fbm2(mx * 0.35f, mz * 0.35f, 2);
+                        if (depth < 16.f && clump > 0.05f && (hh & 3) == 0) {                 // reeds and cattails in the shallows
+                            c.kind = 1;
+                            c.blade = (uint8_t)(depth + 14 + (hh >> 8) % 20u);
+                            if (((hh >> 16) % 5u) == 0) c.flower = Mat::ReedHead;
+                        } else if (ch.moat && depth > 12.f) c.kind = 2;
+                    } else {
+                        Channel ch = channelAt(mx, mz);
+                        if (ch.d < 4.2f && c.h < (float)kWaterTop + 9.f) {
+                            special = true;
+                            c.surf = S_SHORE;
+                            uint32_t hh = noise::hash2i(x, z, 32);
+                            if (fbm2(mx * 0.35f, mz * 0.35f, 2) > 0.0f && (hh & 7) < 3) {
+                                c.kind = 1;
+                                c.blade = (uint8_t)(10 + (hh >> 8) % 18u);
+                                if (((hh >> 16) % 6u) == 0) c.flower = Mat::ReedHead;
+                            }
+                        }
+                    }
+                }
                 // slope from neighbors
                 float hx = terrainHeight(mx + 0.25f, mz) - terrainHeight(mx - 0.25f, mz);
                 float hz = terrainHeight(mx, mz + 0.25f) - terrainHeight(mx, mz - 0.25f);
                 float slope = std::sqrt(hx * hx + hz * hz) / 0.5f;
                 float dp = distToPath(vec2(mx, mz));
                 float entr = length(vec2(mx, mz) - vec2(kEntrance.x, kEntrance.z));
-                if (slope > 0.9f || (hill > 0.35f && slope > 0.55f)) c.surf = S_ROCK;
+                if (special) {}
+                else if (slope > 0.9f || (hill > 0.35f && slope > 0.55f)) c.surf = S_ROCK;
                 else if (hill > 0.3f) c.surf = fbm2(mx * 0.25f, mz * 0.25f, 3) > 0.05f ? S_MOSSROCK : S_ROCK;
                 else if (dp < 1.1f + 0.3f * perlin2(mx * 0.5f, mz * 0.5f)) c.surf = S_PATH;
                 else if (fbm2(mx * 0.08f, mz * 0.08f, 2) > 0.18f) c.surf = S_LITTER;
@@ -674,6 +1622,10 @@ void buildColumns(Gen& g, int threads) {
                         c.dry = perlin2(mx * 0.1f + 9.f, mz * 0.1f) > 0.35f;
                     }
                 }
+                if (!c.blade && c.surf == S_LITTER && !special) {                      // fallen leaves on the forest floor
+                    uint32_t lh = noise::hash2i(x, z, 41);
+                    if ((lh % 100u) < 9) { c.blade = 1; c.flower = (lh >> 8) & 3 ? Mat::LeafAutumn : Mat::Leaf0; }
+                }
                 g.cols[(size_t)z * d.x + x] = c;
             }
         }
@@ -690,6 +1642,7 @@ void buildColumns(Gen& g, int threads) {
         size_t bi = (size_t)(z >> 3) * g.bcx + (x >> 3);
         g.bMin[bi] = std::min(g.bMin[bi], c.h);
         g.bMax[bi] = std::max(g.bMax[bi], std::ceil(c.h) + c.blade);
+        if (c.water) g.bMax[bi] = std::max(g.bMax[bi], (float)kWaterTop + 2.f);
     }
     g.bMin3 = g.bMin;
     for (int z = 0; z < g.bcz; ++z) for (int x = 0; x < g.bcx; ++x) {
@@ -861,7 +1814,7 @@ void stamp(VoxelWorld& w, const Prim& p, bool overwrite) {
     ivec3 a = max(ivec3(floor(p.bmin)), ivec3(0)), b = min(ivec3(ceil(p.bmax)), w.dim - 1);
     for (int z = a.z; z <= b.z; ++z) for (int y = a.y; y <= b.y; ++y) for (int x = a.x; x <= b.x; ++x) {
         uint8_t m = evalPrim(p, vec3(x + 0.5f, y + 0.5f, z + 0.5f), x, y, z);
-        if (!m) continue;
+        if (!m || m == kAir) continue;
         if (!overwrite && w.get(x, y, z) != 0) continue;
         w.set(x, y, z, m);
     }
@@ -974,7 +1927,70 @@ void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
         mk(P_TORCH, tp, vec3(0), 0, 0, Mat::TorchWood);
         info.lights.push_back({ (tp + vec3(-s * 6.f, 19, 0)) / VPM, vec3(3.2f, 1.5f, 0.45f) });
     }
-    for (const Prim& p : deco) stamp(w, p, p.type == P_CRYSTAL);
+    // ---- second pass: mine timbers and hanging roots near the mouth, cobwebs, the troll's hoard ----
+    int webs = 0, frames = 0;
+    for (size_t ei = 0; ei < gCave.size(); ++ei) {
+        const CaveElem& e = gCave[ei];
+        if (e.type != 0) continue;
+        vec3 dir = normalize(e.b - e.a), side = normalize(cross(dir, vec3(0, 1, 0)));
+        float L = length(e.b - e.a);
+        if (ei < 2) {
+            int n = std::max(2, (int)(L / (3.2f * VPM)));
+            for (int i = 0; i < n; ++i) {
+                float t = (i + 0.5f) / n, r = mix(e.ra, e.rb, t);
+                vec3 c = mix(e.a, e.b, t);
+                float fy = c.y - 0.62f * r - 6.f, ty = c.y + 0.5f * r;
+                vec3 l = c + side * r * 0.74f, rr = c - side * r * 0.74f;
+                mk(P_BEAM, vec3(l.x, fy, l.z), vec3(l.x, ty, l.z), 3.4f, 0, i & 1 ? Mat::Plank : Mat::PlankDark);
+                mk(P_BEAM, vec3(rr.x, fy, rr.z), vec3(rr.x, ty, rr.z), 3.4f, 0, i & 1 ? Mat::PlankDark : Mat::Plank);
+                mk(P_BEAM, vec3(l.x, ty, l.z) + side * 8.f, vec3(rr.x, ty, rr.z) - side * 8.f, 3.6f, 0, Mat::Plank);
+                mk(P_BEAM, vec3(l.x, ty - 18.f, l.z), vec3(l.x, ty, l.z) - side * 18.f, 2.2f, 0, Mat::PlankDark);       // braces
+                mk(P_BEAM, vec3(rr.x, ty - 18.f, rr.z), vec3(rr.x, ty, rr.z) + side * 18.f, 2.2f, 0, Mat::PlankDark);
+                ++frames;
+            }
+            for (int i = 0; i < 16; ++i) {                       // roots through the roof
+                vec3 o = mix(e.a, e.b, rng.f()) + side * rng.range(-0.6f, 0.6f) * e.ra;
+                RayHit h = w.raycast(o / VPM, vec3(0, 1, 0), 4.f);
+                if (!h.hit) continue;
+                vec3 top = vec3(h.voxel) + vec3(0.5f, 2.f, 0.5f);
+                vec3 mid = top + vec3(rng.range(-4, 4), -rng.range(8.f, 22.f), rng.range(-4, 4));
+                mk(P_BEAM, top, mid, 1.3f, 0, Mat::Bark);
+                mk(P_BEAM, mid, mid + vec3(rng.range(-5, 5), -rng.range(6.f, 18.f), rng.range(-5, 5)), 0.9f, 0, Mat::BarkDark);
+            }
+        }
+        for (int i = 0; i < 2; ++i) {                            // cobwebs high in the corners
+            float t = rng.range(0.15f, 0.85f), r = mix(e.ra, e.rb, t);
+            float sgn = rng.f() < 0.5f ? -1.f : 1.f;
+            vec3 c = mix(e.a, e.b, t) + side * sgn * r * 0.55f + vec3(0, r * 0.38f, 0);
+            Prim p{ P_WEB, c, dir, rng.range(12.f, 22.f), 0, Mat::Cobweb, 0, rng.next() };
+            finishPrim(p); deco.push_back(p); ++webs;
+        }
+        for (int k = 0; k < 2; ++k) {                            // more glowing fungi along the tunnels
+            vec3 o = mix(e.a, e.b, rng.f()) + side * rng.range(-0.5f, 0.5f) * e.ra;
+            RayHit h = w.raycast(o / VPM, vec3(0, -1, 0), 6.f);
+            if (!h.hit || h.normal.y != 1) continue;
+            vec3 hp = vec3(h.voxel) + vec3(0.5f, 1.f, 0.5f);
+            for (int j = 0; j < 4; ++j) mk(P_GLOWSHROOM, hp + vec3(rng.range(-9, 9), 0, rng.range(-9, 9)), vec3(0), rng.range(1.6f, 3.2f), rng.range(2.f, 4.f), Mat::GlowShroom);
+        }
+    }
+    {
+        RayHit h = w.raycast(vec3(26.6f, 5.6f, 39.4f), vec3(0, -1, 0), 8.f);
+        if (h.hit) {
+            vec3 hp = vec3(h.voxel) + vec3(0.5f, 1.f, 0.5f);
+            Prim heap{ P_ROCK, hp + vec3(0, 1, 0), vec3(30, 9, 24), 0, 0, Mat::Gold, 0, rng.next() }; finishPrim(heap); deco.push_back(heap);
+            Prim heap2{ P_ROCK, hp + vec3(-26, 0, 14), vec3(14, 5, 12), 0, 0, Mat::Gold, 0, rng.next() }; finishPrim(heap2); deco.push_back(heap2);
+            auto bx = [&](vec3 a, vec3 b, uint8_t mat, int style) { Prim p{ P_BOXM, hp + a, hp + b, 0, 0, mat, (uint8_t)style, rng.next() }; finishPrim(p); deco.push_back(p); };
+            bx(vec3(18, 4, -14), vec3(50, 24, 8), 0, BS_CRATE);                      // chest, lid thrown back
+            bx(vec3(18, 24, -14), vec3(50, 27, -11), Mat::PlankDark, BS_PLAIN);
+            bx(vec3(18, 24, -17), vec3(50, 44, -14), Mat::Plank, BS_PLANKS_Y);
+            bx(vec3(24, 4, -17), vec3(27, 44, 9), Mat::Brass, BS_PLAIN); bx(vec3(41, 4, -17), vec3(44, 44, 9), Mat::Brass, BS_PLAIN);
+            bx(vec3(20, 20, -12), vec3(48, 25, 6), Mat::Gold, BS_PLAIN);
+            bx(vec3(30, 25, -6), vec3(36, 28, 0), Mat::Gem, BS_PLAIN);
+            info.lights.push_back({ (hp + vec3(10, 26, 0)) / VPM, vec3(1.5f, 1.1f, 0.35f) });
+        }
+    }
+    for (const Prim& p : deco) stamp(w, p, p.type == P_CRYSTAL || (p.type == P_BOXM && p.mat != 0));
+    printf("  second pass: %d timber frames, %d cobwebs, a hoard in the lair\n", frames, webs);
     printf("  cave decoration: %d stalactites/mites, %d crystal clusters, %d torches\n", stal, cry, torches);
 }
 
@@ -987,7 +2003,7 @@ float groundAt(const VoxelWorld& w, float x, float z, float fromY) {
 
 namespace worldgen {
 
-glm::ivec3 demoWorldSize() { return ivec3(3072, 1280, 3072); }
+glm::ivec3 demoWorldSize() { return ivec3(6144, 1280, 3072); }
 
 void generate(VoxelWorld& world, WorldInfo& info, uint32_t seed, int threads) {
     auto t0 = std::chrono::steady_clock::now();
@@ -1005,6 +2021,8 @@ void generate(VoxelWorld& world, WorldInfo& info, uint32_t seed, int threads) {
     buildColumns(g, threads);
     printf("[worldgen] vegetation...\n");
     placeTrees(g, seed);
+    placeDetails(info, seed);
+    buildCastle(info, seed);
     binToCells(g);
     printf("[worldgen] voxelizing bricks...\n");
     generateCells(g, threads);
@@ -1029,6 +2047,22 @@ void fillSpawns(const VoxelWorld& w, WorldInfo& info) {
                           at(52, 50, 12.5f), at(40, 62, 10.5f), at(28, 44, 8.f), at(21, 39, 8.f) };
     info.archerSpawns = { at(48, 38, 31), at(59, 39, 31), at(45, 59, 10.5f), at(60, 64, 10.f) };
     info.trollSpawns = { at(24, 43, 8.f) };
+    // castle garrison: goblins in the yard and at the bridge, archers on the walls and among the graves
+    for (vec3 p : { at(111, 31, 31), at(113, 46, 31), at(116, 29, 31), at(93, 40.5f, 31), at(90, 36, 31), at(90, 59, 31) }) info.goblinSpawns.push_back(p);
+    for (vec3 p : { at(118, 26.8f, 31), at(125, 49.2f, 31), at(106.4f, 40, 31), at(143, 49, 31), at(140.5f, 45, 31) }) info.archerSpawns.push_back(p);
+    info.castle = vec3(kCastle.x, kYardY, kCastle.y);
+    // bats roost under the cave roofs and around the castle towers
+    info.batSpawns.clear();
+    auto roost = [&](float x, float y, float z) {
+        RayHit h = w.raycast(vec3(x, y, z), vec3(0, 1, 0), 6.f, true);
+        info.batSpawns.push_back(vec3(x, h.hit ? std::max(y, h.pos.y - 0.7f) : y + 0.5f, z));
+    };
+    roost(42, 9.5f, 63); roost(44.5f, 9.2f, 61); roost(39, 9.2f, 65); roost(61, 9.0f, 66); roost(59, 8.8f, 68.5f);
+    roost(52, 12.3f, 51); roost(24, 6.6f, 42); roost(27, 6.4f, 44.5f);
+    for (int i = 0; i < 4; ++i) info.batSpawns.push_back(vec3(kCastle.x + ((i & 1) ? 11.75f : -11.75f), ((i == 1 || i == 2) ? 28.5f : 25.f), kCastle.y + ((i & 2) ? 11.75f : -11.75f)));
+    info.batSpawns.push_back(vec3(kCastle.x + 5.75f, 27.5f, kCastle.y));
+    info.batSpawns.push_back(vec3(kCastle.x - 13.25f, 24.f, kCastle.y));
+    info.batSpawns.push_back(vec3(143, 15.5f, 49));
 }
 
 std::vector<uint8_t> serializeLights(const WorldInfo& info) {

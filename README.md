@@ -14,9 +14,12 @@ Three rules drive the design:
 ![Cave mouth](docs/cave_mouth.png)
 ![Crystal grotto](docs/crystal_grotto.png)
 
-The demo is a 77 m x 77 m forest (3072 x 1280 x 3072 voxels, about 850,000 stored bricks) with a path
-leading to a cave mouth, tunnels lit by torches, a hall with a shaft to the surface, a crystal grotto
-and a troll lair.
+The demo is a 154 m x 77 m land (6144 x 1280 x 3072 voxels, about 1.5 million stored bricks). The west half is
+a forest with a path from the camp to a cave mouth, tunnels, a crystal grotto and a troll's lair. The east half is
+new: a road with lamp posts leads over a stone bridge to a castle (curtain wall, corner towers, gatehouse, a keep
+with a furnished hall, a yard with a well, market stall and stable) standing in a moat fed by a river whose water
+visibly flows. Around it lie meadows, birches, a fenced paddock with hay stacks and a graveyard. Goblins, skeleton
+archers and giant bats guard it; the bats also roost in the caves.
 
 ## Build
 
@@ -37,7 +40,7 @@ as `world_<seed>_v<n>.vxw` (about 440 MB) in the current directory. Later launch
 ## Checking the 60 fps target
 
 ```sh
-./build/voxelgame --benchmark              # 40 s camera flight: forest, cave mouth, tunnels, grotto
+./build/voxelgame --benchmark              # 64 s camera flight: forest, cave, then the castle, moat and river
 ./build/voxelgame --benchmark --fullscreen
 ./build/voxelgame --benchmark --res 1920x1080
 ```

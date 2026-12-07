@@ -30,6 +30,10 @@ VoxelModel pad(const VoxelModel& m, ivec3 lo, ivec3 hi) {
 void speckle(VoxelModel& m, uint8_t a, uint8_t b, int oneIn, int cell, uint32_t seed) {
     m.paint([=](int x, int y, int z, uint8_t c) -> uint8_t { return c == a && (noise::hash3i(x / cell, y / cell, z / cell, seed) % (uint32_t)oneIn) == 0 ? b : c; });
 }
+// Is this voxel on the outside of the model?
+bool exposed(const VoxelModel& m, int x, int y, int z) {
+    return !m.get(x + 1, y, z) || !m.get(x - 1, y, z) || !m.get(x, y + 1, z) || !m.get(x, y - 1, z) || !m.get(x, y, z + 1) || !m.get(x, y, z - 1);
+}
 // A quiver with arrows, slung across the back. The model's back is at z = z0 (lower z is further back).
 void quiver(VoxelModel& m, int x0, int y0, int z0, int len) {
     m.box(x0, y0, z0 - 3, x0 + 3, y0 + len, z0 - 1, Leather);
@@ -58,6 +62,9 @@ VoxelModel makeSword() {
     m.box(0, 9, 1, 0, 10, 1, GoldDark); m.box(14, 9, 1, 14, 10, 1, GoldDark);    // down-turned guard tips
     m.box(6, 10, 0, 8, 12, 2, Gold); m.set(7, 11, 0, Gem); m.set(7, 11, 2, Gem); // guard block
     for (int y = 4; y < 9; y += 2) m.box(6, y, 0, 8, y, 2, LeatherDark);         // grip binding
+    for (int y = 17; y < 44; y += 9) { m.set(7, y, 0, Gem); m.set(7, y, 2, Gem); m.set(7, y + 2, 0, GoldDark); m.set(7, y + 2, 2, GoldDark); }   // runes down the fuller
+    m.box(5, 12, 1, 9, 13, 1, SteelLight); m.set(7, 59, 1, SteelLight);          // ricasso and point
+    m.set(6, 5, 0, Gold); m.set(8, 7, 2, Gold);                                  // wire in the grip
     return m;
 }
 
@@ -80,6 +87,9 @@ VoxelModel makeArrow() {
     m.box(1, 1, 2, 1, 1, 29, BowWood);
     m.box(0, 0, 28, 2, 2, 29, Steel); m.set(1, 1, 30, Steel); m.set(1, 1, 31, Steel);
     m.box(1, 0, 0, 1, 2, 5, ArrowFletch); m.box(0, 1, 0, 2, 1, 5, ArrowFletch);
+    m.set(1, 0, 0, ClothRed); m.set(1, 2, 0, ClothRed); m.set(0, 1, 0, ClothRed); m.set(2, 1, 0, ClothRed);   // cock feather tips and nock
+    m.set(1, 1, 0, Bone); m.box(1, 1, 6, 1, 1, 7, LeatherDark);                                              // binding
+    m.set(0, 1, 27, SteelDark); m.set(2, 1, 27, SteelDark); m.set(1, 0, 27, SteelDark); m.set(1, 2, 27, SteelDark);   // barbs
     return m;
 }
 
@@ -175,6 +185,55 @@ void knight(Renderer& r, ActorDef& d) {
     arm.box(1, 8, 1, 7, 8, 7, Steel);
     arm.set(3, 0, 6, LeatherDark); arm.set(5, 0, 6, LeatherDark); arm.set(3, 1, 6, LeatherDark); arm.set(5, 1, 6, LeatherDark);   // fingers
 
+    // ---- second detail pass ----
+    leg.box(0, 15, 3, 0, 18, 5, SteelLight); leg.box(8, 15, 3, 8, 18, 5, SteelLight);     // poleyn wings
+    leg.set(2, 30, 8, Gold); leg.set(6, 30, 8, Gold); leg.set(2, 24, 8, Gold); leg.set(6, 24, 8, Gold);   // cuisse rivets
+    leg.box(4, 2, 0, 4, 3, 0, Gold); leg.set(4, 1, 0, GoldDark);                          // spur
+    leg.box(1, 33, 0, 7, 34, 0, Leather); leg.set(4, 33, 0, Gold);                        // arming strap
+    leg.box(2, 0, 2, 6, 0, 9, Black);                                                    // sole
+    leg.set(1, 9, 8, SteelLight); leg.set(7, 9, 8, SteelLight);
+    torso = pad(torso, ivec3(0, 10, 0), ivec3(2, 0, 0));
+    for (int y = 4; y <= 9; ++y) for (int x = 1; x <= 20; ++x) for (int z = 5; z <= 14; ++z) {     // mail skirt with a scalloped hem
+        bool rim = x == 1 || x == 20 || z == 5 || z == 14;
+        if (rim && !(y == 4 && (x + z) % 3 == 0)) torso.set(x, y, z, chain(x, y, z));
+    }
+    for (int y = 1; y <= 9; ++y) for (int x = 3; x <= 18; ++x) {                          // the cape hangs to the knee
+        if (y <= 2 && ((x * 7 + y) % 5) == 0) continue;                                    // frayed hem
+        torso.set(x, y, 3, (x % 4) == 1 ? ClothBlueDark : ClothBlue); torso.set(x, y, 4, ClothBlueDark);
+    }
+    for (int x = 3; x <= 18; ++x) { if (torso.get(x, 3, 3)) torso.set(x, 3, 3, Gold); torso.set(x, 12, 3, Gold); }
+    for (int x = 5; x <= 16; x += 3) { torso.set(x, 5, 3, Gold); torso.set(x + 1, 6, 3, GoldDark); }    // embroidery
+    for (int y = 14; y <= 31; ++y) {                                                      // heater shield slung on the back
+        int half = y >= 20 ? 4 : (y - 14) * 4 / 6;
+        for (int x = 6 - half; x <= 6 + half; ++x) {
+            bool rim = x == 6 - half || x == 6 + half || y == 31 || y == 14;
+            uint8_t c = rim ? Steel : ((x < 6) == (y < 24) ? ClothBlue : White);
+            if (!rim && std::abs(x - 6) + std::abs(y - 24) <= 1) c = Gold;
+            torso.set(x, y, 1, c); torso.set(x, y, 2, SteelDark);
+        }
+    }
+    torso.box(5, 22, 0, 7, 26, 0, Gold); torso.set(6, 24, 0, Gem);                        // boss
+    torso.box(21, 2, 9, 22, 16, 11, LeatherDark);                                         // scabbard on the left hip
+    torso.box(21, 2, 9, 22, 3, 11, Gold); torso.box(21, 14, 9, 22, 16, 11, Gold); torso.set(22, 9, 10, Gold);
+    torso.box(20, 14, 10, 20, 15, 12, Leather);
+    torso.box(8, 13, 16, 13, 14, 16, Gold); torso.box(10, 12, 16, 11, 15, 16, GoldDark); torso.set(10, 13, 16, Steel);   // belt buckle
+    for (int x = 2; x <= 19; x += 4) torso.set(x, 14, 15, SteelLight);                    // belt studs
+    torso.box(9, 24, 16, 12, 24, 16, Gold); torso.box(10, 27, 16, 11, 30, 16, Gold);      // cross on the tabard, bolder
+    head = pad(head, ivec3(0, 0, 0), ivec3(0, 5, 0));
+    for (int z = 2; z <= 10; ++z) {                                                       // a fuller plume
+        int top = 17 + (int)(3.5f * std::sin((z - 2) / 8.f * 3.14159f));
+        for (int y = 17; y <= top; ++y) { head.set(6, y, z, (z + y) & 1 ? ClothRed : ClothRedDark); head.set(7, y, z, (z + y) & 1 ? ClothRedDark : ClothRed); }
+    }
+    head.box(6, 8, 0, 7, 15, 1, ClothRed); head.box(6, 8, 0, 7, 9, 0, ClothRedDark);
+    for (int x = 3; x <= 10; x += 7) { head.set(x, 3, 10, Gold); head.set(x, 12, 9, Gold); head.set(x, 8, 4, SteelLight); }   // rivets
+    head.box(4, 3, 13, 4, 4, 13, Black); head.box(9, 3, 13, 9, 4, 13, Black);             // breaths
+    head.box(6, 14, 11, 7, 16, 12, Gold);                                                 // crest holder
+    arm.box(4, 4, 0, 4, 10, 0, SteelLight); arm.box(4, 4, 8, 4, 6, 8, SteelLight);        // fluted vambrace
+    arm.box(0, 14, 3, 0, 15, 5, SteelLight); arm.box(8, 14, 3, 8, 15, 5, SteelLight);     // couter wings
+    arm.box(3, 21, 8, 5, 23, 8, Gold); arm.set(4, 22, 8, Steel);                          // rondel
+    arm.box(1, 18, 0, 7, 18, 0, Leather); arm.set(4, 18, 0, Gold);                        // rerebrace strap
+    for (int x = 2; x <= 6; x += 2) { arm.set(x, 2, 7, SteelDark); arm.set(x, 1, 7, Steel); }   // finger plates
+
     d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
     d.weapon = r.addMesh(makeSword().mesh()); d.offhand = r.addMesh(makeBow().mesh());
     d.hipX = 5 * V; d.legLen = 35 * V; d.shoulderX = 14.5f * V; d.shoulderY = 58 * V; d.neckY = 62 * V; d.armLen = 29 * V;
@@ -254,6 +313,38 @@ void goblin(Renderer& r, ActorDef& d) {
         sc.set(1 + xo + w, y, 0, Steel);
     }
 
+    // ---- second detail pass ----
+    leg.paint([&](int x, int y, int z, uint8_t c) -> uint8_t { return c == GoblinSkin && y >= 5 && y <= 8 && ((x + y + z) & 1) && exposed(leg, x, y, z) ? (uint8_t)Leather : c; });   // shin wraps
+    leg.set(3, 10, 7, Bone); leg.set(3, 11, 7, Bone); leg.set(3, 12, 7, White);            // knee spike
+    leg.box(1, 15, 6, 5, 17, 6, Leather); leg.set(2, 16, 6, Black); leg.set(4, 16, 6, Black);   // patch on the breeches
+    torso.paint([&](int x, int y, int z, uint8_t c) -> uint8_t {
+        if (c == GoblinSkin && z >= 10 && (y == 12 || y == 13) && x >= 4 && x <= 11 && ((x + y) % 3) != 0) return ClothRed;     // war paint
+        if (c == GoblinSkin && z <= 4 && y > 8 && y < 15 && std::abs((x - 8) + (y - 11)) < 1) return ClothRedDark;              // old scar on the back
+        if (c == LeatherDark && y >= 1 && y <= 3 && x >= 9 && x <= 12 && z >= 10) return Leather;                               // loincloth patch
+        return c;
+    });
+    torso = pad(torso, ivec3(0, 0, 0), ivec3(0, 4, 0));
+    torso.box(1, 16, 5, 1, 20, 5, Bone); torso.set(1, 21, 5, White); torso.box(3, 16, 7, 3, 18, 7, Bone); torso.set(3, 19, 7, White);   // spikes on the shoulder guard
+    for (int x = 3; x <= 12; ++x) for (int z = 3; z <= 12; ++z) {                          // fur collar
+        float dx = x - 7.5f, dz = z - 7.5f, dd = std::sqrt(dx * dx + dz * dz);
+        if (dd > 3.2f && dd < 5.2f && (noise::hash3i(x, 0, z, 81) & 3)) { torso.set(x, 16, z, Hair); if (noise::hash3i(x, 1, z, 82) & 1) torso.set(x, 17, z, Hair); }
+    }
+    torso.box(2, 5, 13, 4, 7, 13, Bone); torso.set(2, 6, 13, Black); torso.set(4, 6, 13, Black); torso.set(3, 5, 13, Black);   // skull on the belt
+    torso.box(13, 1, 12, 14, 3, 13, Rope); torso.set(13, 0, 13, Rope);                    // frayed rope end
+    head.box(13, 3, 16, 14, 3, 16, Gold); head.set(13, 2, 16, Gold); head.set(14, 2, 16, Gold);   // nose ring
+    head.box(9, 7, 13, 11, 7, 13, ClothRed); head.box(16, 7, 13, 18, 7, 13, ClothRed);    // paint under the eyes
+    head.set(10, 6, 13, ClothRed); head.set(17, 6, 13, ClothRed);
+    head.set(11, 4, 13, White); head.set(16, 4, 13, White); head.set(11, 5, 13, White);   // fangs
+    head.set(17, 11, 13, GoblinDark); head.set(18, 12, 13, GoblinDark); head.set(16, 10, 12, GoblinDark);   // scar through the brow
+    head.set(22, 10, 6, 0); head.set(5, 10, 6, 0); head.set(3, 8, 6, Gold); head.set(3, 7, 6, Gold);         // torn ears, second ring
+    head.box(13, 14, 4, 14, 14, 8, Hair); head.set(13, 14, 9, 0); head.set(14, 12, 11, Hair);
+    for (int x = 9; x <= 18; x += 3) head.set(x, 12, 12, GoblinDark);                     // forehead wrinkles
+    arm.paint([&](int x, int y, int z, uint8_t c) -> uint8_t { return c == GoblinSkin && y == 14 && exposed(arm, x, y, z) ? (uint8_t)ClothRed : c; });   // painted band
+    arm.set(0, 3, 0, White); arm.set(4, 3, 4, White); arm.set(0, 3, 4, White); arm.set(4, 3, 0, White);       // tooth bracelet
+    arm.box(1, 9, 3, 3, 11, 3, Leather); arm.set(2, 10, 3, Black);                        // bandage
+    sc.set(4, 14, 0, 0); sc.set(6, 22, 0, 0); sc.set(5, 18, 0, Rust);                     // notched edge
+    sc.box(1, 2, 0, 2, 2, 1, ClothRed); sc.box(1, 5, 0, 2, 5, 1, ClothRed); sc.box(0, 0, 0, 3, 0, 1, Iron);   // grip wrap, pommel
+
     d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
     d.weapon = r.addMesh(sc.mesh());
     d.hipX = 4 * V; d.legLen = 20 * V; d.shoulderX = 10 * V; d.shoulderY = 35 * V; d.neckY = 37 * V; d.armLen = 23 * V;
@@ -320,6 +411,38 @@ void skeleton(Renderer& r, ActorDef& d) {
     arm.box(0, 6, 0, 3, 8, 3, LeatherDark); arm.set(0, 7, 1, Iron);                       // archer's bracer
     arm.set(1, 0, 3, 0); arm.set(2, 1, 0, 0);                                             // finger gaps
     speckle(arm, Bone, BoneDark, 9, 1, 63);
+
+    // ---- second detail pass ----
+    leg.box(0, 3, 0, 4, 3, 0, Iron); leg.box(0, 3, 4, 4, 3, 4, Iron); leg.box(0, 3, 0, 0, 3, 4, Iron); leg.box(4, 3, 0, 4, 3, 4, Rust);   // shackle
+    leg.set(0, 2, 2, Chain); leg.set(0, 1, 2, SteelDark);
+    leg.set(1, 26, 3, BoneDark); leg.set(3, 22, 1, BoneDark); leg.set(2, 30, 3, Black);    // cracks in the thigh bone
+    leg.box(1, 0, 0, 3, 1, 0, LeatherDark); leg.set(2, 2, 0, LeatherDark);                 // what is left of a boot
+    torso = pad(torso, ivec3(0, 0, 1), ivec3(0, 0, 5));
+    for (int y = 4; y <= 24; ++y) for (int x = 3; x <= 14; ++x) {                          // tattered cloak down the back
+        uint32_t hh = noise::hash3i(x, y / 2, 0, 91);
+        if (y < 12 && (hh % 3) == 0) continue;
+        if (y < 7 && ((x + y) & 1)) continue;
+        torso.set(x, y, 2, (x % 3) == 0 ? ClothBlueDark : ClothBlue);
+        if (y > 20) torso.set(x, y, 3, ClothBlueDark);
+    }
+    torso.box(3, 25, 2, 14, 25, 3, LeatherDark); torso.set(8, 25, 12, Gold);               // cloak cord and clasp
+    torso.box(5, 15, 12, 5, 15, 17, BowWood);                                              // an arrow still lodged between the ribs
+    torso.box(5, 14, 15, 5, 16, 17, ArrowFletch); torso.box(4, 15, 15, 6, 15, 17, ArrowFletch);
+    for (int i = 0; i < 9; ++i) torso.set(10 + (i % 3), 13 + i / 3, 9 + ((i * 5) % 3), Cobweb);   // cobweb in the rib cage
+    torso.box(14, 27, 5, 17, 29, 11, Iron);                                                // one rusted pauldron
+    torso.paint([](int x, int y, int z, uint8_t c) -> uint8_t { return c == Iron && y >= 27 && (noise::hash3i(x, y, z, 92) % 3) == 0 ? (uint8_t)Rust : c; });
+    torso.box(4, 9, 12, 13, 9, 12, LeatherDark); torso.box(8, 9, 12, 9, 9, 12, Gold);      // belt
+    head.paint([](int x, int y, int z, uint8_t c) -> uint8_t {
+        if (y == 10 && c != Black && c != EyeRed) return (noise::hash3i(x, y, z, 93) % 3) == 0 ? (uint8_t)Rust : (uint8_t)Iron;   // rusted circlet
+        return c;
+    });
+    head.set(5, 11, 10, Rust); head.set(5, 12, 10, Iron);
+    head.set(7, 12, 9, Black); head.set(8, 11, 9, Black); head.set(8, 12, 8, Black);       // crack in the skull
+    head.set(4, 3, 10, 0); head.set(7, 2, 10, 0);                                          // missing teeth
+    head.set(5, 4, 10, Black);
+    arm.box(0, 22, 0, 3, 23, 3, LeatherDark); arm.set(0, 22, 1, Iron);                     // strap of the lost armour
+    arm.set(0, 1, 1, Bone); arm.set(3, 1, 2, Bone); arm.set(1, 0, 0, Bone); arm.set(2, 0, 3, Bone);   // finger bones
+    arm.set(1, 20, 2, BoneDark); arm.set(2, 18, 1, Black);
 
     d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
     d.offhand = r.addMesh(makeBow().mesh());
@@ -410,6 +533,50 @@ void troll(Renderer& r, ActorDef& d) {
         if (side == 3) club.box(8, y, 14, 9, y + 1, 17, Iron);
     }
 
+    // ---- second detail pass ----
+    leg.paint([&](int x, int y, int z, uint8_t c) -> uint8_t {
+        if (c != 0 && (y == 10 || y == 11) && exposed(leg, x, y, z)) return ((x + z) % 3) == 0 ? (uint8_t)Bone : (uint8_t)Rope;      // bone anklet
+        if (c == TrollSkin && y > 30 && z > 12 && std::abs((x - 4) - (y - 32)) < 1) return ClothRedDark;                              // scar on the thigh
+        return c;
+    });
+    torso.paint([&](int x, int y, int z, uint8_t c) -> uint8_t {
+        if (!exposed(torso, x, y, z)) return c;
+        if (c == TrollSkin && z > 14) {
+            float dx = x - 29.f, dy = y - 33.f, dd = std::sqrt(dx * dx + dy * dy);
+            if (std::fabs(dd - 5.f) < 0.8f || std::fabs(dd - 2.4f) < 0.7f) return ClothBlueDark;                                      // woad spiral on the chest
+            if (x >= 19 && x <= 20 && y >= 17 && y <= 18 && z > 24) return TrollDark;                                               // navel
+        }
+        if (c != 0 && z > 12 && (y == 39 || y == 40) && y - 39 == ((x / 3) & 1)) return Rope;                                       // cord of the necklace
+        return c;
+    });
+    for (int x = 9; x <= 31; x += 4) for (int z = 27; z >= 13; --z) if (torso.get(x, 38, z)) {     // finger bones and teeth strung on it
+        torso.set(x, 38, z + 1, Bone); torso.set(x, 37, z + 1, Bone); torso.set(x, 36, z + 1, (x & 4) ? White : BoneDark); break;
+    }
+    torso = pad(torso, ivec3(0, 0, 0), ivec3(0, 4, 0));
+    for (int i = 0; i < 3; ++i) {                                                          // toadstools growing on the shoulders
+        int mx = i == 0 ? 7 : (i == 1 ? 31 : 11), mz = i == 2 ? 8 : 12, top = 45;
+        while (top > 30 && !torso.get(mx, top, mz)) --top;
+        torso.box(mx, top + 1, mz, mx, top + 2, mz, MushStem);
+        torso.box(mx - 1, top + 3, mz - 1, mx + 1, top + 3, mz + 1, MushCap); torso.set(mx, top + 4, mz, MushCap); torso.set(mx + 1, top + 3, mz, MushSpot);
+    }
+    head.paint([&](int x, int y, int z, uint8_t c) -> uint8_t {
+        if ((c == TrollSkin || c == TrollDark) && z > 14 && (y == 7 || y == 8) && (x < 8 || x > 13) && exposed(head, x, y, z)) return ClothRedDark;   // war paint on the cheeks
+        return c;
+    });
+    head.set(10, 6, 21, Gold); head.set(11, 6, 21, Gold); head.set(10, 5, 21, Gold); head.set(11, 5, 21, Gold);   // nose ring
+    head.box(5, 11, 20, 6, 12, 21, White); head.box(15, 11, 20, 16, 12, 21, White);        // tusks curl higher
+    head.set(21, 20, 9, 0); head.set(21, 19, 10, BoneDark);                                // one horn tip broken off
+    head.box(4, 13, 20, 8, 13, 20, Hair); head.box(13, 13, 20, 17, 13, 20, Hair);          // heavy brows
+    arm.paint([&](int x, int y, int z, uint8_t c) -> uint8_t {
+        if (c != 0 && y >= 10 && y <= 12 && exposed(arm, x, y, z)) return (noise::hash3i(x, y, z, 95) % 4) == 0 ? (uint8_t)Rust : (uint8_t)Iron;   // broken shackle
+        if (c == TrollSkin && y > 34 && y < 46 && z > 8 && std::abs((x - 3) - (y - 36) / 2) < 1) return ClothBlueDark;                         // woad stripe
+        return c;
+    });
+    arm.box(0, 6, 6, 0, 9, 7, Chain); arm.set(0, 5, 6, SteelDark); arm.set(0, 4, 7, Chain);   // dangling links
+    club.paint([](int x, int y, int z, uint8_t c) -> uint8_t { return (c == Bark || c == BarkDark) && y > 62 && (noise::hash3i(x / 2, y / 2, z / 2, 96) % 6) == 0 ? (uint8_t)ClothRedDark : c; });   // old stains
+    club.paint([](int x, int y, int z, uint8_t c) -> uint8_t { return c != 0 && (y == 46 || y == 47 || y == 68 || y == 69) && c != Iron ? (uint8_t)Rope : c; });   // rope bindings
+    club.box(8, 82, 8, 9, 83, 9, Bone);
+
     d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
     d.weapon = r.addMesh(club.mesh());
     d.hipX = 10 * V; d.legLen = 43 * V; d.shoulderX = 26 * V; d.shoulderY = 82 * V; d.neckY = 87 * V; d.armLen = 54 * V;
@@ -418,6 +585,71 @@ void troll(Renderer& r, ActorDef& d) {
     d.name = "CAVE TROLL";
     collectDebris(torso, d.debrisMats);
 }
+
+// Giant bat: furry body, big-eared head with red eyes and fangs, and two-part wings with finger bones.
+VoxelModel batWing(bool outer, bool right) {
+    VoxelModel m(14, 3, 16, vec3(right ? 14.f : 0.f, 1.5f, 9.f));
+    for (int x = 0; x < 14; ++x) {
+        float f = x / 13.f;
+        int z1 = outer ? 13 - (int)(f * 3.f) : 13;                             // leading edge
+        int z0 = outer ? 3 + (int)(f * f * 9.f) : 1 + (int)(2.f * std::fabs(std::sin(f * 6.2832f)));
+        if (outer) z0 += (int)(1.5f * std::fabs(std::sin(f * 9.4f)));          // scalloped trailing edge
+        for (int z = z0; z <= z1; ++z) {
+            uint8_t c = ((x + z * 2) % 7) == 0 ? BatWingDark : BatWing;
+            if (z >= z1 - 1) c = BatFurDark;                                   // arm bone
+            if (!outer && x == 13) c = BatWingDark;
+            if (outer && (std::abs((z - 3) - (int)(f * 9.f)) == 0 || std::abs(z - (12 - x / 2)) == 0)) c = BatWingDark;   // finger bones
+            int px = right ? 13 - x : x;
+            m.set(px, 1, z, c);
+            if (z >= z1 - 1 && x < (outer ? 9 : 14)) { m.set(px, 2, z, BatFurDark); if (!outer) m.set(px, 0, z, BatFurDark); }
+        }
+    }
+    if (outer) { int px = right ? 0 : 13; m.set(px, 1, 11, White); m.set(px, 2, 11, White); }                            // wing claw
+    else { int px = right ? 13 : 0; m.box(px, 0, 4, px, 2, 13, BatFur); }
+    return m;
+}
+
+void bat(Renderer& r, ActorDef& d) {
+    VoxelModel body(9, 10, 16, vec3(4.5f, 5.f, 8.f));
+    body.ellipsoid(vec3(4.5f, 5.f, 8.f), vec3(4.4f, 4.6f, 7.6f), BatFur);
+    body.paint([](int x, int y, int z, uint8_t c) -> uint8_t {
+        if (y <= 2 && z > 3 && z < 13) return (noise::hash3i(x, y, z, 71) & 3) == 0 ? BatFur : Hair;      // paler belly
+        if (y >= 7 && (noise::hash3i(x, y, z, 72) & 1)) return BatFurDark;                                 // dark back
+        return (noise::hash3i(x, y, z, 73) % 5) == 0 ? BatFurDark : c;
+    });
+    body.box(2, 5, 11, 6, 8, 14, Hair);                                                                   // ruff at the neck
+    body.paint([](int x, int y, int z, uint8_t c) -> uint8_t { return c == Hair && z >= 11 && (noise::hash3i(x, y, z, 74) & 1) ? (uint8_t)BatFur : c; });
+    body.box(2, 0, 2, 2, 1, 4, BatFurDark); body.box(6, 0, 2, 6, 1, 4, BatFurDark);                        // feet
+    body.set(2, 0, 1, White); body.set(6, 0, 1, White); body.set(2, 0, 5, White); body.set(6, 0, 5, White);   // claws
+    body.box(4, 3, 0, 4, 4, 1, BatFurDark);                                                               // stub tail
+
+    VoxelModel head(11, 15, 10, vec3(5.5f, 4.f, 3.f));
+    head.ellipsoid(vec3(5.5f, 4.f, 4.5f), vec3(4.f, 4.f, 4.3f), BatFur);
+    for (int s = 0; s < 2; ++s) {                                                                         // tall pointed ears
+        int x0 = s ? 7 : 1;
+        for (int y = 6; y < 15; ++y) {
+            int w = y < 9 ? 3 : (y < 12 ? 2 : 1);
+            int xo = s ? x0 + (3 - w) : x0;
+            head.box(xo, y, 3, xo + w - 1, y, 4, BatFurDark);
+            if (w > 1 && y < 12) head.set(s ? xo : xo + w - 1, y, 4, Tongue);
+        }
+    }
+    head.box(3, 4, 8, 4, 5, 8, EyeRed); head.box(6, 4, 8, 7, 5, 8, EyeRed);
+    head.set(3, 6, 8, BatFurDark); head.set(7, 6, 8, BatFurDark);                                         // brow
+    head.box(4, 2, 8, 6, 3, 9, BatFurDark); head.set(5, 3, 9, Tongue);                                    // snout and nose leaf
+    head.box(4, 1, 8, 6, 1, 8, Black); head.set(5, 0, 8, Tongue);                                         // open mouth
+    head.set(4, 0, 8, White); head.set(6, 0, 8, White); head.set(4, 1, 9, White); head.set(6, 1, 9, White);   // fangs
+    speckle(head, BatFur, BatFurDark, 5, 1, 75);
+
+    d.torso = r.addMesh(body.mesh()); d.head = r.addMesh(head.mesh());
+    d.wing[0] = r.addMesh(batWing(false, false).mesh()); d.wing[1] = r.addMesh(batWing(true, false).mesh());
+    d.wing[2] = r.addMesh(batWing(false, true).mesh()); d.wing[3] = r.addMesh(batWing(true, true).mesh());
+    d.hipX = d.legLen = d.shoulderX = d.shoulderY = d.neckY = d.armLen = 0;
+    d.radius = 0.22f; d.height = 0.3f; d.speed = 5.4f; d.maxHp = 16;
+    d.meleeRange = 0.7f; d.meleeDamage = 7; d.attackTime = 0.3f; d.attackHit = 0.1f; d.attackCooldown = 1.3f;
+    d.flying = true; d.name = "GIANT BAT";
+    collectDebris(body, d.debrisMats);
+}
 } // namespace
 
 void buildActorModels(Renderer& r, ActorDef defs[AK_COUNT], int& arrowMesh, int& fireballMesh) {
@@ -425,6 +657,7 @@ void buildActorModels(Renderer& r, ActorDef defs[AK_COUNT], int& arrowMesh, int&
     goblin(r, defs[AK_GOBLIN]);
     skeleton(r, defs[AK_SKELETON]);
     troll(r, defs[AK_TROLL]);
+    bat(r, defs[AK_BAT]);
     arrowMesh = r.addMesh(makeArrow().mesh());
     fireballMesh = r.addMesh(makeFireball().mesh());
 }

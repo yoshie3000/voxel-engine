@@ -32,17 +32,27 @@ public:
             if (h.hit) pts[i].y = h.pos.y + 1.6f;
         }
         caveStart = 8.0f / (float)(pts.size() - 1);
-        t = 0; frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear();
+        // Second leg: down the road, over the bridge, through the gate, around the yard, over the wall,
+        // along the moat and the river, past the graveyard and back over the towers.
+        castlePts = {
+            {80, 16.5f, 32}, {90, 14.8f, 37}, {97, 14.0f, 38}, {104, 13.9f, 38}, {109.5f, 13.9f, 38}, {113, 14.0f, 38.5f}, {116, 14.2f, 43},
+            {113, 15.0f, 47}, {108, 19.5f, 48.5f}, {100, 20, 52}, {104, 16, 60}, {112, 14.2f, 60.5f}, {124, 14.5f, 60}, {134, 15, 54},
+            {139.5f, 14.2f, 48}, {138, 16, 36}, {132, 19.5f, 22}, {120, 25, 13}, {106, 27, 18}
+        };
+        t = 0; frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear();
     }
     bool update(float dt, double gpuMs, CamPose& pose) {
         if (t > warmup) {
             frames.push_back(dt * 1000.f);
             if (gpuMs > 0) gpu.push_back((float)gpuMs);
-            (t / duration > caveStart ? caveFrames : forestFrames).push_back(dt * 1000.f);
+            float ua = t / (duration * split);
+            (ua >= 1.f ? castleFrames : (ua > caveStart ? caveFrames : forestFrames)).push_back(dt * 1000.f);
         }
         t += dt;
         float u = std::min(t / duration, 1.f);
-        glm::vec3 p = spline(u), q = spline(std::min(u + 0.035f, 1.0f) + 1e-4f);
+        const std::vector<glm::vec3>& route = u < split ? pts : castlePts;
+        float ur = u < split ? u / split : (u - split) / (1.f - split);
+        glm::vec3 p = spline(route, ur), q = spline(route, std::min(ur + 0.035f, 1.0f) + 1e-4f);
         glm::vec3 d = glm::normalize(q - p + glm::vec3(0, 0, 1e-5f));
         pose.pos = p; pose.yaw = std::atan2(d.x, d.z); pose.pitch = std::asin(glm::clamp(d.y, -1.f, 1.f));
         return t < duration;
@@ -61,8 +71,8 @@ public:
             double l = 0; for (size_t i = v.size() - n; i < v.size(); ++i) l += v[i];
             low1 = (float)(l / n); worst = v.back();
         };
-        float avg, low, worst, favg, flow, fw, cavg, clow, cw, gavg = 0, gl, gw;
-        stats(frames, avg, low, worst); stats(forestFrames, favg, flow, fw); stats(caveFrames, cavg, clow, cw);
+        float avg, low, worst, favg, flow, fw, cavg, clow, cw, gavg = 0, gl, gw, kavg, klow, kw;
+        stats(frames, avg, low, worst); stats(forestFrames, favg, flow, fw); stats(caveFrames, cavg, clow, cw); stats(castleFrames, kavg, klow, kw);
         stats(gpu, gavg, gl, gw);
         char buf[2048];
         snprintf(buf, sizeof(buf),
@@ -76,18 +86,20 @@ public:
             "Worst frame:         %.2f ms\n"
             "Forest section:      %.1f fps avg, %.1f fps 1%% low\n"
             "Cave section:        %.1f fps avg, %.1f fps 1%% low\n"
+            "Castle section:      %.1f fps avg, %.1f fps 1%% low\n"
             "GPU time per frame:  %.2f ms avg\n"
             "60 fps target:       %s\n",
             label.c_str(), r.gpuName.c_str(), r.renderW, r.renderH, fb.c_str(), w.dim.x, w.dim.y, w.dim.z, w.brickCount(),
             frames.size(), duration - warmup, 1000.f / avg, avg, 1000.f / low, low, worst,
             favg > 0 ? 1000.f / favg : 0, flow > 0 ? 1000.f / flow : 0, cavg > 0 ? 1000.f / cavg : 0, clow > 0 ? 1000.f / clow : 0,
+            kavg > 0 ? 1000.f / kavg : 0, klow > 0 ? 1000.f / klow : 0,
             gavg, (1000.f / low >= 60.f) ? "MET (1% low is at or above 60 fps)" : (1000.f / avg >= 60.f ? "average met, 1% low below 60 fps" : "NOT met"));
         fputs(buf, stdout);
         if (FILE* f = fopen("benchmark_results.txt", append ? "a" : "w")) { fputs(buf, f); fputs("\n", f); fclose(f); printf("(saved to benchmark_results.txt)\n\n"); }
         fflush(stdout);
     }
 private:
-    glm::vec3 spline(float u) const {
+    glm::vec3 spline(const std::vector<glm::vec3>& pts, float u) const {
         float f = glm::clamp(u, 0.f, 1.f) * (float)(pts.size() - 1);
         int i = std::min((int)f, (int)pts.size() - 2);
         float s = f - i;
@@ -95,7 +107,8 @@ private:
         glm::vec3 p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
         return 0.5f * ((2.f * p1) + (-p0 + p2) * s + (2.f * p0 - 5.f * p1 + 4.f * p2 - p3) * s * s + (-p0 + 3.f * p1 - 3.f * p2 + p3) * s * s * s);
     }
-    std::vector<glm::vec3> pts;
-    std::vector<float> frames, gpu, caveFrames, forestFrames;
-    float duration = 40, t = 0, warmup = 1.0f, caveStart = 0.5f;
+    std::vector<glm::vec3> pts, castlePts;
+    std::vector<float> frames, gpu, caveFrames, forestFrames, castleFrames;
+    float duration = 64, t = 0, warmup = 1.0f, caveStart = 0.5f;
+    const float split = 0.625f;    // share of the run spent on the forest and cave leg
 };

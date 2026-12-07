@@ -9,6 +9,7 @@ enum MatFlags : uint8_t {
     MF_SOLID   = 1,  // blocks characters and projectiles
     MF_FOLIAGE = 2,  // soft: grass, leaves (rays still hit it)
     MF_EMISSIVE = 4,
+    MF_WATER = 8,     // liquid: not collidable, drawn with moving ripples; bits 4-6 hold the flow direction (45 degree steps)
 };
 
 namespace Mat {
@@ -29,6 +30,11 @@ enum : uint8_t {
     TrollSkin, TrollDark, FireCore, FireOuter, ArrowFletch, Rust, Chain,
     // detail pass (appended so ids stored in world caches stay valid)
     SteelLight, GoldDark, ClothRedDark, ClothBlueDark, Gem, WoodRing, Lichen, Fruit, Fern, FernLight, Cobweb, Ore, Pebble, LeafLitter,
+    // castle, river and second detail pass
+    Water0, Water1, Water2, Water3, Water4, Water5, Water6, Water7,     // one per flow direction
+    CastleStone, CastleStoneDark, CastleStoneLight, Mortar, Cobble, CobbleDark, RoofTile, RoofTileDark, WindowGlow,
+    Plank, PlankDark, Hay, HayDark, Reed, ReedHead, LilyPad, LilyFlower, Mud, Sand,
+    BatFur, BatFurDark, BatWing, BatWingDark, Birch, BirchMark, Blossom, Ivy, Ember, Thatch, Rope, Tongue, Brass,
     Count
 };
 }
@@ -41,4 +47,5 @@ struct Material {
 };
 
 const std::array<Material, 256>& materials();
+inline bool matWater(uint8_t m) { return m >= Mat::Water0 && m <= Mat::Water7; }
 inline bool matSolid(uint8_t m) { return m != 0 && (materials()[m].flags & MF_SOLID); }

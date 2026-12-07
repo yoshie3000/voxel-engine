@@ -52,9 +52,11 @@ void main() {
         if (dot(n, n) < 0.5) n = -rd;
         vec3 albedo, emissive;
         materialAt(h.mat, h.voxel, albedo, emissive);
+        int mflags = gMatFlags;
         float ao = 1.0;
-        if ((uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(voxelAO(h.voxel, n, p), 1.0, smoothstep(480.0, 640.0, h.t));
-        col = shadeSurface(p, n, albedo, emissive, ao);
+        if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(voxelAO(h.voxel, n, p), 1.0, smoothstep(480.0, 640.0, h.t));
+        if ((mflags & 8) != 0) col = shadeWater(p, n, rd, h.voxel, mflags);
+        else col = shadeSurface(p, n, albedo, emissive, ao);
         float fog = 1.0 - exp(-h.t * uFogDensity);
         col = mix(col, uFogColor, fog);
         vec4 clip = uViewProj * vec4(p / 40.0, 1.0);

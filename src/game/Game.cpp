@@ -79,7 +79,8 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     {
         auto pr = [](const char* n, const std::vector<vec3>& v) { if (!v.empty()) printf(" %s (%.1f %.1f %.1f)", n, v[0].x, v[0].y, v[0].z); };
         printf("[game] spawn (%.1f %.1f %.1f)", info->spawn.x, info->spawn.y, info->spawn.z);
-        pr("goblin", info->goblinSpawns); pr("archer", info->archerSpawns); pr("troll", info->trollSpawns);
+        pr("goblin", info->goblinSpawns); pr("archer", info->archerSpawns); pr("troll", info->trollSpawns); pr("bat", info->batSpawns);
+        printf(" (%zu goblins, %zu archers, %zu bats)", info->goblinSpawns.size(), info->archerSpawns.size(), info->batSpawns.size());
         printf("\n");
     }
     flyCam = o.hasCam ? o.cam : CamPose{ info->spawn + vec3(-3, 4, -5), 0.6f, -0.3f };
@@ -95,6 +96,20 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
 void Game::spawnAll() {
     enemies.clear(); projectiles.clear(); particles.clear();
     respawnPlayer();
+    if (opt.gallery) {       // one of each creature in a row, standing still, for looking at the models
+        float gx = info->spawn.x - 2.6f;
+        for (int k = 0; k < AK_COUNT; ++k) {
+            Actor a; a.kind = (ActorKind)k; a.hp = defs[k].maxHp; a.yaw = 3.14159f;
+            a.pos = vec3(gx, info->spawn.y, info->spawn.z + 2.f);
+            float g;
+            if (groundHeight(*world, a.pos + vec3(0, 1, 0), 0.2f, 1.f, 3.f, g)) a.pos.y = g;
+            if (defs[k].flying) { a.pos.y += 1.2f; a.walkPhase = 0.9f; }
+            gx += defs[k].radius * 2 + (k == AK_TROLL || k + 1 == AK_TROLL ? 1.3f : 0.75f);
+            a.visualY = a.pos.y; a.home = a.pos; a.walkPhase += 0.6f; a.moveAmount = 0.4f;
+            if (k == AK_PLAYER) { player = a; player.pos = a.pos; } else enemies.push_back(a);
+        }
+        return;
+    }
     if (!opt.enemies) return;
     auto add = [&](ActorKind k, vec3 p) {
         Actor a; a.kind = k; a.pos = p; a.home = p; a.hp = defs[k].maxHp; a.yaw = frand(0, 6.28f); a.wanderYaw = a.yaw;
@@ -104,6 +119,7 @@ void Game::spawnAll() {
     for (auto& p : info->goblinSpawns) add(AK_GOBLIN, p);
     for (auto& p : info->archerSpawns) add(AK_SKELETON, p);
     for (auto& p : info->trollSpawns) add(AK_TROLL, p);
+    for (auto& p : info->batSpawns) { add(AK_BAT, p); enemies.back().strafeDir = (enemies.size() & 1) ? 1.f : -1.f; }
 }
 
 void Game::respawnPlayer() {
@@ -140,7 +156,7 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock) {
     if (dot(d, d) > 1e-4f) { d = normalize(d); a.vel += d * knock; a.vel.y += knock * 0.25f; }
     const ActorDef& def = defs[a.kind];
     vec3 c = a.pos + vec3(0, def.height * 0.6f, 0);
-    vec3 col = a.kind == AK_SKELETON ? vec3(0.8f, 0.78f, 0.65f) : (a.kind == AK_PLAYER ? vec3(0.5f, 0.02f, 0.02f) : vec3(0.15f, 0.3f, 0.05f));
+    vec3 col = a.kind == AK_SKELETON ? vec3(0.8f, 0.78f, 0.65f) : (a.kind == AK_PLAYER ? vec3(0.5f, 0.02f, 0.02f) : (a.kind == AK_BAT ? vec3(0.12f, 0.08f, 0.08f) : vec3(0.15f, 0.3f, 0.05f)));
     burst(c, 14, col, 3.0f, 0, 0.03f);
     if (&a == &player) sinceDamage = 0;
     if (a.hp <= 0) {
@@ -182,7 +198,7 @@ void Game::carve(vec3 pos) {
         ivec3 p = c + ivec3(x, y, z);
         if (p.y < 40) continue;
         uint8_t m = world->get(p.x, p.y, p.z);
-        if (!m) continue;
+        if (!m || matWater(m)) continue;
         world->set(p.x, p.y, p.z, 0);
         if (((x + y * 3 + z * 7) & 127) == 0 && debris < 160 && particles.size() < 4000) {
             vec3 wp = (vec3(p) + 0.5f) * VOXEL_SIZE;
@@ -224,11 +240,25 @@ void Game::moveActor(Actor& a, float dt) {
         if (world->solid(hx, hy, hz)) a.vel.y = 0;
     }
     if (a.pos.y < 0.5f) { a.pos.y = 0.5f; a.vel.y = 0; a.onGround = true; }
+    {   // wading: water drags at the legs and splashes
+        ivec3 wv = ivec3(floor((a.pos + vec3(0, 0.3f, 0)) * VOXELS_PER_METER));
+        if (matWater(world->get(wv.x, wv.y, wv.z))) {
+            float k = std::max(0.f, 1.f - dt * 4.5f);
+            float hs0 = length(vec2(a.vel.x, a.vel.z));
+            a.vel.x *= k; a.vel.z *= k;
+            if (hs0 > 1.0f && frand() < dt * 14.f && particles.size() < 4000) {
+                float top = (std::floor(a.pos.y * VOXELS_PER_METER) + 1.f) * VOXEL_SIZE;
+                for (int y = wv.y; y < wv.y + 80 && matWater(world->get(wv.x, y, wv.z)); ++y) top = (y + 1) * VOXEL_SIZE;
+                vec3 sp(a.pos.x + frand(-0.25f, 0.25f), top + 0.02f, a.pos.z + frand(-0.25f, 0.25f));
+                particles.push_back({ sp, vec3(frand(-1, 1), frand(1.2f, 2.6f), frand(-1, 1)), vec3(0.62f, 0.78f, 0.84f), frand(0.3f, 0.6f), 0.6f, frand(0.02f, 0.035f), 0, 9.f });
+            }
+        }
+    }
     a.visualY += (a.pos.y - a.visualY) * std::min(1.f, dt * 18.f);
     if (std::fabs(a.pos.y - a.visualY) > 0.6f) a.visualY = a.pos.y;
     float hs = length(vec2(a.vel.x, a.vel.z));
     a.moveAmount = approach(a.moveAmount, clamp(hs / std::max(def.speed, 0.1f), 0.f, 1.4f), dt * 6.f);
-    a.walkPhase += hs * dt * (a.kind == AK_TROLL ? 2.2f : (a.kind == AK_GOBLIN ? 5.5f : 3.6f));
+    if (!defs[a.kind].flying) a.walkPhase += hs * dt * (a.kind == AK_TROLL ? 2.2f : (a.kind == AK_GOBLIN ? 5.5f : 3.6f));
 }
 
 void Game::updatePlayer(float dt) {
@@ -325,7 +355,7 @@ void Game::updatePlayer(float dt) {
                 if (!e.alive) continue;
                 vec3 d = e.pos - p.pos;
                 float dist = length(vec2(d.x, d.z));
-                if (dist > def.meleeRange + defs[e.kind].radius || std::fabs(d.y) > 2.2f) continue;
+                if (dist > def.meleeRange + defs[e.kind].radius || std::fabs(d.y) > (defs[e.kind].flying ? 2.8f : 2.2f)) continue;
                 if (dist > 0.3f && dot(normalize(vec3(d.x, 0, d.z)), fw) < 0.35f) continue;
                 damageActor(e, def.meleeDamage, p.pos, e.kind == AK_TROLL ? 1.f : 4.5f);
                 burst(e.pos + vec3(0, defs[e.kind].height * 0.65f, 0), 8, vec3(1.0f, 0.8f, 0.4f), 4.f, 4.f, 0.02f, 0.3f);
@@ -412,7 +442,9 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         camYaw = turnToward(camYaw, std::atan2(aim.x, aim.z), 0.2f);
         camPitch = std::asin(clamp(normalize(aim).y, -0.9f, 0.9f));
         float reach = defs[AK_PLAYER].meleeRange + defs[tgt->kind].radius - 0.5f;
-        if (best < reach) { lmb = std::fmod(time, 0.5f) < 0.25f; goal = p.pos; }
+        bool overhead = defs[tgt->kind].flying && tgt->pos.y - p.pos.y > 2.0f;      // out of the sword's reach: shoot it
+        if (overhead) { rmb = std::fmod(time, 1.2f) < 0.9f; goal = p.pos; }
+        else if (best < reach) { lmb = std::fmod(time, 0.5f) < 0.25f; goal = p.pos; }
         else if (best > 7.f && fireCooldown <= 0) fire = true;
         else if (best > 4.5f && fireCooldown > 0.3f) { rmb = std::fmod(time, 1.2f) < 0.9f; }
     } else {
@@ -443,7 +475,7 @@ void Game::updateEnemy(Actor& a, float dt) {
         moveActor(a, dt);
         if (a.deathT > 1.6f && !a.removed) {
             a.removed = true;
-            int n = a.kind == AK_TROLL ? 220 : 70;
+            int n = a.kind == AK_TROLL ? 220 : (a.kind == AK_BAT ? 26 : 70);
             for (int i = 0; i < n && particles.size() < 4000; ++i) {
                 uint8_t m = def.debrisMats.empty() ? (uint8_t)Mat::Bone : def.debrisMats[(size_t)(frand() * (def.debrisMats.size() - 1))];
                 vec3 pp = a.pos + vec3(frand(-1, 1) * def.height * 0.4f, frand(0.05f, 0.4f), frand(-1, 1) * def.height * 0.4f);
@@ -452,6 +484,7 @@ void Game::updateEnemy(Actor& a, float dt) {
         }
         return;
     }
+    if (def.flying) { updateBat(a, dt); return; }
     vec3 eye = a.pos + vec3(0, def.height * 0.85f, 0);
     vec3 target = player.pos + vec3(0, 1.2f, 0);
     vec3 to = player.pos - a.pos;
@@ -543,6 +576,78 @@ void Game::updateEnemy(Actor& a, float dt) {
     a.vel.x += (tv.x - a.vel.x) * std::min(1.f, acc * dt);
     a.vel.z += (tv.z - a.vel.z) * std::min(1.f, acc * dt);
     moveActor(a, dt);
+}
+
+// Bats circle their roost until they notice the player, then harry them: hover out of reach,
+// swoop at the head to bite, and climb away again. They fly, so only walls stop them.
+void Game::updateBat(Actor& a, float dt) {
+    const ActorDef& def = defs[a.kind];
+    a.walkPhase += dt * (a.mode == 2 ? 27.f : 19.f);              // wing beat
+    vec3 head = player.pos + vec3(0, 1.5f, 0);
+    vec3 to = head - a.pos;
+    float dist = length(to);
+    bool playerOk = player.alive && !overrideCam && !flyMode;
+    a.aiTimer -= dt;
+    if (a.aiTimer <= 0) {
+        a.aiTimer = 0.3f;
+        bool los = false;
+        if (playerOk && dist < 16.f) { RayHit h = world->raycast(a.pos, to, dist, true); los = !h.hit; }
+        if (los && dist < 13.f) a.aware = true;
+        if (a.aware && (!playerOk || dist > 26.f || distance(a.pos, a.home) > 34.f)) { a.aware = false; a.mode = 0; }
+    }
+    float t = time + a.home.x * 1.7f + a.home.z * 0.9f;
+    float speed = def.speed;
+    vec3 goal;
+    if (!a.aware) {
+        float rad = 2.2f + 0.8f * std::sin(t * 0.37f), ang = t * 0.9f * a.strafeDir;
+        goal = a.home + vec3(std::cos(ang) * rad, 0.5f * std::sin(t * 1.3f), std::sin(ang) * rad);
+        speed *= 0.6f; a.mode = 0;
+    } else {
+        a.modeT -= dt;
+        if (a.mode == 0) { a.mode = 1; a.modeT = frand(0.8f, 2.4f); }
+        if (a.mode == 1) {
+            float ang = t * 1.4f * a.strafeDir;
+            goal = player.pos + vec3(std::cos(ang) * 2.6f, 2.5f + 0.4f * std::sin(t * 2.1f), std::sin(ang) * 2.6f);
+            if (a.modeT <= 0 && a.cooldown <= 0) { a.mode = 2; a.modeT = 1.8f; }
+        } else if (a.mode == 2) {
+            goal = head; speed *= 1.7f;
+            if (dist < 0.7f) {
+                damageActor(player, def.meleeDamage, a.pos, 1.2f);
+                a.mode = 3; a.modeT = frand(1.2f, 2.2f); a.cooldown = def.attackCooldown;
+            } else if (a.modeT <= 0) { a.mode = 3; a.modeT = 1.0f; }
+        } else {
+            vec3 away = normalize(vec3(a.pos.x - player.pos.x, 0, a.pos.z - player.pos.z) + vec3(1e-3f, 0, 0));
+            goal = player.pos + away * 4.f + vec3(0, 3.3f, 0);
+            if (a.modeT <= 0) { a.mode = 1; a.modeT = frand(0.8f, 2.f); }
+        }
+    }
+    if (a.mode != 2) goal += vec3(std::sin(t * 7.3f), 0.6f * std::sin(t * 9.1f), std::cos(t * 6.7f)) * 0.25f;   // flutter
+    vec3 want = goal - a.pos;
+    float wl = length(want);
+    vec3 tv = wl > 1e-3f ? want / wl * std::min(speed, wl * 4.f) : vec3(0);
+    a.vel += (tv - a.vel) * std::min(1.f, dt * 5.f);
+    auto blocked = [&](vec3 p) {
+        static const vec3 o[7] = { {0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1} };
+        for (const vec3& d : o) {
+            ivec3 v = ivec3(floor((p + d * def.radius) * VOXELS_PER_METER));
+            if (world->solid(v.x, v.y, v.z) || matWater(world->get(v.x, v.y, v.z))) return true;
+        }
+        return false;
+    };
+    vec3 step = a.vel * dt, np = a.pos + step;
+    if (!blocked(np)) a.pos = np;
+    else {
+        bool moved = false;
+        for (int ax = 0; ax < 3; ++ax) {                          // slide along whatever is in the way
+            vec3 p = a.pos; p[ax] += step[ax];
+            if (!blocked(p)) { a.pos = p; moved = true; } else a.vel[ax] *= -0.3f;
+        }
+        if (!moved) { vec3 up = a.pos + vec3(0, dt * 1.5f, 0); if (!blocked(up)) a.pos = up; }
+    }
+    a.pos = clamp(a.pos, vec3(1.f), vec3(world->dim) * VOXEL_SIZE - vec3(1.f));
+    if (length(vec2(a.vel.x, a.vel.z)) > 0.3f) a.yaw = turnToward(a.yaw, std::atan2(a.vel.x, a.vel.z), dt * 10.f);
+    a.visualY = a.pos.y; a.onGround = false;
+    a.moveAmount = length(a.vel) / def.speed;
 }
 
 void Game::updateProjectiles(float dt) {
@@ -692,6 +797,8 @@ void Game::update(float dt) {
             botLogT = 5.f;
             printf("[bot] t=%.0fs pos=(%.1f %.1f %.1f) hp=%.0f kills=%d deaths=%d waypoint=%d enemies=%zu bricks=%zu\n", time, player.pos.x, player.pos.y, player.pos.z,
                    player.hp, kills, botDeaths, botWaypoint, enemies.size(), world->brickCount());
+            for (auto& e : enemies) if (e.alive && distance(e.pos, player.pos) < 8.f)
+                printf("      near: %s at (%.1f %.1f %.1f) hp=%.0f aware=%d mode=%d\n", defs[e.kind].name, e.pos.x, e.pos.y, e.pos.z, e.hp, (int)e.aware, e.mode);
             fflush(stdout);
         }
     }
@@ -701,6 +808,7 @@ void Game::update(float dt) {
     while (remaining > 1e-5f) {
         float h = std::min(remaining, 1.f / 90.f);
         remaining -= h;
+        if (opt.gallery) break;
         updatePlayer(h);
         for (auto& e : enemies) if (!e.removed) updateEnemy(e, h);
         // keep characters from overlapping
@@ -852,6 +960,7 @@ FrameParams Game::frameParams(float aspect) {
 // ---------------------------------------------------------------------------
 void Game::drawActor(const Actor& a) {
     const ActorDef& d = defs[a.kind];
+    if (d.flying) { drawBat(a); return; }
     float s = std::sin(a.walkPhase), m = std::min(a.moveAmount, 1.2f);
     float bob = std::fabs(std::cos(a.walkPhase)) * 0.035f * m;
     mat4 body = translate(mat4(1), vec3(a.pos.x, a.visualY + bob, a.pos.z)) * rotY(a.yaw);
@@ -898,6 +1007,28 @@ void Game::drawActor(const Actor& a) {
     }
     r->drawMesh(d.leg, body * translate(mat4(1), vec3(-d.hipX, d.legLen, 0)) * fwd(legSwing), tint);
     r->drawMesh(d.leg, body * translate(mat4(1), vec3(d.hipX, d.legLen, 0)) * fwd(-legSwing), tint);
+}
+
+void Game::drawBat(const Actor& a) {
+    const ActorDef& d = defs[a.kind];
+    const float V = VOXEL_SIZE;
+    vec4 tint(1.f, 0.15f, 0.1f, clamp(a.hurtT * 2.4f, 0.f, 0.6f));
+    float up = 0.15f + 0.85f * std::sin(a.walkPhase), up2 = 0.7f * std::sin(a.walkPhase - 0.9f);
+    mat4 body = translate(mat4(1), a.pos) * rotY(a.yaw);
+    if (a.alive) body = body * rotX(clamp(-a.vel.y * 0.12f, -0.7f, 0.7f) + 0.12f) * rotZ(0.12f * std::sin(a.walkPhase * 0.31f));
+    else {
+        tint = vec4(0.02f, 0.02f, 0.02f, clamp((a.deathT - 0.9f) / 0.7f, 0.f, 0.85f));
+        body = body * rotX(a.onGround ? 1.5f : a.deathT * 8.f);
+        up = -1.1f; up2 = -0.9f;                                 // wings folded
+    }
+    r->drawMesh(d.torso, body, tint);
+    r->drawMesh(d.head, body * translate(mat4(1), vec3(0, 1.5f * V, 6.f * V)) * rotX(-0.15f), tint);
+    mat4 wl = body * translate(mat4(1), vec3(3.5f * V, 2.f * V, 0)) * rotZ(up);
+    r->drawMesh(d.wing[0], wl, tint);
+    r->drawMesh(d.wing[1], wl * translate(mat4(1), vec3(13.f * V, 0, 0)) * rotZ(up2), tint);
+    mat4 wr = body * translate(mat4(1), vec3(-3.5f * V, 2.f * V, 0)) * rotZ(-up);
+    r->drawMesh(d.wing[2], wr, tint);
+    r->drawMesh(d.wing[3], wr * translate(mat4(1), vec3(-13.f * V, 0, 0)) * rotZ(-up2), tint);
 }
 
 void Game::drawEntities() {

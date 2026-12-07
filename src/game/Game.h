@@ -15,14 +15,15 @@
 
 struct GLFWwindow;
 
-enum ActorKind { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_COUNT };
+enum ActorKind { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_BAT, AK_COUNT };
 
 struct ActorDef {
     int torso = -1, head = -1, arm = -1, leg = -1, weapon = -1, offhand = -1;   // mesh ids
     float hipX, legLen, shoulderX, shoulderY, neckY, armLen;                   // meters
     float radius, height, speed, maxHp;
     float meleeRange, meleeDamage, attackTime, attackHit, attackCooldown;
-    bool ranged = false;
+    bool ranged = false, flying = false;
+    int wing[4] = { -1, -1, -1, -1 };      // flying creatures: inner and outer wing, left then right
     std::vector<uint8_t> debrisMats;
     const char* name = "";
 };
@@ -40,6 +41,7 @@ struct Actor {
     bool aware = false; float aiTimer = 0, strafeT = 0, strafeDir = 1, stuckT = 0, wanderYaw = 0;
     glm::vec3 lastPos{0}, home{0};
     float visualY = 0;
+    int mode = 0; float modeT = 0;         // flyers: 0 circling, 1 hovering near the player, 2 swooping, 3 climbing away
 };
 
 struct Projectile {
@@ -73,6 +75,8 @@ private:
     void respawnPlayer();
     void updatePlayer(float dt);
     void updateEnemy(Actor& a, float dt);
+    void updateBat(Actor& a, float dt);
+    void drawBat(const Actor& a);
     void moveActor(Actor& a, float dt);
     void updateProjectiles(float dt);
     void updateParticles(float dt);

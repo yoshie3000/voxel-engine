@@ -18,13 +18,13 @@ struct Options {
     bool noVsync = false;
 #endif
     bool fullscreen = false, regen = false;
-    bool benchmark = false, profile = false; float benchSeconds = 40.f;
+    bool benchmark = false, profile = false; float benchSeconds = 64.f;
     uint32_t seed = 1337;
     std::string screenshot; int screenshotFrame = 3;
     bool hasCam = false; CamPose cam;
     int shadowMode = 1;
     int aoMode = 1;
-    bool fly = false, enemies = true, hud = true, bot = false, chop = false;
+    bool fly = false, enemies = true, hud = true, bot = false, chop = false, gallery = false;
     int debug = 0, variant = 0;
 
     bool parse(int argc, char** argv) {
@@ -38,7 +38,7 @@ struct Options {
             else if (a == "--vsync") noVsync = false;
             else if (a == "--regen") regen = true;
             else if (a == "--benchmark") { benchmark = true; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
-            else if (a == "--profile") { benchmark = true; profile = true; benchSeconds = 14.f; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
+            else if (a == "--profile") { benchmark = true; profile = true; benchSeconds = 22.f; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
             else if (a == "--seed") seed = (uint32_t)atoi(next());
             else if (a == "--screenshot") screenshot = next();
             else if (a == "--frame") screenshotFrame = atoi(next());
@@ -52,6 +52,7 @@ struct Options {
             else if (a == "--no-hud") hud = false;
             else if (a == "--bot") bot = true;
             else if (a == "--chop") chop = true;
+            else if (a == "--gallery") gallery = true;
             else if (a == "--debug") debug = atoi(next());
             else if (a == "--variant") variant = atoi(next());
             else {
@@ -59,8 +60,8 @@ struct Options {
                        "  --res WxH          internal ray tracing resolution (default 2560x1440)\n"
                        "  --window WxH       window size (default 1600x900)\n"
                        "  --fullscreen       fullscreen on the primary monitor\n"
-                       "  --benchmark [sec]  fly a fixed camera path with vsync off and report fps (default 40 s)\n"
-                       "  --profile [sec]    benchmark (default 14 s per pass) repeated with features and --variant switches toggled\n"
+                       "  --benchmark [sec]  fly a fixed camera path with vsync off and report fps (default 64 s)\n"
+                       "  --profile [sec]    benchmark (default 22 s per pass) repeated with features and --variant switches toggled\n"
                        "  --vsync / --novsync   wait for the display refresh or not (default: off on macOS, on elsewhere)\n"
                        "  --seed N           world seed (default 1337)\n"
                        "  --regen            regenerate the world even if a cache file exists\n"

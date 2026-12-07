@@ -61,6 +61,21 @@ static std::array<Material, 256> build() {
     def(Cobweb, 0xd4d4d0, 0.05f, MF_FOLIAGE);
     def(Ore, 0xd0a040, 0.20f, MF_SOLID, glm::vec3(0.10f, 0.07f, 0.02f));
     def(Pebble, 0x9a968c, 0.20f); def(LeafLitter, 0x8a5a26, 0.22f);
+    for (int i = 0; i < 8; ++i) m[Water0 + i] = { srgb(0x2a5a66), 0.f, glm::vec3(0), (uint8_t)(MF_WATER | (i << 4)) };
+    def(CastleStone, 0x8f8a80, 0.07f); def(CastleStoneDark, 0x77726a, 0.07f); def(CastleStoneLight, 0xa39d90, 0.06f);
+    def(Mortar, 0x5c5850, 0.06f); def(Cobble, 0x86817a, 0.12f); def(CobbleDark, 0x625e58, 0.10f);
+    def(RoofTile, 0x8a3a2a, 0.10f); def(RoofTileDark, 0x6a2a20, 0.10f);
+    def(WindowGlow, 0xffc860, 0.05f, MF_SOLID, glm::vec3(2.6f, 1.5f, 0.5f));
+    def(Plank, 0x8a6a42, 0.08f); def(PlankDark, 0x5e4630, 0.08f);
+    def(Hay, 0xc8a84a, 0.16f, MF_FOLIAGE); def(HayDark, 0x9a7c34, 0.16f, MF_FOLIAGE);
+    def(Reed, 0x6a8a3a, 0.14f, MF_FOLIAGE); def(ReedHead, 0x5a3a22, 0.08f, MF_FOLIAGE);
+    def(LilyPad, 0x3a7a34, 0.10f, MF_FOLIAGE); def(LilyFlower, 0xf0d8e4, 0.04f, MF_FOLIAGE);
+    def(Mud, 0x4a3c2a, 0.10f); def(Sand, 0xb8a47a, 0.10f);
+    def(BatFur, 0x3a2e2a, 0.10f); def(BatFurDark, 0x221a18, 0.08f); def(BatWing, 0x4a3232, 0.06f); def(BatWingDark, 0x2c1e20, 0.06f);
+    def(Birch, 0xd8d4c4, 0.06f); def(BirchMark, 0x3a3630, 0.08f);
+    def(Blossom, 0xf0b4c8, 0.10f, MF_FOLIAGE); def(Ivy, 0x2e5e26, 0.16f, MF_FOLIAGE);
+    def(Ember, 0xff5a18, 0.2f, MF_SOLID, glm::vec3(3.0f, 0.8f, 0.15f));
+    def(Thatch, 0xa88a48, 0.16f); def(Rope, 0xb09a6a, 0.08f); def(Tongue, 0xc04a5a, 0.04f); def(Brass, 0xc09a48, 0.06f);
     return m;
 }
 
