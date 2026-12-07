@@ -80,9 +80,10 @@ int main(int argc, char** argv) {
         printf("[world] generating (first run only, the result is cached in %s)...\n", cache.c_str());
         worldgen::generate(world, info, opt.seed);
         if (!world.save(cache, worldgen::serializeLights(info))) printf("[world] could not write cache file\n");
-        else for (int v = 1; v < worldgen::kVersion; ++v)      // caches written by older generator versions are dead weight
-            std::remove(("world_" + std::to_string(opt.seed) + "_v" + std::to_string(v) + ".vxw").c_str());
+
     }
+    for (int v = 1; v < worldgen::kVersion; ++v)      // caches written by older generator versions are dead weight
+        std::remove(("world_" + std::to_string(opt.seed) + "_v" + std::to_string(v) + ".vxw").c_str());
     t0 = now();
     LightVolume lightVol;
     computeLightVolume(world, info.lights, lightVol);
@@ -113,12 +114,11 @@ int main(int argc, char** argv) {
         if (opt.benchmark) {
             CamPose pose;
             if (!bench.update(dt, renderer.gpuMs, pose)) {
-                struct Pass { const char* label; int shadows; bool ao; int variant; };
+                struct Pass { const char* label; int shadows, ao, variant; };
                 static const Pass passes[] = {
-                    { "default (sun shadow map)", 1, true, 0 }, { "shadow map with traced edges", 2, true, 0 },
-                    { "fully traced shadows", 3, true, 0 }, { "sun shadows off", 0, true, 0 },
-                    { "shadow map, 4-tap AO", 1, true, 1 }, { "shadow map, AO off", 1, false, 0 },
-                    { "default (repeat)", 1, true, 0 } };
+                    { "default (shadow map, fast AO)", 1, 1, 0 }, { "shadow map, full AO", 1, 2, 0 },
+                    { "shadow map with traced edges, full AO", 2, 2, 0 }, { "fully traced shadows, full AO", 3, 2, 0 },
+                    { "shadow map, AO off", 1, 0, 0 }, { "default (repeat)", 1, 1, 0 } };
                 const int nPasses = (int)(sizeof(passes) / sizeof(passes[0]));
                 bench.report(renderer, world, fbSizeString(window), opt.profile ? passes[benchPass].label : "current settings", benchPass > 0);
                 if (!opt.profile || ++benchPass >= nPasses) break;

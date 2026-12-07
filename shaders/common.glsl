@@ -21,7 +21,7 @@ uniform vec4 uLightPos[8];       // xyz voxels, w radius (voxels)
 uniform vec4 uLightCol[8];
 uniform int uNumOccluders;
 uniform vec4 uOccluders[16];     // xyz voxels, w radius
-uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 use the sun shadow map, 8 trace rays at shadow edges
+uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 sun shadow map, 8 trace rays at shadow edges, 16 AO with corners
 uniform int uVariant;            // experimental cost switches, see --variant
 uniform vec3 uCamPos;            // voxels
 uniform float uTime;

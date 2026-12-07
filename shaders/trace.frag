@@ -25,7 +25,7 @@ float voxelAO(ivec3 v, vec3 n, vec3 p) {
     bool up = voxelAt(o + u) != 0u, un = voxelAt(o - u) != 0u;
     bool wp = voxelAt(o + w) != 0u, wn = voxelAt(o - w) != 0u;
     bool cpp = false, cpn = false, cnp = false, cnn = false;
-    if ((uVariant & 1) == 0) {   // variant 1 drops the four corner lookups
+    if ((uFlags & 16) != 0) {    // full quality also reads the four diagonal neighbours
         cpp = voxelAt(o + u + w) != 0u; cpn = voxelAt(o + u - w) != 0u;
         cnp = voxelAt(o - u + w) != 0u; cnn = voxelAt(o - u - w) != 0u;
     }

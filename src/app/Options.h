@@ -16,7 +16,8 @@ struct Options {
     std::string screenshot; int screenshotFrame = 3;
     bool hasCam = false; CamPose cam;
     int shadowMode = 1;
-    bool fly = false, ao = true, enemies = true, hud = true, bot = false, chop = false;
+    int aoMode = 1;
+    bool fly = false, enemies = true, hud = true, bot = false, chop = false;
     int debug = 0, variant = 0;
 
     bool parse(int argc, char** argv) {
@@ -37,7 +38,8 @@ struct Options {
             else if (a == "--fly") fly = true;
             else if (a == "--no-shadows") shadowMode = 0;
             else if (a == "--shadows") { std::string m = next(); shadowMode = m == "off" ? 0 : m == "edges" ? 2 : m == "traced" ? 3 : 1; }
-            else if (a == "--no-ao") ao = false;
+            else if (a == "--no-ao") aoMode = 0;
+            else if (a == "--ao") { std::string m = next(); aoMode = m == "off" ? 0 : m == "full" ? 2 : 1; }
             else if (a == "--no-enemies") enemies = false;
             else if (a == "--no-hud") hud = false;
             else if (a == "--bot") bot = true;
@@ -56,12 +58,13 @@ struct Options {
                        "  --regen            regenerate the world even if a cache file exists\n"
                        "  --shadows MODE     off, map (default: baked sun shadow map), edges (map plus exact rays at shadow edges),\n"
                        "                     traced (one shadow ray per pixel)\n"
+                       "  --ao MODE          off, fast (default: 4 neighbours per pixel), full (8 neighbours, darker inner corners)\n"
                        "  --no-shadows / --no-ao   disable sun shadows / voxel ambient occlusion\n"
                        "  --fly              start in free camera mode\n"
                        "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"
                        "  --screenshot f.png [--frame N]   render N frames, save a PNG and exit\n"
                        "  --debug N          1 = traversal step heat map, 2 = normals, 3 = light volume\n"
-                       "  --variant N        cost experiments, bit flags: 1 = 4-tap AO, 2 = traced shadows within 30 m only,\n"
+                       "  --variant N        cost experiments, bit flags: 1 = unused, 2 = traced shadows within 30 m only,\n"
                        "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
                        "  --no-enemies, --no-hud\n"
                        "  --bot              the knight plays itself (automated gameplay test / attract mode)\n"

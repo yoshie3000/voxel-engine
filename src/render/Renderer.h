@@ -28,7 +28,7 @@ struct FrameParams {
     float exposure = 1.0f;
     float damage = 0.0f;
     float time = 0;
-    bool ao = true;
+    int aoMode = 1;                    // 0 off, 1 edge neighbours (4 lookups), 2 edges and corners (8 lookups)
     int shadowMode = 1;                // 0 off, 1 sun shadow map, 2 map with traced edges, 3 fully traced
     bool sunMapValid = false;          // the uploaded sun shadow map matches sunDir
     int debugMode = 0;

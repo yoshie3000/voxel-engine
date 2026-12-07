@@ -505,7 +505,7 @@ void Destruction::simulate(RigidBody& b, float dt, int index) {
     // (a tree leaning in another tree's crown never gets perfectly still).
     b.checkT += dt;
     if (b.checkT > 1.0f) {
-        if (distance(b.pos, b.checkPos) < 0.04f && std::fabs(dot(b.rot, b.checkRot)) > 0.9997f && nc) b.stamping = true;
+        if (distance(b.pos, b.checkPos) < 0.12f && std::fabs(dot(b.rot, b.checkRot)) > 0.9990f && nc) b.stamping = true;
         b.checkT = 0; b.checkPos = b.pos; b.checkRot = b.rot;
     }
     bool slow = length(b.vel) < 0.35f && wl < 0.5f;

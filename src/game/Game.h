@@ -62,7 +62,7 @@ public:
     void drawEntities();
     void drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& statusLine);
     void setCameraOverride(const CamPose& p) { overrideCam = true; camOverride = p; }
-    void setQuality(int sunShadowMode, bool voxelAO) { shadowMode = sunShadowMode; ao = voxelAO; }
+    void setQuality(int sunShadowMode, int voxelAO) { shadowMode = sunShadowMode; aoMode = voxelAO; }
     int shotRequest = 0;           // --chop: numbered screenshots wanted so far
     int variant = 0;               // experimental renderer switches (--variant)
     float renderScale = 1.0f;      // fraction of the base resolution, changed with F7/F8
@@ -125,7 +125,8 @@ private:
     float time = 0, exposure = 1, sunAngle = 0, fireCooldown = 0, sinceDamage = 10, messageT = 0, helpT = 14;
     std::string message;
     int shadowMode = 1;            // 0 off, 1 sun shadow map, 2 map with traced edges, 3 fully traced
-    bool ao = true, lantern = true, showDebug = false, trollSlain = false;
+    int aoMode = 1;                // 0 off, 1 fast, 2 full
+    bool lantern = true, showDebug = false, trollSlain = false;
     int debugMode = 0, kills = 0;
     glm::mat4 lastViewProj{1};
     uint32_t lightEditVersion = 0; float relightTimer = 0;
