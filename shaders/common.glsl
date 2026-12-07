@@ -33,7 +33,6 @@ struct Hit {
     vec3 n;
     uint mat;
     ivec3 voxel;
-    uint brick;      // brick index of the hit voxel, 0 if it was a uniform cell
     int steps;
 };
 
@@ -69,10 +68,8 @@ vec3 exitNormal(vec3 tm, vec3 sgn, out float te) {
 
 // One ray through the three-level grid: coarse cells (64 voxels), bricks (8), voxels.
 // ro in voxel units. Returns true on hit.
-// anyHit: shadow query, stops at the 2-voxel mask level. lodT: beyond this distance (where a
-// voxel is smaller than a pixel) primary rays also stop at the mask level.
-bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, float lodT, out Hit h) {
-    h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0; h.brick = 0u;
+bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit h) {
+    h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
     vec3 sgn = sign(rd);
@@ -135,15 +132,6 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, float lo
             if ((occ & 1u) != 0u) {
                 if (anyHit && tv > 6.0) { h.t = tv; h.n = n; return true; }
                 ivec3 cmin = bmin + cell * 2;
-                if (tv > lodT) {
-                    // distant hit: shade the cell with the first voxel found in it
-                    for (int j = 0; j < 8; ++j) {
-                        ivec3 l = (cmin - bmin) + ivec3(j & 1, 1 - ((j >> 1) & 1), j >> 2);
-                        int idx = l.x + l.y * 8 + l.z * 64;
-                        uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
-                        if (m != 0u) { h.t = tv; h.n = n; h.mat = m; h.voxel = bmin + l; h.brick = bv; return true; }
-                    }
-                }
                 ivec3 vv = clamp(ivec3(floor(ro + rd * tv - n * 0.01)), cmin, cmin + 1);
                 vec3 tNext = (vec3(vv) + stp - ro) * inv;
                 float tq = tv;
@@ -152,7 +140,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, float lo
                     ivec3 l = vv - bmin;
                     int idx = l.x + l.y * 8 + l.z * 64;
                     uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
-                    if (m != 0u) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; h.brick = bv; return true; }
+                    if (m != 0u) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
                     if (tNext.x < tNext.y && tNext.x < tNext.z) { vv.x += istep.x; tq = tNext.x; tNext.x += tDelta.x; nq = vec3(-sgn.x, 0.0, 0.0); }
                     else if (tNext.y < tNext.z) { vv.y += istep.y; tq = tNext.y; tNext.y += tDelta.y; nq = vec3(0.0, -sgn.y, 0.0); }
                     else { vv.z += istep.z; tq = tNext.z; tNext.z += tDelta.z; nq = vec3(0.0, 0.0, -sgn.z); }
@@ -209,7 +197,7 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
     float vis = occluderShadow(pVox);
     if ((uFlags & 1) != 0) {
         Hit s;
-        if (traceRay(pVox + n * 0.05, uSunDir, 3200.0, 72, true, 1e9, s)) return 0.0;
+        if (traceRay(pVox + n * 0.05, uSunDir, 3200.0, 96, true, s)) return 0.0;
     } else {
         vis *= smoothstep(0.15, 0.6, sky);
     }
