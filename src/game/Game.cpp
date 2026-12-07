@@ -66,6 +66,12 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     shadows = o.shadows; ao = o.ao; debugMode = o.debug; variant = o.variant;
     flyMode = o.fly;
     buildActorModels(*r, defs, arrowMesh, fireballMesh);
+    {
+        double t0 = glfwGetTime();
+        sunMap.bake(*world, sunDirection());
+        r->uploadSunMap(sunMap);
+        printf("[world] sun shadow map %dx%d in %.1fs\n", sunMap.w, sunMap.h, glfwGetTime() - t0);
+    }
     spawnAll();
     flyCam = o.hasCam ? o.cam : CamPose{ info->spawn + vec3(-3, 4, -5), 0.6f, -0.3f };
     if (o.hasCam) { camYaw = o.cam.yaw; camPitch = o.cam.pitch; }
@@ -664,8 +670,18 @@ void Game::update(float dt) {
         *light = pendingLight.get();
         r->uploadLightVolume(*light);
     }
-    if (!pendingLight.valid()) {
-        for (auto& c : pendingCarves) carve(c);
+    // The sun shadow map follows the sun once it has stopped moving; until then shadows are traced.
+    bool sunMoved = dot(sunDirection(), sunMap.s) < 0.9999999f;
+    sunStill = (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) ? 0.f : sunStill + dt;
+    if (pendingSun.valid() && pendingSun.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        sunMap = pendingSun.get();
+        r->uploadSunMap(sunMap);
+    } else if (!pendingSun.valid() && sunMoved && sunStill > 0.4f) {
+        const VoxelWorld* w = world; vec3 sd = sunDirection();
+        pendingSun = std::async(std::launch::async, [w, sd]() { SunShadowMap m; m.bake(*w, sd); return m; });
+    }
+    if (!pendingLight.valid() && !pendingSun.valid()) {
+        for (auto& c : pendingCarves) { carve(c); r->updateSunMap(sunMap, sunMap.rebake(*world, c * VOXELS_PER_METER, 0.75f * VOXELS_PER_METER + 2.f)); }
         pendingCarves.clear();
         if (world->editVersion != lightEditVersion && relightTimer <= 0) {
             lightEditVersion = world->editVersion;
@@ -681,14 +697,19 @@ void Game::update(float dt) {
     exposure += (target - exposure) * std::min(1.f, dt * 1.6f);
 }
 
+vec3 Game::sunDirection() const {
+    float az = -2.45f + sunAngle, el = 0.95f;
+    return normalize(vec3(std::sin(az) * std::cos(el), std::sin(el), std::cos(az) * std::cos(el)));
+}
+
 FrameParams Game::frameParams(float aspect) {
     FrameParams p;
     p.proj = perspective(radians(fov), aspect, 0.05f, 400.f);
     p.view = lookAt(camPos, camPos + camFwd, UP);
     p.camPos = camPos;
     lastViewProj = p.proj * p.view;
-    float az = -2.45f + sunAngle, el = 0.95f;
-    p.sunDir = normalize(vec3(std::sin(az) * std::cos(el), std::sin(el), std::cos(az) * std::cos(el)));
+    p.sunDir = sunDirection();
+    p.sunMapValid = sunMap.w > 0 && dot(p.sunDir, sunMap.s) > 0.9999999f;
     p.variant = variant; p.time = time; p.shadows = shadows; p.ao = ao; p.debugMode = debugMode;
     p.exposure = exposure;
     vec4 L = light->sample(camPos);

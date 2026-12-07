@@ -57,7 +57,8 @@ struct Options {
                        "  --screenshot f.png [--frame N]   render N frames, save a PNG and exit\n"
                        "  --debug N          1 = traversal step heat map, 2 = normals, 3 = light volume\n"
                        "  --variant N        cost experiments, bit flags: 1 = 4-tap AO, 2 = traced shadows within 30 m only,\n"
-                       "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
+                       "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm,\n"
+                       "                     16 = sun shadow map with traced edges, 32 = sun shadow map only\n"
                        "  --no-enemies, --no-hud\n"
                        "  --bot              the knight plays itself (automated gameplay test / attract mode)\n");
                 return false;

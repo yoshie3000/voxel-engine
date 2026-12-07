@@ -222,6 +222,27 @@ void Renderer::uploadLightVolume(const LightVolume& lv) {
     glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
 }
 
+void Renderer::uploadSunMap(const SunShadowMap& m) {
+    if (!sunTex) glGenTextures(1, &sunTex);
+    glBindTexture(GL_TEXTURE_2D, sunTex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, m.w, m.h, 0, GL_RED, GL_FLOAT, m.depth.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    sunU = m.u; sunV = m.v; sunParams = glm::vec4(m.org.x, m.org.y, m.top, 1.f / m.texel);
+}
+
+void Renderer::updateSunMap(const SunShadowMap& m, glm::ivec4 r) {
+    if (!sunTex || r.z <= r.x || r.w <= r.y) return;
+    glBindTexture(GL_TEXTURE_2D, sunTex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, m.w);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, r.x, r.y, r.z - r.x, r.w - r.y, GL_RED, GL_FLOAT, m.depth.data() + (size_t)r.y * m.w + r.x);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+}
+
 int Renderer::addMesh(const MeshData& md) {
     Mesh m{};
     glGenVertexArrays(1, &m.vao);
@@ -247,6 +268,7 @@ void Renderer::bindWorldTextures() {
     glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_3D, lightTex);
     glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, matTex);
     glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_BUFFER, maskTex);
+    glActiveTexture(GL_TEXTURE9); glBindTexture(GL_TEXTURE_2D, sunTex);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -259,6 +281,11 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uLight"), 6);
     glUniform1i(U(prog, "uMaterials"), 7);
     glUniform1i(U(prog, "uMasks"), 8);
+    glUniform1i(U(prog, "uSunMap"), 9);
+    glUniform1i(U(prog, "uSunMapOn"), (sunTex && p.sunMapValid) ? 1 : 0);
+    glUniform3fv(U(prog, "uSunMapU"), 1, value_ptr(sunU));
+    glUniform3fv(U(prog, "uSunMapV"), 1, value_ptr(sunV));
+    glUniform4fv(U(prog, "uSunMapParams"), 1, value_ptr(sunParams));
     glUniform1i(U(prog, "uBrickShift"), brickShift);
     glUniform3i(U(prog, "uCoarseDim"), coarseDim.x, coarseDim.y, coarseDim.z);
     glUniform3fv(U(prog, "uWorldDim"), 1, value_ptr(worldDim));

@@ -25,6 +25,12 @@ uniform int uFlags;              // 1 shadows, 2 voxel AO
 uniform int uVariant;            // experimental cost switches, see --variant
 uniform vec3 uCamPos;            // voxels
 uniform float uTime;
+uniform sampler2D uSunMap;       // first-hit distance along each sun ray, see SunShadow.h
+uniform vec3 uSunMapU;
+uniform vec3 uSunMapV;
+uniform vec4 uSunMapParams;      // origin u, origin v, top plane, texels per voxel
+uniform int uSunMapOn;           // 0 when the map does not match the current sun direction
+int gShadowPath = 0;             // debug: 1 lit from map, 2 shadowed from map, 3 traced
 
 const uint SOLID_BIT = 0x80000000u;
 const uint EMPTY_BIT = 0x40000000u;
@@ -203,6 +209,21 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
     // variant 2: only trace shadows near the camera, blend to the sky-visibility proxy beyond
     float far = (uVariant & 2) != 0 ? smoothstep(1000.0, 1300.0, distance(pVox, uCamPos)) : 0.0;
     if (far >= 1.0) return vis * proxy;
+    if (uSunMapOn != 0 && (uVariant & 48) != 0) {
+        // Four map texels around the point. If they agree the answer is known; shadow edges get a real ray.
+        vec3 q = pVox + n * 0.05;
+        float D = uSunMapParams.z - dot(q, uSunDir);
+        vec2 tc = (vec2(dot(q, uSunMapU), dot(q, uSunMapV)) - uSunMapParams.xy) * uSunMapParams.w;
+        vec4 d = textureGather(uSunMap, tc / vec2(textureSize(uSunMap, 0)));
+        float ndl = dot(n, uSunDir);
+        float m = min(0.3 + 0.75 * sqrt(max(1.0 - ndl * ndl, 0.0)) / max(ndl, 0.05), 6.0);
+        vec4 l4 = step(vec4(D - m), d);
+        float sum = l4.x + l4.y + l4.z + l4.w;
+        if (sum > 3.5) { gShadowPath = 1; return vis * mix(1.0, proxy, far); }
+        if (sum < 0.5) { gShadowPath = 2; return vis * mix(0.0, proxy, far); }
+        if ((uVariant & 32) != 0) { gShadowPath = 1; return vis * mix(sum * 0.25, proxy, far); }
+    }
+    gShadowPath = 3;
     Hit s;
     float lit = traceRay(pVox + n * 0.05, uSunDir, 3200.0, (uVariant & 4) != 0 ? 40 : 96, true, s) ? 0.0 : 1.0;
     return vis * mix(lit, proxy, far);

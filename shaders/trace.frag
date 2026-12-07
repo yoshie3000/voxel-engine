@@ -60,6 +60,7 @@ void main() {
         vec4 clip = uViewProj * vec4(p / 40.0, 1.0);
         depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 0.999999);
         if (uDebug == 2) col = n * 0.5 + 0.5;
+        if (uDebug == 4) col = gShadowPath == 3 ? vec3(1.0, 0.1, 0.1) : gShadowPath == 2 ? vec3(0.1, 0.1, 0.6) : gShadowPath == 1 ? vec3(0.2, 0.8, 0.2) : vec3(0.3);
         if (uDebug == 3) { float sky; vec3 bl = sampleLightVolume(p + n * 9.0, sky); col = bl + vec3(sky) * 0.3; }
     } else {
         col = skyColor(rd);

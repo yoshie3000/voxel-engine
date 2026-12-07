@@ -8,6 +8,7 @@
 #include "app/Options.h"
 #include "render/Renderer.h"
 #include "world/Lighting.h"
+#include "world/SunShadow.h"
 #include "world/VoxelWorld.h"
 #include "world/WorldGen.h"
 
@@ -100,6 +101,10 @@ private:
     std::vector<DynLight> flashes;
     std::vector<glm::vec3> pendingCarves;
     std::future<LightVolume> pendingLight;
+    SunShadowMap sunMap;
+    std::future<SunShadowMap> pendingSun;
+    float sunStill = 0;            // seconds since the sun last moved
+    glm::vec3 sunDirection() const;
 
     // camera
     float camYaw = 0.6f, camPitch = -0.15f, camDist = 2.9f, fov = 62.f;

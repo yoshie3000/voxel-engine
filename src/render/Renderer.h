@@ -9,6 +9,7 @@
 #include <vector>
 #include <glm/glm.hpp>
 #include "render/VoxelModel.h"
+#include "world/SunShadow.h"
 #include "world/VoxelWorld.h"
 #include "world/Lighting.h"
 
@@ -28,6 +29,7 @@ struct FrameParams {
     float damage = 0.0f;
     float time = 0;
     bool shadows = true, ao = true;
+    bool sunMapValid = false;          // the uploaded sun shadow map matches sunDir
     int debugMode = 0;
     int variant = 0;
     std::vector<DynLight> lights;
@@ -41,6 +43,8 @@ public:
     void uploadWorld(const VoxelWorld& world);
     void syncWorldEdits(VoxelWorld& world);
     void uploadLightVolume(const LightVolume& lv);
+    void uploadSunMap(const SunShadowMap& m);
+    void updateSunMap(const SunShadowMap& m, glm::ivec4 rect);
     int addMesh(const MeshData& md);
 
     void beginFrame(const FrameParams& p);                         // world pass
@@ -70,6 +74,7 @@ private:
     GLuint vaoEmpty = 0;
     GLuint coarseBuf = 0, coarseTex = 0, pageBuf = 0, pageTex = 0;
     GLuint brickBuf[4] = {0, 0, 0, 0}, brickTex[4] = {0, 0, 0, 0};
+    GLuint sunTex = 0; glm::vec3 sunU{0}, sunV{0}; glm::vec4 sunParams{0};
     GLuint lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     int brickShift = 20;
     size_t bricksPerBuf = 0, pageCapacity = 0, brickCapacity = 0;
