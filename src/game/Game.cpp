@@ -1207,6 +1207,32 @@ void Game::drawBat(const Actor& a) {
     r->drawMesh(d.wing[3], wr * translate(mat4(1), vec3(-13.f * V, 0, 0)) * rotZ(-up2), tint);
 }
 
+// Whether a creature needs drawing at all. Each one is thousands of triangles, and most of the time most of them
+// are behind the camera, inside the hill or three floors down, so they are tested against the view frustum and
+// then with a few sight lines from the camera. One clear line keeps it drawn for a while, which hides the gaps
+// between samples; anything close is always drawn.
+bool Game::inView(Actor& a) {
+    const ActorDef& d = defs[a.kind];
+    vec3 c = a.pos + vec3(0, d.height * 0.5f, 0);
+    float dist = distance(c, camPos);
+    if (dist > 80.f) return false;
+    float R = d.height * 0.75f + d.radius + 0.6f;
+    if (dist < 5.f + R) { a.seenT = time; return true; }
+    vec4 clip = lastViewProj * vec4(c, 1);
+    float m = R * 2.2f;
+    if (clip.w < -R || std::fabs(clip.x) > clip.w + m || std::fabs(clip.y) > clip.w + m) return false;
+    if (time - a.seenT < 0.25f) return true;
+    vec3 side = normalize(cross(c - camPos, UP) + vec3(1e-4f, 0, 0)) * (d.radius + 0.25f);
+    const vec3 pts[6] = { c, a.pos + vec3(0, d.height + 0.15f, 0), a.pos + vec3(0, 0.25f, 0), c + side, c - side, a.pos + vec3(0, d.height * 0.8f, 0) + side * 0.5f };
+    int n = time - a.seenT < 0.9f ? 6 : 3;      // a hidden one gets half the samples each frame
+    for (int i = 0; i < n; ++i) {
+        vec3 to = pts[a.seenK++ % 6] - camPos;
+        float len = length(to);
+        if (!world->raycast(camPos, to / len, len - 0.2f, true).hit) { a.seenT = time; return true; }
+    }
+    return time - a.seenT < 0.9f;
+}
+
 void Game::drawEntities() {
     if (choosing || opt.gallery) {
         // the four heroes side by side: on the selection screen, and in the model gallery
@@ -1232,7 +1258,7 @@ void Game::drawEntities() {
         }
     }
     if (!choosing) drawActor(player);
-    for (auto& e : enemies) if (!e.removed && distance(e.pos, camPos) < 80.f) drawActor(e);
+    for (auto& e : enemies) if (!e.removed && inView(e)) drawActor(e);
     destruction.draw();
     for (auto& p : projectiles) {
         vec3 f = normalize(p.vel);
@@ -1286,13 +1312,14 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             if (clip.w < 0.1f) continue;
             float x = (clip.x / clip.w * 0.5f + 0.5f) * fbW, y = (1.f - (clip.y / clip.w * 0.5f + 0.5f)) * fbH;
             snprintf(buf, sizeof(buf), "%d %s", k + 1, heroDefs[k].name);
-            float ts = s * (k == hero ? 2.5f : 1.8f);
-            r->hudText(x - Renderer::textWidth(buf, ts) / 2, y, ts, buf, k == hero ? vec4(1, 0.9f, 0.45f, 1) : vec4(0.8f, 0.8f, 0.8f, 0.85f));
+            float ts = s * (k == hero ? 2.6f : 2.1f);
+            r->hudRect(x - Renderer::textWidth(buf, ts) / 2 - 5 * s, y - 4 * s, Renderer::textWidth(buf, ts) + 10 * s, 7 * ts + 8 * s, vec4(0, 0, 0, 0.55f));
+            r->hudText(x - Renderer::textWidth(buf, ts) / 2, y, ts, buf, k == hero ? vec4(1, 0.9f, 0.45f, 1) : vec4(1, 1, 1, 1));
         }
         r->hudText(cx - Renderer::textWidth(blurb[hero][0], s * 2) / 2, fbH * 0.865f, s * 2, blurb[hero][0], vec4(1, 1, 1, 0.95f));
         r->hudText(cx - Renderer::textWidth(blurb[hero][1], s * 1.5f) / 2, fbH * 0.865f + 24 * s, s * 1.5f, blurb[hero][1], vec4(0.8f, 0.9f, 1, 0.9f));
         const char* how = "1 TO 4 OR LEFT / RIGHT TO LOOK   ENTER OR CLICK TO BEGIN   (H CHANGES HERO LATER)";
-        r->hudText(cx - Renderer::textWidth(how, s * 1.2f) / 2, fbH * 0.865f + 44 * s, s * 1.2f, how, vec4(1, 0.85f, 0.4f, 0.9f));
+        r->hudText(cx - Renderer::textWidth(how, s * 1.6f) / 2, fbH * 0.865f + 44 * s, s * 1.6f, how, vec4(1, 0.85f, 0.4f, 0.9f));
         return;
     }
 

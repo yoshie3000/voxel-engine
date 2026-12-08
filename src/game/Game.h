@@ -44,6 +44,7 @@ struct Actor {
     bool aware = false; float aiTimer = 0, strafeT = 0, strafeDir = 1, stuckT = 0, wanderYaw = 0;
     glm::vec3 lastPos{0}, home{0};
     float visualY = 0;
+    float seenT = -10.f; int seenK = 0;    // when the camera last had a clear line to it, see Game::inView
     int mode = 0; float modeT = 0;         // flyers: 0 circling, 1 hovering near the player, 2 swooping, 3 climbing away
 };
 
@@ -65,6 +66,7 @@ public:
     void update(float dt);
     FrameParams frameParams(float aspect);
     void drawEntities();
+    bool inView(Actor& a);
     void drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& statusLine);
     void setCameraOverride(const CamPose& p) { overrideCam = true; camOverride = p; }
     void setQuality(int sunShadowMode, int voxelAO) { shadowMode = sunShadowMode; aoMode = voxelAO; }

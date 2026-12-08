@@ -61,6 +61,7 @@ public:
     void flushHud(int fbW, int fbH);
 
     bool screenshot(const std::string& path, int fbW, int fbH);
+    mutable double statTraceMs = 0, statRestMs = 0, statTris = 0; mutable int statFrames = 0;   // sums since the caller last cleared them
     double gpuMs = 0;              // GPU time of the last measured frame
     int renderW = 0, renderH = 0;
     size_t gpuWorldBytes = 0;
@@ -89,7 +90,7 @@ private:
     GLuint cubeVao = 0, cubeVbo = 0, instVbo = 0;
     GLuint hudVao = 0, hudVbo = 0;
     std::vector<float> hudVerts;
-    GLuint queries[4] = {0, 0, 0, 0};
+    GLuint queries[4] = {0, 0, 0, 0}, queries2[4] = {0, 0, 0, 0};   // world pass, then everything rasterized
     int queryFrame = 0;
     FrameParams cur;
     glm::mat4 viewProj{1};

@@ -102,13 +102,16 @@ public:
             "Moor and lake:       %.1f fps avg, %.1f fps 1%% low\n"
             "Dungeon section:     %.1f fps avg, %.1f fps 1%% low\n"
             "GPU time per frame:  %.2f ms avg\n"
+            "  world ray tracing: %.2f ms, creatures and effects: %.2f ms (%.0f triangles per frame)\n"
             "60 fps target:       %s\n",
             label.c_str(), r.gpuName.c_str(), r.renderW, r.renderH, fb.c_str(), w.dim.x, w.dim.y, w.dim.z, w.brickCount(),
             frames.size(), duration - warmup, 1000.f / avg, avg, 1000.f / low, low, worst,
             favg > 0 ? 1000.f / favg : 0, flow > 0 ? 1000.f / flow : 0, cavg > 0 ? 1000.f / cavg : 0, clow > 0 ? 1000.f / clow : 0,
             kavg > 0 ? 1000.f / kavg : 0, klow > 0 ? 1000.f / klow : 0,
             mavg > 0 ? 1000.f / mavg : 0, mlow > 0 ? 1000.f / mlow : 0, davg > 0 ? 1000.f / davg : 0, dlow > 0 ? 1000.f / dlow : 0,
-            gavg, (1000.f / low >= 60.f) ? "MET (1% low is at or above 60 fps)" : (1000.f / avg >= 60.f ? "average met, 1% low below 60 fps" : "NOT met"));
+            gavg, r.statTraceMs / std::max(r.statFrames, 1), r.statRestMs / std::max(r.statFrames, 1), r.statTris / std::max(r.statFrames, 1),
+            (1000.f / low >= 60.f) ? "MET (1% low is at or above 60 fps)" : (1000.f / avg >= 60.f ? "average met, 1% low below 60 fps" : "NOT met"));
+        r.statTraceMs = r.statRestMs = r.statTris = 0; r.statFrames = 0;
         fputs(buf, stdout);
         if (FILE* f = fopen("benchmark_results.txt", append ? "a" : "w")) { fputs(buf, f); fputs("\n", f); fclose(f); printf("(saved to benchmark_results.txt)\n\n"); }
         fflush(stdout);

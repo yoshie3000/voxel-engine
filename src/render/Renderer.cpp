@@ -6,8 +6,24 @@
 #include <fstream>
 #include <sstream>
 #include <glm/gtc/type_ptr.hpp>
+#include <GLFW/glfw3.h>
 
 using namespace glm;
+
+// VX_UPLOADS=1 prints, once a second, how often and how much world data was sent to the GPU.
+static void noteUpload(const char* what, size_t bytes) {
+    static const bool on = getenv("VX_UPLOADS") != nullptr;
+    if (!on) return;
+    struct Acc { const char* n; size_t calls, bytes; };
+    static Acc acc[8] = {}; static double last = 0;
+    for (Acc& a : acc) { if (!a.n) a.n = what; if (a.n == what || !strcmp(a.n, what)) { a.calls++; a.bytes += bytes; break; } }
+    double now = glfwGetTime();
+    if (now - last >= 1.0) {
+        printf("[uploads]");
+        for (Acc& a : acc) if (a.n) { printf(" %s %zu calls %.2f MB;", a.n, a.calls, a.bytes / 1048576.0); a.calls = a.bytes = 0; }
+        printf("\n"); fflush(stdout); last = now;
+    }
+}
 
 static std::string readFile(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
@@ -115,6 +131,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     glBindVertexArray(0);
 
     glGenQueries(4, queries);
+    glGenQueries(4, queries2);
     return true;
 }
 
@@ -189,6 +206,7 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
 
 void Renderer::syncWorldEdits(VoxelWorld& world) {
     if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty) return;
+    noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
     if (world.pageCount() > pageCapacity || world.brickCount() > brickCapacity) {
         uploadWorld(world);
         world.clearDirty();
@@ -235,6 +253,7 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
 
 void Renderer::uploadLightVolume(const LightVolume& lv) {
     if (!lightTex) glGenTextures(1, &lightTex);
+    noteUpload("light", lv.rgba.size());
     glBindTexture(GL_TEXTURE_3D, lightTex);
     glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, lv.dim.x, lv.dim.y, lv.dim.z, 0, GL_RGBA, GL_UNSIGNED_BYTE, lv.rgba.data());
     glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -258,6 +277,7 @@ void Renderer::uploadSunMap(const SunShadowMap& m) {
 
 void Renderer::updateSunMap(const SunShadowMap& m, glm::ivec4 r) {
     if (!sunTex || r.z <= r.x || r.w <= r.y) return;
+    noteUpload("sunrows", (size_t)(r.z - r.x) * (r.w - r.y) * 4);
     glBindTexture(GL_TEXTURE_2D, sunTex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, m.w);
@@ -356,7 +376,15 @@ void Renderer::beginFrame(const FrameParams& p) {
     if (queryFrame >= 4) {
         GLint avail = 0;
         glGetQueryObjectiv(queries[qi], GL_QUERY_RESULT_AVAILABLE, &avail);
-        if (avail) { GLuint64 ns = 0; glGetQueryObjectui64v(queries[qi], GL_QUERY_RESULT, &ns); gpuMs = ns / 1e6; }
+        GLint avail2 = 0;
+        glGetQueryObjectiv(queries2[qi], GL_QUERY_RESULT_AVAILABLE, &avail2);
+        if (avail && avail2) {
+            GLuint64 ns = 0, ns2 = 0;
+            glGetQueryObjectui64v(queries[qi], GL_QUERY_RESULT, &ns);
+            glGetQueryObjectui64v(queries2[qi], GL_QUERY_RESULT, &ns2);
+            gpuMs = (ns + ns2) / 1e6;
+            statTraceMs += ns / 1e6; statRestMs += ns2 / 1e6; ++statFrames;
+        }
     }
     glBeginQuery(GL_TIME_ELAPSED, queries[qi]);
 
@@ -373,6 +401,8 @@ void Renderer::beginFrame(const FrameParams& p) {
     glUniform1i(U(progTrace, "uDebug"), p.debugMode);
     glBindVertexArray(vaoEmpty);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    glEndQuery(GL_TIME_ELAPSED);
+    glBeginQuery(GL_TIME_ELAPSED, queries2[qi]);
 
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_CULL_FACE);
@@ -390,6 +420,7 @@ void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(tint));
     glBindVertexArray(meshes[mesh].vao);
     glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
+    statTris += meshes[mesh].count / 3;
 }
 
 void Renderer::drawMeshDepth(int mesh, const mat4& model) {
