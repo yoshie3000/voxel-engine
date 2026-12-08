@@ -159,6 +159,16 @@ void VoxelWorld::onBrickFilled(int bx, int by, int bz) {
                 uint32_t d = (uint32_t)std::max(std::abs(x - bx), std::max(std::abs(y - by), std::abs(z - bz)));
                 if ((e & 0xFFu) > d) { e = EMPTY_BIT | d; dirtyPages.push_back(c); }
             }
+    // the wide flat leaps of the same layer (bits 8-11)
+    for (int z = std::max(bz - 15, 0); z <= std::min(bz + 15, bd.z - 1); ++z)
+        for (int x = std::max(bx - 15, 0); x <= std::min(bx + 15, bd.x - 1); ++x) {
+            uint32_t c = coarse[coarseIndex(x >> 3, by >> 3, z >> 3)];
+            if (entryEmpty(c) || (c & SOLID_BIT)) continue;
+            uint32_t& e = pages[(size_t)c * 512 + localIndex(x & 7, by & 7, z & 7)];
+            if ((e & 0xC0000000u) != EMPTY_BIT) continue;
+            uint32_t d = (uint32_t)std::max(std::abs(x - bx), std::abs(z - bz));
+            if (((e >> 8) & 15u) > d) { e = (e & ~0xF00u) | (d << 8); dirtyPages.push_back(c); }
+        }
 }
 void VoxelWorld::onCoarseFilled(int cx, int cy, int cz) {
     for (int z = std::max(cz - 7, 0); z <= std::min(cz + 7, cdim.z - 1); ++z)
@@ -169,21 +179,31 @@ void VoxelWorld::onCoarseFilled(int cx, int cy, int cz) {
                 uint32_t d = (uint32_t)std::max(std::abs(x - cx), std::max(std::abs(y - cy), std::abs(z - cz)));
                 if ((e & 0xFFu) > d) e = EMPTY_BIT | d;
             }
+    for (int z = std::max(cz - 15, 0); z <= std::min(cz + 15, cdim.z - 1); ++z)
+        for (int x = std::max(cx - 15, 0); x <= std::min(cx + 15, cdim.x - 1); ++x) {
+            uint32_t& e = coarse[coarseIndex(x, cy, z)];
+            if ((e & 0xC0000000u) != EMPTY_BIT) continue;
+            uint32_t d = (uint32_t)std::max(std::abs(x - cx), std::abs(z - cz));
+            if (((e >> 8) & 15u) > d) e = (e & ~0xF00u) | (d << 8);
+        }
     coarseDirty = true;
 }
 
 // Chebyshev distance transform of a binary grid (0 where occupied), capped at 8.
-static void chebyshev(std::vector<uint8_t>& d, glm::ivec3 n, int threads) {
+// With flat set, only x and z are swept and the cap is 15: the distance within each horizontal layer.
+static void chebyshev(std::vector<uint8_t>& d, glm::ivec3 n, int threads, bool flat = false) {
+    const int cap = flat ? 15 : 8;
     std::vector<uint8_t> tmp(d.size());
     auto idx = [&](int x, int y, int z) { return (size_t)x + (size_t)n.x * ((size_t)y + (size_t)n.y * z); };
     for (int axis = 0; axis < 3; ++axis) {
+        if (flat && axis == 1) continue;
         std::atomic<int> zi{0};
         auto work = [&]() {
             for (int z; (z = zi++) < n.z;)
                 for (int y = 0; y < n.y; ++y) for (int x = 0; x < n.x; ++x) {
                     int p[3] = { x, y, z };
                     int best = d[idx(x, y, z)];
-                    for (int k = 1; k < best && k < 8; ++k) {
+                    for (int k = 1; k < best && k < cap; ++k) {
                         for (int sgn = -1; sgn <= 1; sgn += 2) {
                             int q[3] = { x, y, z };
                             q[axis] = p[axis] + sgn * k;
@@ -249,8 +269,13 @@ void VoxelWorld::computeDistanceField(int threads) {
     {
         std::vector<uint8_t> d(coarse.size());
         for (size_t i = 0; i < coarse.size(); ++i) d[i] = entryEmpty(coarse[i]) ? 8 : 0;
+        std::vector<uint8_t> flat(coarse.size());
+        for (size_t i = 0; i < coarse.size(); ++i) flat[i] = entryEmpty(coarse[i]) ? 15 : 0;
         chebyshev(d, cdim, threads);
-        for (size_t i = 0; i < coarse.size(); ++i) if (entryEmpty(coarse[i])) coarse[i] = EMPTY_BIT | d[i];
+        chebyshev(flat, cdim, threads, true);
+        // low byte: empty cube around the cell; bits 8-11: empty square within the cell's own layer, which is
+        // what a ray skimming over the ground or the treetops can use
+        for (size_t i = 0; i < coarse.size(); ++i) if (entryEmpty(coarse[i])) coarse[i] = EMPTY_BIT | d[i] | ((uint32_t)flat[i] << 8);
     }
     // brick level (global grid so leaps may cross page boundaries)
     glm::ivec3 bd = dim / 8;
@@ -264,13 +289,17 @@ void VoxelWorld::computeDistanceField(int threads) {
             if (!empty) d[bidx(cx * 8 + x, cy * 8 + y, cz * 8 + z)] = 0;
         }
     }
+    std::vector<uint8_t> flat(d.size());
+    for (size_t i = 0; i < d.size(); ++i) flat[i] = d[i] ? 15 : 0;
     chebyshev(d, bd, threads);
+    chebyshev(flat, bd, threads, true);
     for (int cz = 0; cz < cdim.z; ++cz) for (int cy = 0; cy < cdim.y; ++cy) for (int cx = 0; cx < cdim.x; ++cx) {
         uint32_t c = coarse[coarseIndex(cx, cy, cz)];
         if (entryEmpty(c) || (c & SOLID_BIT)) continue;
         for (int z = 0; z < 8; ++z) for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) {
             uint32_t& e = pages[(size_t)c * 512 + localIndex(x, y, z)];
-            if (entryEmpty(e)) e = EMPTY_BIT | std::max<uint32_t>(1, d[bidx(cx * 8 + x, cy * 8 + y, cz * 8 + z)]);
+            size_t bi = bidx(cx * 8 + x, cy * 8 + y, cz * 8 + z);
+            if (entryEmpty(e)) e = EMPTY_BIT | std::max<uint32_t>(1, d[bi]) | ((uint32_t)flat[bi] << 8);
         }
     }
     distancesValid = true;

@@ -22,6 +22,7 @@ uniform vec4 uLightCol[8];
 uniform int uNumOccluders;
 uniform vec4 uOccluders[16];     // xyz voxels, w radius
 uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 sun shadow map, 8 trace rays at shadow edges, 16 AO with corners
+uniform float uFarCells;         // distance in voxels beyond which primary rays stop at 2-voxel cells
 uniform int uVariant;            // experimental cost switches, see --variant
 uniform vec3 uCamPos;            // voxels
 uniform float uTime;
@@ -82,7 +83,8 @@ vec3 exitNormal(vec3 tm, vec3 sgn, out float te) {
 // One ray through the three-level grid: coarse cells (64 voxels), bricks (8), voxels.
 // ro in voxel units. Returns true on hit.
 bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit h) {
-    float coarseFrom = (uVariant & 8) != 0 ? 2.0 : 6.0;
+    // shadow rays stop at cell level almost at once; primary rays beyond 60 m, where a cell (5 cm) is under a pixel
+    float coarseFrom = anyHit ? ((uVariant & 8) != 0 ? 2.0 : 6.0) : ((uVariant & 16) != 0 ? 1e9 : uFarCells);
     h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
@@ -116,6 +118,13 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
             int d = max(int(cv & 15u), 1) - 1;
             vec3 tm = (vec3((c - d) << 6) + stp * float((2 * d + 1) * 64) - ro) * inv;
             n = exitNormal(tm, sgn, te);
+            // ... or over the wider square of empty cells in this layer, whichever goes further
+            int w = int((cv >> 8) & 15u) - 1;
+            if (w > d) {
+                float te2;
+                vec3 n2 = exitNormal((vec3((c - ivec3(w, 0, w)) << 6) + stp * vec3(float((2 * w + 1) * 64), 64.0, float((2 * w + 1) * 64)) - ro) * inv, sgn, te2);
+                if (te2 > te) { te = te2; n = n2; }
+            }
             t = max(te, t + 1e-3);
             continue;
         }
@@ -127,6 +136,12 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
             int d = max(int(bv & 15u), 1) - 1;
             vec3 tm = (vec3((b - d) << 3) + stp * float((2 * d + 1) * 8) - ro) * inv;
             n = exitNormal(tm, sgn, te);
+            int w = int((bv >> 8) & 15u) - 1;
+            if (w > d) {
+                float te2;
+                vec3 n2 = exitNormal((vec3((b - ivec3(w, 0, w)) << 3) + stp * vec3(float((2 * w + 1) * 8), 8.0, float((2 * w + 1) * 8)) - ro) * inv, sgn, te2);
+                if (te2 > te) { te = te2; n = n2; }
+            }
             t = max(te, t + 1e-3);
             continue;
         }
@@ -144,8 +159,20 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
             int bit = cell.x + cell.y * 4 + cell.z * 16;
             uint occ = bit < 32 ? (mlo >> uint(bit)) : (mhi >> uint(bit - 32));
             if ((occ & 1u) != 0u) {
-                if (anyHit && tv > coarseFrom) { h.t = tv; h.n = n; return true; }
                 ivec3 cmin = bmin + cell * 2;
+                if (tv > coarseFrom) {
+                    // Far enough that a 2-voxel cell is no larger than a pixel (or, for shadow rays, close enough
+                    // to exact): the cell counts as hit. A primary ray takes the colour of a voxel in it.
+                    if (anyHit) { h.t = tv; h.n = n; return true; }
+                    ivec3 e = clamp(ivec3(floor(ro + rd * tv - n * 0.01)), cmin, cmin + 1) - cmin;
+                    for (int q = 0; q < 8; ++q) {
+                        ivec3 vq = cmin + (e ^ ivec3(q & 1, (q >> 1) & 1, q >> 2));
+                        ivec3 lq = vq - bmin;
+                        int iq = lq.x + lq.y * 8 + lq.z * 64;
+                        uint mq = (brickWord(bv, iq >> 2) >> uint((iq & 3) * 8)) & 255u;
+                        if (mq != 0u) { h.t = tv; h.n = n; h.mat = mq; h.voxel = vq; return true; }
+                    }
+                }
                 ivec3 vv = clamp(ivec3(floor(ro + rd * tv - n * 0.01)), cmin, cmin + 1);
                 vec3 tNext = (vec3(vv) + stp - ro) * inv;
                 float tq = tv;

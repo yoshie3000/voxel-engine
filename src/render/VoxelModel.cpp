@@ -32,11 +32,65 @@ void VoxelModel::emitFaces(MeshData& md, int x, int y, int z, uint8_t m) const {
         }
 }
 
+// Faces whose four corners are unoccluded and that share a material are merged into larger rectangles; the
+// fragment shader finds the voxel under each pixel from the position, so the picture is the same with a
+// fraction of the triangles. Faces with corner shading stay single quads.
 MeshData VoxelModel::mesh() const {
+    static const ivec3 N[6] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
+    static const ivec3 U[6] = { {0,1,0},{0,0,1},{0,0,1},{1,0,0},{1,0,0},{0,1,0} };
+    static const ivec3 W[6] = { {0,0,1},{0,1,0},{1,0,0},{0,0,1},{0,1,0},{1,0,0} };
     MeshData md;
-    for (int z = 0; z < dim.z; ++z) for (int y = 0; y < dim.y; ++y) for (int x = 0; x < dim.x; ++x) {
-        uint8_t m = get(x, y, z);
-        if (m) emitFaces(md, x, y, z, m);
+    size_t cells = (size_t)dim.x * dim.y * dim.z;
+    auto at = [&](ivec3 p) { return (size_t)p.x + (size_t)dim.x * ((size_t)p.y + (size_t)dim.y * p.z); };
+    std::vector<uint8_t> flat(cells);
+    for (int f = 0; f < 6; ++f) {
+        std::fill(flat.begin(), flat.end(), 0);
+        for (int z = 0; z < dim.z; ++z) for (int y = 0; y < dim.y; ++y) for (int x = 0; x < dim.x; ++x) {
+            uint8_t m = get(x, y, z);
+            if (!m) continue;
+            ivec3 p(x, y, z), o = p + N[f];
+            if (get(o.x, o.y, o.z)) continue;
+            ivec3 base = p + max(N[f], ivec3(0));
+            uint8_t aos[4]; bool open = true;
+            for (int k = 0; k < 4; ++k) {
+                int i = (k == 1 || k == 2), j = (k >= 2);
+                ivec3 su = o + U[f] * (i ? 1 : -1), sw = o + W[f] * (j ? 1 : -1), sc = su + W[f] * (j ? 1 : -1);
+                bool s1 = get(su.x, su.y, su.z), s2 = get(sw.x, sw.y, sw.z), s3 = get(sc.x, sc.y, sc.z);
+                aos[k] = (s1 && s2) ? 0 : (uint8_t)(3 - (int)s1 - (int)s2 - (int)s3);
+                open = open && aos[k] == 3;
+            }
+            if (open) { flat[at(p)] = m; continue; }
+            uint32_t i0 = (uint32_t)md.verts.size();
+            for (int k = 0; k < 4; ++k) {
+                int i = (k == 1 || k == 2), j = (k >= 2);
+                vec3 pos = (vec3(base + U[f] * i + W[f] * j) - pivot) * VOXEL_SIZE;
+                md.verts.push_back({ pos.x, pos.y, pos.z, (uint8_t)f, m, aos[k], 0 });
+            }
+            if (aos[0] + aos[2] >= aos[1] + aos[3]) { for (uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) md.indices.push_back(i0 + k); }
+            else { for (uint32_t k : { 1u, 2u, 3u, 1u, 3u, 0u }) md.indices.push_back(i0 + k); }
+        }
+        for (int z = 0; z < dim.z; ++z) for (int y = 0; y < dim.y; ++y) for (int x = 0; x < dim.x; ++x) {
+            ivec3 p(x, y, z);
+            uint8_t m = flat[at(p)];
+            if (!m) continue;
+            auto ok = [&](ivec3 q) { return in(q.x, q.y, q.z) && flat[at(q)] == m; };
+            int a = 1, b = 1;
+            while (ok(p + U[f] * a)) ++a;
+            for (;; ++b) {
+                bool row = true;
+                for (int i = 0; i < a && row; ++i) row = ok(p + U[f] * i + W[f] * b);
+                if (!row) break;
+            }
+            for (int j = 0; j < b; ++j) for (int i = 0; i < a; ++i) flat[at(p + U[f] * i + W[f] * j)] = 0;
+            ivec3 base = p + max(N[f], ivec3(0));
+            uint32_t i0 = (uint32_t)md.verts.size();
+            for (int k = 0; k < 4; ++k) {
+                int i = (k == 1 || k == 2), j = (k >= 2);
+                vec3 pos = (vec3(base + U[f] * (i * a) + W[f] * (j * b)) - pivot) * VOXEL_SIZE;
+                md.verts.push_back({ pos.x, pos.y, pos.z, (uint8_t)f, m, 3, 0 });
+            }
+            for (uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) md.indices.push_back(i0 + k);
+        }
     }
     return md;
 }
