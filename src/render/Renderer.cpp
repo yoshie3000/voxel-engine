@@ -47,8 +47,8 @@ static GLuint compileStage(GLenum type, const std::string& src, const char* name
     return s;
 }
 
-GLuint Renderer::compile(const std::string& vsName, const std::string& fsName, bool withCommon) {
-    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "");
+GLuint Renderer::compile(const std::string& vsName, const std::string& fsName, bool withCommon, bool noWorld) {
+    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "") + (noWorld ? "#define NO_WORLD\n" : "");
     std::string common = withCommon ? readFile(shaderDir + "/common.glsl") : "";
     std::string vs = header + readFile(shaderDir + "/" + vsName);
     std::string fs = header + common + "\n#line 1\n" + readFile(shaderDir + "/" + fsName);
@@ -80,9 +80,10 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
     oneBrickBuffer = (size_t)maxTexels / 32 >= ((size_t)1 << 22);
     progTrace = compile("fullscreen.vert", "trace.frag", true);
-    progEntity = compile("entity.vert", "entity.frag", true);
+    // rasterized things only shade: built without the world buffers, which make every draw call expensive on macOS
+    progEntity = compile("entity.vert", "entity.frag", true, true);
     progDepth = compile("entity.vert", "depth.frag", false);
-    progParticle = compile("particle.vert", "particle.frag", true);
+    progParticle = compile("particle.vert", "particle.frag", true, true);
     progPost = compile("fullscreen.vert", "post.frag", false);
     progHud = compile("hud.vert", "hud.frag", false);
     if (!progTrace || !progEntity || !progParticle || !progPost || !progHud) return false;

@@ -70,7 +70,7 @@ public:
     std::string gpuName;
 
 private:
-    GLuint compile(const std::string& vs, const std::string& fs, bool withCommon);
+    GLuint compile(const std::string& vs, const std::string& fs, bool withCommon, bool noWorld = false);
     void setCommonUniforms(GLuint prog, const FrameParams& p);
     void bindWorldTextures();
     void createBrickBuffers(const VoxelWorld& world, size_t brickCapacity);

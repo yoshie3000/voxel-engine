@@ -1,5 +1,6 @@
 // Shared by the world tracer and the entity shader: world data access,
 // hierarchical DDA ray traversal, material lookup and lighting.
+#ifndef NO_WORLD
 uniform usamplerBuffer uCoarse;
 uniform usamplerBuffer uPages;
 uniform usamplerBuffer uBricks0;
@@ -7,6 +8,7 @@ uniform usamplerBuffer uBricks1;
 uniform usamplerBuffer uBricks2;
 uniform usamplerBuffer uBricks3;
 uniform usamplerBuffer uMasks;    // one RG texel per brick: 4x4x4 mask of 2-voxel cells
+#endif
 uniform int uBrickShift;         // brick index >> shift selects the buffer
 uniform sampler3D uLight;
 uniform sampler2D uMaterials;
@@ -47,6 +49,7 @@ struct Hit {
     int steps;
 };
 
+#ifndef NO_WORLD
 #ifdef ONE_BRICK_BUFFER
 // four words per texel, every brick in one buffer: one fetch, no choice between buffers
 uint brickWord(uint brick, int word) {
@@ -112,17 +115,13 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
     ivec3 istep = ivec3(sgn);
     vec3 tDelta = abs(inv);
     ivec3 wmax = ivec3(uWorldDim) - 1;
-    int coarseAt = -1;
-    uint coarseVal = 0u;
     for (int i = 0; i < maxIter; ++i) {
         if (t >= tExit) break;
         h.steps = i;
         vec3 p = ro + rd * t - n * 0.01;
         ivec3 v = clamp(ivec3(floor(p)), ivec3(0), wmax);
         ivec3 c = v >> 6;
-        int ci = c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z);
-        if (ci != coarseAt) { coarseVal = texelFetch(uCoarse, ci).r; coarseAt = ci; }
-        uint cv = coarseVal;
+        uint cv = texelFetch(uCoarse, c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z)).r;
         float te;
         if (isEmpty(cv)) {
             // leap over the cube of coarse cells known to be empty
@@ -166,8 +165,6 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         vec3 tNextC = (vec3(bmin + cell * 2) + stp * 2.0 - ro) * inv;
         vec3 tDeltaC = tDelta * 2.0;
         float tv = t;
-        int texelAt = -1;
-        uvec4 texel = uvec4(0u);
         for (int k = 0; k < 10; ++k) {
             if (any(lessThan(cell, ivec3(0))) || any(greaterThan(cell, ivec3(3)))) break;
             int bit = cell.x + cell.y * 4 + cell.z * 16;
@@ -194,14 +191,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                 for (int j = 0; j < 4; ++j) {
                     ivec3 l = vv - bmin;
                     int idx = l.x + l.y * 8 + l.z * 64;
-#ifdef ONE_BRICK_BUFFER
-                    // a texel holds two x-rows of the brick, so neighbouring voxels and cells often share one
-                    int ti = int(bv) * 32 + (idx >> 4);
-                    if (ti != texelAt) { texel = texelFetch(uBricks0, ti); texelAt = ti; }
-                    uint m = (texel[(idx >> 2) & 3] >> uint((idx & 3) * 8)) & 255u;
-#else
                     uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
-#endif
                     if (m != 0u) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
                     if (tNext.x < tNext.y && tNext.x < tNext.z) { vv.x += istep.x; tq = tNext.x; tNext.x += tDelta.x; nq = vec3(-sgn.x, 0.0, 0.0); }
                     else if (tNext.y < tNext.z) { vv.y += istep.y; tq = tNext.y; tNext.y += tDelta.y; nq = vec3(0.0, -sgn.y, 0.0); }
@@ -217,6 +207,8 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
     }
     return false;
 }
+
+#endif
 
 float hash31(ivec3 p) {
     uint h = uint(p.x) * 0x8da6b343u ^ uint(p.y) * 0xd8163841u ^ uint(p.z) * 0xcb1ab31fu;
@@ -283,10 +275,14 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
             return vis * mix(smoothstep(0.25, 0.75, s), proxy, far);
         }
     }
+#ifdef NO_WORLD
+    return vis * proxy;      // creatures never trace the world: without the map they use sky visibility
+#else
     gShadowPath = 3;
     Hit s;
     float lit = traceRay(pVox + n * 0.05, uSunDir, 3200.0, (uVariant & 4) != 0 ? 40 : 96, true, s) ? 0.0 : 1.0;
     return vis * mix(lit, proxy, far);
+#endif
 }
 
 vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
@@ -336,6 +332,7 @@ vec3 skyColor(vec3 rd) {
     return c;
 }
 
+#ifndef NO_WORLD
 // Water surface: ripples carried along by the current and paler water where the bed is close under
 // the surface. It only prepares a normal and a colour; the lighting is the same code as for any
 // other voxel, and the caller adds the sky reflection and the sun glint. Still one ray per pixel.
@@ -360,3 +357,4 @@ void waterSurface(vec3 p, vec3 n, ivec3 voxel, int flags, out vec3 wn, out vec3 
     float foam = smoothstep(0.74, 0.92, vnoise(q2 * 1.9 + 5.0) * 0.6 + h1 * 0.4 + shallow * 0.22);
     albedo = mix(vec3(0.022, 0.085, 0.10), vec3(0.13, 0.24, 0.18), shallow) * (0.75 + 0.5 * (h1 * 0.6 + h2 * 0.4)) + foam * 0.09;
 }
+#endif
