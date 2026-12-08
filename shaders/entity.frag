@@ -15,7 +15,7 @@ void main() {
     vec3 albedo, emissive;
     materialAt(vMat, voxel, albedo, emissive);
     vec3 p = vWorld * 40.0;
-    vec3 col = shadeSurface(p, vNormalW, albedo, emissive, 0.5 + 0.5 * vAO);
+    vec3 col = (uVariant & 32) != 0 ? albedo * 0.6 : shadeSurface(p, vNormalW, albedo, emissive, 0.5 + 0.5 * vAO);
     col = mix(col, uTint.rgb, uTint.a);
     float fog = 1.0 - exp(-length(p - uCamPos) * uFogDensity);
     oColor = vec4(mix(col, uFogColor, fog), 1.0);

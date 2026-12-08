@@ -120,7 +120,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
             n = exitNormal(tm, sgn, te);
             // ... or over the wider square of empty cells in this layer, whichever goes further
             int w = int((cv >> 8) & 15u) - 1;
-            if (w > d) {
+            if (w > d && (uVariant & 256) == 0) {
                 float te2;
                 vec3 n2 = exitNormal((vec3((c - ivec3(w, 0, w)) << 6) + stp * vec3(float((2 * w + 1) * 64), 64.0, float((2 * w + 1) * 64)) - ro) * inv, sgn, te2);
                 if (te2 > te) { te = te2; n = n2; }
@@ -137,7 +137,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
             vec3 tm = (vec3((b - d) << 3) + stp * float((2 * d + 1) * 8) - ro) * inv;
             n = exitNormal(tm, sgn, te);
             int w = int((bv >> 8) & 15u) - 1;
-            if (w > d) {
+            if (w > d && (uVariant & 256) == 0) {
                 float te2;
                 vec3 n2 = exitNormal((vec3((b - ivec3(w, 0, w)) << 3) + stp * vec3(float((2 * w + 1) * 8), 8.0, float((2 * w + 1) * 8)) - ro) * inv, sgn, te2);
                 if (te2 > te) { te = te2; n = n2; }

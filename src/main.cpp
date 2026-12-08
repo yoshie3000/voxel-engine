@@ -118,8 +118,11 @@ int main(int argc, char** argv) {
                 struct Pass { const char* label; int shadows, ao, variant; };
                 static const Pass passes[] = {
                     { "default (shadow map, fast AO)", 1, 1, 0 }, { "shadow map, full AO", 1, 2, 0 },
-                    { "shadow map with traced edges, full AO", 2, 2, 0 }, { "fully traced shadows, full AO", 3, 2, 0 },
-                    { "shadow map, AO off", 1, 0, 0 }, { "default (repeat)", 1, 1, 0 } };
+                    { "fully traced shadows, full AO", 3, 2, 0 }, { "shadow map, AO off", 1, 0, 0 },
+                    { "experiment: creatures not drawn", 1, 1, 1024 }, { "experiment: creatures drawn unlit", 1, 1, 32 },
+                    { "experiment: world traversal only, no shading", 1, 1, 512 }, { "experiment: rays capped at half the steps", 1, 1, 128 },
+                    { "experiment: no flat leaps", 1, 1, 256 }, { "experiment: exact voxels at any distance", 1, 1, 16 },
+                    { "default (repeat)", 1, 1, 0 } };
                 const int nPasses = (int)(sizeof(passes) / sizeof(passes[0]));
                 bench.report(renderer, world, fbSizeString(window), opt.profile ? passes[benchPass].label : "current settings", benchPass > 0);
                 if (!opt.profile || ++benchPass >= nPasses) break;

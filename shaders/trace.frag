@@ -45,8 +45,11 @@ void main() {
     Hit h;
     vec3 col;
     float depth = 1.0;
-    bool hit = traceRay(ro, rd, 1e9, 220, false, h);
-    if (hit) {
+    bool hit = traceRay(ro, rd, 1e9, (uVariant & 128) != 0 ? 110 : 220, false, h);
+    if (hit && (uVariant & 512) != 0) {          // cost experiment: traversal only, no shading
+        col = h.n * 0.25 + 0.5;
+        depth = 0.5;
+    } else if (hit) {
         vec3 p = ro + rd * h.t;
         vec3 n = h.n;
         if (dot(n, n) < 0.5) n = -rd;
