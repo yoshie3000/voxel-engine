@@ -76,6 +76,19 @@ static std::array<Material, 256> build() {
     def(Blossom, 0xf0b4c8, 0.10f, MF_FOLIAGE); def(Ivy, 0x2e5e26, 0.16f, MF_FOLIAGE);
     def(Ember, 0xff5a18, 0.2f, MF_SOLID, glm::vec3(3.0f, 0.8f, 0.15f));
     def(Thatch, 0xa88a48, 0.16f); def(Rope, 0xb09a6a, 0.08f); def(Tongue, 0xc04a5a, 0.04f); def(Brass, 0xc09a48, 0.06f);
+    def(ClothPurple, 0x4a2a7a, 0.08f); def(ClothPurpleDark, 0x2e1850, 0.08f);
+    def(ClothGreen, 0x2e5a34, 0.08f); def(ClothGreenDark, 0x1c3a22, 0.08f);
+    def(HairRed, 0xa8421c, 0.10f); def(HairRedDark, 0x74280e, 0.10f);
+    def(Linen, 0xe4e0d2, 0.04f); def(LinenDark, 0xb4b0a0, 0.05f);
+    def(ArcaneGlow, 0x70c8ff, 0.05f, MF_SOLID, glm::vec3(0.5f, 1.6f, 3.2f));
+    def(HolyGlow, 0xfff0b0, 0.03f, MF_SOLID, glm::vec3(3.0f, 2.3f, 0.9f));
+    def(DungeonStone, 0x6a6862, 0.08f); def(DungeonStoneDark, 0x4e4c48, 0.08f); def(DungeonStoneLight, 0x848078, 0.07f);
+    def(DungeonMortar, 0x34322e, 0.06f); def(DungeonFloor, 0x5c5a56, 0.09f); def(DungeonFloorDark, 0x42403c, 0.09f);
+    def(RuneGlow, 0x50ffc0, 0.05f, MF_SOLID, glm::vec3(0.15f, 1.3f, 0.8f));
+    def(Slime, 0x5a8a2a, 0.12f); def(Blood, 0x5a1410, 0.10f);
+    def(Heather, 0x8a5a9a, 0.16f, MF_FOLIAGE); def(HeatherDark, 0x5e4470, 0.14f, MF_FOLIAGE);
+    def(Peat, 0x2e241a, 0.10f); def(MarshGrass, 0x7a8a40, 0.16f, MF_FOLIAGE);
+    def(StandingStone, 0x7c8078, 0.10f); def(StandingStoneDark, 0x5c605a, 0.10f);
     return m;
 }
 

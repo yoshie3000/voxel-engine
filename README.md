@@ -14,12 +14,32 @@ Three rules drive the design:
 ![Cave mouth](docs/cave_mouth.png)
 ![Crystal grotto](docs/crystal_grotto.png)
 
-The demo is a 154 m x 77 m land (6144 x 1280 x 3072 voxels, about 1.5 million stored bricks). The west half is
-a forest with a path from the camp to a cave mouth, tunnels, a crystal grotto and a troll's lair. The east half is
-new: a road with lamp posts leads over a stone bridge to a castle (curtain wall, corner towers, gatehouse, a keep
-with a furnished hall, a yard with a well, market stall and stable) standing in a moat fed by a river whose water
-visibly flows. Around it lie meadows, birches, a fenced paddock with hay stacks and a graveyard. Goblins, skeleton
-archers and giant bats guard it; the bats also roost in the caves.
+The demo is a 154 m x 154 m land (6144 x 1280 x 6144 voxels, about 2.7 million stored bricks).
+
+* **North-west:** a forest with a path from the camp to a cave mouth, tunnels, a crystal grotto and a troll's lair.
+* **North-east:** a road with lamp posts leads over a stone bridge to a castle (curtain wall, corner towers, gatehouse,
+  a keep with a furnished hall, a yard with a well, market stall and stable) standing in a moat fed by a river whose
+  water visibly flows. Around it lie meadows, birches, a fenced paddock with hay stacks and a graveyard.
+* **South:** heather moor. The river runs on into a marshy lake with reed beds, islands, a jetty and a fisher's hut.
+  Two rocky tors stand over it, there is a stone circle with a goblin camp beside it, and a track leads round the
+  cave hill to a ruined abbey.
+* **Under the abbey:** a dungeon on three levels. A stair in the chancel goes down to an entry hall, a crypt and a
+  guard room; a second stair to a landing, a pillared chapel of bones and a prison; a third to a vestibule and the
+  deep hall, where a troll sits on a hoard among glowing runes.
+
+Goblins, skeleton archers and giant bats guard all of it.
+
+## Heroes
+
+The game opens on a selection screen (keys 1 to 4 or left / right, Enter or click to begin). `H` changes hero
+later without leaving the spot, and `--hero knight|wizard|thief|priest` skips the screen.
+
+| Hero | Left click | Right click | Q |
+|---|---|---|---|
+| Knight | sword | hold to draw the bow | fireball |
+| Wizard | hold for fire bolts from the staff | great fireball | great fireball |
+| Thief | hold for two daggers (three times the damage on an enemy that has not seen her) | hold to draw the bow, quickly | three arrows at once |
+| Priest | war hammer, slow and heavy | hold to raise the shield (stops most damage from the front) | healing prayer that also burns nearby skeletons |
 
 ## Build
 
@@ -34,13 +54,13 @@ cmake --build build -j
 ./build/voxelgame
 ```
 
-The first launch generates the world (roughly 10 to 40 seconds depending on core count) and caches it
-as `world_<seed>_v<n>.vxw` (about 440 MB) in the current directory. Later launches load in under a second.
+The first launch generates the world (roughly 30 to 120 seconds depending on core count) and caches it
+as `world_<seed>_v<n>.vxw` (about 1.4 GB) in the current directory. Later launches load in under a second.
 
 ## Checking the 60 fps target
 
 ```sh
-./build/voxelgame --benchmark              # 64 s camera flight: forest, cave, then the castle, moat and river
+./build/voxelgame --benchmark              # 100 s camera flight: forest, caves, castle, then the moor, lake and dungeon
 ./build/voxelgame --benchmark --fullscreen
 ./build/voxelgame --benchmark --res 1920x1080
 ```
@@ -103,7 +123,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full description. In sh
 ## Testing without a person at the keyboard
 
 ```sh
-./build/voxelgame --bot                    # the knight plays itself: walks the path, fights, enters the cave
+./build/voxelgame --bot                    # the hero plays itself: walks the path, fights, enters the cave
+./build/voxelgame --bot dungeon --hero priest   # in at the abbey door and down through all three dungeon levels
+./build/voxelgame --gallery                # every hero and creature in a row, standing still
 ./build/voxelgame --screenshot out.png --cam 13,13.6,9,40,-12 --no-hud
 ```
 

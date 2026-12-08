@@ -59,6 +59,19 @@ bool bodyBlocked(const VoxelWorld& w, vec3 p, float radius, float height) {
     }
     return false;
 }
+// How much of the body overlaps solid voxels (number of blocked samples).
+int bodyOverlap(const VoxelWorld& w, vec3 p, float radius, float height) {
+    static const vec2 ring[9] = { {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {0.7f, 0.7f}, {-0.7f, 0.7f}, {0.7f, -0.7f}, {-0.7f, -0.7f} };
+    int n = 0;
+    for (float h = STEP_HEIGHT + 0.05f; h < height; h += 0.14f) {
+        int y = (int)std::floor((p.y + h) * VOXELS_PER_METER);
+        for (const vec2& o : ring) {
+            int x = (int)std::floor((p.x + o.x * radius) * VOXELS_PER_METER), z = (int)std::floor((p.z + o.y * radius) * VOXELS_PER_METER);
+            if (w.solid(x, y, z)) ++n;
+        }
+    }
+    return n;
+}
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -68,7 +81,9 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     flyMode = o.fly;
     world->reserveForEdits();
     destruction.init(world, r);
-    buildActorModels(*r, defs, arrowMesh, fireballMesh);
+    buildActorModels(*r, defs, heroDefs, arrowMesh, fireballMesh, boltMesh);
+    setHero(o.hero >= 0 ? o.hero : HERO_KNIGHT);
+    choosing = o.choose || (o.hero < 0 && !o.benchmark && o.screenshot.empty() && !o.bot && !o.chop && !o.gallery && !o.fly && !o.hasCam);
     {
         double t0 = glfwGetTime();
         sunMap.bake(*world, sunDirection());
@@ -122,6 +137,18 @@ void Game::spawnAll() {
     for (auto& p : info->batSpawns) { add(AK_BAT, p); enemies.back().strafeDir = (enemies.size() & 1) ? 1.f : -1.f; }
 }
 
+// Swap the player's hero: model, speed, health and attacks all come from the hero's definition.
+void Game::setHero(int h) {
+    float frac = defs[AK_PLAYER].maxHp > 0 && player.hp > 0 ? player.hp / defs[AK_PLAYER].maxHp : 1.f;
+    hero = clamp(h, 0, HERO_COUNT - 1);
+    defs[AK_PLAYER] = heroDefs[hero];
+    player.hp = defs[AK_PLAYER].maxHp * frac;
+    player.attackT = -1; player.draw = 0; player.block = 0;
+    static const float cd[HERO_COUNT] = { 2.5f, 1.6f, 4.f, 8.f };
+    fireCooldownMax = cd[hero];
+    fireCooldown = std::min(fireCooldown, fireCooldownMax);
+}
+
 void Game::respawnPlayer() {
     player = Actor();
     player.kind = AK_PLAYER;
@@ -130,6 +157,12 @@ void Game::respawnPlayer() {
     player.yaw = 0.6f;
     player.visualY = player.pos.y;
     camYaw = 0.75f; camPitch = -0.12f;
+    if (opt.bot && opt.botRoute == 1) {          // the dungeon run starts at the abbey door
+        player.pos = vec3(29.2f, 14.f, 114.f);
+        float g;
+        if (groundHeight(*world, player.pos, 0.2f, 1.f, 4.f, g)) player.pos.y = g;
+        player.visualY = player.pos.y; player.yaw = camYaw = 1.57f;
+    }
 }
 
 bool Game::keyPressed(int key) {
@@ -148,7 +181,14 @@ void Game::burst(vec3 pos, int n, vec3 color, float speed, float emissive, float
 
 void Game::damageActor(Actor& a, float dmg, vec3 from, float knock) {
     if (!a.alive) return;
-    if (&a == &player && (player.rollT >= 0 || overrideCam)) return;
+    if (&a == &player && (player.rollT >= 0 || overrideCam || choosing)) return;
+    if (&a == &player && hero == HERO_PRIEST && player.block > 0.5f) {       // a raised shield stops most of a blow from the front
+        vec3 to = from - a.pos; to.y = 0;
+        if (dot(to, to) > 1e-4f && dot(normalize(to), yawDir(player.yaw)) > 0.1f) {
+            dmg *= 0.15f; knock *= 0.3f;
+            burst(a.pos + vec3(0, 1.2f, 0) + yawDir(player.yaw) * 0.45f, 10, vec3(1.0f, 0.85f, 0.5f), 3.f, 4.f, 0.02f, 0.3f);
+        }
+    }
     a.hp -= dmg;
     a.hurtT = 0.25f;
     a.aware = true;
@@ -217,8 +257,10 @@ void Game::moveActor(Actor& a, float dt) {
     int steps = std::max(1, (int)std::ceil(length(delta) / 0.06f));
     vec3 stepv = delta / (float)steps;
     // Fallen debris can come to rest against a body (a chopped beam, say). Never leave an actor wedged:
-    // while it overlaps something it may still walk, so it can always step out.
-    bool wedged = !def.flying && bodyBlocked(*world, a.pos, def.radius, def.height);
+    // while it overlaps something it may still move wherever it overlaps no more than it does now,
+    // so it can always work its way out but never deeper in.
+    int overlap = def.flying ? 0 : bodyOverlap(*world, a.pos, def.radius, def.height);
+    bool wedged = overlap > 0;
     for (int i = 0; i < steps; ++i) {
         for (int axis = 0; axis < 2; ++axis) {
             vec3 np = a.pos;
@@ -227,7 +269,11 @@ void Game::moveActor(Actor& a, float dt) {
             np.z = clamp(np.z, 1.0f, world->dim.z * VOXEL_SIZE - 1.0f);
             float g;
             if (a.onGround && groundHeight(*world, np, def.radius, STEP_HEIGHT, 0.1f, g) && g > np.y) np.y = g;
-            if (!wedged && bodyBlocked(*world, np, def.radius, def.height)) { if (axis == 0) a.vel.x *= 0.5f; else a.vel.z *= 0.5f; continue; }
+            if (wedged) {
+                int o2 = bodyOverlap(*world, np, def.radius, def.height);
+                if (o2 > overlap) { if (axis == 0) a.vel.x *= 0.5f; else a.vel.z *= 0.5f; continue; }
+                overlap = o2; wedged = o2 > 0;
+            } else if (bodyBlocked(*world, np, def.radius, def.height)) { if (axis == 0) a.vel.x *= 0.5f; else a.vel.z *= 0.5f; continue; }
             a.pos = np;
         }
     }
@@ -316,9 +362,13 @@ void Game::updatePlayer(float dt) {
     }
     bool moving = dot(wish, wish) > 0.01f;
     if (moving) wish = normalize(wish);
-    bool aiming = rmb && !flyMode && !overrideCam && p.rollT < 0;
+    const bool hasBow = hero == HERO_KNIGHT || hero == HERO_THIEF;
+    bool aiming = rmb && hasBow && !flyMode && !overrideCam && p.rollT < 0;
+    bool blocking = rmb && hero == HERO_PRIEST && !flyMode && !overrideCam && p.rollT < 0 && p.attackT < 0;
+    p.block = approach(p.block, blocking ? 1.f : 0.f, dt * 9.f);
+    if (hero == HERO_WIZARD && rmb && !prevRmb) fireKey = true;                  // the wizard's right hand throws the great fireball
     bool sprint = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS && !aiming;
-    float speed = def.speed * (aiming ? 0.5f : (sprint ? 1.5f : 1.f)) * (p.attackT >= 0 ? 0.45f : 1.f);
+    float speed = def.speed * (aiming || blocking ? 0.5f : (sprint ? 1.5f : 1.f)) * (p.attackT >= 0 ? (hero == HERO_THIEF ? 0.8f : 0.45f) : 1.f);
 
     if (p.rollT >= 0) {
         p.rollT += dt;
@@ -337,7 +387,7 @@ void Game::updatePlayer(float dt) {
         }
     }
     // facing
-    if (aiming || p.attackT >= 0) p.yaw = turnToward(p.yaw, camYaw, dt * 14.f);
+    if (aiming || blocking || p.attackT >= 0) p.yaw = turnToward(p.yaw, camYaw, dt * 14.f);
     else if (moving) p.yaw = turnToward(p.yaw, std::atan2(wish.x, wish.z), dt * 12.f);
 
     p.cooldown = std::max(0.f, p.cooldown - dt);
@@ -345,7 +395,7 @@ void Game::updatePlayer(float dt) {
     bool canAct = (!flyMode && !overrideCam && p.rollT < 0 && (mouseCaptured || opt.bot)) || opt.chop;
 
     // ---- melee ----
-    if (canAct && lmb && !prevLmb && !aiming && p.attackT < 0 && p.cooldown <= 0) {
+    if (canAct && lmb && (!prevLmb || hero == HERO_WIZARD || hero == HERO_THIEF) && !aiming && !blocking && p.attackT < 0 && p.cooldown <= 0) {
         p.attackT = 0; p.attackHitDone = false; p.attackSide = -p.attackSide;
     }
     if (p.attackT >= 0) {
@@ -354,20 +404,37 @@ void Game::updatePlayer(float dt) {
             p.attackHitDone = true;
             vec3 fw = yawDir(p.yaw);
             bool any = false;
+            if (hero == HERO_WIZARD) {       // a bolt of fire from the staff, as fast as it can be swung
+                vec3 origin = p.pos + vec3(0, 1.5f, 0) + yawDir(camYaw) * 0.6f;
+                RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, 60.f, true);
+                vec3 target = h.hit ? h.pos : camPos + camFwd * 60.f;
+                for (auto& e : enemies) {
+                    if (!e.alive) continue;
+                    vec3 c = e.pos + vec3(0, defs[e.kind].height * 0.6f, 0);
+                    float along = dot(c - camPos, camFwd);
+                    if (along < 1 || along > (h.hit ? h.t + 1.5f : 60.f)) continue;
+                    if (length(c - (camPos + camFwd * along)) < defs[e.kind].radius + 0.35f) { target = c; break; }
+                }
+                projectiles.push_back({ origin, normalize(target - origin) * 30.f, 2, true, false, 2.5f, def.meleeDamage });
+                flashes.push_back({ origin, 5.f, vec3(4, 1.8f, 0.5f) });
+                any = true;
+            } else
             for (auto& e : enemies) {
                 if (!e.alive) continue;
                 vec3 d = e.pos - p.pos;
                 float dist = length(vec2(d.x, d.z));
                 if (dist > def.meleeRange + defs[e.kind].radius || std::fabs(d.y) > (defs[e.kind].flying ? 2.8f : 2.2f)) continue;
                 if (dist > 0.3f && dot(normalize(vec3(d.x, 0, d.z)), fw) < 0.35f) continue;
-                damageActor(e, def.meleeDamage, p.pos, e.kind == AK_TROLL ? 1.f : 4.5f);
+                bool backstab = hero == HERO_THIEF && !e.aware;                 // an unseen blade strikes deep
+                damageActor(e, def.meleeDamage * (backstab ? 3.f : 1.f), p.pos, e.kind == AK_TROLL ? 1.f : (hero == HERO_PRIEST ? 8.f : (hero == HERO_THIEF ? 2.f : 4.5f)));
+                if (backstab) { message = "BACKSTAB!"; messageT = 1.2f; }
                 burst(e.pos + vec3(0, defs[e.kind].height * 0.65f, 0), 8, vec3(1.0f, 0.8f, 0.4f), 4.f, 4.f, 0.02f, 0.3f);
                 any = true;
             }
             if (opt.chop && ++chopMiss >= 2) { chopFound = false; chopMiss = 0; }   // nothing left in reach: find the trunk again
             // The blade sweeps an arc and cuts what it meets: grass and leaves fall, wood is notched,
             // soil is scraped. Stone only throws sparks. Looking up or down aims the stroke.
-            if (worldWritable) {
+            if (worldWritable && hero != HERO_WIZARD) {
                 float dy = opt.chop ? -0.12f : clamp(camFwd.y, -0.85f, 0.45f), ch = std::sqrt(1.f - dy * dy);
                 vec3 origin = p.pos + vec3(0, 1.15f, 0);
                 bool sparks = false;
@@ -387,7 +454,7 @@ void Game::updatePlayer(float dt) {
         if (p.attackT >= def.attackTime) { p.attackT = -1; p.cooldown = def.attackCooldown; }
     }
     // ---- bow ----
-    if (aiming) p.draw = std::min(1.f, p.draw + dt / 0.55f);
+    if (aiming) p.draw = std::min(1.f, p.draw + dt / (hero == HERO_THIEF ? 0.36f : 0.55f));
     else {
         if (prevRmb && p.draw > 0.3f && canAct) {
             vec3 aimDir = camFwd;
@@ -414,8 +481,18 @@ void Game::updatePlayer(float dt) {
         vec3 origin = p.pos + vec3(0, 1.4f, 0) + yawDir(camYaw) * 0.6f;
         RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, 60.f, true);
         vec3 target = h.hit ? h.pos : camPos + camFwd * 60.f;
-        projectiles.push_back({ origin, normalize(target - origin) * 20.f, 1, true, false, 4.f, 70.f });
-        fireCooldown = 2.5f;
+        if (hero == HERO_PRIEST) {                       // a prayer: light, and wounds close
+            p.hp = std::min(def.maxHp, p.hp + 50.f);
+            burst(p.pos + vec3(0, 1.0f, 0), 60, vec3(1.0f, 0.9f, 0.5f), 2.5f, 6.f, 0.03f, 1.1f);
+            flashes.push_back({ p.pos + vec3(0, 1.4f, 0), 12.f, vec3(9, 7.5f, 4) });
+            for (auto& e : enemies)                     // the undead shrink from it
+                if (e.alive && e.kind == AK_SKELETON && distance(e.pos, p.pos) < 6.f) damageActor(e, 30.f, p.pos, 6.f);
+        } else if (hero == HERO_THIEF) {                 // three arrows loosed as one
+            vec3 d = normalize(target - origin);
+            vec3 side = normalize(cross(d, UP));
+            for (int k = -1; k <= 1; ++k) fireArrow(origin, d + side * (0.07f * k) + vec3(0, 0.02f, 0), 42.f, 24.f, true);
+        } else projectiles.push_back({ origin, normalize(target - origin) * 20.f, 1, true, false, 4.f, 70.f });
+        fireCooldown = fireCooldownMax;
         p.yaw = camYaw;
     }
     moveActor(p, dt);
@@ -428,8 +505,15 @@ void Game::updatePlayer(float dt) {
 // Automated player used by --bot: walks the path into the cave and fights whatever it meets
 // with all three attacks. It exists to exercise the gameplay systems without a human.
 void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
-    static const vec3 route[] = { {22, 0, 18}, {30, 0, 22}, {38, 0, 27}, {46, 0, 31}, {52, 0, 35}, {54, 0, 40}, {54, 0, 48}, {52, 0, 53},
-                                  {47, 0, 58}, {42, 0, 63}, {37, 0, 60}, {31, 0, 54}, {27, 0, 47}, {24, 0, 42} };
+    static const vec3 caveRoute[] = { {22, 0, 18}, {30, 0, 22}, {38, 0, 27}, {46, 0, 31}, {52, 0, 35}, {54, 0, 40}, {54, 0, 48}, {52, 0, 53},
+                                      {47, 0, 58}, {42, 0, 63}, {37, 0, 60}, {31, 0, 54}, {27, 0, 47}, {24, 0, 42} };
+    // --bot dungeon: in at the abbey door, down the stair in the chancel and through all three levels to the deep hall
+    static const vec3 dungeonRoute[] = { {31.5f, 0, 114}, {36, 0, 117.3f}, {46.5f, 0, 117.3f}, {49.3f, 0, 115.8f}, {48.6f, 0, 114}, {41.5f, 0, 114}, {36, 0, 114},
+                                         {36, 0, 118.5f}, {36, 0, 124.5f}, {36, 0, 128}, {41, 0, 128}, {47.5f, 0, 128}, {53.5f, 0, 128}, {55.5f, 0, 128}, {60.6f, 0, 128},
+                                         {63, 0, 128}, {63, 0, 124}, {63, 0, 116.4f}, {62, 0, 115}, {62, 0, 109}, {69, 0, 109}, {70.5f, 0, 109}, {75.6f, 0, 109}, {77.5f, 0, 109},
+                                         {77.5f, 0, 113.5f}, {77.5f, 0, 119.6f}, {79.6f, 0, 121}, {79.6f, 0, 125}, {77, 0, 128} };
+    const vec3* route = opt.botRoute == 1 ? dungeonRoute : caveRoute;
+    const int nRoute = opt.botRoute == 1 ? (int)(sizeof(dungeonRoute) / sizeof(vec3)) : (int)(sizeof(caveRoute) / sizeof(vec3));
     Actor& p = player;
     Actor* tgt = nullptr; float best = 16.f;
     for (auto& e : enemies) {
@@ -458,12 +542,11 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         else if (best > 7.f && fireCooldown <= 0) fire = true;
         else if (best > 4.5f && fireCooldown > 0.3f) { rmb = std::fmod(time, 1.2f) < 0.9f; }
     } else {
-        if (botWaypoint < (int)(sizeof(route) / sizeof(route[0]))) {
+        if (botWaypoint < nRoute) {
             goal = route[botWaypoint];
-            const int nRoute = (int)(sizeof(route) / sizeof(route[0]));
             auto flat = [&](int i) { return length(vec2(route[i].x - p.pos.x, route[i].z - p.pos.z)); };
             // a fight can carry the player past a waypoint (down a ledge, say): carry on from the nearer one
-            if (flat(botWaypoint) < 1.6f || (botWaypoint + 1 < nRoute && flat(botWaypoint + 1) < flat(botWaypoint))) ++botWaypoint;
+            if (flat(botWaypoint) < (opt.botRoute == 1 ? 0.9f : 1.6f) || (opt.botRoute == 0 && botWaypoint + 1 < nRoute && flat(botWaypoint + 1) < flat(botWaypoint))) ++botWaypoint;
             if (botWaypoint < nRoute) goal = route[botWaypoint];
         } else goal = p.pos;
         vec3 d = goal - p.pos;
@@ -479,7 +562,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         botHop = still && length(d) > 0.5f;
         botBlockedT = (still && length(d) > 0.5f && botBlockedT < 6.f) ? botBlockedT + 0.5f : 0.f;   // blocked on the way to something; after a volley, try walking again
         botRouteT = (!tgt && still && length(d) > 0.5f) ? botRouteT + 0.5f : 0.f;
-        if (botRouteT > 4.f && botWaypoint + 1 < (int)(sizeof(route) / sizeof(route[0]))) { ++botWaypoint; botRouteT = 0; }   // this waypoint cannot be reached from here
+        if (botRouteT > 4.f && botWaypoint + 1 < nRoute) { ++botWaypoint; botRouteT = 0; }   // this waypoint cannot be reached from here
         botLastPos = p.pos; botStuckT = 0;
     }
     if (botHop && p.onGround) { jump = true; botHop = false; }
@@ -689,7 +772,7 @@ void Game::updateProjectiles(float dt) {
             const ActorDef& d = defs[a.kind];
             for (int k = 0; k < 3; ++k) {
                 vec3 c = a.pos + vec3(0, d.height * (0.25f + 0.3f * k), 0);
-                float rad = d.radius + (p.type == 1 ? 0.25f : 0.12f);
+                float rad = d.radius + (p.type == 1 ? 0.25f : (p.type == 2 ? 0.2f : 0.12f));
                 float al = clamp(dot(c - p.pos, dir), 0.f, tHit);
                 if (length(c - (p.pos + dir * al)) < rad) { tHit = al; victim = &a; return; }
             }
@@ -699,11 +782,20 @@ void Game::updateProjectiles(float dt) {
         if (victim) {
             vec3 hp = p.pos + dir * tHit;
             if (p.type == 1) explode(hp);
-            else damageActor(*victim, p.damage, p.pos - dir, 2.5f);
+            else {
+                damageActor(*victim, p.damage, p.pos - dir, p.type == 2 ? 3.5f : 2.5f);
+                if (p.type == 2) { burst(hp, 22, vec3(1.0f, 0.45f, 0.1f), 4.f, 6.f, 0.03f, 0.5f); flashes.push_back({ hp, 6.f, vec3(6, 2.6f, 0.7f) }); }
+            }
             p.life = 0;
         } else if (h.hit) {
             if (p.type == 1) { explode(h.pos - dir * 0.05f); p.life = 0; }
-            else {
+            else if (p.type == 2) {            // a fire bolt scorches what burns and splashes those standing close
+                burst(h.pos, 22, vec3(1.0f, 0.45f, 0.1f), 4.f, 6.f, 0.03f, 0.5f);
+                flashes.push_back({ h.pos, 6.f, vec3(6, 2.6f, 0.7f) });
+                if (worldWritable) destruction.cut(h.pos, 4.5f, CUT_WOOD | CUT_PLANT | CUT_LEAF | CUT_SOIL, true);
+                for (auto& e : enemies) if (e.alive && distance(e.pos + vec3(0, defs[e.kind].height * 0.5f, 0), h.pos) < 1.3f) damageActor(e, p.damage * 0.5f, h.pos, 2.f);
+                p.life = 0;
+            } else {
                 CutClass cc = cutClass(h.mat);     // arrows splinter wood and dig into soil, stone stops them
                 if (worldWritable && cc == CC_WOOD) destruction.cut(h.pos + dir * 0.04f, 2.6f, CUT_WOOD | CUT_PLANT | CUT_LEAF, true);
                 else if (worldWritable && cc == CC_SOIL) destruction.cut(h.pos, 3.2f, CUT_SOIL | CUT_PLANT);
@@ -716,8 +808,8 @@ void Game::updateProjectiles(float dt) {
                 CutClass cc = cutClass(world->get(v.x, v.y, v.z));
                 if (cc == CC_PLANT || cc == CC_LEAF) destruction.cut(p.pos, 1.8f, CUT_PLANT | CUT_LEAF);
             }
-            if (p.type == 1 && particles.size() < 4000)
-                particles.push_back({ p.pos + vec3(frand(-0.1f, 0.1f), frand(-0.1f, 0.1f), frand(-0.1f, 0.1f)), vec3(0, 0.5f, 0), vec3(1.0f, 0.4f, 0.08f), 0.35f, 0.35f, 0.05f, 5.f, -1.f });
+            if (p.type >= 1 && particles.size() < 4000)
+                particles.push_back({ p.pos + vec3(frand(-0.1f, 0.1f), frand(-0.1f, 0.1f), frand(-0.1f, 0.1f)) * (p.type == 2 ? 0.5f : 1.f), vec3(0, 0.5f, 0), vec3(1.0f, 0.4f, 0.08f), 0.35f, 0.35f, p.type == 2 ? 0.03f : 0.05f, 5.f, -1.f });
         }
         if (p.type == 1 && p.life <= 0 && !victim && !h.hit) explode(p.pos);
     }
@@ -750,6 +842,13 @@ void Game::updateCamera(float dt) {
     lastMx = mx; lastMy = my; haveMouse = true;
 
     auto dirFrom = [](float yaw, float pitch) { return vec3(std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)); };
+    if (choosing && !overrideCam) {            // the heroes stand in a row before the camera
+        vec3 f = yawDir(0.6f);
+        vec3 look = info->spawn + vec3(0, 1.05f, 0);
+        camPos = info->spawn - f * 4.7f + vec3(0, 1.45f, 0) + normalize(cross(f, UP)) * (0.25f * std::sin(chooseT * 0.4f));
+        camFwd = normalize(look - camPos); fov = 50.f;
+        return;
+    }
     if (overrideCam) {
         camPos = camOverride.pos; camFwd = dirFrom(camOverride.yaw, camOverride.pitch); fov = 62.f;
         return;
@@ -801,6 +900,22 @@ void Game::update(float dt) {
     if (keyPressed(GLFW_KEY_F5)) shadowMode = (shadowMode + 1) % 4;
     if (keyPressed(GLFW_KEY_F6)) aoMode = (aoMode + 1) % 3;
     if (keyPressed(GLFW_KEY_L)) lantern = !lantern;
+    if (choosing) {
+        chooseT += dt;
+        int sel = hero;
+        if (keyPressed(GLFW_KEY_LEFT) || keyPressed(GLFW_KEY_A)) sel = (sel + HERO_COUNT - 1) % HERO_COUNT;
+        if (keyPressed(GLFW_KEY_RIGHT) || keyPressed(GLFW_KEY_D)) sel = (sel + 1) % HERO_COUNT;
+        for (int k = 0; k < HERO_COUNT; ++k) if (keyPressed(GLFW_KEY_1 + k)) sel = k;
+        if (sel != hero) { setHero(sel); chooseT = 0; }
+        bool click = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+        if (keyPressed(GLFW_KEY_ENTER) || keyPressed(GLFW_KEY_SPACE) || keyPressed(GLFW_KEY_KP_ENTER) || (click && !prevLmb && mouseCaptured && chooseT > 0.3f)) {
+            choosing = false; respawnPlayer(); helpT = 14; prevLmb = true;
+            message = std::string("THE ") + defs[AK_PLAYER].name + " SETS OUT"; messageT = 3;
+        } else prevLmb = click;
+    } else if (keyPressed(GLFW_KEY_H) && !opt.gallery) {       // change hero where you stand
+        setHero((hero + 1) % HERO_COUNT);
+        message = defs[AK_PLAYER].name; messageT = 1.5f;
+    }
     {
         static const float scales[] = { 0.5f, 0.6f, 0.667f, 0.75f, 0.85f, 1.0f };
         int cur = 5;
@@ -815,7 +930,7 @@ void Game::update(float dt) {
     if (opt.bot) {
         botLogT -= dt;
         if (botLogT <= 0) {
-            botLogT = 5.f;
+            botLogT = getenv("VX_BOTLOG") ? 0.5f : 5.f;
             printf("[bot] t=%.0fs pos=(%.1f %.1f %.1f) hp=%.0f kills=%d deaths=%d waypoint=%d enemies=%zu bricks=%zu\n", time, player.pos.x, player.pos.y, player.pos.z,
                    player.hp, kills, botDeaths, botWaypoint, enemies.size(), world->brickCount());
             for (auto& e : enemies) if (e.alive && distance(e.pos, player.pos) < 8.f)
@@ -829,7 +944,7 @@ void Game::update(float dt) {
     while (remaining > 1e-5f) {
         float h = std::min(remaining, 1.f / 90.f);
         remaining -= h;
-        if (opt.gallery) break;
+        if (opt.gallery || choosing) break;
         updatePlayer(h);
         for (auto& e : enemies) if (!e.removed) updateEnemy(e, h);
         // keep characters from overlapping
@@ -962,7 +1077,7 @@ FrameParams Game::frameParams(float aspect) {
         p.lights.push_back({ player.pos + vec3(0, 1.3f, 0) + yawDir(player.yaw) * 0.3f, 9.f, vec3(2.2f, 1.5f, 0.8f) * k * (0.93f + 0.07f * std::sin(time * 11.f)) });
     }
     if ((overrideCam || flyMode) && sky < 0.5f) p.lights.push_back({ camPos, 10.f, vec3(1.6f, 1.2f, 0.8f) * (1.f - sky) });
-    for (auto& pr : projectiles) if (pr.type == 1 && p.lights.size() < 8) p.lights.push_back({ pr.pos, 9.f, vec3(7, 3, 0.8f) });
+    for (auto& pr : projectiles) if (pr.type >= 1 && p.lights.size() < 8) p.lights.push_back({ pr.pos, pr.type == 2 ? 6.f : 9.f, pr.type == 2 ? vec3(4, 1.7f, 0.5f) : vec3(7, 3, 0.8f) });
     for (auto& f : flashes) if (p.lights.size() < 8) p.lights.push_back(f);
     // character shadow occluders
     auto occ = [&](const Actor& a) {
@@ -979,9 +1094,11 @@ FrameParams Game::frameParams(float aspect) {
 }
 
 // ---------------------------------------------------------------------------
-void Game::drawActor(const Actor& a) {
-    const ActorDef& d = defs[a.kind];
+void Game::drawActor(const Actor& a) { drawActor(a, defs[a.kind]); }
+
+void Game::drawActor(const Actor& a, const ActorDef& d) {
     if (d.flying) { drawBat(a); return; }
+    const int H = d.hero;
     float s = std::sin(a.walkPhase), m = std::min(a.moveAmount, 1.2f);
     float bob = std::fabs(std::cos(a.walkPhase)) * 0.035f * m;
     mat4 body = translate(mat4(1), vec3(a.pos.x, a.visualY + bob, a.pos.z)) * rotY(a.yaw);
@@ -999,13 +1116,32 @@ void Game::drawActor(const Actor& a) {
     float armL = -s * 0.5f * m + 0.05f, armR = s * 0.5f * m + 0.12f;
     float lean = 0.06f * m, twist = 0, spreadR = 0.06f, spreadL = -0.06f, weaponA = 1.15f, headPitch = 0;
     bool bowDrawn = a.draw > 0 && d.offhand >= 0;
-    if (a.attackT >= 0 && !d.ranged) {
+    if (a.attackT >= 0 && !d.ranged && H != HERO_WIZARD && H != HERO_THIEF) {
         float t = a.attackT / d.attackTime, hitT = d.attackHit / d.attackTime;
         float wind = hitT * 0.75f;
         if (t < wind) { float k = ease(t / wind); armR = mix(armR, 2.75f, k); weaponA = mix(1.15f, 0.5f, k); twist = -0.35f * k * a.attackSide; lean = -0.08f * k; }
         else if (t < hitT + 0.08f) { float k = ease((t - wind) / (hitT + 0.08f - wind)); armR = mix(2.75f, 0.55f, k); weaponA = mix(0.5f, 1.45f, k); twist = mix(-0.35f, 0.45f, k) * a.attackSide; lean = mix(-0.08f, 0.3f, k); }
         else { float k = ease((t - hitT - 0.08f) / (1.f - hitT - 0.08f)); armR = mix(0.55f, 0.12f, k); weaponA = mix(1.45f, 1.15f, k); twist = 0.45f * (1 - k) * a.attackSide; lean = 0.3f * (1 - k); }
         spreadR = 0.25f * a.attackSide * std::sin(t * 3.14f);
+    }
+    float weaponL = 1.3f;
+    if (H == HERO_WIZARD) {                      // the staff is carried upright and thrust forward to cast
+        armR = 0.32f + s * 0.12f * m; weaponA = armR;
+        if (a.attackT >= 0) {
+            float k = std::sin(clamp(a.attackT / d.attackTime, 0.f, 1.f) * 3.14159f);
+            armR = mix(armR, 1.45f, k); weaponA = armR - 0.55f * k; armL = mix(armL, 1.0f, k * 0.8f); lean = 0.16f * k; twist = -0.2f * k;
+        }
+    } else if (H == HERO_THIEF) {                // daggers: quick stabs, right and left in turn
+        weaponA = 1.35f;
+        if (a.attackT >= 0) {
+            float k = std::sin(clamp(a.attackT / d.attackTime, 0.f, 1.f) * 3.14159f);
+            if (a.attackSide > 0) { armR = mix(armR, 1.5f, k); twist = 0.45f * k; weaponA = 1.35f + 0.2f * k; }
+            else { armL = mix(armL, 1.5f, k); twist = -0.45f * k; weaponL = 1.5f; }
+            lean = 0.24f * k;
+        }
+    } else if (H == HERO_PRIEST) {               // the shield comes up across the body
+        armL = mix(armL, 1.25f, a.block); spreadL = mix(spreadL, -0.45f, a.block);
+        if (a.attackT < 0) { weaponA = mix(0.85f, 1.15f, a.block); lean += 0.08f * a.block; }
     }
     if (bowDrawn) { armL = 1.5f; armR = 1.25f - 0.35f * a.draw; spreadR = -0.35f; twist = 0.25f; }
     if (a.hurtT > 0) lean -= a.hurtT * 1.2f;
@@ -1020,7 +1156,16 @@ void Game::drawActor(const Actor& a) {
     r->drawMesh(d.arm, aR, tint);
     r->drawMesh(d.arm, aL, tint);
     if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, aR * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponA), tint);
-    if (d.offhand >= 0) {
+    if (d.offItem >= 0 && !bowDrawn) {
+        if (H == HERO_PRIEST) {                  // strapped to the forearm: at the side when lowered, facing forward when raised
+            float b = a.block;
+            mat4 restore = rotZ(-spreadL) * fwd(-armL);
+            mat4 sh = aL * translate(mat4(1), vec3(0, -d.armLen * 0.62f, 0)) * restore
+                    * translate(mat4(1), vec3((1.f - b) * 5.f * VOXEL_SIZE, 0, b * 5.f * VOXEL_SIZE)) * rotY((1.f - b) * 1.5708f);
+            r->drawMesh(d.offItem, sh, tint);
+        } else r->drawMesh(d.offItem, aL * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponL), tint);
+    }
+    if (d.offhand >= 0 && (H != HERO_THIEF || bowDrawn)) {
         // keep the bow upright in the world regardless of the arm angle
         mat4 hand = aL * translate(mat4(1), vec3(0, -d.armLen, 0));
         mat4 up = bowDrawn ? rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f) : rotZ(-spreadL) * fwd(-armL) * rotX(0.5f) * rotZ(0.25f);
@@ -1053,7 +1198,30 @@ void Game::drawBat(const Actor& a) {
 }
 
 void Game::drawEntities() {
-    if (!overrideCam || true) drawActor(player);
+    if (choosing || opt.gallery) {
+        // the four heroes side by side: on the selection screen, and in the model gallery
+        vec3 f = yawDir(0.6f), rt = normalize(cross(f, UP));
+        for (int k = 0; k < HERO_COUNT; ++k) {
+            Actor a; a.kind = AK_PLAYER; a.alive = true;
+            if (choosing) {
+                a.pos = info->spawn + rt * ((k - 1.5f) * 1.25f) - f * (k == hero ? 0.55f : 0.f);
+                a.yaw = 0.6f + 3.14159f;
+            } else { a.pos = player.pos + vec3(-1.05f * (k + 1), 0, 0); a.yaw = player.yaw; if (k == hero) continue; }
+            float g;
+            if (groundHeight(*world, a.pos + vec3(0, 1, 0), 0.2f, 1.f, 3.f, g)) a.pos.y = g;
+            a.visualY = a.pos.y;
+            if (choosing && k == hero) {         // the chosen one shows what it can do
+                float c = std::fmod(chooseT, 2.4f);
+                const ActorDef& hd = heroDefs[k];
+                if (c > 0.5f && c < 0.5f + hd.attackTime) { a.attackT = c - 0.5f; a.attackSide = 1; }
+                else if (c > 1.3f && c < 1.3f + hd.attackTime && k != HERO_PRIEST) { a.attackT = c - 1.3f; a.attackSide = -1; }
+                if (k == HERO_PRIEST) a.block = smoothstep(1.3f, 1.5f, c) * (1.f - smoothstep(2.1f, 2.3f, c));
+                a.yaw += 0.25f * std::sin(chooseT * 0.9f);
+            } else { a.walkPhase = 0.6f; a.moveAmount = opt.gallery ? 0.4f : 0.f; }
+            drawActor(a, heroDefs[k]);
+        }
+    }
+    if (!choosing) drawActor(player);
     for (auto& e : enemies) if (!e.removed && distance(e.pos, camPos) < 80.f) drawActor(e);
     destruction.draw();
     for (auto& p : projectiles) {
@@ -1061,8 +1229,8 @@ void Game::drawEntities() {
         vec3 rt = normalize(cross(std::fabs(f.y) > 0.99f ? vec3(1, 0, 0) : UP, f));
         vec3 u = cross(f, rt);
         mat4 m(vec4(rt, 0), vec4(u, 0), vec4(f, 0), vec4(p.pos, 1));
-        if (p.type == 1) m = m * rotZ(time * 9.f) * rotX(time * 5.f);
-        r->drawMesh(p.type == 0 ? arrowMesh : fireballMesh, m);
+        if (p.type >= 1) m = m * rotZ(time * 9.f) * rotX(time * 5.f);
+        r->drawMesh(p.type == 0 ? arrowMesh : (p.type == 2 ? boltMesh : fireballMesh), m);
     }
     std::vector<ParticleInst> inst;
     inst.reserve(particles.size());
@@ -1091,6 +1259,32 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     }
     if (!status.empty()) r->hudText(fbW * 0.5f - Renderer::textWidth(status, s * 2) * 0.5f, 26 * s, s * 2, status, vec4(1, 0.9f, 0.5f, 1));
     if (overrideCam) return;
+    if (choosing) {
+        static const char* blurb[HERO_COUNT][2] = {
+            { "SWORD AND BOW, WITH A FIREBALL IN RESERVE", "LEFT CLICK SWORD   RIGHT CLICK BOW   Q FIREBALL" },
+            { "FIRE FROM THE STAFF, AS FAST AS YOU CAN CAST", "HOLD LEFT CLICK FIRE BOLTS   RIGHT CLICK OR Q GREAT FIREBALL" },
+            { "TWO DAGGERS OR A BOW. FAST, AND DEADLY FROM BEHIND", "HOLD LEFT CLICK DAGGERS   RIGHT CLICK BOW   Q THREE ARROWS AT ONCE" },
+            { "ARMOR, SHIELD AND HAMMER. SLOW TO FALL", "LEFT CLICK HAMMER   HOLD RIGHT CLICK SHIELD   Q HEALING PRAYER" },
+        };
+        float cx = fbW * 0.5f;
+        const char* title = "CHOOSE YOUR HERO";
+        r->hudText(cx - Renderer::textWidth(title, s * 4) / 2, fbH * 0.09f, s * 4, title, vec4(1, 0.85f, 0.4f, 1));
+        vec3 f = yawDir(0.6f), rt = normalize(cross(f, UP));
+        for (int k = 0; k < HERO_COUNT; ++k) {
+            vec3 wp = info->spawn + rt * ((k - 1.5f) * 1.25f) - f * (k == hero ? 0.55f : 0.f) + vec3(0, -0.12f, 0);
+            vec4 clip = lastViewProj * vec4(wp, 1);
+            if (clip.w < 0.1f) continue;
+            float x = (clip.x / clip.w * 0.5f + 0.5f) * fbW, y = (1.f - (clip.y / clip.w * 0.5f + 0.5f)) * fbH;
+            snprintf(buf, sizeof(buf), "%d %s", k + 1, heroDefs[k].name);
+            float ts = s * (k == hero ? 2.5f : 1.8f);
+            r->hudText(x - Renderer::textWidth(buf, ts) / 2, y, ts, buf, k == hero ? vec4(1, 0.9f, 0.45f, 1) : vec4(0.8f, 0.8f, 0.8f, 0.85f));
+        }
+        r->hudText(cx - Renderer::textWidth(blurb[hero][0], s * 2) / 2, fbH * 0.865f, s * 2, blurb[hero][0], vec4(1, 1, 1, 0.95f));
+        r->hudText(cx - Renderer::textWidth(blurb[hero][1], s * 1.5f) / 2, fbH * 0.865f + 24 * s, s * 1.5f, blurb[hero][1], vec4(0.8f, 0.9f, 1, 0.9f));
+        const char* how = "1 TO 4 OR LEFT / RIGHT TO LOOK   ENTER OR CLICK TO BEGIN   (H CHANGES HERO LATER)";
+        r->hudText(cx - Renderer::textWidth(how, s * 1.2f) / 2, fbH * 0.865f + 44 * s, s * 1.2f, how, vec4(1, 0.85f, 0.4f, 0.9f));
+        return;
+    }
 
     // crosshair
     float cx = fbW * 0.5f, cy = fbH * 0.5f;
@@ -1119,8 +1313,10 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     snprintf(buf, sizeof(buf), "HP %d", (int)std::max(0.f, std::ceil(player.hp)));
     r->hudText(bx + 3 * s, by + s, s, buf, vec4(1));
     r->hudRect(bx - s, by + 12 * s - s, bw * 0.6f + 2 * s, 4 * s + 2 * s, vec4(0, 0, 0, 0.6f));
-    r->hudRect(bx, by + 12 * s, bw * 0.6f * (1.f - fireCooldown / 2.5f), 4 * s, fireCooldown > 0 ? vec4(0.5f, 0.3f, 0.1f, 0.9f) : vec4(1.0f, 0.55f, 0.1f, 0.95f));
-    r->hudText(bx + bw * 0.6f + 5 * s, by + 11 * s, s, "FIREBALL (Q)", vec4(1, 0.8f, 0.5f, 0.9f));
+    r->hudRect(bx, by + 12 * s, bw * 0.6f * (1.f - fireCooldown / fireCooldownMax), 4 * s, fireCooldown > 0 ? vec4(0.5f, 0.3f, 0.1f, 0.9f) : vec4(1.0f, 0.55f, 0.1f, 0.95f));
+    static const char* qName[HERO_COUNT] = { "FIREBALL (Q)", "GREAT FIREBALL (Q)", "VOLLEY (Q)", "HEALING PRAYER (Q)" };
+    r->hudText(bx + bw * 0.6f + 5 * s, by + 11 * s, s, qName[hero], vec4(1, 0.8f, 0.5f, 0.9f));
+    r->hudText(bx, by - 12 * s, s * 1.2f, defs[AK_PLAYER].name, vec4(1, 0.85f, 0.4f, 0.9f));
     snprintf(buf, sizeof(buf), "KILLS %d   ENEMIES LEFT %d", kills, (int)std::count_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.alive; }));
     r->hudText(fbW - Renderer::textWidth(buf, s) - 10 * s, fbH - 16 * s, s, buf, vec4(1, 1, 1, 0.9f));
 
@@ -1131,7 +1327,10 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     if (helpT > 0) {
         const char* lines[] = {
             "WASD MOVE   MOUSE LOOK   SHIFT SPRINT   SPACE JUMP   CTRL/C DODGE ROLL",
-            "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   Q FIREBALL",
+            hero == HERO_WIZARD ? "HOLD LEFT CLICK FIRE BOLTS   RIGHT CLICK OR Q GREAT FIREBALL   H CHANGE HERO" :
+            hero == HERO_THIEF ? "HOLD LEFT CLICK DAGGERS   HOLD RIGHT CLICK DRAW BOW   Q THREE ARROWS   H CHANGE HERO" :
+            hero == HERO_PRIEST ? "LEFT CLICK HAMMER   HOLD RIGHT CLICK RAISE SHIELD   Q HEALING PRAYER   H CHANGE HERO" :
+            "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   Q FIREBALL   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
             "L LANTERN   TAB FREE CAMERA   [ ] MOVE SUN   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
             "F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",

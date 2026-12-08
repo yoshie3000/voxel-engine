@@ -35,6 +35,10 @@ enum : uint8_t {
     CastleStone, CastleStoneDark, CastleStoneLight, Mortar, Cobble, CobbleDark, RoofTile, RoofTileDark, WindowGlow,
     Plank, PlankDark, Hay, HayDark, Reed, ReedHead, LilyPad, LilyFlower, Mud, Sand,
     BatFur, BatFurDark, BatWing, BatWingDark, Birch, BirchMark, Blossom, Ivy, Ember, Thatch, Rope, Tongue, Brass,
+    // heroes, dungeon and the southern lands
+    ClothPurple, ClothPurpleDark, ClothGreen, ClothGreenDark, HairRed, HairRedDark, Linen, LinenDark, ArcaneGlow, HolyGlow,
+    DungeonStone, DungeonStoneDark, DungeonStoneLight, DungeonMortar, DungeonFloor, DungeonFloorDark, RuneGlow, Slime, Blood,
+    Heather, HeatherDark, Peat, MarshGrass, StandingStone, StandingStoneDark,
     Count
 };
 }

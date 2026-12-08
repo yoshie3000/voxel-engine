@@ -39,19 +39,31 @@ public:
             {113, 15.0f, 47}, {108, 19.5f, 48.5f}, {100, 20, 52}, {104, 16, 60}, {112, 14.2f, 60.5f}, {124, 14.5f, 60}, {134, 15, 54},
             {139.5f, 14.2f, 48}, {138, 16, 36}, {132, 19.5f, 22}, {120, 25, 13}, {106, 27, 18}
         };
-        t = 0; frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear();
+        // Third leg: over the river and the lake, across the moor past the tor and the stone circle, in at the
+        // abbey door, down the stair and through all three levels of the dungeon to the deep hall.
+        southPts = {
+            {92, 21, 82}, {101, 17.5f, 96}, {108, 15.5f, 111}, {103, 14.6f, 124}, {90, 16, 132}, {72, 19.5f, 138}, {56, 18, 130},
+            {40, 17, 124}, {27, 16, 104}, {23.5f, 15.2f, 110}, {28.5f, 14.3f, 114}, {37, 14.2f, 116.6f}, {46, 14.2f, 116.9f}, {49.2f, 14.1f, 115},
+            {47, 13.3f, 114}, {44, 11.4f, 114}, {41.3f, 9.7f, 114}, {37, 9.6f, 114.3f}, {36, 9.6f, 119}, {36, 9.6f, 124.5f}, {38, 9.6f, 128},
+            {47, 9.6f, 128}, {54, 9.6f, 128}, {57.5f, 8.2f, 128}, {60.6f, 6.3f, 128}, {63, 6.2f, 126.5f}, {63, 6.2f, 119}, {62.2f, 6.5f, 113},
+            {62, 6.8f, 108}, {66.5f, 6.4f, 109}, {70.4f, 6.2f, 109}, {73, 4.5f, 109}, {75.7f, 2.9f, 109}, {77.5f, 2.8f, 111}, {77.5f, 2.8f, 116.5f},
+            {77.9f, 2.9f, 120.3f}, {79.7f, 3.1f, 123}, {78, 3.4f, 127}, {74, 3.6f, 129.5f}
+        };
+        dungeonStart = 14.0f / (float)(southPts.size() - 1);
+        t = 0; frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear(); moorFrames.clear(); dungeonFrames.clear();
     }
     bool update(float dt, double gpuMs, CamPose& pose) {
         if (t > warmup) {
             frames.push_back(dt * 1000.f);
             if (gpuMs > 0) gpu.push_back((float)gpuMs);
-            float ua = t / (duration * split);
-            (ua >= 1.f ? castleFrames : (ua > caveStart ? caveFrames : forestFrames)).push_back(dt * 1000.f);
+            float um = t / duration, ua = um / split;
+            if (um >= split2) ((um - split2) / (1.f - split2) > dungeonStart ? dungeonFrames : moorFrames).push_back(dt * 1000.f);
+            else (ua >= 1.f ? castleFrames : (ua > caveStart ? caveFrames : forestFrames)).push_back(dt * 1000.f);
         }
         t += dt;
         float u = std::min(t / duration, 1.f);
-        const std::vector<glm::vec3>& route = u < split ? pts : castlePts;
-        float ur = u < split ? u / split : (u - split) / (1.f - split);
+        const std::vector<glm::vec3>& route = u < split ? pts : (u < split2 ? castlePts : southPts);
+        float ur = u < split ? u / split : (u < split2 ? (u - split) / (split2 - split) : (u - split2) / (1.f - split2));
         glm::vec3 p = spline(route, ur), q = spline(route, std::min(ur + 0.035f, 1.0f) + 1e-4f);
         glm::vec3 d = glm::normalize(q - p + glm::vec3(0, 0, 1e-5f));
         pose.pos = p; pose.yaw = std::atan2(d.x, d.z); pose.pitch = std::asin(glm::clamp(d.y, -1.f, 1.f));
@@ -71,9 +83,9 @@ public:
             double l = 0; for (size_t i = v.size() - n; i < v.size(); ++i) l += v[i];
             low1 = (float)(l / n); worst = v.back();
         };
-        float avg, low, worst, favg, flow, fw, cavg, clow, cw, gavg = 0, gl, gw, kavg, klow, kw;
+        float avg, low, worst, favg, flow, fw, cavg, clow, cw, gavg = 0, gl, gw, kavg, klow, kw, mavg, mlow, mw, davg, dlow, dw;
         stats(frames, avg, low, worst); stats(forestFrames, favg, flow, fw); stats(caveFrames, cavg, clow, cw); stats(castleFrames, kavg, klow, kw);
-        stats(gpu, gavg, gl, gw);
+        stats(gpu, gavg, gl, gw); stats(moorFrames, mavg, mlow, mw); stats(dungeonFrames, davg, dlow, dw);
         char buf[2048];
         snprintf(buf, sizeof(buf),
             "==== Voxel engine benchmark: %s ====\n"
@@ -87,12 +99,15 @@ public:
             "Forest section:      %.1f fps avg, %.1f fps 1%% low\n"
             "Cave section:        %.1f fps avg, %.1f fps 1%% low\n"
             "Castle section:      %.1f fps avg, %.1f fps 1%% low\n"
+            "Moor and lake:       %.1f fps avg, %.1f fps 1%% low\n"
+            "Dungeon section:     %.1f fps avg, %.1f fps 1%% low\n"
             "GPU time per frame:  %.2f ms avg\n"
             "60 fps target:       %s\n",
             label.c_str(), r.gpuName.c_str(), r.renderW, r.renderH, fb.c_str(), w.dim.x, w.dim.y, w.dim.z, w.brickCount(),
             frames.size(), duration - warmup, 1000.f / avg, avg, 1000.f / low, low, worst,
             favg > 0 ? 1000.f / favg : 0, flow > 0 ? 1000.f / flow : 0, cavg > 0 ? 1000.f / cavg : 0, clow > 0 ? 1000.f / clow : 0,
             kavg > 0 ? 1000.f / kavg : 0, klow > 0 ? 1000.f / klow : 0,
+            mavg > 0 ? 1000.f / mavg : 0, mlow > 0 ? 1000.f / mlow : 0, davg > 0 ? 1000.f / davg : 0, dlow > 0 ? 1000.f / dlow : 0,
             gavg, (1000.f / low >= 60.f) ? "MET (1% low is at or above 60 fps)" : (1000.f / avg >= 60.f ? "average met, 1% low below 60 fps" : "NOT met"));
         fputs(buf, stdout);
         if (FILE* f = fopen("benchmark_results.txt", append ? "a" : "w")) { fputs(buf, f); fputs("\n", f); fclose(f); printf("(saved to benchmark_results.txt)\n\n"); }
@@ -107,8 +122,8 @@ private:
         glm::vec3 p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
         return 0.5f * ((2.f * p1) + (-p0 + p2) * s + (2.f * p0 - 5.f * p1 + 4.f * p2 - p3) * s * s + (-p0 + 3.f * p1 - 3.f * p2 + p3) * s * s * s);
     }
-    std::vector<glm::vec3> pts, castlePts;
-    std::vector<float> frames, gpu, caveFrames, forestFrames, castleFrames;
-    float duration = 64, t = 0, warmup = 1.0f, caveStart = 0.5f;
-    const float split = 0.625f;    // share of the run spent on the forest and cave leg
+    std::vector<glm::vec3> pts, castlePts, southPts;
+    std::vector<float> frames, gpu, caveFrames, forestFrames, castleFrames, moorFrames, dungeonFrames;
+    float duration = 100, t = 0, warmup = 1.0f, caveStart = 0.5f, dungeonStart = 0.4f;
+    const float split = 0.40f, split2 = 0.64f;    // forest and caves until split, the castle until split2, then the south and the dungeon
 };

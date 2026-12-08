@@ -18,7 +18,7 @@ struct Options {
     bool noVsync = false;
 #endif
     bool fullscreen = false, regen = false;
-    bool benchmark = false, profile = false; float benchSeconds = 64.f;
+    bool benchmark = false, profile = false; float benchSeconds = 100.f;
     uint32_t seed = 1337;
     std::string screenshot; int screenshotFrame = 3;
     bool hasCam = false; CamPose cam;
@@ -26,6 +26,8 @@ struct Options {
     int aoMode = 1;
     bool fly = false, enemies = true, hud = true, bot = false, chop = false, gallery = false;
     int debug = 0, variant = 0;
+    int botRoute = 0;                      // 0 = forest and caves, 1 = abbey and dungeon
+    int hero = -1; bool choose = false;    // --hero picks one and skips the selection screen
 
     bool parse(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
@@ -38,7 +40,7 @@ struct Options {
             else if (a == "--vsync") noVsync = false;
             else if (a == "--regen") regen = true;
             else if (a == "--benchmark") { benchmark = true; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
-            else if (a == "--profile") { benchmark = true; profile = true; benchSeconds = 22.f; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
+            else if (a == "--profile") { benchmark = true; profile = true; benchSeconds = 34.f; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
             else if (a == "--seed") seed = (uint32_t)atoi(next());
             else if (a == "--screenshot") screenshot = next();
             else if (a == "--frame") screenshotFrame = atoi(next());
@@ -50,9 +52,11 @@ struct Options {
             else if (a == "--ao") { std::string m = next(); aoMode = m == "off" ? 0 : m == "full" ? 2 : 1; }
             else if (a == "--no-enemies") enemies = false;
             else if (a == "--no-hud") hud = false;
-            else if (a == "--bot") bot = true;
+            else if (a == "--bot") { bot = true; if (i + 1 < argc && argv[i + 1][0] != '-') botRoute = std::string(next()) == "dungeon" ? 1 : 0; }
             else if (a == "--chop") chop = true;
             else if (a == "--gallery") gallery = true;
+            else if (a == "--choose") choose = true;
+            else if (a == "--hero") { std::string h = next(); hero = h == "wizard" ? 1 : h == "thief" ? 2 : h == "priest" ? 3 : 0; }
             else if (a == "--debug") debug = atoi(next());
             else if (a == "--variant") variant = atoi(next());
             else {
@@ -60,8 +64,8 @@ struct Options {
                        "  --res WxH          internal ray tracing resolution (default 2560x1440)\n"
                        "  --window WxH       window size (default 1600x900)\n"
                        "  --fullscreen       fullscreen on the primary monitor\n"
-                       "  --benchmark [sec]  fly a fixed camera path with vsync off and report fps (default 64 s)\n"
-                       "  --profile [sec]    benchmark (default 22 s per pass) repeated with features and --variant switches toggled\n"
+                       "  --benchmark [sec]  fly a fixed camera path with vsync off and report fps (default 100 s)\n"
+                       "  --profile [sec]    benchmark (default 34 s per pass) repeated with features and --variant switches toggled\n"
                        "  --vsync / --novsync   wait for the display refresh or not (default: off on macOS, on elsewhere)\n"
                        "  --seed N           world seed (default 1337)\n"
                        "  --regen            regenerate the world even if a cache file exists\n"
@@ -76,7 +80,9 @@ struct Options {
                        "  --variant N        cost experiments, bit flags: 1 = unused, 2 = traced shadows within 30 m only,\n"
                        "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
                        "  --no-enemies, --no-hud\n"
-                       "  --bot              the knight plays itself (automated gameplay test / attract mode)\n"
+                       "  --hero NAME        knight, wizard, thief or priest: start as that hero without the selection screen\n"
+                       "  --bot [dungeon]    the hero plays itself (automated gameplay test / attract mode): the path into the caves,\n"
+                       "                     or with \"dungeon\" in at the abbey door and down through all three levels\n"
                        "  --chop             the knight walks to the nearest tree and fells it (destruction test)\n");
                 return false;
             }

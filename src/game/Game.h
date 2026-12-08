@@ -16,6 +16,7 @@
 struct GLFWwindow;
 
 enum ActorKind { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_BAT, AK_COUNT };
+enum Hero { HERO_KNIGHT = 0, HERO_WIZARD, HERO_THIEF, HERO_PRIEST, HERO_COUNT };
 
 struct ActorDef {
     int torso = -1, head = -1, arm = -1, leg = -1, weapon = -1, offhand = -1;   // mesh ids
@@ -23,6 +24,8 @@ struct ActorDef {
     float radius, height, speed, maxHp;
     float meleeRange, meleeDamage, attackTime, attackHit, attackCooldown;
     bool ranged = false, flying = false;
+    int hero = -1;                         // which hero this is (players only)
+    int offItem = -1;                      // left-hand item: the thief's second dagger, the priest's shield
     int wing[4] = { -1, -1, -1, -1 };      // flying creatures: inner and outer wing, left then right
     std::vector<uint8_t> debrisMats;
     const char* name = "";
@@ -35,7 +38,7 @@ struct Actor {
     bool onGround = false, alive = true, removed = false;
     float walkPhase = 0, moveAmount = 0;
     float attackT = -1; bool attackHitDone = false; int attackSide = 1;
-    float cooldown = 0, hurtT = 0, deathT = 0, draw = 0, rollT = -1;
+    float cooldown = 0, hurtT = 0, deathT = 0, draw = 0, rollT = -1, block = 0;
     glm::vec3 rollDir{0};
     // AI
     bool aware = false; float aiTimer = 0, strafeT = 0, strafeDir = 1, stuckT = 0, wanderYaw = 0;
@@ -99,7 +102,13 @@ private:
     Options opt;
 
     ActorDef defs[AK_COUNT];
-    int arrowMesh = -1, fireballMesh = -1;
+    ActorDef heroDefs[HERO_COUNT];
+    int hero = HERO_KNIGHT;
+    bool choosing = false; float chooseT = 0;   // the hero selection screen
+    void setHero(int h);
+    void drawActor(const Actor& a, const ActorDef& d);
+    int arrowMesh = -1, fireballMesh = -1, boltMesh = -1;
+    float fireCooldownMax = 2.5f;
     Actor player;
     std::vector<Actor> enemies;
     std::vector<Projectile> projectiles;
@@ -140,4 +149,4 @@ private:
 };
 
 // Models.cpp
-void buildActorModels(Renderer& r, ActorDef defs[AK_COUNT], int& arrowMesh, int& fireballMesh);
+void buildActorModels(Renderer& r, ActorDef defs[AK_COUNT], ActorDef heroes[HERO_COUNT], int& arrowMesh, int& fireballMesh, int& boltMesh);
