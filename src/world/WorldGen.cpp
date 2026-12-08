@@ -1756,12 +1756,13 @@ void buildSouth(WorldInfo& info, uint32_t seed) {
         float ph = (i + (sgn > 0)) % 3 == 0 ? 4.6f : rng.range(0.7f, 3.2f);
         cyl(CS_MASON, 0, px, ay, pz, 0.33f, ph);
         box(BS_MASON, 0, px - 0.45f, ay, pz - 0.45f, px + 0.45f, ay + 0.25f, pz + 0.45f);
-        if (ph < 3.f) for (int k = 0; k < 3; ++k) rubble(px + rng.range(-1.3f, 1.3f), ay, pz + rng.range(-1.0f, 1.0f), rng.range(0.14f, 0.34f), Mat::CastleStone);
+        if (ph < 3.f) for (int k = 0; k < 3; ++k) rubble(px + rng.range(-1.3f, 1.3f), ay, pz + rng.range(-1.0f, sgn > 0 ? 0.2f : 1.0f), rng.range(0.14f, 0.34f), Mat::CastleStone);
     }
     for (int i = 0; i < 26; ++i) {                                          // fallen stone inside and out
         float x = rng.range(-12.f, 12.f), z = rng.range(-7.5f, 7.5f);
         if (x > 0.3f && x < 8.6f && std::fabs(z) < 1.8f) continue;
         if (x < -8.f && std::fabs(z) < 1.5f) continue;
+        if (z > 3.0f && z < 4.5f && std::fabs(x) < 9.f) continue;                 // keep the south aisle clear to walk
         rubble(x, terrainHeight(kAbbey.x + x, kAbbey.y + z), z, rng.range(0.1f, 0.3f), (i & 3) == 0 ? Mat::CastleStoneDark : Mat::CastleStone);
     }
     // a round bell tower at the north-west corner, open to the sky
@@ -1882,7 +1883,7 @@ void buildSouth(WorldInfo& info, uint32_t seed) {
         box(BS_PLAIN, Mat::RuneGlow, rx - 0.1f, ry - 0.1f, -12.0f, rx + 0.1f, ry + 0.1f, -11.94f);
     }
     box(BS_PLAIN, Mat::RuneGlow, 21.95f, d2 + 2.2f, -12.0f, 22.05f, d2 + 3.6f, -11.94f); box(BS_PLAIN, Mat::RuneGlow, 21.4f, d2 + 2.85f, -12.0f, 22.6f, d2 + 2.95f, -11.94f);
-    info.lights.push_back({ vec3(kAbbey.x + 22.f, d2 + 2.6f, kAbbey.y - 11.f), vec3(0.3f, 1.8f, 1.1f) });
+    info.lights.push_back({ vec3(kAbbey.x + 22.f, d2 + 2.6f, kAbbey.y - 11.f), vec3(0.2f, 1.0f, 0.6f) });
     brazier(19.3f, d2 + 0.3f, -10.6f); brazier(24.7f, d2 + 0.3f, -10.6f);
     for (int i = 0; i < 4; ++i) for (int sgn = -1; sgn <= 1; sgn += 2) {                              // pews, some smashed
         if ((i * 2 + sgn) % 5 == 1) { rubble(22.f + sgn * 2.2f, d2, -6.5f + i * 1.9f, 0.2f, Mat::PlankDark); continue; }
@@ -1928,7 +1929,7 @@ void buildSouth(WorldInfo& info, uint32_t seed) {
     for (int i = 0; i < 3; ++i) { pillar(31.f + i * 6.f, d3, 8.5f, 4.6f, 0.5f); pillar(31.f + i * 6.f, d3, 17.5f, 4.6f, 0.5f); }
     runeLine(30.f, 12.94f, 44.f, 13.06f, d3); runeLine(36.94f, 6.5f, 37.06f, 19.5f, d3);
     for (int k = 0; k < 28; ++k) { float a = k * 0.2244f; float rx = 37.f + std::cos(a) * 3.4f, rz = 13.f + std::sin(a) * 3.4f; runeLine(rx - 0.12f, rz - 0.12f, rx + 0.12f, rz + 0.12f, d3); }
-    info.lights.push_back({ vec3(kAbbey.x + 37.f, d3 + 0.8f, kAbbey.y + 13.f), vec3(0.3f, 1.9f, 1.2f) });
+    info.lights.push_back({ vec3(kAbbey.x + 37.f, d3 + 0.8f, kAbbey.y + 13.f), vec3(0.2f, 1.0f, 0.65f) });
     info.lights.push_back({ vec3(kAbbey.x + 31.f, d3 + 0.6f, kAbbey.y + 13.f), vec3(0.15f, 0.9f, 0.55f) });
     info.lights.push_back({ vec3(kAbbey.x + 43.f, d3 + 0.6f, kAbbey.y + 13.f), vec3(0.15f, 0.9f, 0.55f) });
     box(BS_DFLOOR, 0, 33.f, d3, 18.6f, 41.f, d3 + 0.35f, 21.f);                                       // dais

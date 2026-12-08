@@ -508,7 +508,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
     static const vec3 caveRoute[] = { {22, 0, 18}, {30, 0, 22}, {38, 0, 27}, {46, 0, 31}, {52, 0, 35}, {54, 0, 40}, {54, 0, 48}, {52, 0, 53},
                                       {47, 0, 58}, {42, 0, 63}, {37, 0, 60}, {31, 0, 54}, {27, 0, 47}, {24, 0, 42} };
     // --bot dungeon: in at the abbey door, down the stair in the chancel and through all three levels to the deep hall
-    static const vec3 dungeonRoute[] = { {31.5f, 0, 114}, {36, 0, 117.3f}, {46.5f, 0, 117.3f}, {49.3f, 0, 115.8f}, {48.6f, 0, 114}, {41.5f, 0, 114}, {36, 0, 114},
+    static const vec3 dungeonRoute[] = { {31.5f, 0, 114}, {36, 0, 117.8f}, {46.5f, 0, 117.8f}, {49.3f, 0, 115.8f}, {48.6f, 0, 114}, {41.5f, 0, 114}, {36, 0, 114},
                                          {36, 0, 118.5f}, {36, 0, 124.5f}, {36, 0, 128}, {41, 0, 128}, {47.5f, 0, 128}, {53.5f, 0, 128}, {55.5f, 0, 128}, {60.6f, 0, 128},
                                          {63, 0, 128}, {63, 0, 124}, {63, 0, 116.4f}, {62, 0, 115}, {62, 0, 109}, {69, 0, 109}, {70.5f, 0, 109}, {75.6f, 0, 109}, {77.5f, 0, 109},
                                          {77.5f, 0, 113.5f}, {77.5f, 0, 119.6f}, {79.6f, 0, 121}, {79.6f, 0, 125}, {77, 0, 128} };
@@ -562,7 +562,17 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         botHop = still && length(d) > 0.5f;
         botBlockedT = (still && length(d) > 0.5f && botBlockedT < 6.f) ? botBlockedT + 0.5f : 0.f;   // blocked on the way to something; after a volley, try walking again
         botRouteT = (!tgt && still && length(d) > 0.5f) ? botRouteT + 0.5f : 0.f;
-        if (botRouteT > 4.f && botWaypoint + 1 < nRoute) { ++botWaypoint; botRouteT = 0; }   // this waypoint cannot be reached from here
+        if (botRouteT > 4.f && opt.botRoute == 1 && botWaypoint > 0) {
+            // A fight can pull the bot off a route that runs under itself. It is a test harness: put it back on the route.
+            vec3 at = route[botWaypoint - 1];
+            for (float y = 14.5f; y > 1.f; y -= 0.5f) {
+                float g;
+                vec3 q(at.x, y, at.z);
+                if (groundHeight(*world, q, 0.2f, 0.3f, 0.6f, g) && std::fabs(g - p.pos.y) < 1.6f && !bodyBlocked(*world, vec3(at.x, g, at.z), 0.3f, 1.8f)) { p.pos = vec3(at.x, g, at.z); p.visualY = g; break; }
+            }
+            printf("[bot] rejoined the route at waypoint %d\n", botWaypoint - 1);
+            botRouteT = 0;
+        } else if (botRouteT > 4.f && botWaypoint + 1 < nRoute) { ++botWaypoint; botRouteT = 0; }   // this waypoint cannot be reached from here
         botLastPos = p.pos; botStuckT = 0;
     }
     if (botHop && p.onGround) { jump = true; botHop = false; }

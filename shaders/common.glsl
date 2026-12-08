@@ -47,12 +47,15 @@ struct Hit {
 };
 
 uint brickWord(uint brick, int word) {
+    // four words per texel; nearly every world fits the first buffer, the others exist for very large ones
     int buf = int(brick >> uint(uBrickShift));
-    int idx = int(brick & ((1u << uint(uBrickShift)) - 1u)) * 128 + word;
-    if (buf == 0) return texelFetch(uBricks0, idx).r;
-    if (buf == 1) return texelFetch(uBricks1, idx).r;
-    if (buf == 2) return texelFetch(uBricks2, idx).r;
-    return texelFetch(uBricks3, idx).r;
+    int idx = int(brick & ((1u << uint(uBrickShift)) - 1u)) * 32 + (word >> 2);
+    uvec4 t;
+    if (buf == 0) t = texelFetch(uBricks0, idx);
+    else if (buf == 1) t = texelFetch(uBricks1, idx);
+    else if (buf == 2) t = texelFetch(uBricks2, idx);
+    else t = texelFetch(uBricks3, idx);
+    return t[word & 3];
 }
 
 uint voxelAt(ivec3 v) {

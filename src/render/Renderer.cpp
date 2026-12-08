@@ -140,18 +140,21 @@ void Renderer::resizeRender(int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-static void makeTbo(GLuint& buf, GLuint& tex, size_t bytes, const void* data) {
+static void makeTbo(GLuint& buf, GLuint& tex, size_t bytes, const void* data, GLenum format = GL_R32UI) {
     if (!buf) { glGenBuffers(1, &buf); glGenTextures(1, &tex); }
     glBindBuffer(GL_TEXTURE_BUFFER, buf);
     glBufferData(GL_TEXTURE_BUFFER, (GLsizeiptr)bytes, data, GL_DYNAMIC_DRAW);
     glBindTexture(GL_TEXTURE_BUFFER, tex);
-    glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, buf);
+    glTexBuffer(GL_TEXTURE_BUFFER, format, buf);
 }
 
 void Renderer::createBrickBuffers(const VoxelWorld& world, size_t capacity) {
     GLint maxTexels = 0;
     glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
-    size_t maxBricks = (size_t)maxTexels / 128;
+    // Bricks are stored four words to a texel (RGBA32UI), so one buffer addresses four times as many bricks as
+    // the texel limit suggests and the whole world sits in the first buffer. That matters: the shader's choice
+    // between buffers compiles to a fetch from each, and a second large buffer doubles the cache misses.
+    size_t maxBricks = (size_t)maxTexels / 32;
     brickShift = 0;
     while (((size_t)1 << (brickShift + 1)) <= maxBricks && brickShift < 24) ++brickShift;
     bricksPerBuf = (size_t)1 << brickShift;
@@ -162,7 +165,7 @@ void Renderer::createBrickBuffers(const VoxelWorld& world, size_t capacity) {
     for (int i = 0; i < 4; ++i) {
         size_t first = (size_t)i * bricksPerBuf;
         size_t cap = capacity > first ? std::min(bricksPerBuf, capacity - first) : 1;
-        makeTbo(brickBuf[i], brickTex[i], cap * 512, nullptr);
+        makeTbo(brickBuf[i], brickTex[i], cap * 512, nullptr, GL_RGBA32UI);
         if (have > first) {
             size_t n = std::min(have - first, cap);
             glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(n * 512), world.bricks.data() + first * 512);
