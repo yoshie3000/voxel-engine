@@ -423,6 +423,7 @@ void Renderer::beginFrame(const FrameParams& p) {
 
 void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
+    if (cur.variant & 2048) { drawMeshDepth(mesh, model); return; }   // cost experiment: geometry only, nothing shaded
     glUseProgram(progEntity);
     glUniformMatrix4fv(U(progEntity, "uModel"), 1, GL_FALSE, value_ptr(model));
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(tint));

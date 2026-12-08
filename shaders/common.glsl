@@ -112,13 +112,17 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
     ivec3 istep = ivec3(sgn);
     vec3 tDelta = abs(inv);
     ivec3 wmax = ivec3(uWorldDim) - 1;
+    int coarseAt = -1;
+    uint coarseVal = 0u;
     for (int i = 0; i < maxIter; ++i) {
         if (t >= tExit) break;
         h.steps = i;
         vec3 p = ro + rd * t - n * 0.01;
         ivec3 v = clamp(ivec3(floor(p)), ivec3(0), wmax);
         ivec3 c = v >> 6;
-        uint cv = texelFetch(uCoarse, c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z)).r;
+        int ci = c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z);
+        if (ci != coarseAt) { coarseVal = texelFetch(uCoarse, ci).r; coarseAt = ci; }
+        uint cv = coarseVal;
         float te;
         if (isEmpty(cv)) {
             // leap over the cube of coarse cells known to be empty
@@ -162,6 +166,8 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         vec3 tNextC = (vec3(bmin + cell * 2) + stp * 2.0 - ro) * inv;
         vec3 tDeltaC = tDelta * 2.0;
         float tv = t;
+        int texelAt = -1;
+        uvec4 texel = uvec4(0u);
         for (int k = 0; k < 10; ++k) {
             if (any(lessThan(cell, ivec3(0))) || any(greaterThan(cell, ivec3(3)))) break;
             int bit = cell.x + cell.y * 4 + cell.z * 16;
@@ -188,7 +194,14 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                 for (int j = 0; j < 4; ++j) {
                     ivec3 l = vv - bmin;
                     int idx = l.x + l.y * 8 + l.z * 64;
+#ifdef ONE_BRICK_BUFFER
+                    // a texel holds two x-rows of the brick, so neighbouring voxels and cells often share one
+                    int ti = int(bv) * 32 + (idx >> 4);
+                    if (ti != texelAt) { texel = texelFetch(uBricks0, ti); texelAt = ti; }
+                    uint m = (texel[(idx >> 2) & 3] >> uint((idx & 3) * 8)) & 255u;
+#else
                     uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
+#endif
                     if (m != 0u) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
                     if (tNext.x < tNext.y && tNext.x < tNext.z) { vv.x += istep.x; tq = tNext.x; tNext.x += tDelta.x; nq = vec3(-sgn.x, 0.0, 0.0); }
                     else if (tNext.y < tNext.z) { vv.y += istep.y; tq = tNext.y; tNext.y += tDelta.y; nq = vec3(0.0, -sgn.y, 0.0); }
