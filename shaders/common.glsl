@@ -6,7 +6,7 @@ uniform usamplerBuffer uBricks0;
 uniform usamplerBuffer uBricks1;
 uniform usamplerBuffer uBricks2;
 uniform usamplerBuffer uBricks3;
-uniform usamplerBuffer uMasks;    // 2 words per brick: 4x4x4 mask of 2-voxel cells
+uniform usamplerBuffer uMasks;    // one RG texel per brick: 4x4x4 mask of 2-voxel cells
 uniform int uBrickShift;         // brick index >> shift selects the buffer
 uniform sampler3D uLight;
 uniform sampler2D uMaterials;
@@ -47,6 +47,12 @@ struct Hit {
     int steps;
 };
 
+#ifdef ONE_BRICK_BUFFER
+// four words per texel, every brick in one buffer: one fetch, no choice between buffers
+uint brickWord(uint brick, int word) {
+    return texelFetch(uBricks0, int(brick) * 32 + (word >> 2))[word & 3];
+}
+#else
 uint brickWord(uint brick, int word) {
     // four words per texel; nearly every world fits the first buffer, the others exist for very large ones
     int buf = int(brick >> uint(uBrickShift));
@@ -58,6 +64,7 @@ uint brickWord(uint brick, int word) {
     else t = texelFetch(uBricks3, idx);
     return t[word & 3];
 }
+#endif
 
 uint voxelAt(ivec3 v) {
     if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, ivec3(uWorldDim)))) return 0u;
@@ -149,7 +156,8 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         // Inside the brick: DDA over the 4x4x4 mask of 2-voxel cells, descending to
         // voxels only where the mask is set. Shadow rays (anyHit) stop at the mask level.
         ivec3 bmin = b << 3;
-        uint mlo = texelFetch(uMasks, int(bv) * 2).r, mhi = texelFetch(uMasks, int(bv) * 2 + 1).r;
+        uvec2 mk = texelFetch(uMasks, int(bv)).rg;
+        uint mlo = mk.x, mhi = mk.y;
         ivec3 cell = (v - bmin) >> 1;
         vec3 tNextC = (vec3(bmin + cell * 2) + stp * 2.0 - ro) * inv;
         vec3 tDeltaC = tDelta * 2.0;

@@ -48,7 +48,7 @@ static GLuint compileStage(GLenum type, const std::string& src, const char* name
 }
 
 GLuint Renderer::compile(const std::string& vsName, const std::string& fsName, bool withCommon) {
-    const std::string header = "#version 410 core\n";
+    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "");
     std::string common = withCommon ? readFile(shaderDir + "/common.glsl") : "";
     std::string vs = header + readFile(shaderDir + "/" + vsName);
     std::string fs = header + common + "\n#line 1\n" + readFile(shaderDir + "/" + fsName);
@@ -74,6 +74,11 @@ static GLint U(GLuint p, const char* n) { return glGetUniformLocation(p, n); }
 bool Renderer::init(int w, int h, const std::string& dir) {
     shaderDir = dir;
     gpuName = (const char*)glGetString(GL_RENDERER);
+    // With four words per texel one buffer holds maxTexels / 32 bricks. Where that is four million or more
+    // (every desktop GPU), the shaders are built for a single brick buffer.
+    GLint maxTexels = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
+    oneBrickBuffer = (size_t)maxTexels / 32 >= ((size_t)1 << 22);
     progTrace = compile("fullscreen.vert", "trace.frag", true);
     progEntity = compile("entity.vert", "entity.frag", true);
     progDepth = compile("entity.vert", "depth.frag", false);
@@ -175,7 +180,7 @@ void Renderer::createBrickBuffers(const VoxelWorld& world, size_t capacity) {
     brickShift = 0;
     while (((size_t)1 << (brickShift + 1)) <= maxBricks && brickShift < 24) ++brickShift;
     bricksPerBuf = (size_t)1 << brickShift;
-    capacity = std::min(capacity, bricksPerBuf * 4);
+    capacity = std::min(capacity, bricksPerBuf * (oneBrickBuffer ? 1 : 4));
     brickCapacity = capacity;
     size_t have = world.brickCount();
     if (have > capacity) fprintf(stderr, "WARNING: world has %zu bricks but this GPU can address only %zu\n", have, capacity);
@@ -198,7 +203,7 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
     glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pages.size() * 4), world.pages.data());
     createBrickBuffers(world, world.brickCount() + 65536);
-    makeTbo(maskBuf, maskTex, brickCapacity * 8, nullptr);
+    makeTbo(maskBuf, maskTex, brickCapacity * 8, nullptr, GL_RG32UI);
     glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(std::min(world.masks.size(), brickCapacity * 2) * 4), world.masks.data());
     gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * 512;
     printf("[renderer] world on GPU: %.1f MB (%zu bricks, %zu per buffer)\n", gpuWorldBytes / 1048576.0, world.brickCount(), bricksPerBuf);
