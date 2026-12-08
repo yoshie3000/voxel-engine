@@ -61,6 +61,8 @@ public:
     void flushHud(int fbW, int fbH);
 
     bool screenshot(const std::string& path, int fbW, int fbH);
+    double lastTraceMs = 0, lastRestMs = 0, lastGameMs = 0, lastDrawMs = 0, lastTris = 0, frameTris = 0;   // most recent frame
+    mutable double statGameMs = 0, statDrawMs = 0, statGameWorst = 0, statDrawWorst = 0; mutable int statCpuFrames = 0;   // CPU: game update, creature drawing
     mutable double statTraceMs = 0, statRestMs = 0, statTris = 0; mutable int statFrames = 0;   // sums since the caller last cleared them
     double gpuMs = 0;              // GPU time of the last measured frame
     int renderW = 0, renderH = 0;

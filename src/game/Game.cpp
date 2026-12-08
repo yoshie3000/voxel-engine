@@ -1258,7 +1258,10 @@ void Game::drawEntities() {
         }
     }
     if (!choosing) drawActor(player);
-    for (auto& e : enemies) if (!e.removed && inView(e)) drawActor(e);
+    { double t0 = glfwGetTime(); int nv = 0; std::vector<Actor*> vis; for (auto& e : enemies) if (!e.removed && inView(e)) vis.push_back(&e);
+      static double acc = 0, worst = 0; static int fr = 0; double dtv = (glfwGetTime() - t0) * 1000; acc += dtv; worst = std::max(worst, dtv); (void)nv;
+      if (++fr % 120 == 0 && getenv("VX_UPLOADS")) { printf("[inview] %.3f ms avg, %.3f worst, %zu visible\n", acc / 120, worst, vis.size()); acc = worst = 0; }
+      for (Actor* e : vis) drawActor(*e); }
     destruction.draw();
     for (auto& p : projectiles) {
         vec3 f = normalize(p.vel);

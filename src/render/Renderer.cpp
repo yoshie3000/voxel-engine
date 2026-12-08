@@ -384,6 +384,7 @@ void Renderer::beginFrame(const FrameParams& p) {
             glGetQueryObjectui64v(queries2[qi], GL_QUERY_RESULT, &ns2);
             gpuMs = (ns + ns2) / 1e6;
             statTraceMs += ns / 1e6; statRestMs += ns2 / 1e6; ++statFrames;
+            lastTraceMs = ns / 1e6; lastRestMs = ns2 / 1e6;
         }
     }
     glBeginQuery(GL_TIME_ELAPSED, queries[qi]);
@@ -420,7 +421,7 @@ void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(tint));
     glBindVertexArray(meshes[mesh].vao);
     glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
-    statTris += meshes[mesh].count / 3;
+    statTris += meshes[mesh].count / 3; frameTris += meshes[mesh].count / 3;
 }
 
 void Renderer::drawMeshDepth(int mesh, const mat4& model) {
@@ -457,6 +458,13 @@ void Renderer::endFrame(int fbW, int fbH) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glEndQuery(GL_TIME_ELAPSED);
     ++queryFrame;
+    lastTris = frameTris; frameTris = 0;
+    if (queryFrame % 20 == 0 && getenv("VX_UPLOADS")) {
+        static double t0 = 0, r0 = 0, n0 = 0; static int f0 = 0;
+        int n = std::max(statFrames - f0, 1);
+        printf("[gpu] world %.2f ms, rasterized %.2f ms, %.0f triangles per frame\n", (statTraceMs - t0) / n, (statRestMs - r0) / n, (statTris - n0) / 20.0);
+        fflush(stdout); t0 = statTraceMs; r0 = statRestMs; n0 = statTris; f0 = statFrames;
+    }
 }
 
 // ---------------------------------------------------------------------------

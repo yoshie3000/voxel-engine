@@ -50,7 +50,17 @@ public:
             {77.9f, 2.9f, 120.3f}, {79.7f, 3.1f, 123}, {78, 3.4f, 127}, {74, 3.6f, 129.5f}
         };
         dungeonStart = 14.0f / (float)(southPts.size() - 1);
-        t = 0; frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear(); moorFrames.clear(); dungeonFrames.clear();
+        t = 0; slow.clear(); frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear(); moorFrames.clear(); dungeonFrames.clear();
+    }
+    // Remembers the slowest moments of the run and what the frame was spent on (timings of the frames just before).
+    struct Slow { float t, ms, trace, rest, game, draw, tris; glm::vec3 pos; };
+    std::vector<Slow> slow;
+    glm::vec3 lastPos{0};
+    void note(float dt, const Renderer& r) {
+        if (t <= warmup) return;
+        Slow s{ t, dt * 1000.f, (float)r.lastTraceMs, (float)r.lastRestMs, (float)r.lastGameMs, (float)r.lastDrawMs, (float)r.lastTris, lastPos };
+        for (Slow& o : slow) if (std::fabs(o.t - t) < 1.5f) { if (s.ms > o.ms) o = s; return; }
+        slow.push_back(s);
     }
     bool update(float dt, double gpuMs, CamPose& pose) {
         if (t > warmup) {
@@ -66,6 +76,7 @@ public:
         float ur = u < split ? u / split : (u < split2 ? (u - split) / (split2 - split) : (u - split2) / (1.f - split2));
         glm::vec3 p = spline(route, ur), q = spline(route, std::min(ur + 0.035f, 1.0f) + 1e-4f);
         glm::vec3 d = glm::normalize(q - p + glm::vec3(0, 0, 1e-5f));
+        lastPos = p;
         pose.pos = p; pose.yaw = std::atan2(d.x, d.z); pose.pitch = std::asin(glm::clamp(d.y, -1.f, 1.f));
         return t < duration;
     }
@@ -103,6 +114,7 @@ public:
             "Dungeon section:     %.1f fps avg, %.1f fps 1%% low\n"
             "GPU time per frame:  %.2f ms avg\n"
             "  world ray tracing: %.2f ms, creatures and effects: %.2f ms (%.0f triangles per frame)\n"
+            "CPU per frame:       game update %.2f ms (worst %.2f), creature drawing %.2f ms (worst %.2f)\n"
             "60 fps target:       %s\n",
             label.c_str(), r.gpuName.c_str(), r.renderW, r.renderH, fb.c_str(), w.dim.x, w.dim.y, w.dim.z, w.brickCount(),
             frames.size(), duration - warmup, 1000.f / avg, avg, 1000.f / low, low, worst,
@@ -110,9 +122,18 @@ public:
             kavg > 0 ? 1000.f / kavg : 0, klow > 0 ? 1000.f / klow : 0,
             mavg > 0 ? 1000.f / mavg : 0, mlow > 0 ? 1000.f / mlow : 0, davg > 0 ? 1000.f / davg : 0, dlow > 0 ? 1000.f / dlow : 0,
             gavg, r.statTraceMs / std::max(r.statFrames, 1), r.statRestMs / std::max(r.statFrames, 1), r.statTris / std::max(r.statFrames, 1),
+            r.statGameMs / std::max(r.statCpuFrames, 1), r.statGameWorst, r.statDrawMs / std::max(r.statCpuFrames, 1), r.statDrawWorst,
             (1000.f / low >= 60.f) ? "MET (1% low is at or above 60 fps)" : (1000.f / avg >= 60.f ? "average met, 1% low below 60 fps" : "NOT met"));
         r.statTraceMs = r.statRestMs = r.statTris = 0; r.statFrames = 0;
-        fputs(buf, stdout);
+        r.statGameMs = r.statDrawMs = r.statGameWorst = r.statDrawWorst = 0; r.statCpuFrames = 0;
+        std::sort(slow.begin(), slow.end(), [](const Slow& a, const Slow& b) { return a.ms > b.ms; });
+        std::string sl = "Slowest moments (frame ms: world tracing + rasterized on the GPU; game update + creature drawing on the CPU):\n";
+        for (size_t i = 0; i < std::min<size_t>(slow.size(), 10); ++i) {
+            char l[200]; const Slow& o = slow[i];
+            snprintf(l, sizeof(l), "  t=%5.1f s at (%.0f, %.0f, %.0f): %.1f ms: GPU %.1f + %.1f, CPU %.1f + %.1f, %.0f triangles\n", o.t, o.pos.x, o.pos.y, o.pos.z, o.ms, o.trace, o.rest, o.game, o.draw, o.tris);
+            sl += l;
+        }
+        fputs(buf, stdout); fputs(sl.c_str(), stdout);
         if (FILE* f = fopen("benchmark_results.txt", append ? "a" : "w")) { fputs(buf, f); fputs("\n", f); fclose(f); printf("(saved to benchmark_results.txt)\n\n"); }
         fflush(stdout);
     }

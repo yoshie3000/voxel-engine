@@ -113,6 +113,7 @@ int main(int argc, char** argv) {
 
         if (opt.benchmark) {
             CamPose pose;
+            bench.note(dt, renderer);
             if (!bench.update(dt, renderer.gpuMs, pose)) {
                 struct Pass { const char* label; int shadows, ao, variant; };
                 static const Pass passes[] = {
@@ -129,7 +130,9 @@ int main(int argc, char** argv) {
             }
             game.setCameraOverride(pose);
         }
+        double tg0 = now();
         game.update(dt);
+        double tg1 = now();
         {
             int w = std::max(160, (int)(opt.renderW * game.renderScale + 0.5f)), h = std::max(90, (int)(opt.renderH * game.renderScale + 0.5f));
             if (w != renderer.renderW || h != renderer.renderH) renderer.resizeRender(w, h);
@@ -138,7 +141,12 @@ int main(int argc, char** argv) {
 
         FrameParams fp = game.frameParams((float)renderer.renderW / (float)renderer.renderH);
         renderer.beginFrame(fp);
+        double td0 = now();
         game.drawEntities();
+        double td1 = now();
+        renderer.lastGameMs = (tg1 - tg0) * 1000; renderer.lastDrawMs = (td1 - td0) * 1000;
+        renderer.statGameMs += (tg1 - tg0) * 1000; renderer.statDrawMs += (td1 - td0) * 1000; ++renderer.statCpuFrames;
+        renderer.statGameWorst = std::max(renderer.statGameWorst, (tg1 - tg0) * 1000); renderer.statDrawWorst = std::max(renderer.statDrawWorst, (td1 - td0) * 1000);
         renderer.endFrame(fbW, fbH);
         game.drawHud(fbW, fbH, fps, cpuMs, renderer.gpuMs, opt.benchmark ? bench.statusLine() : std::string());
         renderer.flushHud(fbW, fbH);
