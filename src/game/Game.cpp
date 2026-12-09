@@ -231,6 +231,7 @@ void Game::explode(vec3 pos) {
 void Game::smash(vec3 origin, vec3 dir) {
     RayHit h = world->raycast(origin, dir, 1.9f, false);
     if (!h.hit) return;
+    if (opt.hasSmash) printf("[smash] bodies=%zu ", destruction.bodies.size());
     if (opt.hasSmash) printf("[smash] hit (%.2f %.2f %.2f) material %d class %d\n", h.pos.x, h.pos.y, h.pos.z, (int)h.mat, (int)cutClass(h.mat));
     CutClass cc = cutClass(h.mat);
     vec3 at = h.pos + dir * 0.07f;
@@ -1033,7 +1034,7 @@ void Game::update(float dt) {
     }
     // Fire: a fireball lights what is left around its crater; flames, smoke and sparks rise from what burns.
     if (opt.hasIgnite && time >= 0.5f && time - dt < 0.5f) explode(opt.ignite);
-    if (opt.hasSmash && worldWritable && time > 0.5f && std::fmod(time, 0.4f) < dt) { vec3 dv = normalize(opt.smash - camPos); smash(opt.smash - dv * 1.2f, dv); }
+    if (opt.hasSmash && worldWritable && time > 0.5f && std::fmod(time, 0.4f) < dt) { vec3 dv = normalize(opt.smash - camPos); RayHit hh = world->raycast(camPos, dv, 200.f, false); if (hh.hit) smash(hh.pos - dv * 1.0f, dv); }
     for (auto& ig : pendingIgnites) fire.ignite(vec3(ig), ig.w);
     pendingIgnites.clear();
     fire.update(dt, worldWritable);
