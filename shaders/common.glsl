@@ -7,7 +7,8 @@ uniform usamplerBuffer uBricks0;
 uniform usamplerBuffer uBricks1;
 uniform usamplerBuffer uBricks2;
 uniform usamplerBuffer uBricks3;
-uniform usamplerBuffer uMasks;    // one RG texel per brick: 4x4x4 mask of 2-voxel cells
+uniform usamplerBuffer uMasks;    // one texel per brick: rg = 4x4x4 mask of 2-voxel cells, b = fine brick index or 0
+uniform usamplerBuffer uFine;     // fine bricks: 16x16x16 occupancy bits of half-size voxels, 32 texels each
 #endif
 uniform int uBrickShift;         // brick index >> shift selects the buffer
 uniform sampler3D uLight;
@@ -46,6 +47,8 @@ struct Hit {
     vec3 n;
     uint mat;
     ivec3 voxel;
+    ivec3 fine;      // half-size voxel that was hit (only when isFine)
+    bool isFine;
     int steps;
 };
 
@@ -84,6 +87,29 @@ uint voxelAt(ivec3 v) {
     return (brickWord(bv, i >> 2) >> uint((i & 3) * 8)) & 255u;
 }
 
+// Occupancy at half-voxel resolution (coordinates in half voxels): reads the fine bits where a brick has them.
+bool solidFine(ivec3 f) {
+    ivec3 v = f >> 1;
+    if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, ivec3(uWorldDim)))) return false;
+    ivec3 c = v >> 6;
+    uint cv = texelFetch(uCoarse, c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z)).r;
+    if (isEmpty(cv)) return false;
+    if ((cv & SOLID_BIT) != 0u) return true;
+    ivec3 bl = (v >> 3) & 7;
+    uint bv = texelFetch(uPages, int(cv) * 512 + bl.x + bl.y * 8 + bl.z * 64).r;
+    if (isEmpty(bv)) return false;
+    if ((bv & SOLID_BIT) != 0u) return true;
+    uint fi = texelFetch(uMasks, int(bv)).b;
+    if (fi != 0u) {
+        ivec3 l = f & 15;
+        int idx = l.x + l.y * 16 + l.z * 256;
+        return ((texelFetch(uFine, int(fi) * 32 + (idx >> 7))[(idx >> 5) & 3] >> uint(idx & 31)) & 1u) != 0u;
+    }
+    ivec3 l = v & 7;
+    int i = l.x + l.y * 8 + l.z * 64;
+    return ((brickWord(bv, i >> 2) >> uint((i & 3) * 8)) & 255u) != 0u;
+}
+
 vec3 exitNormal(vec3 tm, vec3 sgn, out float te) {
     if (tm.x <= tm.y && tm.x <= tm.z) { te = tm.x; return vec3(-sgn.x, 0.0, 0.0); }
     if (tm.y <= tm.z) { te = tm.y; return vec3(0.0, -sgn.y, 0.0); }
@@ -95,7 +121,7 @@ vec3 exitNormal(vec3 tm, vec3 sgn, out float te) {
 bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit h) {
     // shadow rays stop at cell level almost at once; primary rays beyond 60 m, where a cell (5 cm) is under a pixel
     float coarseFrom = anyHit ? ((uVariant & 8) != 0 ? 2.0 : 6.0) : ((uVariant & 16) != 0 ? 1e9 : uFarCells);
-    h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
+    h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0; h.isFine = false; h.fine = ivec3(0);
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
     vec3 sgn = sign(rd);
@@ -159,7 +185,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         // Inside the brick: DDA over the 4x4x4 mask of 2-voxel cells, descending to
         // voxels only where the mask is set. Shadow rays (anyHit) stop at the mask level.
         ivec3 bmin = b << 3;
-        uvec2 mk = texelFetch(uMasks, int(bv)).rg;
+        uvec3 mk = texelFetch(uMasks, int(bv)).rgb;
         uint mlo = mk.x, mhi = mk.y;
         ivec3 cell = (v - bmin) >> 1;
         vec3 tNextC = (vec3(bmin + cell * 2) + stp * 2.0 - ro) * inv;
@@ -184,6 +210,33 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                         if (mq != 0u) { h.t = tv; h.n = n; h.mat = mq; h.voxel = vq; return true; }
                     }
                 }
+                if (mk.z != 0u) {
+                    // A structure brick: walk the cell's 4x4x4 half-size voxels through its occupancy bits.
+                    // The material is that of the 2.5 cm voxel around the one that is hit.
+                    ivec3 fmin = cmin * 2, fb = bmin * 2;
+                    ivec3 fv = clamp(ivec3(floor((ro + rd * tv - n * 0.005) * 2.0)), fmin, fmin + 3);
+                    vec3 tNextF = ((vec3(fv) + stp) * 0.5 - ro) * inv;
+                    vec3 tDeltaF = tDelta * 0.5;
+                    float tq = tv;
+                    vec3 nq = n;
+                    int fbase = int(mk.z) * 32;
+                    for (int j = 0; j < 10; ++j) {
+                        ivec3 l = fv - fb;
+                        int idx = l.x + l.y * 16 + l.z * 256;
+                        uint wd = texelFetch(uFine, fbase + (idx >> 7))[(idx >> 5) & 3];
+                        if (((wd >> uint(idx & 31)) & 1u) != 0u) {
+                            ivec3 lv = l >> 1;
+                            int iv = lv.x + lv.y * 8 + lv.z * 64;
+                            h.t = tq; h.n = nq; h.voxel = bmin + lv; h.fine = fv; h.isFine = true;
+                            h.mat = (brickWord(bv, iv >> 2) >> uint((iv & 3) * 8)) & 255u;
+                            return true;
+                        }
+                        if (tNextF.x < tNextF.y && tNextF.x < tNextF.z) { fv.x += istep.x; tq = tNextF.x; tNextF.x += tDeltaF.x; nq = vec3(-sgn.x, 0.0, 0.0); }
+                        else if (tNextF.y < tNextF.z) { fv.y += istep.y; tq = tNextF.y; tNextF.y += tDeltaF.y; nq = vec3(0.0, -sgn.y, 0.0); }
+                        else { fv.z += istep.z; tq = tNextF.z; tNextF.z += tDeltaF.z; nq = vec3(0.0, 0.0, -sgn.z); }
+                        if (any(lessThan(fv, fmin)) || any(greaterThan(fv, fmin + 3))) break;
+                    }
+                } else {
                 ivec3 vv = clamp(ivec3(floor(ro + rd * tv - n * 0.01)), cmin, cmin + 1);
                 vec3 tNext = (vec3(vv) + stp - ro) * inv;
                 float tq = tv;
@@ -197,6 +250,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                     else if (tNext.y < tNext.z) { vv.y += istep.y; tq = tNext.y; tNext.y += tDelta.y; nq = vec3(0.0, -sgn.y, 0.0); }
                     else { vv.z += istep.z; tq = tNext.z; tNext.z += tDelta.z; nq = vec3(0.0, 0.0, -sgn.z); }
                     if (any(lessThan(vv, cmin)) || any(greaterThan(vv, cmin + 1))) break;
+                }
                 }
             }
             if (tNextC.x < tNextC.y && tNextC.x < tNextC.z) { cell.x += istep.x; tv = tNextC.x; tNextC.x += tDeltaC.x; n = vec3(-sgn.x, 0.0, 0.0); }

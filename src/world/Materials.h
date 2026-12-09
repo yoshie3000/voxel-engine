@@ -39,6 +39,7 @@ enum : uint8_t {
     ClothPurple, ClothPurpleDark, ClothGreen, ClothGreenDark, HairRed, HairRedDark, Linen, LinenDark, ArcaneGlow, HolyGlow,
     DungeonStone, DungeonStoneDark, DungeonStoneLight, DungeonMortar, DungeonFloor, DungeonFloorDark, RuneGlow, Slime, Blood,
     Heather, HeatherDark, Peat, MarshGrass, StandingStone, StandingStoneDark,
+    Ash, AshDark, Charcoal,
     Count
 };
 }

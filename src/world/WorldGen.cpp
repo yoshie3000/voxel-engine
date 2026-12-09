@@ -1028,7 +1028,7 @@ uint8_t lilyAt(int x, int z) {
 }
 
 // Generates one brick. Returns true if any voxel is non-air. out[512].
-void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::vector<int>& caves, uint8_t* out) {
+void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::vector<int>& caves, uint8_t* out, uint8_t* base = nullptr) {
     memset(out, 0, 512);
     // ---- cave lattice (3x3x3 samples at 4 voxel spacing) ----
     float lat[3][3][3];
@@ -1053,6 +1053,7 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
     // Buried brick whose neighbours are all solid too: never visible, store as uniform.
     if (nl == 0 && caveFar && (float)(bo.y + 16) <= g.bMin3[(size_t)(bo.z >> 3) * g.bcx + (bo.x >> 3)]) {
         memset(out, strata(bo.x, bo.y, bo.z), 512);
+        if (base) memcpy(base, out, 512);
         return;
     }
 
@@ -1095,6 +1096,7 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
                     m = caveWallMat(wx, wy, wz, s, gy, vec3(wx, wy, wz) / VPM);
                 }
             }
+            if (base) base[x + y * 8 + z * 64] = m;
             if (nl) {
                 vec3 p(wx + 0.5f, wy + 0.5f, wz + 0.5f);
                 for (int i = 0; i < nl; ++i) {
@@ -1105,6 +1107,100 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
             out[x + y * 8 + z * 64] = m;
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Fine bricks: built structures at half the voxel size (1.25 cm).
+// The brick is evaluated again at 16x16x16 points wherever its surface runs, so round towers, arches, roofs
+// and beams follow their true shape; mortar joints are recessed and hard edges chamfered by one fine voxel.
+// `out` (the 2.5 cm brick from genBrick) is corrected so that a voxel is set exactly when one of its parts is.
+// Returns false when the brick has no detail below 2.5 cm.
+// ---------------------------------------------------------------------------
+bool genFine(ivec3 bo, const std::vector<int>& prims, const uint8_t* base, uint8_t* out, uint32_t* bits) {
+    int local[64]; int nl = 0; bool anyStruct = false;
+    vec3 bmin = vec3(bo) - vec3(1), bmax = vec3(bo) + vec3(9);
+    for (int pi : prims) {
+        const Prim& p = gPrims[pi];
+        if (p.bmax.x < bmin.x || p.bmin.x > bmax.x || p.bmax.y < bmin.y || p.bmin.y > bmax.y || p.bmax.z < bmin.z || p.bmin.z > bmax.z) continue;
+        if (nl < 64) { local[nl++] = pi; anyStruct |= p.type >= P_WALL; }
+    }
+    if (!anyStruct) return false;
+    // 10x10x10 voxels: the brick and one voxel around it. Outside the brick the ground is taken from the nearest voxel inside.
+    const int N = 10, F = 20;
+    static thread_local std::vector<uint8_t> cs(N * N * N), fm(F * F * F), fs(F * F * F);
+    auto ci = [](int x, int y, int z) { return (x + 1) + N * ((y + 1) + N * (z + 1)); };
+    auto fi = [](int x, int y, int z) { return (x + 2) + F * ((y + 2) + F * (z + 2)); };
+    auto baseAt = [&](int x, int y, int z) { return base[clamp(x, 0, 7) + clamp(y, 0, 7) * 8 + clamp(z, 0, 7) * 64]; };
+    auto composite = [&](int x, int y, int z, vec3 p, bool& fromStruct) -> uint8_t {
+        uint8_t m = baseAt(x, y, z);
+        int wx = bo.x + x, wy = bo.y + y, wz = bo.z + z;
+        vec3 pc(wx + 0.5f, wy + 0.5f, wz + 0.5f);
+        fromStruct = false;
+        for (int i = 0; i < nl; ++i) {
+            const Prim& pr = gPrims[local[i]];
+            bool st = pr.type >= P_WALL;
+            uint8_t pm = evalPrim(pr, st ? p : pc, wx, wy, wz);
+            if (pm) { m = pm == kAir ? (uint8_t)0 : pm; fromStruct = st && pm != kAir; }
+        }
+        return m;
+    };
+    bool mixed = false;
+    for (int z = -1; z < 9; ++z) for (int y = -1; y < 9; ++y) for (int x = -1; x < 9; ++x) {
+        uint8_t m;
+        if ((unsigned)x < 8u && (unsigned)y < 8u && (unsigned)z < 8u) m = out[x + y * 8 + z * 64];
+        else { bool st; m = composite(x, y, z, vec3(bo) + vec3(x + 0.5f, y + 0.5f, z + 0.5f), st); }
+        cs[ci(x, y, z)] = m;
+    }
+    uint8_t first = cs[0] != 0;
+    for (int i = 1; i < N * N * N && !mixed; ++i) mixed = (cs[i] != 0) != first;
+    if (!mixed) return false;
+    // fine samples wherever the surface is within a voxel
+    for (int z = -1; z < 9; ++z) for (int y = -1; y < 9; ++y) for (int x = -1; x < 9; ++x) {
+        bool s0 = cs[ci(x, y, z)] != 0, uniform = true;
+        for (int dz = -1; dz <= 1 && uniform; ++dz) for (int dy = -1; dy <= 1 && uniform; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+            int nx = clamp(x + dx, -1, 8), ny = clamp(y + dy, -1, 8), nz = clamp(z + dz, -1, 8);
+            if ((cs[ci(nx, ny, nz)] != 0) != s0) { uniform = false; break; }
+        }
+        for (int k = 0; k < 8; ++k) {
+            int fx = x * 2 + (k & 1), fy = y * 2 + ((k >> 1) & 1), fz = z * 2 + (k >> 2);
+            uint8_t m = cs[ci(x, y, z)]; bool st = false;
+            if (!uniform) m = composite(x, y, z, vec3(bo) + vec3(fx * 0.5f + 0.25f, fy * 0.5f + 0.25f, fz * 0.5f + 0.25f), st);
+            fm[fi(fx, fy, fz)] = m; fs[fi(fx, fy, fz)] = st;
+        }
+    }
+    auto solid = [&](int x, int y, int z) { return fm[fi(x, y, z)] != 0; };
+    memset(bits, 0, VoxelWorld::FINE_WORDS * 4);
+    bool need = false;
+    for (int z = 0; z < 8; ++z) for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) {
+        int n = 0; uint8_t mat = 0;
+        for (int k = 0; k < 8; ++k) {
+            int fx = x * 2 + (k & 1), fy = y * 2 + ((k >> 1) & 1), fz = z * 2 + (k >> 2);
+            uint8_t m = fm[fi(fx, fy, fz)];
+            if (!m) continue;
+            if (fs[fi(fx, fy, fz)]) {
+                bool open = !solid(fx - 1, fy, fz) || !solid(fx + 1, fy, fz) || !solid(fx, fy - 1, fz) || !solid(fx, fy + 1, fz) || !solid(fx, fy, fz - 1) || !solid(fx, fy, fz + 1);
+                if (open && (m == Mat::Mortar || m == Mat::DungeonMortar)) continue;        // recessed joint
+                if (open) {                                                                 // chamfer: exposed on two axes of a thick solid
+                    int axes = 0;
+                    static const int D[3][3] = { {1,0,0}, {0,1,0}, {0,0,1} };
+                    for (int a = 0; a < 3; ++a) {
+                        int dx = D[a][0], dy = D[a][1], dz = D[a][2];
+                        bool neg = solid(fx - dx, fy - dy, fz - dz), pos = solid(fx + dx, fy + dy, fz + dz);
+                        if (!neg && pos && solid(fx + 2 * dx, fy + 2 * dy, fz + 2 * dz)) ++axes;
+                        else if (!pos && neg && solid(fx - 2 * dx, fy - 2 * dy, fz - 2 * dz)) ++axes;
+                    }
+                    if (axes >= 2) continue;
+                }
+            }
+            int i = fx + fy * 16 + fz * 256;
+            bits[i >> 5] |= 1u << (i & 31);
+            ++n; if (!mat) mat = m;
+        }
+        uint8_t& o = out[x + y * 8 + z * 64];
+        if (n == 0) o = 0; else if (!o) o = mat;
+        if (n > 0 && n < 8) need = true;
+    }
+    return need;
 }
 
 const vec3 kTorchLight(3.2f, 1.5f, 0.45f), kLampLight(2.4f, 1.5f, 0.6f);
@@ -2117,6 +2213,7 @@ void binToCells(Gen& g) {
     for (int i = 0; i < (int)gCave.size(); ++i) bin(gCave[i].bmin, gCave[i].bmax, i, g.cellCave);
 }
 
+bool gFineStructures = true;
 void generateCells(Gen& g, int threads) {
     VoxelWorld& w = *g.world;
     ivec3 cd = w.cdim;
@@ -2126,6 +2223,9 @@ void generateCells(Gen& g, int threads) {
         std::vector<uint8_t> brickBuf(512);
         uint32_t page[512];
         std::vector<uint8_t> local;   // bricks generated for this cell
+        std::vector<uint8_t> baseBuf(512);
+        std::vector<uint32_t> fineLocal, fineBrick;   // fine bitmaps of this cell and the local brick each belongs to
+        uint32_t fbits[VoxelWorld::FINE_WORDS];
         for (int ci; (ci = next++) < total;) {
             int cx = ci % cd.x, cy = (ci / cd.x) % cd.y, cz = ci / (cd.x * cd.y);
             ivec3 co(cx * 64, cy * 64, cz * 64);
@@ -2140,7 +2240,7 @@ void generateCells(Gen& g, int threads) {
             if (prims.empty() && caves.empty() && (float)co.y >= cmax) cval = 0;
             else if (prims.empty() && caves.empty() && (float)(co.y + 64) < cmin - 48.f) cval = SOLID_BIT | Mat::Stone;
             else {
-                local.clear();
+                local.clear(); fineLocal.clear(); fineBrick.clear();
                 int nBricks = 0;
                 for (int bz = 0; bz < 8; ++bz) for (int by = 0; by < 8; ++by) for (int bx = 0; bx < 8; ++bx) {
                     ivec3 bo = co + ivec3(bx, by, bz) * 8;
@@ -2160,12 +2260,14 @@ void generateCells(Gen& g, int threads) {
                     else if (!primNear && !caveNear && (float)(bo.y + 8) < g.bMin[bi] - 40.f) entry = SOLID_BIT | strata(bo.x, bo.y, bo.z);
                     else {
                         static const std::vector<int> kNone;
-                        genBrick(g, bo, primNear ? prims : kNone, caveNear ? caves : kNone, brickBuf.data());
+                        genBrick(g, bo, primNear ? prims : kNone, caveNear ? caves : kNone, brickBuf.data(), baseBuf.data());
+                        bool fine = primNear && gFineStructures && genFine(bo, prims, baseBuf.data(), brickBuf.data(), fbits);
                         uint8_t first = brickBuf[0];
                         bool uniform = true;
                         for (int i = 1; i < 512; ++i) if (brickBuf[i] != first) { uniform = false; break; }
-                        if (uniform) entry = first ? (SOLID_BIT | first) : 0;
+                        if (uniform && !fine) entry = first ? (SOLID_BIT | first) : 0;
                         else {
+                            if (fine) { fineBrick.push_back((uint32_t)nBricks); fineLocal.insert(fineLocal.end(), fbits, fbits + VoxelWorld::FINE_WORDS); }
                             entry = 0x40000000u | (uint32_t)nBricks++;  // temp local index
                             local.insert(local.end(), brickBuf.begin(), brickBuf.end());
                         }
@@ -2182,6 +2284,10 @@ void generateCells(Gen& g, int threads) {
                         std::lock_guard<std::mutex> lk(w.allocMutex);
                         baseIdx = (uint32_t)(w.bricks.size() / 512);
                         w.bricks.insert(w.bricks.end(), local.begin(), local.end());
+                        w.fineOf.resize(w.bricks.size() / 512, 0u);
+                        uint32_t fbase = (uint32_t)w.fineCount();
+                        w.fineBits.insert(w.fineBits.end(), fineLocal.begin(), fineLocal.end());
+                        for (size_t i = 0; i < fineBrick.size(); ++i) w.fineOf[baseIdx + fineBrick[i]] = fbase + (uint32_t)i;
                     }
                     for (int i = 0; i < 512; ++i)
                         if (page[i] & 0x40000000u && !(page[i] & SOLID_BIT)) page[i] = baseIdx + (page[i] & 0x3FFFFFFFu);
@@ -2218,7 +2324,7 @@ void collapseHidden(VoxelWorld& w) {
         else if (c) {
             uint32_t b = w.pages[(size_t)c * 512 + li];
             if (b & SOLID_BIT) f = true;
-            else if (b) { f = true; const uint8_t* p = &w.bricks[(size_t)b * 512]; for (int i = 0; i < 512; ++i) if (!p[i]) { f = false; break; } }
+            else if (b) { f = !w.fineOf[b]; const uint8_t* p = &w.bricks[(size_t)b * 512]; for (int i = 0; i < 512 && f; ++i) if (!p[i]) f = false; }
         }
         full[fidx(x, y, z)] = f;
     });
@@ -2227,6 +2333,7 @@ void collapseHidden(VoxelWorld& w) {
         return full[fidx(x, y, z)] != 0;
     };
     std::vector<uint8_t> nb(512, 0);
+    std::vector<uint32_t> nf(1, 0u);
     size_t collapsed = 0;
     forEachBrick([&](uint32_t c, int x, int y, int z, int li) {
         if (!c || (c & SOLID_BIT)) return;
@@ -2238,10 +2345,12 @@ void collapseHidden(VoxelWorld& w) {
         } else {
             uint32_t ni = (uint32_t)(nb.size() / 512);
             nb.insert(nb.end(), w.bricks.begin() + (size_t)b * 512, w.bricks.begin() + (size_t)b * 512 + 512);
+            nf.push_back(w.fineOf[b]);
             b = ni;
         }
     });
     w.bricks.swap(nb);
+    w.fineOf.swap(nf);
     // pages that became uniform
     std::vector<uint32_t> np(512, 0);
     for (auto& c : w.coarse) {
@@ -2505,6 +2614,7 @@ void generate(VoxelWorld& world, WorldInfo& info, uint32_t seed, int threads) {
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     printf("[worldgen] done in %.1fs: %zu pages, %zu bricks, %.1f MB voxel data\n",
            secs, world.pageCount(), world.brickCount(), world.memoryBytes() / 1048576.0);
+    printf("[worldgen] fine bricks (1.25 cm): %zu, %.1f MB\n", world.fineCount() - 1, world.fineBits.size() * 4 / 1048576.0);
 }
 
 void fillSpawns(const VoxelWorld& w, WorldInfo& info, uint32_t seed) {

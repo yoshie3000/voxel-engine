@@ -48,7 +48,19 @@ public:
     std::vector<uint8_t>  bricks;
     // Two uint32 per brick: a 4x4x4 occupancy mask of 2x2x2-voxel cells (bit = x + y*4 + z*16).
     // Rays test it before touching voxel data, which makes sparse bricks (grass, leaves) cheap.
+    // A third word per brick (the fourth is spare) is the index of its fine brick, or 0.
     std::vector<uint32_t> masks;
+    static constexpr int MASK_WORDS = 4;
+    // Fine bricks: structures are stored at half the voxel size. A brick that has one keeps its 512 material
+    // voxels (a voxel is set when any of its eight 1.25 cm parts is) and adds a 16x16x16 occupancy bitmap,
+    // 128 words (bit = x + y*16 + z*256). Rays descend into it; collision, lighting and physics use the 2.5 cm voxels.
+    static constexpr int FINE_WORDS = 128;
+    std::vector<uint32_t> fineBits;     // index 0 is a reserved dummy
+    std::vector<uint32_t> fineOf;       // per brick: fine brick index or 0
+    std::vector<uint32_t> freeFine, dirtyFine;
+    uint32_t addFine(const uint32_t* bits);          // thread-safe
+    size_t fineCount() const { return fineBits.size() / FINE_WORDS; }
+    bool fineBit(uint32_t f, int x, int y, int z) const { int i = x + y * 16 + z * 256; return (fineBits[(size_t)f * FINE_WORDS + (i >> 5)] >> (i & 31)) & 1u; }
     void computeMasks(int threads = 0);
     void updateBrickMask(uint32_t brick);
     // Worker threads (lighting, shadows, support analysis) read the arrays while the game edits
@@ -100,11 +112,11 @@ public:
     bool coarseDirty = false;
     bool structureGrew = false; // pages/bricks were appended
     uint32_t editVersion = 0;
-    void clearDirty() { dirtyBricks.clear(); dirtyPages.clear(); coarseDirty = false; structureGrew = false; }
+    void clearDirty() { dirtyFine.clear(); dirtyBricks.clear(); dirtyPages.clear(); coarseDirty = false; structureGrew = false; }
 
     size_t pageCount() const { return pages.size() / 512; }
     size_t brickCount() const { return bricks.size() / 512; }
-    size_t memoryBytes() const { return coarse.size() * 4 + pages.size() * 4 + bricks.size(); }
+    size_t memoryBytes() const { return coarse.size() * 4 + pages.size() * 4 + bricks.size() + fineBits.size() * 4 + masks.size() * 4; }
 
     // Count of solid voxels inside a brick-grid cell (for lighting).
     int brickSolidCount(int bx, int by, int bz) const;

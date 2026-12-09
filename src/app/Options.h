@@ -28,6 +28,7 @@ struct Options {
     bool fly = false, enemies = true, hud = true, bot = false, chop = false, gallery = false;
     int debug = 0, variant = 0;
     int botRoute = 0;                      // 0 = forest and caves, 1 = abbey and dungeon
+    bool hasIgnite = false, hasSmash = false; glm::vec3 ignite{0}, smash{0};   // test hooks: start a fire / hammer a spot
     int hero = -1; bool choose = false;    // --hero picks one and skips the selection screen
 
     bool parse(int argc, char** argv) {
@@ -59,6 +60,8 @@ struct Options {
             else if (a == "--gallery") gallery = true;
             else if (a == "--choose") choose = true;
             else if (a == "--hero") { std::string h = next(); hero = h == "wizard" ? 1 : h == "thief" ? 2 : h == "priest" ? 3 : 0; }
+            else if (a == "--ignite") { hasIgnite = true; sscanf(next(), "%f,%f,%f", &ignite.x, &ignite.y, &ignite.z); }
+            else if (a == "--smash") { hasSmash = true; sscanf(next(), "%f,%f,%f", &smash.x, &smash.y, &smash.z); }
             else if (a == "--debug") debug = atoi(next());
             else if (a == "--variant") variant = atoi(next());
             else {

@@ -13,11 +13,11 @@ using namespace glm;
 CutClass cutClass(uint8_t m) {
     using namespace Mat;
     if (m == Air || matWater(m)) return CC_AIR;
-    if (m == Dirt || m == DirtDark || m == Soil || m == Litter || m == Path || m == Clay || m == LeafLitter || m == Mud || m == Sand || m == Peat) return CC_SOIL;
+    if (m == Dirt || m == DirtDark || m == Soil || m == Litter || m == Path || m == Clay || m == LeafLitter || m == Mud || m == Sand || m == Peat || m == Ash || m == AshDark) return CC_SOIL;
     if ((m >= Grass0 && m <= FlowerWhite) || m == MushCap || m == MushStem || m == MushSpot || m == GlowShroom || m == Fern || m == FernLight || m == Cobweb ||
         m == Hay || m == HayDark || m == Reed || m == ReedHead || m == LilyPad || m == LilyFlower || m == Heather || m == HeatherDark || m == MarshGrass) return CC_PLANT;
     if ((m >= Leaf0 && m <= Needle1) || m == Fruit || m == Blossom || m == Ivy) return CC_LEAF;
-    if (m == Bark || m == BarkDark || m == Wood || m == Moss || m == WoodRing || m == Plank || m == PlankDark || m == Birch || m == BirchMark || m == Thatch) return CC_WOOD;
+    if (m == Bark || m == BarkDark || m == Wood || m == Moss || m == WoodRing || m == Plank || m == PlankDark || m == Birch || m == BirchMark || m == Thatch || m == Charcoal || m == Ember) return CC_WOOD;
     return CC_STONE;
 }
 
@@ -257,7 +257,7 @@ Destruction::JobResult Destruction::analyse(std::vector<ivec3> seedList, std::ve
             counts[i] = n; mx = std::max(mx, n);
             if (best < 0 || n < counts[best]) best = i;
         }
-        if (mx < 40 || counts[best] > mx * 0.8f) continue;       // not a trunk, or barely scratched
+        if (mx < 16 || counts[best] > mx * 0.8f) continue;       // not a trunk, or barely scratched
         int ys = P.y - SPAN + best;
         // everything above the weakest layer
         int seedLayer = ys + 1;
@@ -323,6 +323,51 @@ Destruction::JobResult Destruction::analyse(std::vector<ivec3> seedList, std::ve
         Build& b = addBody(wood, true);
         b.splinters = S;
         b.hinge = !severed; b.pivot = pivot; b.fallDir = dir; b.push = dir;
+    }
+
+    // 3. Timber: built wood (beams, planks, posts, doors) around a hit. A piece that still touches stone or
+    //    earth only stays up if that footing is under its weight; a beam cut off from one of its supports,
+    //    or a stub left hanging from a wall, tips and comes down at the hit.
+    for (auto& P : chopList) {
+        Marks seen;
+        for (int z = -9; z <= 9; ++z) for (int y = -9; y <= 9; ++y) for (int x = -9; x <= 9; ++x) {
+            ivec3 s0 = P + ivec3(x, y, z);
+            if (x * x + y * y + z * z > 81 || cutClass(get(s0)) != CC_WOOD || claimed.get(s0) == 2 || seen.get(s0)) continue;
+            std::vector<ivec3> comp{ s0 };
+            seen.at(s0) = 1;
+            dvec3 sum(0), anchorSum(0);
+            ivec3 amn(1 << 30), amx(-(1 << 30));
+            size_t bark = 0, anchors = 0;
+            bool tooBig = false;
+            for (size_t head = 0; head < comp.size(); ++head) {
+                ivec3 q = comp[head];
+                uint8_t m = get(q);
+                if (m == Mat::Bark || m == Mat::BarkDark || m == Mat::Birch || m == Mat::BirchMark || m == Mat::Moss) ++bark;
+                sum += dvec3(q);
+                for (int i = 0; i < 6; ++i) {
+                    ivec3 nb = q + N6[i];
+                    uint8_t nm = get(nb);
+                    if (!nm) continue;
+                    CutClass c = cutClass(nm);
+                    if (c == CC_STONE || c == CC_SOIL) { ++anchors; anchorSum += dvec3(q); amn = min(amn, q); amx = max(amx, q); }
+                }
+                each26(q, [&](ivec3 nb) {
+                    if (cutClass(get(nb)) != CC_WOOD || claimed.get(nb) == 2) return;
+                    uint16_t& mk = seen.at(nb);
+                    if (!mk) { mk = 1; comp.push_back(nb); }
+                });
+                if (comp.size() > 250000) { tooBig = true; break; }
+            }
+            if (tooBig || !anchors || comp.size() < 30 || bark * 25 > comp.size()) continue;    // too large, loose (step 1), a splinter, or a tree
+            vec3 com = vec3(sum / (double)comp.size());
+            const float margin = 2.5f;
+            bool over = com.x >= amn.x - margin && com.x <= amx.x + 1 + margin && com.z >= amn.z - margin && com.z <= amx.z + 1 + margin;
+            // footing under the weight holds it; so does being gripped along much of its surface (set in a wall or floor)
+            if (over || anchors * 6 > comp.size()) continue;
+            Build& b = addBody(comp, false);
+            vec3 away = com - vec3(anchorSum / (double)anchors); away.y = 0;
+            if (dot(away, away) > 0.25f) b.push = normalize(away) * 0.4f;
+        }
     }
 
     for (auto& b : res.builds) if (!b.debrisOnly) finishBuild(b);

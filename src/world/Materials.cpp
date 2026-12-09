@@ -89,6 +89,7 @@ static std::array<Material, 256> build() {
     def(Heather, 0x8a5a9a, 0.16f, MF_FOLIAGE); def(HeatherDark, 0x5e4470, 0.14f, MF_FOLIAGE);
     def(Peat, 0x2e241a, 0.10f); def(MarshGrass, 0x7a8a40, 0.16f, MF_FOLIAGE);
     def(StandingStone, 0x7c8078, 0.10f); def(StandingStoneDark, 0x5c605a, 0.10f);
+    def(Ash, 0x8c8a84, 0.14f); def(AshDark, 0x4c4a46, 0.14f); def(Charcoal, 0x1a1816, 0.20f);
     return m;
 }
 
