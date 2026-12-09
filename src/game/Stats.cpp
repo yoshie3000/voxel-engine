@@ -1,4 +1,5 @@
 #include "game/Stats.h"
+#include "game/Bestiary.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -17,7 +18,10 @@ static const Foe kFoes[] = {
     { 5, 24, 12,   4, 1, 6,    4, 1, 10,   { 3,  2,  2, -1,  0, -1 }, false, 2, 100 },     // claw, or now and then the bite; guards a lair
     { 2,  9, 12,   2, 1, 6,    0, 0, 0,    { -1, 2,  0, -3,  1, -3 }, false, 0,  50 },     // bite
 };
-const Foe& foe(int k) { return kFoes[k >= 0 && k < (int)(sizeof(kFoes) / sizeof(kFoes[0])) ? k : 0]; }
+const Foe& foe(int k) {
+    if (k >= kFirstCreatureKind) { const Creature* c = creatureOf(k); if (c) return c->foe; }
+    return kFoes[k >= 0 && k < (int)(sizeof(kFoes) / sizeof(kFoes[0])) ? k : 0];
+}
 
 int modifier(int s) {
     if (s <= 3) return -4;
@@ -268,14 +272,14 @@ Roll Sheet::cast(float amount, int tier, Rng& rng) const {
     return attack(ACT_BLAST, amount, 10 + tier, rng);
 }
 
-Roll foeAttack(int kind, int armorClass, Rng& rng) {
+Roll foeAttack(int kind, int armorClass, Rng& rng, int which, int extra) {
     const Foe& f = foe(kind);
-    bool second = f.sides2 > 0 && rng.die(3) == 1;
+    bool second = which == 1 || (which < 0 && f.sides2 > 0 && rng.die(3) == 1);
     Roll r;
     r.d20 = rng.die(20);
     r.total = r.d20 + (second ? f.attack2 : f.attack);
     r.need = armorClass;
-    float damage = (second ? rng.dice(f.dice2, f.sides2) : rng.dice(f.dice, f.sides)) * kHpScale;
+    float damage = ((second ? rng.dice(f.dice2, f.sides2) + f.bonus2 : rng.dice(f.dice, f.sides) + f.bonus) + extra) * kHpScale;
     if (r.d20 == 1 || (r.d20 != 20 && r.total < armorClass)) { r.miss = true; r.damage = 0; }
     else if (r.d20 == 20) { r.crit = true; r.damage = damage * 2.f; }
     else r.damage = damage;

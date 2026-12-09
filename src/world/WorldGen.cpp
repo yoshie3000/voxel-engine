@@ -2727,6 +2727,44 @@ void fillSpawns(const VoxelWorld& w, WorldInfo& info, uint32_t seed) {
     droost(-19, kDun1 + 2.2f, 0); droost(22, kDun2 + 3.3f, -5); droost(18.5f, kDun2 + 3.3f, -2); droost(26, kDun2 + 3.3f, -7);
     droost(37, kDun3 + 3.6f, 13); droost(32, kDun3 + 3.6f, 16); droost(42, kDun3 + 3.6f, 10);
 
+    // ---- where creatures are met, and how deep each place lies ----
+    // Every place above becomes an encounter spot; the game chooses the creature from the tier (see WorldGen.h).
+    info.encounters.clear();
+    {
+        auto add = [&](vec3 p, bool air) {
+            EncounterSpot e{ p, 0, ES_LAND, (uint8_t)(air ? ES_AIR | ES_HIGH : 0) };
+            float gy = terrainHeight(clamp(p.x, 0.f, P.sizeX), clamp(p.z, 0.f, P.sizeZ));
+            if (p.y < gy - 2.5f) {
+                if (hillAmount(p.x, p.z) > 0.02f) { e.site = ES_CAVE; e.tier = p.y > 10.f ? 1 : 2; }
+                else { e.site = ES_DUNGEON; e.tier = p.y < kDun3 + 2.6f + (air ? 2.f : 0.f) ? 3 : (p.y < kDun2 + 2.6f + (air ? 2.f : 0.f) ? 2 : 1); }
+            }
+            if (!air && (lakeDist(p.x, p.z) < 6.f || P.riverDist(vec2(p.x, p.z)) < 5.f)) e.flags |= ES_WATER;
+            info.encounters.push_back(e);
+        };
+        for (vec3 p : info.goblinSpawns) add(p, false);
+        for (vec3 p : info.archerSpawns) add(p, false);
+        for (vec3 p : info.batSpawns) add(p, true);
+        noise::Rng er(seed ^ 0xE9C0117u);
+        int found = 0;
+        for (int k = 0; k < 600 && found < 26; ++k) {                        // the open land has its own beasts
+            float qx = er.range(6.f, P.sizeX - 6.f);
+            float qz = er.range(6.f, P.sizeZ - 6.f);
+            vec2 q(qx, qz);
+            if (keepClear(q.x, q.y, 2.f) || hillAmount(q.x, q.y) > 0 || torAmount(q.x, q.y) > 0 || length(q - kSpawn) < 30.f) continue;
+            if (terrainHeight(q.x, q.y) < kWaterY + 0.2f) continue;
+            bool close = false;
+            for (const EncounterSpot& o : info.encounters) close = close || (o.site == ES_LAND && length(vec2(o.pos.x, o.pos.z) - q) < 14.f);
+            if (close) continue;
+            add(land(q), false); ++found;
+        }
+        for (int k = 0; k < 5; ++k) {                                        // the lake and its shore
+            float a = k * 1.2566f + 0.4f;
+            vec2 q = kLake + vec2(std::cos(a), std::sin(a) * 1.15f) * (6.f * P.lakeScale);
+            if (lakeDist(q.x, q.y) > -2.f) continue;
+            info.encounters.push_back({ vec3(q.x, kWaterY - 0.7f, q.y), 0, ES_LAND, (uint8_t)(ES_WATER | ES_AIR) });
+        }
+    }
+
     // ---- routes for the automated player ----
     info.botCaveRoute.clear();
     for (float s = 6.f; s < L1 - 3.f; s += 6.f) { vec2 q = pathAt(P.pathCave, s); info.botCaveRoute.push_back(vec3(q.x, 0, q.y)); }
