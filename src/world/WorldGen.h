@@ -23,7 +23,7 @@ struct WorldInfo {
 };
 
 namespace worldgen {
-constexpr int kVersion = 14;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 15;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 // Generates the world for a seed: the seed decides where the castle, the abbey with its dungeon, the cave
