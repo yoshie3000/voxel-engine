@@ -252,6 +252,9 @@ std::vector<vec2> simplified(const std::vector<vec2>& l, float eps) {
 struct Planner {
     Plan p;
     noise::Rng rng;
+    // Draws x before z. Writing vec2(rng.range(..), rng.range(..)) would leave the order to the compiler,
+    // and the same seed would then give different lands on different machines.
+    vec2 rnd2(float x0, float x1, float z0, float z1) { float x = rng.range(x0, x1); float z = rng.range(z0, z1); return vec2(x, z); }
     std::vector<Disc> cave;            // cave footprint in the world
     explicit Planner(uint32_t s) : rng(s) {}
 
@@ -266,7 +269,7 @@ struct Planner {
     // ---- water: a river from the edge of the land into the moat, on to a lake and out of the land again ----
     bool placeCastleAndWater() {
         // structures stand on whole meters, so their masonry, doors and stairs fall on the same voxels in every land
-        p.castle = round(vec2(rng.range(46.f, p.sizeX - 36.f), rng.range(36.f, p.sizeZ - 36.f)));
+        p.castle = round(rnd2(46.f, p.sizeX - 36.f, 36.f, p.sizeZ - 36.f));
         const vec2 C = p.castle;
         const vec2 nrm[3] = { {0, -1}, {1, 0}, {0, 1} };                     // north, east, south (the gate faces west)
         float edge[3] = { C.y, p.sizeX - C.x, p.sizeZ - C.y };
@@ -280,7 +283,8 @@ struct Planner {
         while (sOut < 2 && (sOut == sIn || r > w[sOut])) { r -= w[sOut]; ++sOut; }
         if (sOut == sIn) return false;
         auto attach = [&](int s) { vec2 n = nrm[s], t(-n.y, n.x); return C + n * 16.5f + t * rng.range(-8.f, 8.f); };
-        vec2 aIn = attach(sIn), aOut = attach(sOut);
+        vec2 aIn = attach(sIn);
+        vec2 aOut = attach(sOut);
         // the source lies on the edge of the land that the inflow side faces
         vec2 nI = nrm[sIn], tI(-nI.y, nI.x);
         vec2 src = aIn + nI * (edge[sIn] - 16.5f + 4.f) + tI * rng.range(-28.f, 28.f);
@@ -292,7 +296,7 @@ struct Planner {
         vec2 nO = nrm[sOut], tO(-nO.y, nO.x);
         p.lakeScale = rng.range(0.75f, 1.15f);
         float R = 12.5f * p.lakeScale;
-        p.lake = aOut + nO * rng.range(34.f, 64.f) + tO * rng.range(-32.f, 32.f);
+        { float along = rng.range(34.f, 64.f); float across = rng.range(-32.f, 32.f); p.lake = aOut + nO * along + tO * across; }
         if (!inside(p.lake, R * 1.2f + 12.f) || p.castleBox(p.lake.x, p.lake.y) < R * 1.3f + 20.f) return false;
         std::vector<vec2> mid = { aOut };
         vec2 shoreIn = p.lake + normalize(aOut + nO * 7.f - p.lake) * (R * 0.85f);
@@ -327,10 +331,10 @@ struct Planner {
 
     bool placeHill() {
         for (int k = 0; k < 500; ++k) {
-            p.hill = vec2(rng.range(24.f, p.sizeX - 24.f), rng.range(24.f, p.sizeZ - 24.f));
+            p.hill = rnd2(24.f, p.sizeX - 24.f, 24.f, p.sizeZ - 24.f);
             p.caveYaw = rng.range(0.f, 6.2832f);
             p.caveMirror = rng.next() & 1;
-            p.caveWarp = vec4(rng.range(0.f, 200.f), rng.range(0.f, 200.f), rng.range(0.f, 200.f), rng.range(0.f, 200.f));
+            { vec2 w0 = rnd2(0.f, 200.f, 0.f, 200.f), w1 = rnd2(0.f, 200.f, 0.f, 200.f); p.caveWarp = vec4(w0, w1); }
             if (p.castleBox(p.hill.x, p.hill.y) < 46.f || waterDist(p.hill) < 36.f) continue;
             bool ok = true;
             cave.clear();
@@ -354,7 +358,7 @@ struct Planner {
 
     bool placeAbbey() {
         for (int k = 0; k < 600; ++k) {
-            p.abbey = round(vec2(rng.range(29.f, p.sizeX - 51.f), rng.range(19.f, p.sizeZ - 26.f)));
+            p.abbey = round(rnd2(29.f, p.sizeX - 51.f, 19.f, p.sizeZ - 26.f));
             vec2 A = p.abbey;
             if (length(A - p.hill) < 42.f) continue;
             bool ok = true;
@@ -381,7 +385,7 @@ struct Planner {
     bool placeSpawn() {
         vec2 mouth = p.caveToWorld(vec2(0, -28));
         for (int k = 0; k < 600; ++k) {
-            vec2 S(rng.range(10.f, p.sizeX - 10.f), rng.range(10.f, p.sizeZ - 10.f));
+            vec2 S = rnd2(10.f, p.sizeX - 10.f, 10.f, p.sizeZ - 10.f);
             float toEdge = std::min(std::min(S.x, S.y), std::min(p.sizeX - S.x, p.sizeZ - S.y));
             float dm = length(S - mouth);
             if (toEdge > 26.f || dm < 34.f || dm > 78.f) continue;
@@ -400,7 +404,7 @@ struct Planner {
     bool placeLandmarks() {
         bool ok = false;
         for (int k = 0; k < 400 && !ok; ++k) {
-            vec2 c = round(vec2(rng.range(14.f, p.sizeX - 14.f), rng.range(14.f, p.sizeZ - 14.f)));
+            vec2 c = round(rnd2(14.f, p.sizeX - 14.f, 14.f, p.sizeZ - 14.f));
             if (waterDist(c) < 15.f || p.castleBox(c.x, c.y) < 24.f || length(c - p.hill) < 34.f || length(c - p.abbey) < 26.f || length(c - p.spawn) < 28.f) continue;
             if (p.hillAmount(c.x - 8.5f, c.y - 3.f) > 0 || level1Dist(c) < 12.f) continue;
             p.circle = c; ok = true;
@@ -409,7 +413,8 @@ struct Planner {
         int want = rng.irange(1, 4);
         p.tors.clear();
         for (int k = 0; k < 500 && (int)p.tors.size() < want; ++k) {
-            Tor t{ vec2(rng.range(8.f, p.sizeX - 8.f), rng.range(8.f, p.sizeZ - 8.f)), rng.range(8.5f, 12.5f), rng.range(4.f, 7.f) };
+            Tor t;
+            t.c = rnd2(8.f, p.sizeX - 8.f, 8.f, p.sizeZ - 8.f); t.outer = rng.range(8.5f, 12.5f); t.height = rng.range(4.f, 7.f);
             if (waterDist(t.c) < t.outer + 7.f || p.castleBox(t.c.x, t.c.y) < t.outer + 18.f || length(t.c - p.hill) < t.outer + 30.f) continue;
             if (length(t.c - p.abbey) < t.outer + 16.f || level1Dist(t.c) < t.outer + 3.f || length(t.c - p.circle) < t.outer + 10.f || length(t.c - p.spawn) < t.outer + 12.f) continue;
             if (length(t.c - p.caveToWorld(vec2(0, -26))) < t.outer + 10.f) continue;
@@ -423,7 +428,7 @@ struct Planner {
         for (int j = 0; j < 2; ++j) {
             ok = false;
             for (int k = 0; k < 400 && !ok; ++k) {
-                float a = rng.range(0.f, 6.2832f), d = rng.range(31.f, 40.f);
+                float a = rng.range(0.f, 6.2832f); float d = rng.range(31.f, 40.f);
                 vec2 c = round(p.castle + vec2(std::cos(a), std::sin(a)) * d);
                 if (!inside(c, 11.f) || p.castleBox(c.x, c.y) < 12.5f + 9.f) continue;
                 if (std::fabs(c.y - p.castle.y) < 13.f && c.x < p.castle.x) continue;      // not on the road to the gate
