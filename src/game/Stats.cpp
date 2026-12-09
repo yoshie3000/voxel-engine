@@ -49,9 +49,13 @@ std::string effectText(const Effect& e) {
     case FX_ARMOR:      snprintf(b, sizeof(b), "+%d ARMOR CLASS", e.amount); break;
     case FX_MASTERY:    snprintf(b, sizeof(b), "SWORD MASTERY +%d", e.amount); break;
     case FX_BACKSTAB:   snprintf(b, sizeof(b), "BACKSTAB +%d DIE", e.amount); break;
-    case FX_SURE_CAST:  snprintf(b, sizeof(b), "CAST WITH BEST OF 2 ROLLS"); break;
-    case FX_SPELL_DICE: snprintf(b, sizeof(b), "+%d DIE ON YOUR GREAT SPELL", e.amount); break;
-    case FX_QUICK_CAST: snprintf(b, sizeof(b), "Q READY %d%% SOONER", e.amount); break;
+    case FX_SURE_CAST:
+    case FX_ADV_ANY:    snprintf(b, sizeof(b), "BEST OF 2 ROLLS FOR ONE SPELL"); break;
+    case FX_SPELL_DICE:
+    case FX_EXTRA_SPELL: snprintf(b, sizeof(b), "LEARN ONE MORE SPELL"); break;
+    case FX_LEARN_SPELL: snprintf(b, sizeof(b), "%s (TIER %d)", spell(e.ability).name, spell(e.ability).tier); break;
+    case FX_ADV_SPELL:  snprintf(b, sizeof(b), "%s: BEST OF 2 ROLLS", spell(e.ability).name); break;
+    case FX_QUICK_CAST: snprintf(b, sizeof(b), "SPELLS READY %d%% SOONER", e.amount); break;
     case FX_FLEET:      snprintf(b, sizeof(b), "%d%% FASTER ON FOOT", e.amount); break;
     case FX_ABILITY_OF: {
         int n = snprintf(b, sizeof(b), "+%d ", e.amount), left = 0;
@@ -76,12 +80,39 @@ void Sheet::create(int heroClass, Rng& rng) {
     // A full hit die at level 1 plus kStartHp: a real-time fight lands far more blows than a
     // tabletop round does, and a 3 hit point wizard would not live to see the cave.
     maxHp = std::max(1, hitDie() + kStartHp + mod(CON));
+    learnDue();
     rollTalent(rng);
 }
 
 void Sheet::apply(const Effect& in, int atLevel) {
     Effect e = in;
-    if (e.type == FX_SURE_CAST && sureCast) e = { FX_SPELL, 0, 1 };      // already has it: the roll itself improves
+    if (e.type == FX_SURE_CAST || e.type == FX_ADV_ANY) { offerAdvantage(atLevel); return; }
+    if (e.type == FX_SPELL_DICE || e.type == FX_EXTRA_SPELL) { offerSpell(0, atLevel); return; }
+    if (e.type == FX_LEARN_SPELL) {
+        int sp = std::clamp(e.ability, 0, SPELL_COUNT - 1);
+        if (knows(sp) || !(spell(sp).classes >> cls & 1)) {       // chosen twice, or not this calling's: the first that is still open
+            int tier = spell(sp).tier; sp = -1;
+            for (int i = 0; i < SPELL_COUNT && sp < 0; ++i) if (!knows(i) && (spell(i).classes >> cls & 1) && spell(i).tier == tier) sp = i;
+            if (sp < 0) return;
+        }
+        known |= 1u << sp;
+        if (e.amount == 2) ++extraSpells[spell(sp).tier - 1];       // beyond the table
+        char b[128];
+        snprintf(b, sizeof(b), "L%d  LEARNED %s", atLevel, spell(sp).name);
+        talents.push_back(b);
+        return;
+    }
+    if (e.type == FX_ADV_SPELL) {
+        int sp = std::clamp(e.ability, 0, SPELL_COUNT - 1);
+        if (!knows(sp) || (sure >> sp & 1) || spell(sp).advantage) e = { FX_SPELL, 0, 1 };
+        else {
+            sure |= 1u << sp;
+            char b[128];
+            snprintf(b, sizeof(b), "L%d  %s", atLevel, effectText(e).c_str());
+            talents.push_back(b);
+            return;
+        }
+    }
     switch (e.type) {
     case FX_ABILITY:    score[e.ability] = std::min(18, score[e.ability] + e.amount); break;
     case FX_ATTACK:     attackBonus += e.amount; break;
@@ -89,8 +120,6 @@ void Sheet::apply(const Effect& in, int atLevel) {
     case FX_ARMOR:      armorBonus += e.amount; break;
     case FX_MASTERY:    mastery += e.amount; break;
     case FX_BACKSTAB:   backstabDice += e.amount; break;
-    case FX_SURE_CAST:  sureCast = true; break;
-    case FX_SPELL_DICE: spellDice += e.amount; break;
     case FX_QUICK_CAST: quickCast = std::min(60, quickCast + e.amount); break;
     case FX_FLEET:      fleet = std::min(30, fleet + e.amount); break;
     default: return;
@@ -117,8 +146,8 @@ void Sheet::rollTalent(Rng& rng) {
     case WIZARD:
         if (r == 2) now(FX_QUICK_CAST, 15);
         else if (r <= 7) pick({ { FX_ABILITY, INT, 2 }, { FX_SPELL, 0, 1 } });
-        else if (r <= 9) now(FX_SURE_CAST);
-        else now(FX_SPELL_DICE);
+        else if (r <= 9) offerAdvantage(level);
+        else offerSpell(0, level);
         break;
     case THIEF:
         if (r == 2) now(FX_FLEET, 6);
@@ -127,7 +156,7 @@ void Sheet::rollTalent(Rng& rng) {
         else now(FX_ATTACK);
         break;
     default:   // PRIEST
-        if (r == 2) now(FX_SURE_CAST);
+        if (r == 2) offerAdvantage(level);
         else if (r <= 6) now(FX_ATTACK);
         else if (r <= 9) now(FX_SPELL);
         else pick({ { FX_ABILITY, STR, 2 }, { FX_ABILITY, WIS, 2 } });
@@ -139,9 +168,9 @@ std::vector<Effect> Sheet::talentMenu() const {
     const Effect points{ FX_FREE_POINT, 0, 2 };
     switch (cls) {
     case FIGHTER: return { { FX_MASTERY, 0, 1 }, { FX_ATTACK, 0, 1 }, { FX_ABILITY_OF, 1 << STR | 1 << DEX | 1 << CON, 2 }, { FX_ARMOR, 0, 1 }, points };
-    case WIZARD:  return { { FX_QUICK_CAST, 0, 15 }, { FX_ABILITY, INT, 2 }, { FX_SPELL, 0, 1 }, { FX_SURE_CAST, 0, 1 }, { FX_SPELL_DICE, 0, 1 }, points };
+    case WIZARD:  return { { FX_QUICK_CAST, 0, 15 }, { FX_ABILITY, INT, 2 }, { FX_SPELL, 0, 1 }, { FX_ADV_ANY, 0, 1 }, { FX_EXTRA_SPELL, 0, 1 }, points };
     case THIEF:   return { { FX_FLEET, 0, 6 }, { FX_BACKSTAB, 0, 1 }, { FX_ABILITY_OF, 1 << STR | 1 << DEX | 1 << CHA, 2 }, { FX_ATTACK, 0, 1 }, points };
-    default:      return { { FX_SURE_CAST, 0, 1 }, { FX_ATTACK, 0, 1 }, { FX_SPELL, 0, 1 }, { FX_ABILITY_OF, 1 << STR | 1 << WIS, 2 }, points };
+    default:      return { { FX_ADV_ANY, 0, 1 }, { FX_ATTACK, 0, 1 }, { FX_SPELL, 0, 1 }, { FX_ABILITY_OF, 1 << STR | 1 << WIS, 2 }, points };
     }
 }
 
@@ -153,6 +182,7 @@ int Sheet::addXp(int amount, Rng& rng) {
         xp -= xpToNext();
         ++level; ++gained;
         maxHp += rng.die(hitDie());
+        learnDue();
         if (level & 1) rollTalent(rng);
     }
     if (level >= kMaxLevel) xp = 0;
@@ -217,25 +247,25 @@ int Sheet::attackMod(Action a) const {
     case ACT_MELEE:
         if (cls == THIEF) return std::max(mod(STR), mod(DEX)) + attackBonus;       // daggers go with the quicker hand
         return mod(STR) + attackBonus + (cls == FIGHTER ? mastery + level / 2 : 0);
-    case ACT_BOW:   return mod(DEX) + attackBonus;
+    case ACT_BOW:
+    case ACT_FLASK: return mod(DEX) + attackBonus;
     default:        return mod(castingAbility()) + spellBonus;
     }
 }
 
+// Weapons as the rules list them: the fighter's sword and longbow d8, the priest's one-handed hammer d6 (a shield
+// arm cannot swing a great one), daggers, shortbow and staff d4, burning oil d4.
 void Sheet::damageDice(Action a, bool backstab, int& n, int& sides, int& flat) const {
     n = 1; sides = 4; flat = 0;
     switch (a) {
     case ACT_MELEE:
         if (cls == FIGHTER) { sides = 8; flat = mastery + level / 2; }
-        else if (cls == PRIEST) sides = 10;
-        else if (cls == THIEF && backstab) n += 1 + level / 2 + backstabDice;
+        else if (cls == PRIEST) sides = 6;
         break;
     case ACT_BOW:   sides = cls == FIGHTER ? 8 : 4; break;
-    case ACT_BOLT:  break;
-    case ACT_BLAST: sides = 6; n = cls == WIZARD ? std::min(4, 2 + (level - 1) / 2) + spellDice : 2; break;      // the full 4d6 from level 5
-    case ACT_HEAL:  sides = 6; n = 1 + level / 2 + spellDice; break;
     default: break;
     }
+    if (cls == THIEF && backstab && (a == ACT_MELEE || a == ACT_BOW)) n += 1 + level / 2 + backstabDice;     // dagger or arrow, as long as it comes unseen
 }
 
 std::string Sheet::damageText(Action a, bool backstab) const {
@@ -247,43 +277,178 @@ std::string Sheet::damageText(Action a, bool backstab) const {
     return b;
 }
 
-float Sheet::rollDamage(Action a, bool backstab, Rng& rng) const {
-    int n, sides, flat;
-    damageDice(a, backstab, n, sides, flat);
-    return (rng.dice(n, sides) + flat) * kHpScale;
+static int d20With(Rng& rng, int edge) {
+    int a = rng.die(20);
+    if (edge == 0) return a;
+    int b = rng.die(20);
+    return edge > 0 ? std::max(a, b) : std::min(a, b);
 }
 
-Roll Sheet::attack(Action a, float damage, int targetArmor, Rng& rng) const {
+Roll Sheet::strike(Action a, bool backstab, int targetArmor, Rng& rng, const Boon& boon) const {
     Roll r;
-    r.d20 = rng.die(20);
-    if (a == ACT_BOLT) targetArmor = 11;           // a tier 1 spell: cast against 10 + tier, and always with the better of two dice
-    if (a == ACT_BOLT || (a != ACT_MELEE && a != ACT_BOW && sureCast)) r.d20 = std::max(r.d20, rng.die(20));
-    r.total = r.d20 + attackMod(a);
+    r.d20 = d20With(rng, boon.edge);
+    r.total = r.d20 + attackMod(a) + boon.attack;
     r.need = targetArmor;
-    if (r.d20 == 1) { r.miss = true; r.damage = 0; }
-    else if (r.d20 == 20) { r.crit = true; r.damage = damage * 2.f; }
-    else if (r.total < targetArmor) { r.miss = true; r.damage = 0; }
-    else r.damage = damage;
+    r.crit = r.d20 == 20;
+    r.miss = r.d20 == 1 || (!r.crit && r.total < targetArmor);
+    if (r.miss) return r;
+    int n, sides, flat;
+    damageDice(a, backstab, n, sides, flat);
+    if (r.crit) n *= 2;                              // a 20 doubles the weapon's dice, not what is added to them
+    flat += boon.damage;
+    r.hp = rng.dice(n, sides) + flat + (boon.dieSides > 0 ? rng.die(boon.dieSides) : 0);
+    int k = snprintf(r.dice, sizeof(r.dice), "%dD%d", n, sides);
+    if (boon.dieSides > 0) k += snprintf(r.dice + k, sizeof(r.dice) - k, "+D%d", boon.dieSides);
+    if (flat) snprintf(r.dice + k, sizeof(r.dice) - k, "%+d", flat);
+    r.hp = std::max(1, r.hp);
+    r.damage = r.hp * kHpScale;
     return r;
 }
 
-Roll Sheet::cast(float amount, int tier, Rng& rng) const {
-    if (cls != WIZARD && cls != PRIEST) { Roll r; r.damage = amount; return r; }      // a thrown flask asks no roll
-    return attack(ACT_BLAST, amount, 10 + tier, rng);
+Cast Sheet::castRoll(int sp, Rng& rng, int edge) const {
+    Cast c;
+    const SpellInfo& in = spell(sp);
+    if (in.advantage || (sure >> sp & 1)) ++edge;
+    c.d20 = d20With(rng, std::clamp(edge, -1, 1));
+    c.total = c.d20 + mod(castingAbility()) + spellBonus;
+    c.need = 10 + in.tier;
+    c.crit = c.d20 == 20;
+    c.fumble = c.d20 == 1;
+    c.ok = c.crit || (!c.fumble && c.total >= c.need);
+    return c;
 }
 
-Roll foeAttack(int kind, int armorClass, Rng& rng, int which, int extra) {
+int Sheet::spellRoll(int sp, Rng& rng, bool critical) const {
+    const SpellInfo& in = spell(sp);
+    if (in.sides <= 0) return 0;
+    int n = in.dice > 0 ? in.dice : 1 + level / 2;
+    return rng.dice(critical ? n * 2 : n, in.sides);
+}
+
+std::string Sheet::spellDiceText(int sp) const {
+    const SpellInfo& in = spell(sp);
+    if (in.sides <= 0) return "";
+    char b[40];
+    snprintf(b, sizeof(b), "%dD%d", in.dice > 0 ? in.dice : 1 + level / 2, in.sides);
+    return b;
+}
+
+int Sheet::sacrifice(int sp) const {
+    static const int gp[] = { 5, 20, 40, 90, 150 };
+    return gp[std::clamp(spell(sp).tier, 1, 5) - 1];
+}
+
+Roll foeAttack(int kind, int armorClass, Rng& rng, int which, int extra, int edge) {
     const Foe& f = foe(kind);
     bool second = which == 1 || (which < 0 && f.sides2 > 0 && rng.die(3) == 1);
     Roll r;
-    r.d20 = rng.die(20);
+    r.d20 = d20With(rng, edge);
     r.total = r.d20 + (second ? f.attack2 : f.attack);
     r.need = armorClass;
-    float damage = ((second ? rng.dice(f.dice2, f.sides2) + f.bonus2 : rng.dice(f.dice, f.sides) + f.bonus) + extra) * kHpScale;
-    if (r.d20 == 1 || (r.d20 != 20 && r.total < armorClass)) { r.miss = true; r.damage = 0; }
-    else if (r.d20 == 20) { r.crit = true; r.damage = damage * 2.f; }
-    else r.damage = damage;
+    r.crit = r.d20 == 20;
+    r.miss = r.d20 == 1 || (!r.crit && r.total < armorClass);
+    if (r.miss) return r;
+    int n = second ? f.dice2 : f.dice, sides = second ? f.sides2 : f.sides, flat = (second ? f.bonus2 : f.bonus) + extra;
+    if (r.crit) n *= 2;
+    r.hp = std::max(1, rng.dice(n, sides) + flat);
+    if (n > 0 && sides > 0) { int k = snprintf(r.dice, sizeof(r.dice), "%dD%d", n, sides); if (flat) snprintf(r.dice + k, sizeof(r.dice) - k, "%+d", flat); }
+    else snprintf(r.dice, sizeof(r.dice), "%d", flat);
+    r.damage = r.hp * kHpScale;
     return r;
+}
+
+// ---------------------------------------------------------------------------
+// spells
+// ---------------------------------------------------------------------------
+namespace {
+const int W = 1 << WIZARD, P = 1 << PRIEST;
+//   name                 button                   tier who  dice     lasts   recast adv   on the sheet
+const SpellInfo kSpells[SPELL_COUNT] = {
+    { "MAGIC MISSILE",    { "MAGIC", "MISSILE" },   1, W,     1, 4,  0,      0.55f, true,  "A BOLT OF FORCE AT ONE FOE. ALWAYS BEST OF 2 ROLLS" },
+    { "BURNING HANDS",    { "BURNING", "HANDS" },   1, W,     1, 6,  0,      2.5f,  false, "FLAME ALL AROUND YOU. SETS WHAT BURNS ALIGHT" },
+    { "LIGHT",            { "LIGHT", "" },          1, W | P, 0, 0,  0,      2.f,   false, "BRIGHT LIGHT FOR AN HOUR, ON YOU OR ON WHAT YOU TOUCH" },
+    { "MAGE ARMOR",       { "MAGE", "ARMOR" },      1, W,     0, 0,  10,     3.f,   false, "ARMOR CLASS 14 FOR TEN ROUNDS (18 ON A 20)" },
+    { "SLEEP",            { "SLEEP", "" },          1, W,     0, 0,  0,      6.f,   false, "THE LIVING OF LEVEL 2 OR LESS NEAR YOU SLEEP UNTIL HURT" },
+    { "ACID ARROW",       { "ACID", "ARROW" },      2, W,     1, 6,  kFocus, 2.5f,  false, "BURNS ONE FOE EVERY ROUND WHILE YOU HOLD FOCUS" },
+    { "MIRROR IMAGE",     { "MIRROR", "IMAGE" },    2, W,     0, 0,  5,      6.f,   false, "DOUBLES THAT EACH TAKE ONE ATTACK MEANT FOR YOU" },
+    { "MISTY STEP",       { "MISTY", "STEP" },      2, W,     0, 0,  0,      3.f,   false, "STEP THROUGH SMOKE TO A PLACE YOU SEE NEARBY" },
+    { "HOLD PERSON",      { "HOLD", "PERSON" },     2, W,     0, 0,  kFocus, 4.f,   false, "FREEZES ONE WALKER OF LEVEL 4 OR LESS WHILE YOU FOCUS" },
+    { "FIREBALL",         { "FIRE", "BALL" },       3, W,     4, 6,  0,      6.f,   false, "A BLAST THAT BURNS ALL NEAR WHERE IT LANDS" },
+    { "LIGHTNING BOLT",   { "LIGHTNING", "BOLT" },  3, W,     3, 6,  0,      5.f,   false, "STRIKES EVERYTHING IN A STRAIGHT LINE" },
+    { "TURN UNDEAD",      { "TURN", "UNDEAD" },     1, P,     0, 0,  0,      3.f,   false, "THE UNDEAD NEAR YOU FLEE FIVE ROUNDS, OR CRUMBLE" },
+    { "CURE WOUNDS",      { "CURE", "WOUNDS" },     1, P,     0, 6,  0,      3.f,   false, "YOUR TOUCH CLOSES WOUNDS" },
+    { "HOLY WEAPON",      { "HOLY", "WEAPON" },     1, P,     0, 0,  5,      3.f,   false, "FIVE ROUNDS: +1 TO HIT AND DAMAGE, BITES LIKE MAGIC" },
+    { "SHIELD OF FAITH",  { "SHIELD", "OF FAITH" }, 1, P,     0, 0,  5,      3.f,   false, "+2 ARMOR CLASS FOR FIVE ROUNDS" },
+    { "SMITE",            { "SMITE", "" },          2, P,     1, 6,  0,      2.f,   false, "FLAMES FALL ON ONE FOE YOU SEE NEARBY" },
+    { "CLEANSING WEAPON", { "CLEANSE", "WEAPON" },  2, P,     0, 0,  5,      3.f,   false, "FIVE ROUNDS: +1D4 FIRE ON EVERY BLOW, 1D6 ON UNDEAD" },
+    { "BLESS",            { "BLESS", "" },          2, P,     0, 0,  0,      6.f,   false, "A LUCK TOKEN: YOUR NEXT FAILED ROLL IS ROLLED AGAIN" },
+    { "MASS CURE",        { "MASS", "CURE" },       3, P,     2, 6,  0,      6.f,   false, "HEALING FOR ALL OF YOURS NEARBY" },
+};
+// Spells known by level (rows) for tiers 1 to 3; turn undead comes on top for a priest.
+const char* kKnownWizard[kMaxLevel] = { "300", "400", "410", "420", "421", "432", "432", "442", "443", "444" };
+const char* kKnownPriest[kMaxLevel] = { "200", "300", "310", "320", "321", "322", "332", "332", "332", "333" };
+// The order spells are offered in, and the first ones given: what fights and what lights the way come first.
+const int kOrder[] = { SP_MAGIC_MISSILE, SP_BURNING_HANDS, SP_LIGHT, SP_MAGE_ARMOR, SP_SLEEP, SP_ACID_ARROW, SP_MIRROR_IMAGE, SP_MISTY_STEP, SP_HOLD_PERSON,
+                       SP_FIREBALL, SP_LIGHTNING_BOLT, SP_CURE_WOUNDS, SP_HOLY_WEAPON, SP_SHIELD_OF_FAITH, SP_SMITE, SP_CLEANSING_WEAPON, SP_BLESS, SP_MASS_CURE };
+}  // namespace
+
+const SpellInfo& spell(int id) { return kSpells[std::clamp(id, 0, SPELL_COUNT - 1)]; }
+
+int spellsKnownAt(int cls, int level, int tier) {
+    if ((cls != WIZARD && cls != PRIEST) || tier < 1 || tier > kSpellTiers) return 0;
+    const int row = level < 1 ? 0 : (level > kMaxLevel ? kMaxLevel - 1 : level - 1);
+    return (cls == WIZARD ? kKnownWizard : kKnownPriest)[row][tier - 1] - '0';
+}
+
+int Sheet::knownInTier(int tier) const {
+    int n = 0;
+    for (int i = 0; i < SPELL_COUNT; ++i) if (knows(i) && spell(i).tier == tier && i != SP_TURN_UNDEAD) ++n;
+    return n;
+}
+
+int Sheet::topTier() const {
+    int t = 0;
+    for (int tier = 1; tier <= kSpellTiers; ++tier) if (spellsKnownAt(cls, level, tier) > 0) t = tier;
+    return t;
+}
+
+// A choice among the spells of a tier not yet known (tier 0: of any tier the level allows, a wizard's talent).
+void Sheet::offerSpell(int tier, int atLevel) {
+    Choice c; c.level = atLevel;
+    for (int sp : kOrder) {
+        const SpellInfo& in = spell(sp);
+        if (knows(sp) || !(in.classes >> cls & 1) || (tier ? in.tier != tier : in.tier > topTier())) continue;
+        if (c.options.size() < 8) c.options.push_back({ FX_LEARN_SPELL, sp, tier ? 1 : 2 });
+    }
+    if (c.options.empty()) { if (!tier && caster()) apply({ FX_SPELL, 0, 1 }, atLevel); return; }     // nothing left to learn: the casting itself improves
+    pending.push_back(c);
+}
+
+void Sheet::offerAdvantage(int atLevel) {
+    Choice c; c.level = atLevel;
+    for (int sp = 0; sp < SPELL_COUNT; ++sp)
+        if (knows(sp) && !(sure >> sp & 1) && !spell(sp).advantage && c.options.size() < 8) c.options.push_back({ FX_ADV_SPELL, sp, 1 });
+    if (c.options.empty()) { apply({ FX_SPELL, 0, 1 }, atLevel); return; }
+    pending.push_back(c);
+}
+
+void Sheet::learnDue() {
+    if (!caster()) return;
+    if (cls == PRIEST) known |= 1u << SP_TURN_UNDEAD;                 // every priest has it, on top of the table
+    if (knownInTier(1) == 0) known |= cls == WIZARD ? (1u << SP_MAGIC_MISSILE | 1u << SP_BURNING_HANDS | 1u << SP_LIGHT) : (1u << SP_CURE_WOUNDS | 1u << SP_LIGHT);
+    for (int tier = 1; tier <= kSpellTiers; ++tier) {
+        int waiting = 0;
+        for (auto& ch : pending) if (!ch.options.empty() && ch.options[0].type == FX_LEARN_SPELL && ch.options[0].amount == 1 && spell(ch.options[0].ability).tier == tier) ++waiting;
+        int due = spellsKnownAt(cls, level, tier) - (knownInTier(tier) - extraSpells[tier - 1]) - waiting;
+        for (int k = 0; k < due; ++k) offerSpell(tier, level);
+    }
+}
+
+void Sheet::migrate() {
+    if (sureCast) { sureCast = false; if (caster()) offerAdvantage(level); }
+    for (; spellDice > 0; --spellDice) if (cls == WIZARD) offerSpell(0, level);
+    spellDice = 0;
+    learnDue();
 }
 
 // ---------------------------------------------------------------------------
@@ -342,6 +507,7 @@ bool Party::save(const std::string& path) const {
         fprintf(f, "hero %d %d %d %d  %d %d %d %d %d %d  %d %d %d %d %d %d %d %d %d %d\n", c, s.level, s.xp, s.maxHp,
                 s.score[0], s.score[1], s.score[2], s.score[3], s.score[4], s.score[5],
                 s.attackBonus, s.spellBonus, s.armorBonus, s.mastery, s.backstabDice, s.spellDice, s.quickCast, s.fleet, (int)s.sureCast, s.gold);
+        fprintf(f, "spells %d %u %u %d %d %d\n", c, s.known, s.sure, s.extraSpells[0], s.extraSpells[1], s.extraSpells[2]);
         for (auto& t : s.talents) fprintf(f, "talent %d %s\n", c, t.c_str());
         for (auto& t : s.finds) fprintf(f, "find %d %s\n", c, t.c_str());
         for (auto& ch : s.pending) {
@@ -375,6 +541,14 @@ bool Party::load(const std::string& path) {
             for (int& v : s.score) v = std::clamp(v, 3, 18);
             s.quickCast = std::clamp(s.quickCast, 0, 60); s.fleet = std::clamp(s.fleet, 0, 30);
             p.sheet[c] = s; have[c] = true;
+        } else if (!strncmp(line, "spells ", 7)) {
+            unsigned k = 0, a = 0; int x[3] = { 0, 0, 0 };
+            if (sscanf(line, "spells %d %u %u %d %d %d", &c, &k, &a, &x[0], &x[1], &x[2]) != 6 || c < 0 || c >= CLASS_COUNT) continue;
+            Sheet& s = p.sheet[c];
+            s.known = 0;
+            for (int i = 0; i < SPELL_COUNT; ++i) if ((k >> i & 1) && (spell(i).classes >> c & 1)) s.known |= 1u << i;
+            s.sure = a & s.known;
+            for (int i = 0; i < kSpellTiers; ++i) s.extraSpells[i] = std::clamp(x[i], 0, 8);
         } else if (sscanf(line, "talent %d %n", &c, &used) == 1 && used > 0 && c >= 0 && c < CLASS_COUNT) {
             std::string t = line + used;
             while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
@@ -391,7 +565,7 @@ bool Party::load(const std::string& path) {
             for (int i = 0; i < n; ++i) {
                 Effect e; int u2 = 0;
                 if (sscanf(q, " %d %d %d%n", &e.type, &e.ability, &e.amount, &u2) != 3) break;
-                e.ability = std::clamp(e.ability, 0, e.type == FX_ABILITY_OF ? 63 : 5); e.amount = std::clamp(e.amount, 1, 20);
+                e.ability = std::clamp(e.ability, 0, e.type == FX_ABILITY_OF ? 63 : (e.type == FX_LEARN_SPELL || e.type == FX_ADV_SPELL ? SPELL_COUNT - 1 : 5)); e.amount = std::clamp(e.amount, 1, 20);
                 q += u2; ch.options.push_back(e);
             }
             if ((int)ch.options.size() == n && p.sheet[c].pending.size() < 16) p.sheet[c].pending.push_back(ch);
@@ -399,6 +573,7 @@ bool Party::load(const std::string& path) {
     }
     fclose(f);
     for (bool h : have) if (!h) return false;
+    for (auto& sh : p.sheet) sh.migrate();
     *this = p;
     return true;
 }

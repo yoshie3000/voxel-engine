@@ -72,6 +72,10 @@ struct Actor {
     // creatures of a random encounter (Wilderness.cpp); their spot is kWildSpot or below, one number per band
     bool friendly = false, wary = false, noTreasure = false;   // how the band took to the hero; half carry no treasure
     float notice = 1.f;                    // how far it notices the hero, by what it was doing
+    // what the hero's spells and oil have done to it (Abilities.cpp)
+    float sleepT = 0, heldT = 0;           // asleep until hurt; held fast while the caster keeps focus
+    float dotT = 0, dotTick = 0;           // acid or burning oil: time left, and time to the next round's damage
+    int dotDice = 0, dotSides = 0;
 };
 
 struct Projectile {
@@ -79,8 +83,10 @@ struct Projectile {
     int type;            // 0 arrow, 1 fireball
     bool fromPlayer, stuck;
     float life, damage;
-    int kind = AK_SKELETON, look = 0;      // who shot it (for the attack roll); 1 venom, 2 web, 3 dark bolt
+    int kind = AK_SKELETON, look = 0;      // who shot it (for the attack roll); 1 venom, 2 web, 3 dark bolt; the hero's: 4 force, 5 acid
+    int spell = -1;                        // the hero's spell it carries (rpg::Spell), kOilFlask for the fighter's flask
 };
+constexpr int kOilFlask = -2;
 
 struct Particle {
     glm::vec3 pos, vel, color;
@@ -121,7 +127,8 @@ private:
     // foeKind: the creature making an attack roll against the hero (dmg is then rolled from its statistics).
     void damageActor(Actor& a, float dmg, glm::vec3 from, float knock, int foeKind = kNoRoll);
     void fireArrow(glm::vec3 origin, glm::vec3 dir, float speed, float damage, bool fromPlayer);
-    void explode(glm::vec3 pos, float damage = 70.f);
+    // rule 0: a blast that weakens with distance (test hooks); 1: the fireball spell, the same for all near it; 2: burning oil
+    void explode(glm::vec3 pos, float damage = 70.f, int rule = 0);
     void carve(glm::vec3 pos);
     void burst(glm::vec3 pos, int n, glm::vec3 color, float speed, float emissive, float size = 0.03f, float life = 0.8f);
     void drawActor(const Actor& a);
@@ -151,11 +158,44 @@ private:
     void initStats();
     void applySheet();                           // hit points, pace and cooldown of the player from the sheet
     void saveHeroes();
-    bool heroStrikes(Actor& e, rpg::Action act, float damage, glm::vec3 from, float knock);
+    bool heroStrikes(Actor& e, rpg::Action act, bool backstab, glm::vec3 from, float knock);
     int foeWhich = -1, foeExtra = 0;             // which attack the next defendRoll is against, and damage added to it
     float defendRoll(int foeKind);               // a foe's attack roll against the hero's armor; 0 = a miss
     void foeUpkeep(Actor& a, float dt);          // regeneration and fleeing
-    void turnUndead(const rpg::Roll& prayer);
+    void turnUndead(int prayerTotal);
+
+    // Class abilities and spells on the hot bar (Abilities.cpp).
+    enum Skill { SK_FLASK = 0, SK_VOLLEY, SK_HIDE, SKILL_COUNT };
+    struct BarSlot { int spell = -1, skill = -1; };
+    std::vector<BarSlot> bar;                    // what the number keys do for this hero
+    void buildBar();
+    void updateAbilities(float dt, bool canAct, bool quickKey);
+    bool useSlot(int i);
+    bool castSpell(int sp);                      // the casting roll and what follows; false if nothing was tried
+    void spellEffect(int sp, bool crit, Actor* foe, glm::vec3 place);
+    void spellStrikes(Actor& e, const Projectile& pr);       // a spell's missile has reached its target
+    bool useSkill(int sk);
+    void mishap(int sp);                         // a wizard's 1 on a casting roll
+    void endFocus();
+    void focusCheck();
+    void heroHurt();                             // pain tests focus and ends hiding
+    bool foeHelpless(Actor& a, float dt);        // asleep or held: true if it does nothing this step
+    Actor* aimedFoe(float range, bool needSight = true);
+    glm::vec3 aimPoint(float range);
+    int heroArmor();                             // armor class with the spells that guard
+    void drawBar(int fbW, int fbH, float s);
+    void drawImages();                           // the wizard's mirror images
+    void rollNote(const std::string& text, glm::vec3 color);     // a line of the dice log
+    struct RollLine { std::string text; glm::vec3 color; float born; };
+    std::deque<RollLine> rollLog;
+    float lostT[rpg::SPELL_COUNT] = {}, readyT[rpg::SPELL_COUNT] = {}, skillT[SKILL_COUNT] = {}, castT = 0;
+    bool penance[rpg::SPELL_COUNT] = {};         // a priest's spell that waits for a sacrifice of gold
+    struct Magic {
+        float armorT = 0, shieldT = 0, holyT = 0, cleanseT = 0, imagesT = 0, lightT = 0, hiddenT = 0, glowT = 0, conduitT = 0;
+        int armorAC = 14, shieldBonus = 2, holyBonus = 1, images = 0, luck = 0, conduitTier = 0, lastTotal = 0;
+        int focus = -1; float focusT = 0;        // the spell held by focus, and time to the next roll to keep it
+        bool lightPlaced = false; glm::vec3 lightPos{0}; float lightRange = 15.f;
+    } magic;
     struct Loot { glm::vec3 pos; rpg::Treasure what; float born; };
     std::vector<Loot> loot;
     int lootMesh = -1;

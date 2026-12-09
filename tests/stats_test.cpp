@@ -4,6 +4,7 @@
 #include "game/Travel.h"
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 using namespace rpg;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAILED line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
@@ -35,11 +36,9 @@ int main() {
             CHECK(s.armorClass() >= 6 && s.armorClass() <= 25);
             // rolls
             for (int k = 0; k < 20; ++k) {
-                float d = s.rollDamage(ACT_MELEE, false, rng);
-                CHECK(d >= kHpScale);
-                Roll r = s.attack(ACT_MELEE, d, 12, rng);
+                Roll r = s.strike(ACT_MELEE, false, 12, rng);
                 CHECK(r.d20 >= 1 && r.d20 <= 20);
-                CHECK(r.miss ? r.damage == 0 : r.crit ? r.damage == d * 2 : r.damage == d);
+                CHECK(r.miss ? r.damage == 0 : (r.hp >= 1 && r.damage == r.hp * kHpScale));
                 CHECK(r.crit == (r.d20 == 20));
                 CHECK(r.miss == (r.d20 == 1 || (r.d20 != 20 && r.total < 12)));
                 for (int kind = 1; kind <= 4; ++kind) {
@@ -47,8 +46,27 @@ int main() {
                     CHECK(q.damage >= 0 && q.damage <= 200.f && (q.miss == (q.damage == 0)));
                 }
             }
+            // spells: exactly what the level allows once every choice is made, and only the caster's own
+            for (int tier = 1; tier <= kSpellTiers; ++tier) {
+                int have = s.knownInTier(tier) - s.extraSpells[tier - 1], most = 0;
+                for (int i = 0; i < SPELL_COUNT; ++i) if (i != SP_TURN_UNDEAD && spell(i).tier == tier && (spell(i).classes >> c & 1)) ++most;
+                CHECK(have == std::min(spellsKnownAt(c, s.level, tier), most - s.extraSpells[tier - 1]) || (!s.caster() && have == 0));
+            }
+            for (int i = 0; i < SPELL_COUNT; ++i) if (s.knows(i)) CHECK(spell(i).classes >> c & 1);
+            CHECK(s.knows(SP_TURN_UNDEAD) == (c == PRIEST));
+            if (s.caster()) for (int k = 0; k < 20; ++k) {
+                Cast cr = s.castRoll(SP_LIGHT, rng);
+                CHECK(cr.need == 11 && cr.ok == (cr.d20 == 20 || (cr.d20 != 1 && cr.total >= 11)));
+                CHECK(s.spellRoll(c == WIZARD ? SP_MAGIC_MISSILE : SP_CURE_WOUNDS, rng) >= 1);
+            }
         }
     }
+    // a 20 doubles the weapon's dice only: a level 1 fighter's sword is 1d8+1, so 2d8+1 at most
+    { Sheet f; f.create(FIGHTER, rng); f.mastery = 1; int top = 0; for (int i = 0; i < 4000; ++i) { Roll r = f.strike(ACT_MELEE, false, 5, rng); if (r.crit) { CHECK(r.hp >= 3 && r.hp <= 17); top = std::max(top, r.hp); } else if (!r.miss) CHECK(r.hp <= 9); } CHECK(top == 17); }
+    // a new wizard knows three spells of the first tier, a new priest two and turn undead
+    { Sheet w; w.create(WIZARD, rng); CHECK(w.knownInTier(1) - w.extraSpells[0] == 3 && w.knows(SP_MAGIC_MISSILE) && w.knows(SP_LIGHT)); Sheet q; q.create(PRIEST, rng); CHECK(q.knownInTier(1) == 2 && q.knows(SP_TURN_UNDEAD) && q.knows(SP_LIGHT)); }
+    // magic missile is cast with the better of two dice: it fails far less often than burning hands
+    { Sheet w; w.create(WIZARD, rng); int a = 0, b = 0; for (int i = 0; i < 4000; ++i) { a += w.castRoll(SP_MAGIC_MISSILE, rng).ok; b += w.castRoll(SP_BURNING_HANDS, rng).ok; } CHECK(a > b + 200); }
     // a thief's blow from the shadows is always worth more dice
     { Sheet t; t.create(THIEF, rng); int n, sides, flat, n2; t.damageDice(ACT_MELEE, false, n, sides, flat); t.damageDice(ACT_MELEE, true, n2, sides, flat); CHECK(n2 > n); }
     // treasure: the low table is mostly normal finds, some poor, a few fabulous
@@ -139,7 +157,7 @@ int main() {
     Party q; CHECK(q.load(path));
     for (int c = 0; c < CLASS_COUNT; ++c) {
         const Sheet& a = p.sheet[c]; const Sheet& b = q.sheet[c];
-        CHECK(a.level == b.level && a.xp == b.xp && a.maxHp == b.maxHp && a.talents == b.talents && a.gold == b.gold && a.finds == b.finds && a.pending.size() == b.pending.size());
+        CHECK(a.level == b.level && a.xp == b.xp && a.maxHp == b.maxHp && a.talents == b.talents && a.gold == b.gold && a.finds == b.finds && a.pending.size() == b.pending.size() && a.known == b.known && a.sure == b.sure);
         for (int i = 0; i < ABILITY_COUNT; ++i) CHECK(a.score[i] == b.score[i]);
         CHECK(a.armorClass() == b.armorClass() && a.attackMod(ACT_MELEE) == b.attackMod(ACT_MELEE) && a.attackMod(ACT_BLAST) == b.attackMod(ACT_BLAST));
         for (size_t i = 0; i < a.pending.size(); ++i) CHECK(a.pending[i].options.size() == b.pending[i].options.size());

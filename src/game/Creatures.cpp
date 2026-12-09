@@ -195,7 +195,14 @@ void Game::updateEncounters(float dt) {
 // The hero resists with d20 + the ability's modifier against the difficulty. A difficulty of 0 cannot be resisted.
 bool Game::heroSaves(int ability, int dc) {
     if (dc <= 0) return false;
-    return dice.die(20) + sheet().mod(ability) >= dc;
+    int d = dice.die(20);
+    if (hero == HERO_KNIGHT && ability == rpg::STR) d = std::max(d, dice.die(20));      // a fighter's grit: the better of two dice to break free or stand fast
+    bool ok = d + sheet().mod(ability) >= dc;
+    if (!ok && magic.luck > 0) { --magic.luck; d = dice.die(20); ok = d + sheet().mod(ability) >= dc; }
+    char b[96];
+    snprintf(b, sizeof(b), "%s CHECK  D20 %d%+d = %d VS %d  %s", rpg::abilityName(ability), d, sheet().mod(ability), d + sheet().mod(ability), dc, ok ? "RESISTED" : "FAILED");
+    rollNote(b, ok ? vec3(0.6f, 0.8f, 1.0f) : vec3(1.0f, 0.5f, 0.42f));
+    return ok;
 }
 
 void Game::updateAilments(float dt) {
@@ -403,7 +410,7 @@ void Game::updateSwimmer(Actor& a, float dt) {
     const ActorDef& def = defs[a.kind];
     const Creature& c = rpg::creature(def.creature);
     a.walkPhase += dt * (3.f + 7.f * std::min(1.f, length(a.vel) / std::max(def.speed, 0.1f)));
-    bool playerOk = player.alive && !overrideCam && !flyMode;
+    bool playerOk = player.alive && !overrideCam && !flyMode && magic.hiddenT <= 0;
     vec3 chest = player.pos + vec3(0, 0.5f, 0);
     vec3 to = chest - a.pos;
     float dist = length(to);

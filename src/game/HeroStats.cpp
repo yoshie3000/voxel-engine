@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 using namespace glm;
 using namespace Mat;
@@ -61,16 +62,32 @@ void Game::applySheet() {
     defs[AK_PLAYER].maxHp = sheet().maxHp * rpg::kHpScale;
     defs[AK_PLAYER].speed = heroDefs[hero].speed * sheet().speedScale();
     fireCooldownMax = cd[hero] * sheet().cooldownScale();
+    buildBar();
 }
 
-// The hero's blow or missile lands on a foe: roll to hit against its armor. False on a clean miss.
-bool Game::heroStrikes(Actor& e, rpg::Action act, float damage, vec3 from, float knock) {
+// The hero's blow or arrow has reached a foe: d20 + bonuses against its armor class, then the weapon's damage dice.
+// False on a miss. Every roll goes to the dice log.
+bool Game::heroStrikes(Actor& e, rpg::Action act, bool backstab, vec3 from, float knock) {
     if (!e.alive) return false;
-    if (ail.weakT > 0) damage *= 0.5f;                  // a drained arm strikes feebly
-    rpg::Roll roll = sheet().attack(act, damage, rpg::foe(e.kind).armor, dice);
-    if (const rpg::Creature* c = rpg::creatureOf(e.kind)) {
-        if ((c->traits & rpg::TR_HALF_MUNDANE) && (act == rpg::ACT_MELEE || act == rpg::ACT_BOW) && hero != HERO_PRIEST) roll.damage *= 0.5f;     // plain steel bites it poorly
-        if ((c->traits & rpg::TR_FIREPROOF) && (act == rpg::ACT_BOLT || act == rpg::ACT_BLAST)) roll.damage = 0;
+    static const char* weaponName[HERO_COUNT] = { "SWORD", "STAFF", "DAGGER", "HAMMER" };
+    const rpg::Foe& f = rpg::foe(e.kind);
+    const rpg::Creature* c = rpg::creatureOf(e.kind);
+    rpg::Boon boon;
+    const bool blessed = act == rpg::ACT_MELEE && magic.holyT > 0;
+    if (blessed) { boon.attack += magic.holyBonus; boon.damage += magic.holyBonus; }
+    if (act == rpg::ACT_MELEE && magic.cleanseT > 0) boon.dieSides = f.undead ? 6 : 4;
+    rpg::Roll roll = sheet().strike(act, backstab, f.armor, dice, boon);
+    if (roll.miss && magic.luck > 0) { --magic.luck; roll = sheet().strike(act, backstab, f.armor, dice, boon); rollNote("LUCK: THE ROLL IS MADE AGAIN", vec3(0.75f, 0.7f, 1.0f)); }
+    if (magic.hiddenT > 0) magic.hiddenT = 0.01f;       // the blow gives the thief away
+    char b[160];
+    const char* name = act == rpg::ACT_BOW ? "ARROW" : weaponName[hero];
+    if (roll.miss) snprintf(b, sizeof(b), "%s  D20 %d%+d = %d VS AC %d  MISS", name, roll.d20, roll.total - roll.d20, roll.total, roll.need);
+    else snprintf(b, sizeof(b), "%s  D20 %d%+d = %d VS AC %d  %s  %s = %d", name, roll.d20, roll.total - roll.d20, roll.total, roll.need,
+                  roll.crit ? "CRITICAL" : (backstab ? "BACKSTAB" : "HIT"), roll.dice, roll.hp);
+    rollNote(b, roll.miss ? vec3(0.62f, 0.64f, 0.7f) : vec3(1.0f, 0.9f, 0.6f));
+    if (ail.weakT > 0) roll.damage *= 0.5f;             // a drained arm strikes feebly
+    if (c) {
+        if ((c->traits & rpg::TR_HALF_MUNDANE) && !blessed) roll.damage *= 0.5f;     // plain steel bites it poorly; a blessed weapon counts as magic
         if (c->touch == rpg::T_BARB && act == rpg::ACT_MELEE && !roll.miss && !heroSaves(rpg::DEX, c->touchDC)) damageActor(player, dice.die(4) * rpg::kHpScale, e.pos, 1.f);   // its barbs tear the hand that strikes it
     }
     vec3 at = e.pos + vec3(0, defs[e.kind].height * 0.65f, 0);
@@ -83,14 +100,29 @@ bool Game::heroStrikes(Actor& e, rpg::Action act, float damage, vec3 from, float
         message = "CRITICAL HIT!"; messageT = 1.0f;
         burst(at, 22, vec3(1.0f, 0.9f, 0.5f), 5.f, 6.f, 0.03f, 0.45f);
     }
-    if (act == rpg::ACT_BOLT) e.burnT = rpg::kRound;
+    if (boon.dieSides) e.burnT = rpg::kRound;
     damageActor(e, roll.damage, from, knock);
     return true;
 }
 
+// A creature's attack has reached the hero: its d20 against the hero's armor class, then its damage dice. 0 = a miss.
 float Game::defendRoll(int foeKind) {
-    rpg::Roll roll = rpg::foeAttack(foeKind, sheet().armorClass(), dice, foeWhich, foeExtra);
-    if (roll.miss) burst(player.pos + vec3(0, 1.2f, 0), 8, vec3(0.8f, 0.8f, 0.85f), 3.f, 3.f, 0.018f, 0.25f);      // turned by the armor, or dodged
+    const char* name = defs[foeKind].name;
+    char b[160];
+    vec3 at = player.pos + vec3(0, 1.2f, 0);
+    if (magic.images > 0) {                             // the blow lands on a double, which bursts
+        if (--magic.images == 0) magic.imagesT = 0;
+        snprintf(b, sizeof(b), "%s STRIKES A MIRROR IMAGE (%d LEFT)", name, magic.images);
+        rollNote(b, vec3(0.6f, 0.8f, 1.0f));
+        burst(at, 24, vec3(0.7f, 0.8f, 1.0f), 3.f, 4.f, 0.025f, 0.5f);
+        return 0;
+    }
+    rpg::Roll roll = rpg::foeAttack(foeKind, heroArmor(), dice, foeWhich, foeExtra, magic.glowT > 0 ? 1 : 0);
+    if (roll.miss) {
+        snprintf(b, sizeof(b), "%s  D20 %d%+d = %d VS AC %d  MISS", name, roll.d20, roll.total - roll.d20, roll.total, roll.need);
+        burst(at, 8, vec3(0.8f, 0.8f, 0.85f), 3.f, 3.f, 0.018f, 0.25f);      // turned by the armor, or dodged
+    } else snprintf(b, sizeof(b), "%s  D20 %d%+d = %d VS AC %d  %s  %s = %d", name, roll.d20, roll.total - roll.d20, roll.total, roll.need, roll.crit ? "CRITICAL" : "HIT", roll.dice, roll.hp);
+    rollNote(b, roll.miss ? vec3(0.6f, 0.8f, 1.0f) : vec3(1.0f, 0.5f, 0.42f));
     return roll.damage;
 }
 
@@ -115,17 +147,24 @@ void Game::foeUpkeep(Actor& a, float dt) {
 // The prayer rebukes the undead nearby: each rolls d20 + Charisma against the prayer's own roll.
 // One that fails by 10 or more and is no higher in level than the priest crumbles; one that just
 // fails runs for five rounds.
-void Game::turnUndead(const rpg::Roll& prayer) {
+void Game::turnUndead(int prayerTotal) {
+    char b[128];
+    int seen = 0;
     for (auto& e : enemies) {
         const rpg::Foe& f = rpg::foe(e.kind);
-        if (!e.alive || !f.undead || distance(e.pos, player.pos) > 9.f) continue;
-        int check = dice.die(20) + f.mod[rpg::CHA];
-        if (check >= prayer.total) continue;
+        if (!e.alive || !f.undead || distance(e.pos, player.pos) > rpg::kNear) continue;
+        ++seen;
+        int d = dice.die(20), check = d + f.mod[rpg::CHA];
+        bool destroyed = prayerTotal - check >= 10 && f.level <= sheet().level;
+        snprintf(b, sizeof(b), "%s  D20 %d%+d = %d VS %d  %s", defs[e.kind].name, d, f.mod[rpg::CHA], check, prayerTotal, check >= prayerTotal ? "STANDS" : (destroyed ? "CRUMBLES" : "FLEES"));
+        rollNote(b, check >= prayerTotal ? vec3(0.62f, 0.64f, 0.7f) : vec3(1.0f, 0.9f, 0.6f));
+        if (check >= prayerTotal) continue;
         vec3 at = e.pos + vec3(0, defs[e.kind].height * 0.6f, 0);
         burst(at, 16, vec3(1.0f, 0.95f, 0.7f), 3.f, 6.f, 0.025f, 0.6f);
-        if (prayer.total - check >= 10 && f.level <= sheet().level) damageActor(e, e.hp + 1.f, player.pos, 6.f);
+        if (destroyed) damageActor(e, e.hp + 1.f, player.pos, 6.f);
         else { e.fleeT = 5 * rpg::kRound; e.aware = true; }
     }
+    if (!seen) rollNote("NO UNDEAD NEAR YOU", vec3(0.62f, 0.64f, 0.7f));
 }
 
 void Game::dropTreasure(const Actor& a) {
@@ -190,6 +229,7 @@ void Game::updateSheet() {
         if (keyPressed(GLFW_KEY_1 + k)) {
             int was = sheet().maxHp;
             sheet().choose(k);
+            sheet().learnDue();
             applySheet();
             player.hp = clamp(player.hp + (sheet().maxHp - was) * rpg::kHpScale, 1.f, defs[AK_PLAYER].maxHp);
             saveHeroes();
@@ -236,7 +276,7 @@ void Game::drawSheet(int fbW, int fbH, float s) {
     text(bx + 3, by + 1, buf, white);
 
     // abilities
-    static const char* use[rpg::ABILITY_COUNT] = { "MELEE ATTACK ROLLS", "BOW ATTACK ROLLS, ARMOR", "HIT POINTS", "WIZARD SPELLS", "PRIEST PRAYERS", "NO USE IN A FIGHT YET" };
+    static const char* use[rpg::ABILITY_COUNT] = { "MELEE ATTACK ROLLS", "BOW ATTACK ROLLS, ARMOR", "HIT POINTS", "WIZARD SPELLS", "PRIEST SPELLS", "NO USE IN A FIGHT YET" };
     float y = 56;
     text(14, y, "ABILITIES", gold);
     for (int a = 0; a < rpg::ABILITY_COUNT; ++a) {
@@ -255,39 +295,49 @@ void Game::drawSheet(int fbW, int fbH, float s) {
     auto line = [&](const std::string& t, vec4 col = vec4(1, 1, 1, 0.95f)) { text(cx, ry, t, col); ry += 11; };
     snprintf(buf, sizeof(buf), "HIT POINTS %d / %d   (D%d A LEVEL)", (int)std::max(0.f, std::ceil(player.hp / rpg::kHpScale)), c.maxHp, c.hitDie());
     line(buf);
-    snprintf(buf, sizeof(buf), "ARMOR CLASS %d   %s", c.armorClass(), c.armorText());
+    snprintf(buf, sizeof(buf), "ARMOR CLASS %d   %s", heroArmor(), c.armorText());
     line(buf);
     auto weapon = [&](const char* name, rpg::Action a, bool backstab = false) {
         snprintf(buf, sizeof(buf), "%s  %s TO HIT  %s", name, signedNum(c.attackMod(a)).c_str(), c.damageText(a, backstab).c_str());
         line(buf);
     };
-    auto spell = [&](const char* name, rpg::Action a, int tier, const char* what) {
-        snprintf(buf, sizeof(buf), "%s  %s VS %d  %s %s", name, signedNum(c.attackMod(a)).c_str(), 10 + tier, c.damageText(a).c_str(), what);
-        line(buf);
+    auto spells = [&]() {          // the spells known with their keys on the hot bar, three to a row
+        snprintf(buf, sizeof(buf), "CAST  D20 %s VS 10 + TIER   FAIL: LOST %d S", signedNum(c.attackMod(rpg::ACT_BLAST)).c_str(), (int)rpg::kRest);
+        line(buf, dim);
+        int n = 0;
+        for (int k = 0; k < (int)bar.size(); ++k) {
+            if (bar[k].spell < 0) continue;
+            const rpg::SpellInfo& in = rpg::spell(bar[k].spell);
+            snprintf(buf, sizeof(buf), "%d %s", (k + 1) % 10, in.name);
+            text(cx + (n % 3) * 79, ry + (n / 3) * 9, buf, (c.sure >> bar[k].spell & 1) || in.advantage ? green : white, 0.85f);
+            ++n;
+        }
+        ry += ((n + 2) / 3) * 9 + 1;
     };
     switch (c.cls) {
     case rpg::FIGHTER:
         weapon("SWORD", rpg::ACT_MELEE); weapon("BOW", rpg::ACT_BOW);
-        snprintf(buf, sizeof(buf), "FIREBALL (Q)  %s  NO ROLL", c.damageText(rpg::ACT_BLAST).c_str()); line(buf);
-        line("STANDS FIRM: BLOWS PUSH YOU LESS", dim);
+        line("1 OIL FLASK  1D4 A ROUND FOR 4 ROUNDS, NO ROLL");
+        snprintf(buf, sizeof(buf), "WEAPON MASTERY: SWORD %s TO HIT AND DAMAGE", signedNum(c.mastery + c.level / 2).c_str()); line(buf, dim);
+        line("GRIT: STRENGTH CHECKS TAKE THE BEST OF 2", dim);
         break;
     case rpg::WIZARD:
-        spell("FIRE BOLT", rpg::ACT_BOLT, 1, "BEST OF 2"); spell("GREAT FIREBALL (Q)", rpg::ACT_BLAST, 3, "");
-        if (c.sureCast) line("CASTS WITH THE BEST OF TWO ROLLS", dim);
+        weapon("STAFF", rpg::ACT_MELEE);
+        spells();
         break;
     case rpg::THIEF:
         weapon("DAGGERS", rpg::ACT_MELEE); weapon("BACKSTAB", rpg::ACT_MELEE, true); weapon("BOW", rpg::ACT_BOW);
         line("BACKSTAB: A FOE THAT HAS NOT SEEN YOU", dim);
+        snprintf(buf, sizeof(buf), "2 HIDE  DEX %s BEST OF 2 VS 12 (15 IF WATCHED)", signedNum(c.mod(rpg::DEX)).c_str()); line(buf, dim);
         break;
     default:
-        weapon("HAMMER", rpg::ACT_MELEE); spell("PRAYER (Q)", rpg::ACT_HEAL, 1, "HEALED");
-        line("  AND THE UNDEAD NEARBY FLEE OR CRUMBLE");
+        weapon("HAMMER", rpg::ACT_MELEE);
+        spells();
         line("RAISED SHIELD STOPS MOST OF A BLOW", dim);
-        if (c.sureCast) line("PRAYS WITH THE BEST OF TWO ROLLS", dim);
         break;
     }
     if (c.fleet) { snprintf(buf, sizeof(buf), "%d%% FASTER ON FOOT", c.fleet); line(buf, dim); }
-    if (c.quickCast) { snprintf(buf, sizeof(buf), "Q READY %d%% SOONER", c.quickCast); line(buf, dim); }
+    if (c.quickCast) { snprintf(buf, sizeof(buf), "SPELLS READY %d%% SOONER", c.quickCast); line(buf, dim); }
 
     // talents
     y = 148;
@@ -308,13 +358,14 @@ void Game::drawSheet(int fbW, int fbH, float s) {
     if (!c.pending.empty()) {
         const rpg::Choice& ch = c.pending.front();
         r->hudRect(x0 + 8 * u, y0 + (y - 5) * u, W - 16 * u, 45 * u, vec4(0.1f, 0.2f, 0.1f, 0.9f));
-        snprintf(buf, sizeof(buf), "CHOOSE YOUR LEVEL %d TALENT%s", ch.level, c.pending.size() > 1 ? "  (MORE TO FOLLOW)" : "");
+        const bool isSpell = !ch.options.empty() && ch.options[0].type == rpg::FX_LEARN_SPELL;
+        snprintf(buf, sizeof(buf), isSpell ? "LEVEL %d: CHOOSE A SPELL TO LEARN%s" : "CHOOSE YOUR LEVEL %d TALENT%s", ch.level, c.pending.size() > 1 ? "  (MORE TO FOLLOW)" : "");
         text(14, y, buf, green, 1.2f);
         int n = (int)ch.options.size();
         for (int i = 0; i < n; ++i) {
             snprintf(buf, sizeof(buf), "%d  %s", i + 1, rpg::effectText(ch.options[i]).c_str());
             if (n <= 3) text(14 + i * 160, y + 16, buf, white, 1.1f);
-            else text(14 + (i / 3) * 240, y + 13 + (i % 3) * 9, buf, white);
+            else text(14 + (i / 3) * (n > 6 ? 162 : 240), y + 13 + (i % 3) * 9, buf, white);
         }
     } else text(14, y + 10, "TREASURE EARNS EXPERIENCE. EACH LEVEL ADDS A HIT DIE, EVERY ODD LEVEL A TALENT.", dim);
 
