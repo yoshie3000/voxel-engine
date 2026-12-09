@@ -1067,7 +1067,8 @@ void Game::update(float dt) {
     worldWritable = world->editHeadroom();
 
     // ---- paging: the regions, the light window and the shadow map follow the camera ----
-    if (streamPosValid && length(camPos - streamPos) > 30.f) jumpTo(camPos);
+    if (!streamPosValid) streamPos = opt.hasCam ? opt.cam.pos : info->spawn;       // where the land was loaded at the start
+    if (length(camPos - streamPos) > 30.f) jumpTo(camPos);
     streamPos = camPos; streamPosValid = true;
     stream->update(camPos);
     light->recenter(camPos);

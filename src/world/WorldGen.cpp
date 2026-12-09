@@ -2965,6 +2965,11 @@ bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int thread
     }
     world.distancesValid = true;
     fillSpawnsIn(view, info, seed);
+    {
+        int n[5] = { 0, 0, 0, 0, 0 };
+        for (const EncounterSpot& e : info.encounters) ++n[std::min<int>(e.site, 4)];
+        printf("[worldgen] places to meet creatures: %d on the land, %d in the dungeon, %d in caves, %d in towers, %d in the city\n", n[0], n[1], n[2], n[3], n[4]);
+    }
     printf("[worldgen] light (%zu lights)... (%.0fs)\n", info.lights.size(), since());
     {
         LightStore ls;
