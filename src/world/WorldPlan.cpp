@@ -114,6 +114,12 @@ float Plan::castleBox(float x, float z) const {
     return length(max(d, vec2(0.f))) + std::min(std::max(d.x, d.y), 0.f);
 }
 
+float Plan::townBox(float x, float z) const {
+    if (!hasTown) return 1e9f;
+    vec2 d = abs(vec2(x, z) - town) - vec2(kTownHalf);
+    return length(max(d, vec2(0.f))) + std::min(std::max(d.x, d.y), 0.f);
+}
+
 float Plan::fordDist(vec2 p) const {
     float best = 1e9f;
     for (vec2 f : fords) best = std::min(best, length(p - f));
@@ -135,6 +141,7 @@ float Plan::forest(float x, float z) const {
     f -= 0.8f * bump(castleBox(x, z) / 30.f) + 0.5f * bump(length(p - abbey) / 30.f) + 0.45f * bump(length(p - lake) / (12.5f * lakeScale + 20.f))
        + 0.4f * bump(length(p - circle) / 20.f);
     if (city) f -= 0.9f * bump(length(p - (gate - cityU() * 10.f)) / 26.f);
+    if (hasTown) f -= 1.2f * bump(townBox(x, z) / 16.f);          // fields, not woods, under the town walls
     return f;
 }
 float Plan::moor(float x, float z) const {
@@ -143,6 +150,7 @@ float Plan::moor(float x, float z) const {
     m += 0.5f * bump(length(p - abbey) / 42.f) + 0.5f * bump(length(p - circle) / 30.f);
     for (const Tor& t : tors) m += 0.4f * bump(length(p - t.c) / (t.outer + 16.f));
     m -= 0.7f * bump(castleBox(x, z) / 26.f) + 0.5f * bump(length(p - spawn) / 30.f);
+    if (hasTown) m -= 0.8f * bump(townBox(x, z) / 24.f);
     return m;
 }
 
@@ -431,20 +439,33 @@ struct Planner {
         return false;
     }
 
-    bool placeSpawn() {
+    // ---- the walled town where the hero starts, and the camp outside its gate where the road to the caves begins ----
+    float townDist(vec2 q) const { return p.townBox(q.x, q.y); }
+    bool placeTown() {
         vec2 mouth = p.caveToWorld(vec2(0, -28));
-        for (int k = 0; k < 600; ++k) {
-            vec2 S = rnd2(10.f, p.sizeX - 10.f, 10.f, p.sizeZ - 10.f);
-            float toEdge = std::min(std::min(S.x, S.y), std::min(p.sizeX - S.x, p.sizeZ - S.y));
+        const float H = kTownHalf;
+        for (int k = 0; k < 3000; ++k) {
+            vec2 T = round(rnd2(H + 18.f, p.sizeX - H - 18.f, H + 18.f, p.sizeZ - H - 18.f));
+            vec2 dm0 = mouth - T;
+            int dir = std::fabs(dm0.x) > std::fabs(dm0.y) ? (dm0.x > 0 ? 0 : 1) : (dm0.y > 0 ? 2 : 3);     // the gate looks toward the caves
+            vec2 S = T + Plan::dirVec(dir) * (H + 10.f);
             float dm = length(S - mouth);
-            if (toEdge > 26.f || dm < 34.f || dm > 78.f) continue;
+            if (dm < 34.f || dm > 92.f) continue;
             if (length(S - p.hill) < 34.f || length(S - p.castle) < 58.f || length(S - p.abbey) < 34.f || level1Dist(S) < 10.f) continue;
             if (waterDist(S) < 14.f || waterDist(S + vec2(2.8f, -2.4f)) < 10.f) continue;
             if (mountainDist(S) < 16.f || courtDist(S) < 30.f) continue;
+            bool ok = true;
+            for (float z = -H - 8.f; z <= H + 8.f && ok; z += 4.f) for (float x = -H - 8.f; x <= H + 8.f && ok; x += 4.f) {
+                vec2 q = T + vec2(x, z);
+                if (waterDist(q) < 9.f || p.castleBox(q.x, q.y) < 30.f || p.hillAmount(q.x, q.y) > 0.f || caveDist(q) < 8.f) ok = false;
+                else if (level1Dist(q) < 12.f || length(q - p.abbey) < 22.f || mountainDist(q) < 10.f || courtDist(q) < 26.f || upperCityDist(q) < 6.f) ok = false;
+            }
+            if (!ok) continue;
             // no river between the camp and the cave: the first walk should not start with a ford
             bool cross = false;
             for (int i = 1; i < 24 && !cross; ++i) if (waterDist(mix(S, mouth, i / 24.f)) < 4.f) cross = true;
             if (cross) continue;
+            p.town = T; p.townDir = dir; p.hasTown = true;
             p.spawn = S;
             return true;
         }
@@ -457,19 +478,19 @@ struct Planner {
             vec2 c = round(rnd2(14.f, p.sizeX - 14.f, 14.f, p.sizeZ - 14.f));
             if (waterDist(c) < 15.f || p.castleBox(c.x, c.y) < 24.f || length(c - p.hill) < 34.f || length(c - p.abbey) < 26.f || length(c - p.spawn) < 28.f) continue;
             if (p.hillAmount(c.x - 8.5f, c.y - 3.f) > 0 || level1Dist(c) < 12.f) continue;
-            if (mountainDist(c) < 16.f || courtDist(c) < 26.f) continue;
+            if (mountainDist(c) < 16.f || courtDist(c) < 26.f || townDist(c) < 20.f) continue;
             p.circle = c; ok = true;
         }
         if (!ok) return false;
-        int want = rng.irange(3, 7);
+        int want = rng.irange(6, 11);
         p.tors.clear();
-        for (int k = 0; k < 500 && (int)p.tors.size() < want; ++k) {
+        for (int k = 0; k < 900 && (int)p.tors.size() < want; ++k) {
             Tor t;
             t.c = rnd2(8.f, p.sizeX - 8.f, 8.f, p.sizeZ - 8.f); t.outer = rng.range(8.5f, 12.5f); t.height = rng.range(4.f, 7.f);
             if (waterDist(t.c) < t.outer + 7.f || p.castleBox(t.c.x, t.c.y) < t.outer + 18.f || length(t.c - p.hill) < t.outer + 30.f) continue;
             if (length(t.c - p.abbey) < t.outer + 16.f || level1Dist(t.c) < t.outer + 3.f || length(t.c - p.circle) < t.outer + 10.f || length(t.c - p.spawn) < t.outer + 12.f) continue;
             if (length(t.c - p.caveToWorld(vec2(0, -26))) < t.outer + 10.f) continue;
-            if (mountainDist(t.c) < t.outer + 8.f || courtDist(t.c) < t.outer + 22.f) continue;
+            if (mountainDist(t.c) < t.outer + 8.f || courtDist(t.c) < t.outer + 22.f || townDist(t.c) < t.outer + 14.f) continue;
             bool clash = false;
             for (const Tor& o : p.tors) if (length(o.c - t.c) < (o.outer + t.outer) * 0.9f) clash = true;
             if (!clash) p.tors.push_back(t);
@@ -490,7 +511,7 @@ struct Planner {
                     if (waterDist(q) < 5.5f || p.hillAmount(q.x, q.y) > 0 || p.torAmount(q.x, q.y) > 0 || length(q - p.circle) < 9.f || length(q - p.abbey) < 20.f) bad = true;
                 }
                 if (j == 1 && length(c - p.paddock) < 22.f) bad = true;
-                if (length(c - p.spawn) < 16.f || mountainDist(c) < 14.f || courtDist(c) < 24.f) bad = true;
+                if (length(c - p.spawn) < 16.f || mountainDist(c) < 14.f || courtDist(c) < 24.f || townDist(c) < 18.f) bad = true;
                 if (!bad) { *plots[j] = c; ok = true; }
             }
             if (!ok) return false;
@@ -500,18 +521,18 @@ struct Planner {
 
     // ---- towers: spread over the land, the first one within sight of the camp ----
     bool placeTowers() {
-        int want = rng.irange(5, 7);
+        int want = rng.irange(8, 11);
         int kinds[3] = { 0, 1, 2 };
         for (int i = 2; i > 0; --i) std::swap(kinds[i], kinds[rng.next() % (uint32_t)(i + 1)]);
         p.towers.clear();
-        for (int k = 0; k < 3000 && (int)p.towers.size() < want; ++k) {
+        for (int k = 0; k < 6000 && (int)p.towers.size() < want; ++k) {
             TowerSite t;
             t.c = round(rnd2(16.f, p.sizeX - 16.f, 16.f, p.sizeZ - 16.f));
             float ds = length(t.c - p.spawn);
             if (p.towers.empty() ? (ds < 42.f || ds > 85.f) : ds < 42.f) continue;
             if (waterDist(t.c) < 17.f || p.castleBox(t.c.x, t.c.y) < 32.f || length(t.c - p.hill) < 42.f || caveDist(t.c) < 12.f) continue;
             if (length(t.c - p.abbey) < 34.f || level1Dist(t.c) < 14.f || length(t.c - p.circle) < 20.f) continue;
-            if (mountainDist(t.c) < 14.f || courtDist(t.c) < 30.f) continue;
+            if (mountainDist(t.c) < 14.f || courtDist(t.c) < 30.f || townDist(t.c) < 30.f) continue;
             if (rectDist(t.c, p.paddock - vec2(7, 7.5f), p.paddock + vec2(7, 7.5f)) < 12.f || rectDist(t.c, p.graveyard - vec2(6, 7), p.graveyard + vec2(6, 7)) < 12.f) continue;
             bool clash = false;
             for (const Tor& o : p.tors) if (length(o.c - t.c) < o.outer + 12.f) clash = true;
@@ -523,7 +544,7 @@ struct Planner {
             t.dir = (int)(rng.next() & 3u);
             p.towers.push_back(t);
         }
-        return p.towers.size() >= 4;
+        return p.towers.size() >= 6;
     }
 
     // ---- roads: cheapest routes over a coarse grid ----
@@ -544,7 +565,7 @@ struct Planner {
             bool blocked = !inside(q, 3.5f) || p.castleBox(q.x, q.y) < 8.5f || p.lakeDist(q.x, q.y) < 3.f || p.hillAmount(q.x, q.y) > 0.04f
                         || p.torAmount(q.x, q.y) > 0.02f || length(q - p.circle) < 6.f || length((q - p.abbey) / vec2(1.25f, 1.f)) < 11.5f
                         || rectDist(q, p.paddock - vec2(7, 7.5f), p.paddock + vec2(7, 7.5f)) < 2.2f || rectDist(q, p.graveyard - vec2(6, 7), p.graveyard + vec2(6, 7)) < 2.2f
-                        || length(q - (p.spawn + vec2(2.8f, -2.4f))) < 2.6f || mountainDist(q) < 1.5f || p.towerDist(q) < 9.5f;
+                        || length(q - (p.spawn + vec2(2.8f, -2.4f))) < 2.6f || mountainDist(q) < 1.5f || p.towerDist(q) < 9.5f || townDist(q) < 2.5f;
             float rd = riverDist(q);
             if (rd < 4.f) c += 30.f; else if (rd < 8.f) c += 2.5f;      // a ford is a last resort, and roads do not hug the bank
             float cb = p.castleBox(q.x, q.y);
@@ -620,7 +641,7 @@ struct Planner {
         p.pathCave.push_back(p.caveToWorld(vec2(0, -23)));
         p.pathCave.push_back(p.caveToWorld(vec2(0, -18)));
         float L = polyLength(p.pathCave);
-        if (L < 38.f || L > 120.f) return false;
+        if (L < 38.f || L > 140.f) return false;
         mark(p.pathCave, 0.18f, 0.72f);
         // castle: over the bridge from the west
         vec2 gate = p.castle + vec2(-27.f, 0);
@@ -674,6 +695,10 @@ struct Planner {
             if (!spur(t.c + dv * 10.5f, t.c + dv * 6.5f)) return false;
         }
         if (p.city && !spur(p.gate - p.cityU() * 24.f, p.gate - p.cityU() * 1.f)) return false;
+        if (p.hasTown) {                                       // out of the town gate to the camp
+            vec2 dv = Plan::dirVec(p.townDir);
+            p.tracks.push_back({ p.town + dv * (kTownHalf - 1.f), p.town + dv * (kTownHalf + 5.f), p.spawn });
+        }
         // fords
         p.fords.clear();
         int fordsOnMain = 0;
@@ -717,7 +742,7 @@ struct Planner {
         if (!placeCastleAndWater()) return false;
         if (!placeHill()) return false;
         if (!placeAbbey()) return false;
-        if (!placeSpawn()) return false;
+        if (!placeTown()) return false;
         if (!placeLandmarks()) return false;
         if (!placeTowers()) return false;
         if (!placeRoads()) return false;

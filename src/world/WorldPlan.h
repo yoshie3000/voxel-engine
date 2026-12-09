@@ -30,6 +30,7 @@ struct TowerSite { glm::vec2 c; int kind = 0, floors = 3, dir = 0; float baseY =
 // The dwarven city is authored in its own frame: u runs from the gate into the mountain, v to the side.
 constexpr float kCityLen = 190.f, kCityHalf = 82.f;        // its footprint: u in [0, kCityLen], |v| < kCityHalf
 constexpr float kGateY = 12.5f;                            // the floor of the gate
+constexpr float kTownHalf = 24.f;                          // the walled town is a square of this half size
 
 struct Plan {
     uint32_t seed = 0;
@@ -41,7 +42,11 @@ struct Plan {
     glm::vec2 abbey{40, 114};        // centre of the abbey nave; its door faces west, the dungeon lies under and east of it
     glm::vec2 hill{54, 62};          // centre of the cave hill
     float caveYaw = 0; bool caveMirror = false; glm::vec4 caveWarp{0};   // the cave system's frame (see caveToWorld)
-    glm::vec2 spawn{16, 12};
+    glm::vec2 spawn{16, 12};         // the carters' camp outside the town gate, where the road to the caves begins
+    // the walled town where the hero starts: a square with its gate on side townDir (0 +x, 1 -x, 2 +z, 3 -z).
+    // townY (the level of its streets) is filled in by the generator.
+    bool hasTown = false;
+    glm::vec2 town{-1000, -1000}; int townDir = 0; float townY = 12.f;
     float spawnYaw = 0.6f;           // the hero looks down the path
     glm::vec2 circle{22, 97};        // standing stones
     glm::vec2 lake{108, 122}; float lakeScale = 1.f;
@@ -89,6 +94,7 @@ struct Plan {
     float lakeDist(float x, float z) const;                // signed distance to the lake shore (negative inside)
     float torAmount(float x, float z) const;
     float castleBox(float x, float z) const;               // signed distance to the castle platform (a square)
+    float townBox(float x, float z) const;                 // signed distance to the outer face of the town wall (huge without a town)
     float pathDist(glm::vec2 p) const { return paths.dist(p); }
     float riverDist(glm::vec2 p, glm::vec2* flow = nullptr) const { return rivers.dist(p, flow); }
     float fordDist(glm::vec2 p) const;
