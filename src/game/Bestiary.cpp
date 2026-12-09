@@ -148,7 +148,8 @@ int pickEncounter(int tier, int site, int flags, float far, uint32_t hash, int& 
     else if (tier == 2) level = r < 25 ? 1 : 2;
     else if (tier == 3) level = r < 25 ? 2 : 3;
     else level = r < 12 ? 2 : 3;
-    const uint8_t want = site == 1 ? H_DUNGEON : (site == 2 ? H_CAVE : (site == 3 ? H_TOWER : (site == 4 ? H_CITY : H_WILD)));
+    // (the castle, site 5, is held by what lives in towers and dungeons)
+    const uint8_t want = site == 1 ? H_DUNGEON : (site == 2 ? H_CAVE : (site == 3 ? H_TOWER : (site == 4 ? H_CITY : (site == 5 ? (H_TOWER | H_DUNGEON) : H_WILD))));
     const bool water = flags & 1, high = flags & 2, large = flags & 4, fire = flags & 8, air = flags & 16;
     int weights[128], total = 0;
     for (int i = 0; i < kCount && i < 128; ++i) {

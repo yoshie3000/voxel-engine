@@ -130,6 +130,7 @@ void Game::turnUndead(const rpg::Roll& prayer) {
 
 void Game::dropTreasure(const Actor& a) {
     const rpg::Foe& f = rpg::foe(a.kind);
+    if (a.noTreasure) return;                    // half of all random encounters carry nothing
     if (dice.die(100) > f.treasureChance) return;
     vec3 at = a.pos;
     RayHit h = world->raycast(at + vec3(0, 0.6f, 0), vec3(0, -1, 0), 30.f, true);

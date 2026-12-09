@@ -24,7 +24,7 @@ bool shoots(const Creature& c) {
     return c.trick == rpg::K_BOW || c.trick == rpg::K_THROW || c.trick == rpg::K_BOLT || c.trick == rpg::K_SPIT || c.trick == rpg::K_FIREBLAST || c.trick == rpg::K_DEATHTOUCH || c.trick == rpg::K_WEB;
 }
 bool inWater(const VoxelWorld& w, vec3 p) { ivec3 v = ivec3(floor(p * VOXELS_PER_METER)); return matWater(w.get(v.x, v.y, v.z)); }
-const char* kSiteName[5] = { "", "DUNGEON LEVEL", "CAVE DEPTH", "TOWER FLOOR", "DWARVEN CITY LEVEL" };
+const char* kSiteName[6] = { "", "DUNGEON LEVEL", "CAVE DEPTH", "TOWER FLOOR", "DWARVEN CITY LEVEL", "CASTLE WARD" };
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -123,13 +123,27 @@ void Game::updateEncounters(float dt) {
             if (!busy) { for (auto& e : enemies) if (e.spot == (int)i) e.removed = true; st.live = false; }
             continue;
         }
-        if (st.live || st.cleared || d > kNear || live >= 44 || filled >= 2) continue;      // two places a tick: a jump of the camera fills the land over a second, not in one frame
+        const bool town = es.site == ES_TOWN;
+        if (st.live || st.cleared || d > kNear || live >= (town ? 80u : 72u) || filled >= 2) continue;      // two places a tick: a jump of the camera fills the land over a second, not in one frame
         bool open = es.site == ES_LAND;
-        if (d < (open ? 20.f : 9.f)) continue;                          // never appear under the hero's nose
+        if (!town && d < (open ? 20.f : 9.f)) continue;                 // never appear under the hero's nose
         if (st.creature < 0) {
             int count = 0;
-            st.creature = rpg::pickEncounter(es.tier, es.site, es.flags, distance(es.pos, info->spawn), noise::hash3i((int)i, (int)opt.seed, es.tier, 9157u), count);
-            if (!(es.flags & ES_LARGE) && es.site != ES_CITY && count > 3) count = 3;
+            const uint32_t h = noise::hash3i((int)i, (int)opt.seed, es.tier, 9157u);
+            if (town) {                                                  // townsfolk, and the watch at the gate
+                st.creature = rpg::creatureByName(es.tier >= 2 ? "GUARD" : "PEASANT");
+                count = es.tier >= 2 ? 1 : 1 + (int)(h & 1u);
+            } else {
+                st.creature = rpg::pickEncounter(es.tier, es.site, es.flags, distance(es.pos, info->spawn), h, count);
+                const bool big = (es.flags & ES_LARGE) || es.site == ES_CITY;
+                if (!big && count > 3) count = 3;
+                // The castle, the towers, the dungeon, the caves and the city are crowded: every place holds more.
+                if (!open && st.creature >= 0 && !(es.flags & ES_AIR)) {
+                    const rpg::Creature& pc = rpg::creature(st.creature);
+                    count += pc.group > 1 ? 1 : (int)((h >> 9) & 1u);
+                    count = std::min(count, big ? 7 : 5);
+                }
+            }
             st.count = count;
             if (st.creature < 0) { st.cleared = true; continue; }
         }
@@ -171,7 +185,7 @@ void Game::updateEncounters(float dt) {
     if (key != heroTier) { heroTier = key; tierT = 0; }
     else if (key != shownTier && (tierT += 0.4f) > 1.5f) {
         shownTier = key;
-        if (tierNow > 0 && siteNow >= 1 && siteNow <= 4 && messageT <= 0) { char buf[48]; snprintf(buf, sizeof(buf), "%s %d", kSiteName[siteNow], tierNow); message = buf; messageT = 2.5f; }
+        if (tierNow > 0 && siteNow >= 1 && siteNow <= 5 && messageT <= 0) { char buf[48]; snprintf(buf, sizeof(buf), "%s %d", kSiteName[siteNow], tierNow); message = buf; messageT = 2.5f; }
     }
 }
 
@@ -394,7 +408,7 @@ void Game::updateSwimmer(Actor& a, float dt) {
     vec3 to = chest - a.pos;
     float dist = length(to);
     bool wading = playerOk && (inWater(*world, player.pos + vec3(0, 0.25f, 0)) || inWater(*world, player.pos + vec3(0, 0.7f, 0)));
-    bool calm = (c.traits & rpg::TR_PEACEFUL) && !a.provoked;
+    bool calm = heroSafe || (((c.traits & rpg::TR_PEACEFUL) || a.friendly) && !a.provoked);
     a.aiTimer -= dt;
     if (a.aiTimer <= 0) {
         a.aiTimer = 0.3f;

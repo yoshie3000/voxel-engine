@@ -3200,7 +3200,9 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
             vec2 q(p.x, p.z);
             float gy = terrainHeight(clamp(p.x, 0.f, P.sizeX), clamp(p.z, 0.f, P.sizeZ));
             if (p.y < gy - 2.5f) {
-                if (hillAmount(p.x, p.z) > 0.02f) { e.site = ES_CAVE; e.tier = p.y > 10.f ? 1 : 2; }
+                vec2 da = q - kAbbey;
+                bool underAbbey = da.x > -28.f && da.x < 50.f && da.y > -18.f && da.y < 25.f;      // the dungeon's footprint
+                if (!underAbbey) { e.site = ES_CAVE; e.tier = p.y > 10.f ? 1 : 2; }                 // the caves run out from under their hill
                 else { e.site = ES_DUNGEON; e.tier = p.y < kDun3 + 2.6f + (air ? 2.f : 0.f) ? 3 : (p.y < kDun2 + 2.6f + (air ? 2.f : 0.f) ? 2 : 1); }
             } else {
                 float cb = castleBox(p.x, p.z);
