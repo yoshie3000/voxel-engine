@@ -28,6 +28,35 @@ bricks[]  512 bytes per brick      material id per voxel (0 = air)
 
 Memory for the demo: about 440 MB of voxel data, the same again on the GPU. Foliage is the largest share.
 
+## World generation (`WorldPlan`, `WorldGen`)
+
+Generation has two stages. Both are deterministic for a seed, so a cached world can be reloaded and the spawn
+points, routes and lights recreated without generating again.
+
+**1. The plan** (`worldgen::makePlan`, meters only, no voxels, about 30 ms). It places, in this order and each
+with rejection sampling against what is already there:
+
+* the castle (its gate always faces west) and the water: a river from the edge of the land into the moat, out of
+  the moat to a lake, and from the lake to another edge. The lines are midpoint-displaced and corner-cut;
+* the cave hill and the frame of the cave system: a rotation, an optional mirror and a slow warp that bends the
+  tunnels (`Plan::caveToWorld`). Every tunnel and hall must stay clear of the water and the castle;
+* the abbey, with dry ground over the first dungeon level and no cave in the way of any level;
+* the camp where the hero starts, the stone circle, one to four tors, the paddock and the graveyard;
+* the roads, as cheapest routes over a 1.6 m grid (slope, obstacles and a noise term that makes them wander):
+  camp to cave mouth, then branches to the castle bridge, the abbey door and the stone circle. A road crosses
+  the river only as a last resort, and where it does the plan records a ford;
+* the biome balance: two noise fields, pushed up near some sites and down near others, are shifted until
+  woodland and moor cover the share of the land this seed asks for. The rest is meadow.
+
+If a step fails the whole plan is retried with the next sub-seed (5 tries on average, never more than 40 in the
+first 1000 seeds). `--map file.bmp` draws the plan with the real height function in about a second.
+
+**2. The voxels** (`worldgen::generate`). The height function, the water channels, the ground cover, the trees
+and the clutter all read the plan. The castle, the abbey and the dungeon are lists of primitives built relative
+to their anchor (`Plan::castle`, `Plan::abbey`), which stand on whole meters so masonry, doors and stairs fall
+on the same voxels in every land. Structures can therefore be generated or stamped separately from the terrain.
+The benchmark camera routes and the `--bot` waypoints are derived from the plan in `worldgen::fillSpawns`.
+
 ## Ray traversal (`shaders/common.glsl: traceRay`)
 
 One loop, three levels:
@@ -87,6 +116,8 @@ non-solid in the material table, so characters and arrows pass through them.
   leaves shimmer. A temporal accumulation pass or a per-brick 4^3 mip level are the natural fixes.
 * The world is a single fixed-size region held fully in memory. Larger maps need streaming of pages and bricks.
 * Terrain is a height field with carved caves, so there are no overhangs outside the caves.
-* No water, no skeletal animation, no audio, no saving.
+* The castle and the abbey are not rotated, only moved: the castle gate and the abbey door always face west.
+  The cave system keeps its topology (it is turned, mirrored and bent, not regrown).
+* No skeletal animation, no audio, no saving.
 * macOS caps OpenGL at 4.1, which is why the tracer is a fragment shader over texture buffers rather than a
   compute shader. The renderer is isolated in `src/render` so a Metal or Vulkan backend can replace it.

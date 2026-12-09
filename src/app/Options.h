@@ -21,6 +21,7 @@ struct Options {
     bool benchmark = false, profile = false; float benchSeconds = 100.f;
     uint32_t seed = 1337;
     std::string screenshot; int screenshotFrame = 3;
+    std::string map;                       // --map: write a top-down map of the seed's land and exit
     bool hasCam = false; CamPose cam;
     int shadowMode = 1;
     int aoMode = 1;
@@ -44,6 +45,7 @@ struct Options {
             else if (a == "--profile") { benchmark = true; profile = true; benchSeconds = 34.f; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
             else if (a == "--seed") seed = (uint32_t)atoi(next());
             else if (a == "--screenshot") screenshot = next();
+            else if (a == "--map") map = next();
             else if (a == "--frame") screenshotFrame = atoi(next());
             else if (a == "--cam") { hasCam = true; fly = true; sscanf(next(), "%f,%f,%f,%f,%f", &cam.pos.x, &cam.pos.y, &cam.pos.z, &cam.yaw, &cam.pitch); cam.yaw = glm::radians(cam.yaw); cam.pitch = glm::radians(cam.pitch); }
             else if (a == "--fly") fly = true;
@@ -70,7 +72,9 @@ struct Options {
                        "  --benchmark [sec]  fly a fixed camera path with vsync off and report fps (default 100 s)\n"
                        "  --profile [sec]    benchmark (default 34 s per pass) repeated with features and --variant switches toggled\n"
                        "  --vsync / --novsync   wait for the display refresh or not (default: off on macOS, on elsewhere)\n"
-                       "  --seed N           world seed (default 1337)\n"
+                       "  --seed N           world seed (default 1337): every seed gives a different land, always with the castle,\n"
+                       "                     the abbey over its dungeon and the cave system somewhere in it\n"
+                       "  --map f.bmp        write a top-down map of the land the seed gives and exit (no window, takes seconds)\n"
                        "  --regen            regenerate the world even if a cache file exists\n"
                        "  --shadows MODE     off, map (default: baked sun shadow map), edges (map plus exact rays at shadow edges),\n"
                        "                     traced (one shadow ray per pixel)\n"

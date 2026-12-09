@@ -44,6 +44,11 @@ static std::string findShaderDir(const char* argv0) {
 int main(int argc, char** argv) {
     Options opt;
     if (!opt.parse(argc, argv)) return 0;
+    if (!opt.map.empty()) {
+        bool ok = worldgen::writeMap(opt.seed, opt.map);
+        printf(ok ? "wrote %s\n" : "could not write %s\n", opt.map.c_str());
+        return ok ? 0 : 1;
+    }
 
     if (!glfwInit()) { fprintf(stderr, "GLFW init failed\n"); return 1; }
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
@@ -74,7 +79,7 @@ int main(int argc, char** argv) {
     double t0 = now();
     if (!opt.regen && world.load(cache, extra) && world.dim == worldgen::demoWorldSize()) {
         worldgen::deserializeLights(extra, info);
-        worldgen::fillSpawns(world, info);
+        worldgen::fillSpawns(world, info, opt.seed);
         printf("[world] loaded %s in %.1fs (%zu bricks)\n", cache.c_str(), now() - t0, world.brickCount());
     } else {
         printf("[world] generating (first run only, the result is cached in %s)...\n", cache.c_str());
@@ -95,7 +100,7 @@ int main(int argc, char** argv) {
     game.init(window, &world, &info, &lightVol, &renderer, opt);
 
     Benchmark bench;
-    if (opt.benchmark) bench.start(opt.benchSeconds, world);
+    if (opt.benchmark) bench.start(opt.benchSeconds, info);
 
     double last = now(), fpsTimer = last;
     int fpsFrames = 0, frameIndex = 0, benchPass = 0;
@@ -128,7 +133,7 @@ int main(int argc, char** argv) {
                 if (!opt.profile || ++benchPass >= nPasses) break;
                 game.setQuality(passes[benchPass].shadows, passes[benchPass].ao);
                 game.variant = passes[benchPass].variant;
-                bench.start(opt.benchSeconds, world);
+                bench.start(opt.benchSeconds, info);
                 continue;
             }
             game.setCameraOverride(pose);

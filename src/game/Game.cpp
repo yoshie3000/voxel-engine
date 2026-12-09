@@ -99,7 +99,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
         printf(" (%zu goblins, %zu archers, %zu bats)", info->goblinSpawns.size(), info->archerSpawns.size(), info->batSpawns.size());
         printf("\n");
     }
-    flyCam = o.hasCam ? o.cam : CamPose{ info->spawn + vec3(-3, 4, -5), 0.6f, -0.3f };
+    flyCam = o.hasCam ? o.cam : CamPose{ info->spawn - yawDir(info->spawnYaw) * 5.8f + vec3(0, 4, 0), info->spawnYaw, -0.3f };
     if (o.hasCam) { camYaw = o.cam.yaw; camPitch = o.cam.pitch; }
     if (!o.benchmark && o.screenshot.empty()) {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
@@ -155,11 +155,11 @@ void Game::respawnPlayer() {
     player.kind = AK_PLAYER;
     player.pos = info->spawn;
     player.hp = defs[AK_PLAYER].maxHp;
-    player.yaw = 0.6f;
+    player.yaw = info->spawnYaw;
     player.visualY = player.pos.y;
-    camYaw = 0.75f; camPitch = -0.12f;
+    camYaw = info->spawnYaw + 0.15f; camPitch = -0.12f;
     if (opt.bot && opt.botRoute == 1) {          // the dungeon run starts at the abbey door
-        player.pos = vec3(29.2f, 14.f, 114.f);
+        player.pos = info->abbeyDoor;
         float g;
         if (groundHeight(*world, player.pos, 0.2f, 1.f, 4.f, g)) player.pos.y = g;
         player.visualY = player.pos.y; player.yaw = camYaw = 1.57f;
@@ -529,15 +529,11 @@ void Game::updatePlayer(float dt) {
 // Automated player used by --bot: walks the path into the cave and fights whatever it meets
 // with all three attacks. It exists to exercise the gameplay systems without a human.
 void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
-    static const vec3 caveRoute[] = { {22, 0, 18}, {30, 0, 22}, {38, 0, 27}, {46, 0, 31}, {52, 0, 35}, {54, 0, 40}, {54, 0, 48}, {52, 0, 53},
-                                      {47, 0, 58}, {42, 0, 63}, {37, 0, 60}, {31, 0, 54}, {27, 0, 47}, {24, 0, 42} };
-    // --bot dungeon: in at the abbey door, down the stair in the chancel and through all three levels to the deep hall
-    static const vec3 dungeonRoute[] = { {31.5f, 0, 114}, {36, 0, 117.8f}, {46.5f, 0, 117.8f}, {49.3f, 0, 115.8f}, {48.6f, 0, 114}, {41.5f, 0, 114}, {36, 0, 114},
-                                         {36, 0, 118.5f}, {36, 0, 124.5f}, {36, 0, 128}, {41, 0, 128}, {47.5f, 0, 128}, {53.5f, 0, 128}, {55.5f, 0, 128}, {60.6f, 0, 128},
-                                         {63, 0, 128}, {63, 0, 124}, {63, 0, 116.4f}, {62, 0, 115}, {62, 0, 109}, {69, 0, 109}, {70.5f, 0, 109}, {75.6f, 0, 109}, {77.5f, 0, 109},
-                                         {77.5f, 0, 113.5f}, {77.5f, 0, 119.6f}, {79.6f, 0, 121}, {79.6f, 0, 125}, {77, 0, 128} };
-    const vec3* route = opt.botRoute == 1 ? dungeonRoute : caveRoute;
-    const int nRoute = opt.botRoute == 1 ? (int)(sizeof(dungeonRoute) / sizeof(vec3)) : (int)(sizeof(caveRoute) / sizeof(vec3));
+    // The routes follow the land the seed produced: the path into the caves and down to the troll's lair, or with
+    // --bot dungeon in at the abbey door, down the stair in the chancel and through all three levels to the deep hall.
+    const std::vector<vec3>& routeV = opt.botRoute == 1 ? info->botDungeonRoute : info->botCaveRoute;
+    const vec3* route = routeV.data();
+    const int nRoute = (int)routeV.size();
     Actor& p = player;
     Actor* tgt = nullptr; float best = 16.f;
     for (auto& e : enemies) {
@@ -878,7 +874,7 @@ void Game::updateCamera(float dt) {
 
     auto dirFrom = [](float yaw, float pitch) { return vec3(std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)); };
     if (choosing && !overrideCam) {            // the heroes stand in a row before the camera
-        vec3 f = yawDir(0.6f);
+        vec3 f = yawDir(info->spawnYaw);
         vec3 look = info->spawn + vec3(0, 1.05f, 0);
         camPos = info->spawn - f * 4.7f + vec3(0, 1.45f, 0) + normalize(cross(f, UP)) * (0.25f * std::sin(chooseT * 0.4f));
         camFwd = normalize(look - camPos); fov = 50.f;
@@ -1287,12 +1283,12 @@ bool Game::inView(Actor& a) {
 void Game::drawEntities() {
     if (choosing || opt.gallery) {
         // the four heroes side by side: on the selection screen, and in the model gallery
-        vec3 f = yawDir(0.6f), rt = normalize(cross(f, UP));
+        vec3 f = yawDir(info->spawnYaw), rt = normalize(cross(f, UP));
         for (int k = 0; k < HERO_COUNT; ++k) {
             Actor a; a.kind = AK_PLAYER; a.alive = true;
             if (choosing) {
                 a.pos = info->spawn + rt * ((k - 1.5f) * 1.25f) - f * (k == hero ? 0.55f : 0.f);
-                a.yaw = 0.6f + 3.14159f;
+                a.yaw = info->spawnYaw + 3.14159f;
             } else { a.pos = player.pos + vec3(-1.05f * (k + 1), 0, 0); a.yaw = player.yaw; if (k == hero) continue; }
             float g;
             if (groundHeight(*world, a.pos + vec3(0, 1, 0), 0.2f, 1.f, 3.f, g)) a.pos.y = g;
@@ -1360,7 +1356,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         float cx = fbW * 0.5f;
         const char* title = "CHOOSE YOUR HERO";
         r->hudText(cx - Renderer::textWidth(title, s * 4) / 2, fbH * 0.09f, s * 4, title, vec4(1, 0.85f, 0.4f, 1));
-        vec3 f = yawDir(0.6f), rt = normalize(cross(f, UP));
+        vec3 f = yawDir(info->spawnYaw), rt = normalize(cross(f, UP));
         for (int k = 0; k < HERO_COUNT; ++k) {
             vec3 wp = info->spawn + rt * ((k - 1.5f) * 1.25f) - f * (k == hero ? 0.55f : 0.f) + vec3(0, -0.12f, 0);
             vec4 clip = lastViewProj * vec4(wp, 1);

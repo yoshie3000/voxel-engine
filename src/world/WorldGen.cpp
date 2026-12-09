@@ -1,4 +1,5 @@
 #include "world/WorldGen.h"
+#include "world/WorldPlan.h"
 #include "world/Materials.h"
 #include "core/Noise.h"
 #include <algorithm>
@@ -17,52 +18,28 @@ namespace {
 constexpr float VPM = VOXELS_PER_METER;
 
 // ---------------------------------------------------------------------------
-// Layout (meters). World is 153.6 x 32 x 153.6 m. North half: the forest and the cave hill in the west,
-// the castle with its moat, the river and the meadows in the east. South half: heath and moor, the
-// river running on into a marshy lake, a stone circle, two tors and a ruined abbey over the dungeon.
+// Layout (meters). The land is laid out from the seed by worldgen::makePlan (WorldPlan.cpp): where the
+// castle with its moat, the abbey over the dungeon, the cave hill, the river, the lake, the roads and the
+// smaller landmarks go. The names below are the anchors the rest of this file builds on.
 // ---------------------------------------------------------------------------
-const float kWorldX = 153.6f, kWorldZ = 153.6f, kOldZ = 76.8f;
-const vec2 kCastle(118.f, 38.f);      // centre of the castle
+worldgen::Plan gPlan = worldgen::classicPlan(0);
+using worldgen::kMoatBox;
+const float& kWorldX = gPlan.sizeX; const float& kWorldZ = gPlan.sizeZ;
+const vec2& kCastle = gPlan.castle;   // centre of the castle
 const float kWaterY = 11.25f;         // river and moat surface
 const float kYardY = 12.3f;           // castle ground level
-const float kMoatBox = 13.5f;         // the castle platform is a square of this half size, the moat lies around it
-const int kWaterTop = 450;            // kWaterY in voxels
-const vec2 kHillCenter(54.f, 62.f);
-const vec2 kSpawn(16.f, 12.f);
-const vec3 kEntrance(54.f, 13.2f, 43.f);
-
-// Path from spawn to cave mouth (xz, meters).
-const vec2 kPath[] = { {16, 12}, {22, 18}, {30, 22}, {38, 27}, {46, 31}, {52, 35}, {54, 39}, {54, 44} };
-// Road from the fork to the castle bridge.
-const vec2 kPath2[] = { {46, 31}, {58, 29.5f}, {70, 31}, {82, 35}, {92, 38}, {98.4f, 38} };
-// The river runs into the moat in the north-east and leaves it in the south-west.
-const vec2 kRiverIn[] = { {141, -3}, {138, 7}, {133.5f, 15}, {130, 21.5f} };
-const vec2 kRiverOut[] = { {111, 54.5f}, {107.5f, 62}, {101, 69.5f}, {96.5f, 80} };
-// South of the old land the river wanders on into the lake and out of it again to the edge of the world.
-const vec2 kRiverSouth[] = { {96.5f, 80}, {99, 91}, {104, 101}, {107, 110} };
-const vec2 kRiverExit[] = { {103, 134}, {97, 142}, {93, 150}, {91, 160} };
-const vec2 kLake(108.f, 122.f);
-const vec2 kAbbey(40.f, 114.f);       // the ruined abbey; the dungeon lies under it
+const int kWaterTop = (int)std::lround(kWaterY * VPM);   // kWaterY in voxels
+const vec2& kHillCenter = gPlan.hill;
+const vec2& kSpawn = gPlan.spawn;
+vec3 kEntrance(54.f, 13.2f, 43.f);    // the cave mouth (set by buildCaves)
+const vec2& kLake = gPlan.lake;
+const vec2& kAbbey = gPlan.abbey;     // the ruined abbey; the dungeon lies under it
 const float kAbbeyY = 12.6f;
-const vec2 kCircle(22.f, 97.f);       // standing stones
-const vec2 kTorA(132.f, 108.f), kTorB(64.f, 141.f);
-// Track from the first bend of the path, round the west of the cave hill, past the stone circle to the abbey door.
-const vec2 kPath3[] = { {22, 18}, {17, 30}, {14, 44}, {15, 58}, {18, 72}, {23, 84}, {28, 94}, {28, 104}, {28.5f, 114} };
+const vec2& kCircle = gPlan.circle;   // standing stones
 // Dungeon levels: floor heights in meters.
 const float kDun1 = 8.0f, kDun2 = 4.6f, kDun3 = 1.2f;
 
-template <size_t N> float distToLine(const vec2 (&pts)[N], vec2 p, vec2* dirOut = nullptr) {
-    float best = 1e9f;
-    for (size_t i = 0; i + 1 < N; ++i) {
-        vec2 a = pts[i], b = pts[i + 1];
-        vec2 ab = b - a;
-        float t = clamp(dot(p - a, ab) / dot(ab, ab), 0.f, 1.f);
-        float d = length(p - (a + ab * t));
-        if (d < best) { best = d; if (dirOut) *dirOut = normalize(ab); }
-    }
-    return best;
-}
-float distToPath(vec2 p) { return std::min(std::min(distToLine(kPath, p), distToLine(kPath2, p)), distToLine(kPath3, p)); }
+float distToPath(vec2 p) { return gPlan.pathDist(p); }
 
 inline float sdBox2(vec2 q, float half) {
     vec2 d = abs(q) - vec2(half);
@@ -73,34 +50,27 @@ inline float castleBox(float x, float z) { return sdBox2(vec2(x, z) - kCastle, k
 // Distance to the centre line of the nearest water channel (river or moat) and the direction it flows.
 struct Channel { float d; vec2 flow; bool moat; float depth; };
 // Signed distance to the lake shore (negative inside). The shore line is ragged.
-float lakeDist(float x, float z) {
-    vec2 q = (vec2(x, z) - kLake) / vec2(1.f, 1.15f);
-    return length(q) - 12.5f - 3.2f * fbm2(x * 0.09f + 3.f, z * 0.09f, 3);
-}
+float lakeDist(float x, float z) { return gPlan.lakeDist(x, z); }
 Channel channelAt(float x, float z) {
     vec2 p(x, z);
     Channel c{ 1e9f, vec2(1, 0), false, 0.8f };
-    if (z > kOldZ - 16.f) {
-        vec2 dir2;
-        float d2 = distToLine(kRiverSouth, p, &dir2);
-        if (d2 < c.d) { c.d = d2; c.flow = dir2; }
-        d2 = distToLine(kRiverExit, p, &dir2);
-        if (d2 < c.d) { c.d = d2; c.flow = dir2; }
-        float dl = lakeDist(x, z);
+    if (!gPlan.waterNear(x, z)) return c;
+    float dl = lakeDist(x, z);
+    if (dl < 16.f) {
         float dL = dl < 0 ? 0.f : dl + 1.5f;                       // shallow right up to the shore
-        if (dL < c.d) {
-            vec2 r = p - kLake;
-            c.d = dL; c.flow = normalize(vec2(-r.y, r.x) + vec2(1e-3f)); c.moat = true;
-            // a marsh rim, deeper water in the middle, and a few reedy islands
-            float isl = fbm2(x * 0.16f + 20.f, z * 0.16f, 3);
-            c.depth = 0.18f + 0.95f * smoothstep(0.f, 7.f, -dl) - (isl > 0.24f ? 1.6f * smoothstep(0.24f, 0.4f, isl) * smoothstep(1.f, 4.f, -dl) : 0.f);
-        }
+        vec2 r = p - kLake;
+        c.d = dL; c.flow = normalize(vec2(-r.y, r.x) + vec2(1e-3f)); c.moat = true;
+        // a marsh rim, deeper water in the middle, and a few reedy islands
+        float isl = fbm2(x * 0.16f + 20.f, z * 0.16f, 3);
+        c.depth = 0.18f + 0.95f * smoothstep(0.f, 7.f, -dl) - (isl > 0.24f ? 1.6f * smoothstep(0.24f, 0.4f, isl) * smoothstep(1.f, 4.f, -dl) : 0.f);
     }
     vec2 dir;
-    float d = distToLine(kRiverIn, p, &dir);
-    if (d < c.d) { c.d = d; c.flow = dir; }
-    d = distToLine(kRiverOut, p, &dir);
-    if (d < c.d) { c.d = d; c.flow = dir; }
+    float d = gPlan.riverDist(p, &dir);
+    if (d < c.d) {
+        c.d = d; c.flow = dir; c.moat = false;
+        // a road crosses here: the river spreads out over gravel, shallow enough to wade
+        c.depth = mix(0.15f, 0.8f, smoothstep(1.6f, 4.2f, gPlan.fordDist(p)));
+    }
     vec2 q = p - kCastle;
     float dB = sdBox2(q, kMoatBox);
     float dM = dB < 3.2f ? (3.2f - dB) * 0.5f : dB - 3.2f;      // stays deep right up to the castle wall
@@ -114,21 +84,14 @@ Channel channelAt(float x, float z) {
     return c;
 }
 
-float hillAmount(float x, float z) {
-    float dx = x - kHillCenter.x, dz = z - kHillCenter.y;
-    float r = std::sqrt(dx * dx + dz * dz) + 4.5f * fbm2(x * 0.06f, z * 0.06f, 3);
-    float south = clamp(-dz / std::max(r, 1e-3f), 0.f, 1.f);
-    float inner = mix(10.f, 15.5f, south);
-    float outer = mix(26.f, 19.0f, south);
-    return 1.f - smoothstep(inner, outer, r);
-}
+float hillAmount(float x, float z) { return gPlan.hillAmount(x, z); }
 
 // Terrain surface height in meters.
 float terrainHeight(float x, float z, float* hillOut = nullptr) {
-    float base = 12.f + 1.5f * fbm2(x * 0.03f, z * 0.03f, 4) + 0.45f * fbm2(x * 0.12f, z * 0.12f, 3)
+    float base = 12.f + gPlan.relief * fbm2(x * 0.03f, z * 0.03f, 4) + 0.45f * fbm2(x * 0.12f, z * 0.12f, 3)
                + 0.06f * perlin2(x * 0.9f, z * 0.9f);
     float hill = hillAmount(x, z);
-    float hh = hill * (12.0f + 3.0f * noise::ridged2(x * 0.06f, z * 0.06f, 4) + 2.2f * fbm2(x * 0.16f, z * 0.16f, 4));
+    float hh = hill * (gPlan.hillHeight + 3.0f * noise::ridged2(x * 0.06f, z * 0.06f, 4) + 2.2f * fbm2(x * 0.16f, z * 0.16f, 4));
     if (hill > 0.02f) {
         // rock ledges: partially quantize the hill into terraces, then roughen
         float step = 2.1f, q = hh / step + 1.0f * perlin2(x * 0.07f, z * 0.07f) + 0.3f * perlin2(x * 0.31f, z * 0.31f);
@@ -141,29 +104,38 @@ float terrainHeight(float x, float z, float* hillOut = nullptr) {
     float dp = distToPath(vec2(x, z));
     h -= 0.07f * (1.f - smoothstep(0.8f, 1.6f, dp)) * (1.f - hill);
     if (hillOut) *hillOut = hill;
-    if (z > kOldZ - 6.f) {
-        float south = smoothstep(kOldZ - 6.f, kOldZ + 10.f, z);
-        // two rocky tors stand over the moor
-        for (int k = 0; k < 2; ++k) {
-            vec2 tc = k ? kTorB : kTorA;
-            float r = length(vec2(x, z) - tc) + 2.6f * fbm2(x * 0.11f + 40.f * k, z * 0.11f, 3);
-            float t = 1.f - smoothstep(3.5f, k ? 9.5f : 12.f, r);
-            if (t > 0.f) {
-                float th = t * ((k ? 4.5f : 6.5f) + 2.5f * noise::ridged2(x * 0.09f, z * 0.09f, 3));
-                float q = th / 1.6f + 0.6f * perlin2(x * 0.12f, z * 0.12f), fl = std::floor(q), fr = q - fl;
-                th = mix(th, (fl + smoothstep(0.7f, 0.98f, fr)) * 1.6f, 0.8f * smoothstep(0.05f, 0.3f, t));
-                h += south * std::max(th, 0.f);
-            }
+    vec2 p(x, z);
+    // the ground over the caves that run out from under the hill is kept thick enough to roof them
+    if (length(p - kHillCenter) < 52.f)
+        for (const worldgen::CaveCover& cv : gPlan.covers) {
+            float d = length(p - cv.c);
+            if (d < cv.r + 3.f) h = mix(h, std::max(h, cv.minY), 1.f - smoothstep(cv.r, cv.r + 3.f, d));
         }
-        // the stone circle crowns a low mound
-        h += 0.9f * south * (1.f - smoothstep(3.f, 10.f, length(vec2(x, z) - kCircle)));
-        // the ground over the first dungeon level is kept high enough to cover it, and the abbey stands on a level terrace
-        float lift = 1.f - smoothstep(0.8f, 1.2f, length((vec2(x, z) - (kAbbey + vec2(-4.f, 6.f))) / vec2(27.f, 19.f)));
+    // rocky tors stand over the land
+    for (size_t k = 0; k < gPlan.tors.size(); ++k) {
+        const worldgen::Tor& tor = gPlan.tors[k];
+        float r0 = length(p - tor.c);
+        if (r0 > tor.outer + 3.f) continue;
+        float r = r0 + 2.6f * fbm2(x * 0.11f + 40.f * k, z * 0.11f, 3);
+        float t = 1.f - smoothstep(3.5f, tor.outer, r);
+        if (t > 0.f) {
+            float th = t * (tor.height + 2.5f * noise::ridged2(x * 0.09f, z * 0.09f, 3));
+            float q = th / 1.6f + 0.6f * perlin2(x * 0.12f, z * 0.12f), fl = std::floor(q), fr = q - fl;
+            th = mix(th, (fl + smoothstep(0.7f, 0.98f, fr)) * 1.6f, 0.8f * smoothstep(0.05f, 0.3f, t));
+            h += std::max(th, 0.f);
+        }
+    }
+    // the stone circle crowns a low mound
+    float dc = length(p - kCircle);
+    if (dc < 10.f) h += 0.9f * (1.f - smoothstep(3.f, 10.f, dc));
+    // the ground over the first dungeon level is kept high enough to cover it, and the abbey stands on a level terrace
+    if (std::fabs(x - kAbbey.x + 4.f) < 33.f && std::fabs(z - kAbbey.y - 6.f) < 23.f) {
+        float lift = 1.f - smoothstep(0.8f, 1.2f, length((p - (kAbbey + vec2(-4.f, 6.f))) / vec2(27.f, 19.f)));
         h = mix(h, std::max(h, 12.25f), lift);
-        float da = length((vec2(x, z) - kAbbey) / vec2(1.25f, 1.f));
+        float da = length((p - kAbbey) / vec2(1.25f, 1.f));
         h = mix(h, kAbbeyY, 1.f - smoothstep(8.5f, 13.f, da));
     }
-    if (x > 82.f || z > kOldZ - 14.f) {
+    if (gPlan.waterNear(x, z)) {
         float dB = castleBox(x, z);
         if (dB <= 0.15f) return kYardY;                          // the castle stands on a walled platform
         Channel c = channelAt(x, z);
@@ -203,21 +175,44 @@ void addChamber(vec3 c, vec3 radii) {
     gCave.push_back(e);
 }
 
+// Cave coordinates are meters relative to the hill centre with the mouth toward -z; the plan turns,
+// mirrors and bends them for each seed (Plan::caveToWorld).
+int gGrotto = -1, gLair = -1;         // indices of the crystal grotto and the troll's lair in gCave
+vec3 caveW(float x, float y, float z) { return gPlan.caveToWorld(vec3(x, y, z)); }
+vec2 caveW(float x, float z) { return gPlan.caveToWorld(vec2(x, z)); }
+
 void buildCaves() {
     gCave.clear();
-    float e0 = terrainHeight(54.f, 42.f) + 0.62f * 2.5f - 0.25f;   // tunnel floor meets the path
+    vec2 mouth = caveW(0, -20);
+    float e0 = terrainHeight(mouth.x, mouth.y) + 0.62f * 2.5f - 0.25f;   // tunnel floor meets the path
     float e1 = std::min(e0 - 0.3f, 12.9f);
-    addTunnel({54, e0, 43.4f}, {54, e1, 48}, 2.5f, 2.2f);
-    addTunnel({54, e1, 48}, {52, 11.2f, 53}, 2.2f, 2.0f);
-    addTunnel({52, 11.2f, 53}, {47, 8.6f, 58}, 2.0f, 2.1f);
-    addChamber({42, 8.5f, 63}, {7.f, 3.9f, 6.f});                 // A: hall with light shaft
-    addTunnel({43, 10.f, 64}, {44.5f, 31.f, 65.5f}, 1.1f, 1.7f, 2);  // shaft to the surface
-    addTunnel({46, 8.0f, 64}, {55, 7.6f, 67}, 2.0f, 2.1f);
-    addChamber({61, 7.8f, 66}, {6.5f, 4.2f, 6.5f});               // B: crystal grotto
-    addTunnel({64, 7.6f, 70}, {67, 8.6f, 73}, 1.7f, 1.2f);          // dead end
-    addTunnel({37, 7.8f, 60}, {31, 6.8f, 54}, 2.0f, 1.9f);
-    addTunnel({31, 6.8f, 54}, {27, 5.8f, 47}, 1.9f, 2.1f);
-    addChamber({24, 5.6f, 42}, {7.5f, 3.8f, 7.f});                // C: troll lair
+    vec2 en = caveW(0, -19);
+    kEntrance = vec3(en.x, 13.2f, en.y);
+    addTunnel(caveW(0, e0, -18.6f), caveW(0, e1, -14), 2.5f, 2.2f);
+    addTunnel(caveW(0, e1, -14), caveW(-2, 11.2f, -9), 2.2f, 2.0f);
+    addTunnel(caveW(-2, 11.2f, -9), caveW(-7, 8.6f, -4), 2.0f, 2.1f);
+    addChamber(caveW(-12, 8.5f, 1), {7.f, 3.9f, 6.f});                 // A: hall with light shaft
+    addTunnel(caveW(-11, 10.f, 2), caveW(-9.5f, 31.f, 3.5f), 1.1f, 1.7f, 2);  // shaft to the surface
+    addTunnel(caveW(-8, 8.0f, 2), caveW(1, 7.6f, 5), 2.0f, 2.1f);
+    gGrotto = (int)gCave.size();
+    addChamber(caveW(7, 7.8f, 4), {6.5f, 4.2f, 6.5f});                 // B: crystal grotto
+    addTunnel(caveW(10, 7.6f, 8), caveW(13, 8.6f, 11), 1.7f, 1.2f);    // dead end
+    addTunnel(caveW(-17, 7.8f, -2), caveW(-23, 6.8f, -8), 2.0f, 1.9f);
+    addTunnel(caveW(-23, 6.8f, -8), caveW(-27, 5.8f, -15), 1.9f, 2.1f);
+    gLair = (int)gCave.size();
+    addChamber(caveW(-30, 5.6f, -20), {7.5f, 3.8f, 7.f});              // C: troll lair
+    // Everything past the two tunnels at the mouth needs a roof: record how high the ground must stay above it.
+    gPlan.covers.clear();
+    for (size_t i = 2; i < gCave.size(); ++i) {
+        const CaveElem& e = gCave[i];
+        if (e.type == 2) continue;
+        if (e.type == 1) gPlan.covers.push_back({ vec2(e.a.x, e.a.z) / VPM, std::max(e.b.x, e.b.z) / VPM + 1.5f, (e.a.y + e.b.y) / VPM + 1.7f });
+        else for (int k = 0; k <= 4; ++k) {
+            vec3 q = mix(e.a, e.b, k / 4.f);
+            float r = mix(e.ra, e.rb, k / 4.f);
+            gPlan.covers.push_back({ vec2(q.x, q.z) / VPM, r / VPM + 1.5f, (q.y + r / 1.15f) / VPM + 1.7f });
+        }
+    }
 }
 
 // Each element is a rounded void (tube or ellipsoid) cut by a floor plane. The two parts are
@@ -1268,21 +1263,33 @@ void makeTree(noise::Rng& rng, float x, float z, float h, bool pine, uint8_t blo
     }
 }
 
-// Areas that stay free of trees and clutter: castle and moat, water, roads, paddock, graveyard.
-bool keepClear(float x, float z, float m) {
-    if (z > kOldZ - 4.f) {
-        if (length((vec2(x, z) - kAbbey) / vec2(1.25f, 1.f)) < 9.5f + m) return true;
-        if (length(vec2(x, z) - kCircle) < 6.5f + m) return true;
+// Areas that stay free of trees and clutter: castle and moat, water, roads, paddock, graveyard, the camp.
+// pathM = margin kept along the roads (defaults to m).
+bool keepClear(float x, float z, float m, float pathM = -1.f) {
+    vec2 p(x, z);
+    if (length((p - kAbbey) / vec2(1.25f, 1.f)) < 9.5f + m) return true;
+    if (length(p - kCircle) < 6.5f + m) return true;
+    if (gPlan.waterNear(x, z)) {
         if (lakeDist(x, z) < 1.5f + m) return true;
-    }
-    if (x > 82.f - m || z > kOldZ - 14.f) {
         if (castleBox(x, z) < 8.5f + m) return true;
         if (channelAt(x, z).d < 3.8f + m) return true;
-        if (x > 83.f - m && x < 97.f + m && z > 49.f - m && z < 64.f + m) return true;
-        if (x > 136.f - m && x < 150.f + m && z > 41.f - m && z < 57.f + m) return true;
     }
-    return distToPath(vec2(x, z)) < 1.6f + m;
+    vec2 q = abs(p - gPlan.paddock);
+    if (q.x < 7.f + m && q.y < 7.5f + m) return true;
+    q = abs(p - gPlan.graveyard);
+    if (q.x < 7.f + m && q.y < 8.f + m) return true;
+    if (length(p - (kSpawn + vec2(1.9f, -1.6f))) < 3.2f + 0.5f * m) return true;
+    return distToPath(p) < 1.6f + (pathM < 0 ? m : pathM);
 }
+
+enum Biome { B_FOREST, B_MEADOW, B_MOOR };
+inline Biome biomeAt(float x, float z, float* forestOut = nullptr) {
+    float f = gPlan.forest(x, z);
+    if (forestOut) *forestOut = f;
+    if (f > 0) return B_FOREST;
+    return gPlan.moor(x, z) > 0 ? B_MOOR : B_MEADOW;
+}
+inline float torAmount(float x, float z) { return gPlan.torAmount(x, z); }
 
 void makeBirch(noise::Rng& rng, float x, float z, float h) {
     uint32_t s = rng.next();
@@ -1318,109 +1325,14 @@ void makeDeadTree(noise::Rng& rng, float x, float z, float h) {
     }
 }
 
-// Second pass over the old forest and first pass over the new land: more kinds of things to find.
+// Small set pieces along the roads and outside the castle.
 void placeDetails(WorldInfo& info, uint32_t seed) {
     noise::Rng rng(seed ^ 0xD37A11u);
     auto gh = [](float x, float z) { return terrainHeight(x, z) * VPM; };
     auto ground = [&](float x, float z) { return vec3(x * VPM, gh(x, z), z * VPM); };
-    // ---- trees of the east half: sparser, with birches by the water and a few blossom trees ----
-    int n = 0;
-    float cell = 7.6f;
-    for (float gz = 2.f; gz < 74.f; gz += cell) for (float gx = 78.f; gx < 150.f; gx += cell) {
-        float x = gx + rng.range(0.5f, cell - 0.5f), z = gz + rng.range(0.5f, cell - 0.5f);
-        uint32_t pick = rng.next();
-        if (x > kWorldX - 2.f || z > kWorldZ - 2.f || keepClear(x, z, 2.2f) || castleBox(x, z) < 13.5f || hillAmount(x, z) > 0.15f) continue;
-        if ((pick & 15) < 4) continue;
-        float h = terrainHeight(x, z);
-        float wet = channelAt(x, z).d;
-        if (wet < 11.f || ((pick >> 4) & 7) == 0) makeBirch(rng, x, z, h);
-        else makeTree(rng, x, z, h, ((pick >> 8) & 7) < 3, ((pick >> 12) & 7) == 0 ? (uint8_t)Mat::Blossom : (uint8_t)0);
-        if (((pick >> 16) & 3) == 0) {
-            int nm = rng.irange(2, 5);
-            for (int i = 0; i < nm; ++i) {
-                float a = rng.f() * 6.28f, d = rng.range(0.6f, 1.4f);
-                vec3 mp = ground(x + std::cos(a) * d, z + std::sin(a) * d);
-                addPrim(P_MUSHROOM, mp, vec3(0), rng.range(2.5f, 6.f), rng.range(3.f, 7.f), Mat::MushCap, 0, rng.next());
-            }
-        }
-        ++n;
-    }
-    // birch clumps and saplings in the old forest's clearings, without touching its big trees
-    for (int i = 0; i < 46; ++i) {
-        float x = rng.range(3, 150), z = rng.range(3, 74);
-        if (keepClear(x, z, 1.5f) || hillAmount(x, z) > 0.2f || castleBox(x, z) < 12.f) continue;
-        float h = terrainHeight(x, z);
-        uint32_t s = rng.next();
-        vec3 base = vec3(x, h - 0.1f, z) * VPM, top = base + vec3(rng.range(-6, 6), rng.range(0.9f, 1.7f) * VPM, rng.range(-6, 6));
-        addPrim(P_TRUNK, base, top, 2.2f, 1.2f, Mat::Bark, 0, s);
-        addPrim(P_LEAVES, top + vec3(0, 6, 0), vec3(0), rng.range(0.32f, 0.55f) * VPM, 0, Mat::Leaf2, 0, s + 1);
-    }
-    for (int i = 0; i < 44; ++i) {      // boulders
-        float x = rng.range(78, 151), z = rng.range(3, 74);
-        if (keepClear(x, z, 1.0f)) continue;
-        float h = terrainHeight(x, z), r = rng.range(0.3f, 1.0f);
-        addPrim(P_ROCK, vec3(x, h - r * 0.2f, z) * VPM, vec3(r * rng.range(0.9f, 1.4f), r * rng.range(0.55f, 0.9f), r * rng.range(0.9f, 1.4f)) * VPM, 0, 0, Mat::Stone, 0, rng.next());
-    }
-    for (int i = 0; i < 60; ++i) {      // bushes, some in flower, some with berries
-        float x = rng.range(78, 151), z = rng.range(3, 74);
-        if (keepClear(x, z, 0.8f)) continue;
-        float h = terrainHeight(x, z), r = rng.range(0.45f, 0.9f);
-        uint32_t k = rng.next() % 5u;
-        addPrim(P_BUSH, vec3(x, h + r * 0.35f, z) * VPM, vec3(0), r * VPM, 0, Mat::Leaf0, k == 0 ? Mat::FlowerWhite : (k == 1 ? Mat::Fruit : (k == 2 ? Mat::Blossom : 0)), rng.next());
-    }
-    for (int i = 0; i < 380; ++i) {     // ferns
-        float x = rng.range(78, 151), z = rng.range(3, 74);
-        if (keepClear(x, z, 0.4f) || castleBox(x, z) < 10.f) continue;
-        if (fbm2(x * 0.08f, z * 0.08f, 2) < 0.02f && rng.f() < 0.75f) continue;
-        addPrim(P_FERN, ground(x, z), vec3(0), rng.range(7.f, 15.f), rng.range(5.f, 11.f), Mat::Fern, 0, rng.next());
-    }
-    for (int i = 0; i < 900; ++i) {     // pebbles: along the road, the river banks and the moat
-        float x = rng.range(78, 151), z = rng.range(3, 74);
-        float dp = std::min(distToPath(vec2(x, z)), std::fabs(channelAt(x, z).d - 3.6f));
-        if (dp > 3.f && rng.f() < 0.8f) continue;
-        if (castleBox(x, z) < 0.5f) continue;
-        float r = rng.range(1.6f, 5.0f);
-        addPrim(P_ROCK, ground(x, z) + vec3(0, r * 0.2f, 0), vec3(r, r * rng.range(0.5f, 0.8f), r * rng.range(0.7f, 1.2f)), 0, 0, Mat::Pebble, 0, rng.next());
-    }
-    for (int i = 0; i < 170; ++i) {     // twigs and a few fallen logs
-        float x = rng.range(79, 150), z = rng.range(4, 73);
-        if (keepClear(x, z, 0.6f)) continue;
-        bool big = i < 8;
-        float a = rng.f() * 3.14f, L = big ? rng.range(2.2f, 4.f) : rng.range(0.35f, 1.0f), r = big ? rng.range(0.2f, 0.32f) * VPM : rng.range(0.9f, 1.7f);
-        if (big && keepClear(x, z, 3.f)) continue;
-        vec2 d(std::cos(a) * L * 0.5f, std::sin(a) * L * 0.5f);
-        addPrim(P_LOG, ground(x - d.x, z - d.y) + vec3(0, r * 0.55f, 0), ground(x + d.x, z + d.y) + vec3(0, r * 0.55f, 0), r, r * (big ? 0.9f : 0.6f), Mat::Bark, 0, rng.next());
-    }
-    // ---- everywhere: tall flower spikes, stumps ----
-    static const uint8_t spikes[5] = { Mat::Blossom, Mat::FlowerBlue, Mat::FlowerWhite, Mat::FlowerYellow, Mat::FlowerRed };
-    for (int i = 0; i < 150; ++i) {
-        float x = rng.range(3, 151), z = rng.range(3, 74);
-        if (keepClear(x, z, 0.3f) || hillAmount(x, z) > 0.25f) continue;
-        uint8_t col = spikes[rng.next() % 5u];
-        int cnt = rng.irange(3, 8);
-        for (int k = 0; k < cnt; ++k) {
-            float sx = x + rng.range(-0.5f, 0.5f), sz = z + rng.range(-0.5f, 0.5f);
-            addPrim(P_STALK, ground(sx, sz), vec3(0), 0, rng.range(16.f, 34.f), col, 0, rng.next());
-        }
-    }
-    for (int i = 0; i < 26; ++i) {
-        float x = rng.range(4, 150), z = rng.range(4, 73);
-        if (keepClear(x, z, 1.2f) || hillAmount(x, z) > 0.2f) continue;
-        vec3 g0 = ground(x, z);
-        float R = rng.range(9.f, 15.f), H = rng.range(9.f, 20.f);
-        addPrim(P_CYLM, g0 - vec3(0, 6, 0), vec3(0), R, H + 6, 0, CS_STUMP, rng.next());
-        for (int k = 0; k < 4; ++k) {
-            float a = k * 1.571f + rng.f();
-            addPrim(P_TRUNK, g0 + vec3(0, 5, 0), g0 + vec3(std::cos(a) * R * 2.1f, -5, std::sin(a) * R * 2.1f), R * 0.38f, 1.5f, Mat::Bark, 0, rng.next());
-        }
-        for (int k = 0; k < 3; ++k) {
-            float a = rng.f() * 6.28f;
-            addPrim(P_MUSHROOM, ground(x + std::cos(a) * (R + 5) / VPM, z + std::sin(a) * (R + 5) / VPM), vec3(0), rng.range(2.f, 4.f), rng.range(2.f, 5.f), Mat::MushCap, 0, rng.next());
-        }
-    }
     // ---- camp at the start: fire, log seats, bedroll and pack ----
     {
-        float fx = 18.8f, fz = 9.6f;
+        float fx = kSpawn.x + 2.8f, fz = kSpawn.y - 2.4f;
         addPrim(P_CAMPFIRE, ground(fx, fz), vec3(0), 0, 0, 0, 0, rng.next());
         info.lights.push_back({ vec3(fx, terrainHeight(fx, fz) + 0.45f, fz), vec3(3.4f, 1.5f, 0.4f) });
         addPrim(P_LOG, ground(fx - 1.0f, fz - 0.9f) + vec3(0, 6, 0), ground(fx + 0.6f, fz - 1.2f) + vec3(0, 6, 0), 7, 7, Mat::Bark, 0, rng.next());
@@ -1433,7 +1345,14 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
     }
     // ---- signpost where the castle road leaves the cave path ----
     {
-        vec3 s0 = ground(47.6f, 29.0f);
+        vec2 fork = gPlan.roadCastle.front(), best = fork + vec2(1.6f, -2.f);
+        float bestD = -1.f;
+        for (int k = 0; k < 12; ++k) {                       // beside the fork, clear of both roads
+            vec2 c = fork + vec2(std::cos(k * 0.5236f), std::sin(k * 0.5236f)) * 2.5f;
+            float d = distToPath(c);
+            if (d > bestD) { bestD = d; best = c; }
+        }
+        vec3 s0 = ground(best.x, best.y);
         addPrim(P_BEAM, s0 - vec3(0, 4, 0), s0 + vec3(0, 74, 0), 2.3f, 2.3f, Mat::Bark, 0, rng.next());
         addPrim(P_BOXM, s0 + vec3(3, 56, -1), s0 + vec3(44, 67, 1), 0, 0, Mat::Plank, BS_PLANKS_Y, rng.next());
         addPrim(P_BOXM, s0 + vec3(44, 59, -1), s0 + vec3(48, 64, 1), 0, 0, Mat::Plank, BS_PLAIN, rng.next());
@@ -1442,21 +1361,22 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
     }
     // ---- lamp posts along the castle road ----
     {
-        float carry = 5.f; int side = 1;
-        for (size_t i = 0; i + 1 < sizeof(kPath2) / sizeof(kPath2[0]); ++i) {
-            vec2 a = kPath2[i], b = kPath2[i + 1], d = normalize(b - a), nrm(-d.y, d.x);
+        float next = 5.f, walked = 0.f; int side = 1;
+        const std::vector<vec2>& road = gPlan.roadCastle;
+        for (size_t i = 0; i + 1 < road.size(); ++i) {
+            vec2 a = road[i], b = road[i + 1], d = normalize(b - a), nrm(-d.y, d.x);
             float L = length(b - a);
-            for (float t = carry; t < L; t += 9.5f) {
-                vec2 p = a + d * t + nrm * (1.9f * side);
-                if (p.x > kCastle.x - 24.5f) break;
+            for (; next < walked + L; next += 9.5f) {
+                vec2 p = a + d * (next - walked) + nrm * (1.9f * side);
+                if (castleBox(p.x, p.y) < 10.5f || channelAt(p.x, p.y).d < 4.5f || distToPath(p) < 1.5f) continue;
                 float h = terrainHeight(p.x, p.y);
                 uint32_t dir = std::fabs(nrm.x) > std::fabs(nrm.y) ? (nrm.x * side > 0 ? 1u : 0u) : (nrm.y * side > 0 ? 3u : 2u);   // arm reaches over the road
                 addPrim(P_LAMP, vec3(p.x, h, p.y) * VPM, vec3(0), 0, 88, 0, 0, (rng.next() & ~3u) | dir);
                 static const vec2 dv[4] = { {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
                 info.lights.push_back({ vec3(p.x + dv[dir].x * 0.28f, h + 1.9f, p.y + dv[dir].y * 0.28f), kLampLight });
                 side = -side;
-                carry = t + 9.5f - L;
             }
+            walked += L;
         }
     }
     // ---- paddock with hay stacks and a scarecrow ----
@@ -1469,12 +1389,14 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
                 addPrim(P_FENCE, ground(p0.x, p0.y), ground(p1.x, p1.y), 0, 0, 0, 0, rng.next());
             }
         };
-        fence({83, 49}, {88.5f, 49}); fence({91.5f, 49}, {97, 49}); fence({97, 49}, {97, 64}); fence({97, 64}, {83, 64}); fence({83, 64}, {83, 49});
+        const vec2 pd = gPlan.paddock - vec2(90.f, 56.5f);      // the plot is authored around (90, 56.5)
+        auto F = [&](float x, float z) { return vec2(x, z) + pd; };
+        fence(F(83, 49), F(88.5f, 49)); fence(F(91.5f, 49), F(97, 49)); fence(F(97, 49), F(97, 64)); fence(F(97, 64), F(83, 64)); fence(F(83, 64), F(83, 49));
         for (int i = 0; i < 5; ++i) {
-            float x = rng.range(85.5f, 94.5f), z = rng.range(52.f, 62.f);
+            float x = pd.x + rng.range(85.5f, 94.5f), z = pd.y + rng.range(52.f, 62.f);
             addPrim(P_CYLM, ground(x, z) - vec3(0, 3, 0), vec3(0), rng.range(30.f, 42.f), rng.range(42.f, 58.f), 0, CS_HAYSTACK, rng.next());
         }
-        vec3 sc = ground(90.f, 57.f);
+        vec3 sc = ground(pd.x + 90.f, pd.y + 57.f);
         addPrim(P_BEAM, sc, sc + vec3(0, 70, 0), 2.2f, 2.2f, Mat::Plank, 0, rng.next());
         addPrim(P_BEAM, sc + vec3(-24, 52, 0), sc + vec3(24, 52, 0), 1.8f, 1.8f, Mat::Plank, 0, rng.next());
         addPrim(P_BOXM, sc + vec3(-10, 26, -4), sc + vec3(10, 56, 4), 0, 0, Mat::ClothRedDark, BS_PLAIN, rng.next());
@@ -1482,15 +1404,17 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
         addPrim(P_CYLM, sc + vec3(0, 58, 0), vec3(0), 8, 13, 0, CS_HAYSTACK, rng.next());
         addPrim(P_ROOF, sc + vec3(0, 68, 0), vec3(0), 13, 10, Mat::Thatch, 0, rng.next());
         for (int i = 0; i < 6; ++i) {       // bales waiting by the gate
-            vec3 b0 = ground(86.f + (i % 3) * 1.1f, 50.6f + (i / 3) * 0.7f);
+            vec3 b0 = ground(pd.x + 86.f + (i % 3) * 1.1f, pd.y + 50.6f + (i / 3) * 0.7f);
             addPrim(P_BOXM, b0, b0 + vec3(38, 18, 24), 0, 0, 0, BS_HAY, rng.next());
         }
     }
     // ---- graveyard beyond the castle ----
     {
+        const vec2 gy = gPlan.graveyard - vec2(143.f, 49.f);    // authored around (143, 49)
+        auto F = [&](float x, float z) { return vec2(x, z) + gy; };
         for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) {
             if (rng.f() < 0.18f) continue;
-            float x = 138.8f + i * 2.7f + rng.range(-0.3f, 0.3f), z = 44.f + j * 3.3f + rng.range(-0.3f, 0.3f);
+            float x = gy.x + 138.8f + i * 2.7f + rng.range(-0.3f, 0.3f), z = gy.y + 44.f + j * 3.3f + rng.range(-0.3f, 0.3f);
             addPrim(P_GRAVE, ground(x, z), vec3(0), rng.range(6.5f, 9.5f), rng.range(20.f, 32.f), 0, 0, rng.next() & ~1u);
             vec3 m0 = ground(x + 0.9f, z);
             addPrim(P_ROCK, m0 + vec3(0, -2, 0), vec3(34, 6, 16), 0, 0, Mat::Pebble, 0, rng.next());     // grave mound
@@ -1503,14 +1427,15 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
                 addPrim(P_FENCE, ground(p0.x, p0.y), ground(p1.x, p1.y), 0, 0, 0, 0, rng.next());
             }
         };
-        fence({137, 42}, {149, 42}); fence({149, 42}, {149, 56}); fence({149, 56}, {137, 56}); fence({137, 56}, {137, 51}); fence({137, 47}, {137, 42});
-        makeDeadTree(rng, 147.3f, 43.8f, terrainHeight(147.3f, 43.8f));
-        makeDeadTree(rng, 139.f, 54.6f, terrainHeight(139.f, 54.6f));
-        float lh = terrainHeight(136.4f, 46.6f);
-        addPrim(P_LAMP, vec3(136.4f, lh, 46.6f) * VPM, vec3(0), 0, 80, 0, 0, (rng.next() & ~3u) | 2u);
-        info.lights.push_back({ vec3(136.4f, lh + 1.7f, 46.9f), vec3(1.2f, 1.6f, 1.4f) });
+        fence(F(137, 42), F(149, 42)); fence(F(149, 42), F(149, 56)); fence(F(149, 56), F(137, 56)); fence(F(137, 56), F(137, 51)); fence(F(137, 47), F(137, 42));
+        vec2 t1 = F(147.3f, 43.8f), t2 = F(139.f, 54.6f), lp = F(136.4f, 46.6f);
+        makeDeadTree(rng, t1.x, t1.y, terrainHeight(t1.x, t1.y));
+        makeDeadTree(rng, t2.x, t2.y, terrainHeight(t2.x, t2.y));
+        float lh = terrainHeight(lp.x, lp.y);
+        addPrim(P_LAMP, vec3(lp.x, lh, lp.y) * VPM, vec3(0), 0, 80, 0, 0, (rng.next() & ~3u) | 2u);
+        info.lights.push_back({ vec3(lp.x, lh + 1.7f, lp.y + 0.3f), vec3(1.2f, 1.6f, 1.4f) });
     }
-    printf("  second pass: %d more trees, %zu primitives in all\n", n, gPrims.size());
+    printf("  set pieces: %zu primitives in all\n", gPrims.size());
 }
 
 // ---------------------------------------------------------------------------
@@ -1681,84 +1606,10 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
 // The southern lands: moor, marsh and lake, the stone circle, and the ruined abbey with the
 // dungeon beneath it. Dungeon coordinates are meters relative to the abbey centre.
 // ---------------------------------------------------------------------------
-float torAmount(float x, float z) {
-    float a = 1.f - smoothstep(3.5f, 12.f, length(vec2(x, z) - kTorA)), b = 1.f - smoothstep(3.5f, 9.5f, length(vec2(x, z) - kTorB));
-    return std::max(a, b);
-}
-
 void buildSouth(WorldInfo& info, uint32_t seed) {
     noise::Rng rng(seed ^ 0x50C7Bu);
     auto gh = [](float x, float z) { return terrainHeight(x, z) * VPM; };
     auto ground = [&](float x, float z) { return vec3(x * VPM, gh(x, z), z * VPM); };
-
-    // ---- trees: the forest runs on in the west and thins into moor; birches and dead trees by the water ----
-    int trees = 0;
-    float cell = 7.4f;
-    for (float gz = kOldZ + 1.f; gz < kWorldZ - 3.f; gz += cell) for (float gx = 2.f; gx < kWorldX - 3.f; gx += cell) {
-        float x = gx + rng.range(0.5f, cell - 0.5f), z = gz + rng.range(0.5f, cell - 0.5f);
-        uint32_t pick = rng.next();
-        if (x > kWorldX - 2.5f || z > kWorldZ - 2.5f || keepClear(x, z, 2.2f) || hillAmount(x, z) > 0.15f || torAmount(x, z) > 0.05f) continue;
-        float h = terrainHeight(x, z), dl = lakeDist(x, z);
-        float wood = fbm2(x * 0.035f + 31.f, z * 0.035f, 3) + (x < 70.f ? 0.22f : -0.12f) - 0.25f * smoothstep(110.f, 150.f, z);
-        if (dl < 9.f) {
-            if ((pick & 3) == 0) makeDeadTree(rng, x, z, h); else if ((pick & 3) == 1) makeBirch(rng, x, z, h); else continue;
-        } else if (wood > 0.02f) {
-            if ((pick & 15) < 2) continue;
-            if (((pick >> 4) & 7) == 0) makeBirch(rng, x, z, h);
-            else makeTree(rng, x, z, h, ((pick >> 8) & 7) < 4, ((pick >> 12) & 15) == 0 ? (uint8_t)Mat::Blossom : (uint8_t)0);
-            if (((pick >> 16) & 3) == 0) {
-                int nm = rng.irange(2, 5);
-                for (int i = 0; i < nm; ++i) {
-                    float a = rng.f() * 6.28f, d = rng.range(0.6f, 1.4f);
-                    addPrim(P_MUSHROOM, ground(x + std::cos(a) * d, z + std::sin(a) * d), vec3(0), rng.range(2.5f, 6.f), rng.range(3.f, 7.f), Mat::MushCap, 0, rng.next());
-                }
-            }
-        } else {
-            if ((pick & 7) == 0) makeBirch(rng, x, z, h);                    // a lone tree on the moor
-            else if ((pick & 7) == 1) makeDeadTree(rng, x, z, h);
-            else continue;
-        }
-        ++trees;
-    }
-    // ---- boulders (many and large about the tors), gorse, ferns, pebbles, twigs ----
-    for (int i = 0; i < 120; ++i) {
-        bool nearTor = i < 50;
-        vec2 c = (i & 1) ? kTorB : kTorA;
-        float x = nearTor ? c.x + rng.range(-15.f, 15.f) : rng.range(3, 150), z = nearTor ? c.y + rng.range(-15.f, 15.f) : rng.range(kOldZ + 2.f, kWorldZ - 3.f);
-        if (x < 3 || x > 150 || z < kOldZ || z > kWorldZ - 3.f || keepClear(x, z, 1.2f)) continue;
-        float h = terrainHeight(x, z), r = rng.range(0.35f, nearTor ? 1.7f : 1.2f);
-        vec3 radii = vec3(r * rng.range(0.9f, 1.4f), r * rng.range(0.55f, 0.95f), r * rng.range(0.9f, 1.4f)) * VPM;
-        addPrim(P_ROCK, vec3(x, h - r * 0.2f, z) * VPM, radii, 0, 0, Mat::Stone, 0, rng.next());
-    }
-    for (int i = 0; i < 110; ++i) {
-        float x = rng.range(3, 150), z = rng.range(kOldZ + 1.f, kWorldZ - 3.f);
-        if (keepClear(x, z, 1.0f) || torAmount(x, z) > 0.2f || hillAmount(x, z) > 0.3f) continue;
-        float h = terrainHeight(x, z), r = rng.range(0.45f, 0.9f);
-        bool gorse = fbm2(x * 0.035f + 31.f, z * 0.035f, 3) + (x < 70.f ? 0.22f : -0.12f) < 0.02f;
-        addPrim(P_BUSH, vec3(x, h + r * 0.35f, z) * VPM, vec3(0), r * VPM, 0, Mat::Leaf0, gorse ? Mat::FlowerYellow : (rng.f() < 0.3f ? Mat::FlowerWhite : 0), rng.next());
-    }
-    for (int i = 0; i < 520; ++i) {
-        float x = rng.range(3, 150), z = rng.range(kOldZ, kWorldZ - 3.f);
-        if (keepClear(x, z, 0.8f) || torAmount(x, z) > 0.1f || hillAmount(x, z) > 0.3f) continue;
-        if (fbm2(x * 0.08f, z * 0.08f, 2) < 0.02f && rng.f() < 0.7f) continue;
-        addPrim(P_FERN, ground(x, z), vec3(0), rng.range(7.f, 15.f), rng.range(5.f, 11.f), Mat::Fern, 0, rng.next());
-    }
-    for (int i = 0; i < 900; ++i) {
-        float x = rng.range(3, 150), z = rng.range(kOldZ, kWorldZ - 3.f);
-        float dp = distToPath(vec2(x, z));
-        if (dp > 3.5f && torAmount(x, z) < 0.02f && rng.f() < 0.75f) continue;
-        if (lakeDist(x, z) < 0.5f) continue;
-        float h = terrainHeight(x, z), r = rng.range(1.6f, 5.0f);
-        addPrim(P_ROCK, vec3(x * VPM, h * VPM + r * 0.2f, z * VPM), vec3(r, r * rng.range(0.5f, 0.8f), r * rng.range(0.7f, 1.2f)), 0, 0, Mat::Pebble, 0, rng.next());
-    }
-    for (int i = 0; i < 12; ++i) {                                         // fallen logs
-        float x = rng.range(5, 148), z = rng.range(kOldZ + 3.f, kWorldZ - 6.f);
-        if (keepClear(x, z, 3.f) || torAmount(x, z) > 0.05f || hillAmount(x, z) > 0.2f) continue;
-        float a = rng.f() * 3.14f, L = rng.range(2.5f, 4.5f), r = rng.range(0.22f, 0.36f);
-        vec2 d(std::cos(a) * L * 0.5f, std::sin(a) * L * 0.5f);
-        float h1 = terrainHeight(x - d.x, z - d.y), h2 = terrainHeight(x + d.x, z + d.y);
-        addPrim(P_LOG, vec3(x - d.x, h1 + r * 0.6f, z - d.y) * VPM, vec3(x + d.x, h2 + r * 0.6f, z + d.y) * VPM, r * VPM, r * 0.9f * VPM, Mat::Bark, 0, rng.next());
-    }
 
     // ---- the stone circle: eleven menhirs, two of them carrying a lintel, round a flat altar stone ----
     {
@@ -1787,28 +1638,35 @@ void buildSouth(WorldInfo& info, uint32_t seed) {
     }
     // ---- a jetty and a hut on the lake shore ----
     {
-        float jx = kLake.x - 17.5f, jz = kLake.y - 2.f;
-        for (int k = 0; k < 40 && lakeDist(jx, jz) > 1.0f; ++k) jx += 0.25f;
+        // on the west shore the jetty runs east into the water (js = 1); on the east shore everything is mirrored
+        const float js = gPlan.jettySide < 0 ? 1.f : -1.f;
+        float jx = kLake.x - js * (12.5f * gPlan.lakeScale + 9.f), jz = kLake.y - 2.f;
+        for (int k = 0; k < 80 && lakeDist(jx, jz) > 1.0f; ++k) jx += js * 0.25f;
         float deck = kWaterY + 0.32f;
-        addPrim(P_BOXM, vec3(jx - 1.5f, deck - 0.08f, jz - 0.7f) * VPM, vec3(jx + 6.2f, deck, jz + 0.7f) * VPM, 0, 0, Mat::Plank, BS_PLANKS_Z, rng.next());
+        auto bx = [&](PrimType t, vec3 lo, vec3 hi, uint8_t mat, int style) {       // a box given with x relative to an origin and mirrored by js
+            addPrim(t, vec3(std::min(lo.x, hi.x), lo.y, lo.z) * VPM, vec3(std::max(lo.x, hi.x), hi.y, hi.z) * VPM, 0, 0, mat, (uint8_t)style, rng.next());
+        };
+        bx(P_BOXM, vec3(jx - js * 1.5f, deck - 0.08f, jz - 0.7f), vec3(jx + js * 6.2f, deck, jz + 0.7f), Mat::Plank, BS_PLANKS_Z);
         for (int i = 0; i < 4; ++i) for (int sgn = -1; sgn <= 1; sgn += 2) {
-            vec3 b = vec3(jx - 0.6f + i * 2.1f, kWaterY - 1.4f, jz + sgn * 0.62f) * VPM;
+            vec3 b = vec3(jx + js * (-0.6f + i * 2.1f), kWaterY - 1.4f, jz + sgn * 0.62f) * VPM;
             addPrim(P_BEAM, b, b + vec3(0, (i == 3 ? 2.3f : 1.75f) * VPM, 0), 2.6f, 2.6f, Mat::PlankDark, 0, rng.next());
         }
-        vec3 lp = vec3(jx + 5.7f, deck + 0.9f, jz + 0.62f);
+        vec3 lp = vec3(jx + js * 5.7f, deck + 0.9f, jz + 0.62f);
         info.lights.push_back({ lp, kLampLight * 0.8f });
         addPrim(P_BOXM, (lp - vec3(0.08f, 0.2f, 0.08f)) * VPM, (lp + vec3(0.08f, 0.0f, 0.08f)) * VPM, 0, 0, Mat::WindowGlow, BS_PLAIN, rng.next());
         // the fisher's hut
-        float hx = jx - 5.5f, hz = jz + 3.f, hy = terrainHeight(hx, hz);
-        auto hb = [&](int style, uint8_t mat, float x0, float y0, float z0, float x1, float y1, float z1) { addPrim(P_BOXM, vec3(hx + x0, hy + y0, hz + z0) * VPM, vec3(hx + x1, hy + y1, hz + z1) * VPM, 0, 0, mat, (uint8_t)style, rng.next()); };
-        hb(BS_PLANKS_Y, Mat::Plank, -1.7f, -0.4f, -1.4f, 1.7f, 2.1f, 1.4f);
-        addPrim(P_AIR, vec3(hx - 1.55f, hy + 0.05f, hz - 1.25f) * VPM, vec3(hx + 1.55f, hy + 2.1f, hz + 1.25f) * VPM, 0, 0, 0, 0, rng.next());
-        addPrim(P_AIR, vec3(hx + 1.5f, hy + 0.05f, hz - 0.45f) * VPM, vec3(hx + 1.75f, hy + 1.8f, hz + 0.45f) * VPM, 0, 0, 0, 0, rng.next());   // door toward the jetty
-        hb(BS_PLANKS_X, Mat::Plank, -1.55f, 0.0f, -1.25f, 1.55f, 0.05f, 1.25f);
-        hb(BS_WINDOW, 0, -0.35f, 0.9f, -1.42f, 0.35f, 1.6f, -1.36f);
+        float hx = jx - js * 5.5f, hz = jz + 3.f, hy = terrainHeight(hx, hz);
+        auto hb = [&](PrimType t, int style, uint8_t mat, float x0, float y0, float z0, float x1, float y1, float z1) {
+            bx(t, vec3(hx + js * x0, hy + y0, hz + z0), vec3(hx + js * x1, hy + y1, hz + z1), mat, style);
+        };
+        hb(P_BOXM, BS_PLANKS_Y, Mat::Plank, -1.7f, -0.4f, -1.4f, 1.7f, 2.1f, 1.4f);
+        hb(P_AIR, 0, 0, -1.55f, 0.05f, -1.25f, 1.55f, 2.1f, 1.25f);
+        hb(P_AIR, 0, 0, 1.5f, 0.05f, -0.45f, 1.75f, 1.8f, 0.45f);                 // door toward the jetty
+        hb(P_BOXM, BS_PLANKS_X, Mat::Plank, -1.55f, 0.0f, -1.25f, 1.55f, 0.05f, 1.25f);
+        hb(P_BOXM, BS_WINDOW, 0, -0.35f, 0.9f, -1.42f, 0.35f, 1.6f, -1.36f);
         addPrim(P_ROOF, vec3(hx, hy + 2.1f, hz) * VPM, vec3(0), 2.5f * VPM, 1.5f * VPM, Mat::Thatch, 1, rng.next());
-        hb(BS_CRATE, 0, 1.9f, 0.0f, 1.0f, 2.5f, 0.6f, 1.6f);
-        addPrim(P_CYLM, vec3(hx + 2.2f, hy, hz - 1.3f) * VPM, vec3(0), 11, 34, Mat::Plank, CS_BARREL, rng.next());
+        hb(P_BOXM, BS_CRATE, 0, 1.9f, 0.0f, 1.0f, 2.5f, 0.6f, 1.6f);
+        addPrim(P_CYLM, vec3(hx + js * 2.2f, hy, hz - 1.3f) * VPM, vec3(0), 11, 34, Mat::Plank, CS_BARREL, rng.next());
         info.lights.push_back({ vec3(hx, hy + 1.5f, hz), vec3(1.6f, 1.0f, 0.4f) });
     }
 
@@ -2019,7 +1877,7 @@ void buildSouth(WorldInfo& info, uint32_t seed) {
         box(BS_PLAIN, Mat::RuneGlow, gx - 0.15f, d3 + 1.9f, -1.86f, gx - 0.05f, d3 + 1.98f, -1.8f); box(BS_PLAIN, Mat::RuneGlow, gx + 0.05f, d3 + 1.9f, -1.86f, gx + 0.15f, d3 + 1.98f, -1.8f);
         box(BS_PLAIN, Mat::DungeonStoneDark, gx - 0.42f, d3 + 0.9f, -1.75f, gx + 0.42f, d3 + 1.5f, -1.4f);
     }
-    sconce(35.35f, d3 + 1.3f, -5.f); sconce(39.75f, d3 + 1.3f, -7.f, 0.7f);
+    sconce(35.22f, d3 + 1.6f, -3.4f); sconce(39.75f, d3 + 1.3f, -7.f, 0.7f);
     web(35.4f, d3 + 2.6f, -8.6f, vec3(1, 0.4f, 1));
     // -- the deep hall: rune channels in the floor, a hoard, a throne of stone
     for (int i = 0; i < 3; ++i) { pillar(31.f + i * 6.f, d3, 8.5f, 4.6f, 0.5f); pillar(31.f + i * 6.f, d3, 17.5f, 4.6f, 0.5f); }
@@ -2049,89 +1907,155 @@ void buildSouth(WorldInfo& info, uint32_t seed) {
     // corridor sconces
     sconce(-11.f, d1 + 1.4f, -0.94f, 0.6f); sconce(-3.06f, d1 + 1.4f, 7.f, 0.6f); sconce(4.f, d1 + 1.4f, 13.06f, 0.6f);
     sconce(22.06f, d2 + 1.4f, 6.f, 0.6f); sconce(11.f, d2 + 1.4f, -10.94f, 0.6f); sconce(36.56f, d3 + 1.4f, 2.f, 0.6f);
-    printf("  south: %d trees, the stone circle, the abbey and a dungeon of %zu rooms and passages\n", trees, rooms.size());
+    printf("  the stone circle, the abbey and a dungeon of %zu rooms and passages\n", rooms.size());
 }
 
+// Trees and ground clutter over the whole land. What grows where follows the plan's biome fields:
+// woodland (dense oak and pine), meadow (scattered trees, birches by the water, blossom) and heather moor
+// (a lone birch or a dead tree here and there).
 void placeTrees(Gen& g, uint32_t seed) {
     noise::Rng rng(seed ^ 0xA5A5u);
-    float cell = 7.2f;
-    int n = 0;
-    for (float gz = 2.f; gz < 76.f; gz += cell) for (float gx = 2.f; gx < 76.f; gx += cell) {
+    auto gh = [](float x, float z) { return terrainHeight(x, z) * VPM; };
+    auto ground = [&](float x, float z) { return vec3(x * VPM, gh(x, z), z * VPM); };
+    const float X1 = kWorldX - 2.6f, Z1 = kWorldZ - 2.6f;
+    const float area = kWorldX * kWorldZ / (153.6f * 153.6f);        // clutter counts below are for the 154 m land
+    auto count = [&](int n) { return (int)(n * area); };
+    auto mushrooms = [&](float x, float z) {
+        int nm = rng.irange(2, 5);
+        for (int i = 0; i < nm; ++i) {
+            float a = rng.f() * 6.28f, d = rng.range(0.6f, 1.4f);
+            addPrim(P_MUSHROOM, ground(x + std::cos(a) * d, z + std::sin(a) * d), vec3(0), rng.range(2.5f, 6.f), rng.range(3.f, 7.f), Mat::MushCap, 0, rng.next());
+        }
+    };
+    const vec2 mouth(kEntrance.x, kEntrance.z);
+    int n = 0, nForest = 0, nMeadow = 0, nMoor = 0;
+    float cell = 7.3f;
+    for (float gz = 2.f; gz < Z1; gz += cell) for (float gx = 2.f; gx < X1; gx += cell) {
         float x = gx + rng.range(0.5f, cell - 0.5f), z = gz + rng.range(0.5f, cell - 0.5f);
+        uint32_t pick = rng.next();
+        float roll = rng.f();
+        if (x > X1 || z > Z1) continue;
+        vec2 p(x, z);
         float hill;
         float h = terrainHeight(x, z, &hill);
-        if (x < 2 || z < 2 || x > 74.8f || z > 74.8f) continue;
-        if (hill > 0.15f) { if (hill < 0.9f || rng.f() > 0.35f) continue; }
-        if (distToPath(vec2(x, z)) < 2.8f) continue;
-        if (length(vec2(x, z) - kSpawn) < 5.f) continue;
-        if (length(vec2(x, z) - vec2(kEntrance.x, kEntrance.z)) < 8.f) continue;
-        if (rng.f() < 0.12f) continue;
-        bool pine = rng.f() < 0.4f || hill > 0.5f;
-        makeTree(rng, x, z, h, pine);
-        // mushrooms near some trees
-        if (rng.f() < 0.35f) {
-            int nm = rng.irange(2, 5);
-            for (int i = 0; i < nm; ++i) {
-                float a = rng.f() * 6.28f, d = rng.range(0.6f, 1.4f);
-                float mx = x + std::cos(a) * d, mz = z + std::sin(a) * d;
-                float mh = terrainHeight(mx, mz);
-                addPrim(P_MUSHROOM, vec3(mx, mh, mz) * VPM, vec3(0), rng.range(2.5f, 6.f), rng.range(3.f, 7.f), Mat::MushCap, 0, rng.next());
-            }
+        if (length(p - kSpawn) < 5.f || length(p - mouth) < 8.f || torAmount(x, z) > 0.05f) continue;
+        if (hill > 0.15f) {                                              // a few pines on the hill top
+            if (hill < 0.9f || roll > 0.35f || distToPath(p) < 2.8f) continue;
+            makeTree(rng, x, z, h, true);
+            ++n; ++nForest;
+            continue;
+        }
+        float forest;
+        Biome b = biomeAt(x, z, &forest);
+        if (keepClear(x, z, 2.2f, b == B_FOREST ? 1.2f : 2.2f) || castleBox(x, z) < 13.5f) continue;
+        if (lakeDist(x, z) < 9.f) {                                      // the marsh: dead trees and birches
+            if ((pick & 3) == 0) makeDeadTree(rng, x, z, h); else if ((pick & 3) == 1) makeBirch(rng, x, z, h); else continue;
+        } else if (b == B_FOREST) {
+            if (roll < 0.12f || (forest < 0.12f && rng.f() > 0.35f + forest * 5.f)) continue;    // the wood thins toward its edge
+            makeTree(rng, x, z, h, ((pick >> 8) & 255) < 102 || hill > 0.5f);
+            if (((pick >> 16) & 255) < 90) mushrooms(x, z);
+            ++nForest;
+        } else if (b == B_MEADOW) {
+            if ((pick & 15) < 4) continue;
+            if (channelAt(x, z).d < 11.f || ((pick >> 4) & 7) == 0) makeBirch(rng, x, z, h);
+            else makeTree(rng, x, z, h, ((pick >> 8) & 7) < 3, ((pick >> 12) & 7) == 0 ? (uint8_t)Mat::Blossom : (uint8_t)0);
+            if (((pick >> 16) & 3) == 0) mushrooms(x, z);
+            ++nMeadow;
+        } else {
+            if ((pick & 7) == 0) makeBirch(rng, x, z, h);                // a lone tree on the moor
+            else if ((pick & 7) == 1) makeDeadTree(rng, x, z, h);
+            else continue;
+            ++nMoor;
         }
         ++n;
     }
-    // boulders
-    for (int i = 0; i < 34; ++i) {
-        float x = rng.range(3, 74), z = rng.range(3, 74);
-        if (distToPath(vec2(x, z)) < 2.0f || length(vec2(x, z) - kSpawn) < 4.f) continue;
-        float h = terrainHeight(x, z);
-        float r = rng.range(0.35f, 1.3f);
+    // ---- boulders: everywhere, and many large ones about the tors ----
+    for (int i = 0; i < count(150) + 25 * (int)gPlan.tors.size(); ++i) {
+        int ti = i - count(150);
+        float x, z;
+        if (ti >= 0) { vec2 c = gPlan.tors[ti % gPlan.tors.size()].c; x = c.x + rng.range(-15.f, 15.f); z = c.y + rng.range(-15.f, 15.f); }
+        else { x = rng.range(3.f, X1); z = rng.range(3.f, Z1); }
+        if (x < 3 || x > X1 || z < 3 || z > Z1 || keepClear(x, z, 1.0f) || length(vec2(x, z) - kSpawn) < 4.f) continue;
+        float h = terrainHeight(x, z), r = rng.range(0.35f, ti >= 0 ? 1.7f : 1.25f);
         if (hillAmount(x, z) > 0.4f) r *= 1.4f;
-        vec3 radii = vec3(r * rng.range(0.9f, 1.4f), r * rng.range(0.55f, 0.9f), r * rng.range(0.9f, 1.4f)) * VPM;
+        vec3 radii = vec3(r * rng.range(0.9f, 1.4f), r * rng.range(0.55f, 0.95f), r * rng.range(0.9f, 1.4f)) * VPM;
         addPrim(P_ROCK, vec3(x, h - r * 0.2f, z) * VPM, radii, 0, 0, Mat::Stone, 0, rng.next());
     }
-    // bushes
-    for (int i = 0; i < 40; ++i) {
-        float x = rng.range(3, 74), z = rng.range(3, 74);
-        if (distToPath(vec2(x, z)) < 1.8f || hillAmount(x, z) > 0.3f) continue;
-        float h = terrainHeight(x, z);
-        float r = rng.range(0.5f, 0.95f);
-        addPrim(P_BUSH, vec3(x, h + r * 0.35f, z) * VPM, vec3(0), r * VPM, 0, Mat::Leaf0, rng.f() < 0.3f ? Mat::FlowerWhite : 0, rng.next());
+    // ---- bushes: gorse on the moor, some in flower or with berries elsewhere ----
+    for (int i = 0; i < count(210); ++i) {
+        float x = rng.range(3.f, X1), z = rng.range(3.f, Z1);
+        if (keepClear(x, z, 0.8f) || torAmount(x, z) > 0.2f || hillAmount(x, z) > 0.3f) continue;
+        float h = terrainHeight(x, z), r = rng.range(0.45f, 0.95f);
+        uint32_t k = rng.next() % 5u;
+        uint8_t flower = biomeAt(x, z) == B_MOOR ? (uint8_t)Mat::FlowerYellow
+                       : (k == 0 ? (uint8_t)Mat::FlowerWhite : (k == 1 ? (uint8_t)Mat::Fruit : (k == 2 ? (uint8_t)Mat::Blossom : (uint8_t)0)));
+        addPrim(P_BUSH, vec3(x, h + r * 0.35f, z) * VPM, vec3(0), r * VPM, 0, Mat::Leaf0, flower, rng.next());
     }
-    // ferns in the shade, pebbles, fallen twigs
-    for (int i = 0; i < 420; ++i) {
-        float x = rng.range(3, 74), z = rng.range(3, 74);
-        if (distToPath(vec2(x, z)) < 1.6f || hillAmount(x, z) > 0.3f || length(vec2(x, z) - vec2(kEntrance.x, kEntrance.z)) < 4.f) continue;
-        if (fbm2(x * 0.08f, z * 0.08f, 2) < 0.02f && rng.f() < 0.7f) continue;       // mostly on the leaf litter under trees
-        float h = terrainHeight(x, z);
-        addPrim(P_FERN, vec3(x, h, z) * VPM, vec3(0), rng.range(7.f, 15.f), rng.range(5.f, 11.f), Mat::Fern, 0, rng.next());
+    // ---- ferns in the shade ----
+    for (int i = 0; i < count(1350); ++i) {
+        float x = rng.range(3.f, X1), z = rng.range(3.f, Z1);
+        if (keepClear(x, z, 0.4f) || castleBox(x, z) < 10.f || torAmount(x, z) > 0.1f || hillAmount(x, z) > 0.3f || length(vec2(x, z) - mouth) < 4.f) continue;
+        if (fbm2(x * 0.08f, z * 0.08f, 2) < 0.02f && rng.f() < 0.72f) continue;       // mostly on the leaf litter under trees
+        addPrim(P_FERN, ground(x, z), vec3(0), rng.range(7.f, 15.f), rng.range(5.f, 11.f), Mat::Fern, 0, rng.next());
     }
-    for (int i = 0; i < 700; ++i) {
-        float x = rng.range(3, 74), z = rng.range(3, 74);
-        float dp = distToPath(vec2(x, z));
-        if (dp > 3.5f && rng.f() < 0.7f) continue;
-        if (hillAmount(x, z) > 0.3f) continue;
-        float h = terrainHeight(x, z), r = rng.range(1.6f, 5.0f);
-        addPrim(P_ROCK, vec3(x * VPM, h * VPM + r * 0.2f, z * VPM), vec3(r, r * rng.range(0.5f, 0.8f), r * rng.range(0.7f, 1.2f)), 0, 0, Mat::Pebble, 0, rng.next());
+    // ---- pebbles: along the roads, the river banks, the moat and the tors ----
+    for (int i = 0; i < count(2500); ++i) {
+        float x = rng.range(3.f, X1), z = rng.range(3.f, Z1);
+        float dp = std::min(distToPath(vec2(x, z)), std::fabs(channelAt(x, z).d - 3.6f));
+        if (dp > 3.2f && torAmount(x, z) < 0.02f && rng.f() < 0.75f) continue;
+        if (castleBox(x, z) < 0.5f || lakeDist(x, z) < 0.5f || hillAmount(x, z) > 0.3f) continue;
+        float r = rng.range(1.6f, 5.0f);
+        addPrim(P_ROCK, ground(x, z) + vec3(0, r * 0.2f, 0), vec3(r, r * rng.range(0.5f, 0.8f), r * rng.range(0.7f, 1.2f)), 0, 0, Mat::Pebble, 0, rng.next());
     }
-    for (int i = 0; i < 160; ++i) {
-        float x = rng.range(4, 72), z = rng.range(4, 72);
-        if (distToPath(vec2(x, z)) < 1.4f || hillAmount(x, z) > 0.25f) continue;
-        float a = rng.f() * 3.14f, L = rng.range(0.35f, 1.0f), r = rng.range(0.9f, 1.7f);
+    // ---- twigs under the trees and a few fallen logs ----
+    for (int i = 0; i < count(500); ++i) {
+        float x = rng.range(4.f, X1 - 1.f), z = rng.range(4.f, Z1 - 1.f);
+        bool big = i < count(26);
+        if (keepClear(x, z, big ? 3.f : 0.6f) || hillAmount(x, z) > 0.2f || torAmount(x, z) > 0.05f) continue;
+        if (!big && biomeAt(x, z) == B_MOOR) continue;
+        float a = rng.f() * 3.14f, L = big ? rng.range(2.4f, 4.5f) : rng.range(0.35f, 1.0f), r = big ? rng.range(0.2f, 0.36f) * VPM : rng.range(0.9f, 1.7f);
         vec2 d(std::cos(a) * L * 0.5f, std::sin(a) * L * 0.5f);
-        float h1 = terrainHeight(x - d.x, z - d.y), h2 = terrainHeight(x + d.x, z + d.y);
-        addPrim(P_LOG, vec3((x - d.x) * VPM, h1 * VPM + r * 0.5f, (z - d.y) * VPM), vec3((x + d.x) * VPM, h2 * VPM + r * 0.5f, (z + d.y) * VPM), r, r * 0.6f, Mat::Bark, 0, rng.next());
+        addPrim(P_LOG, ground(x - d.x, z - d.y) + vec3(0, r * 0.55f, 0), ground(x + d.x, z + d.y) + vec3(0, r * 0.55f, 0), r, r * (big ? 0.9f : 0.6f), Mat::Bark, 0, rng.next());
     }
-    // fallen logs
-    for (int i = 0; i < 6; ++i) {
-        float x = rng.range(5, 70), z = rng.range(5, 50);
-        if (distToPath(vec2(x, z)) < 3.f || hillAmount(x, z) > 0.2f) continue;
-        float a = rng.f() * 3.14f, L = rng.range(2.5f, 4.5f), r = rng.range(0.22f, 0.36f);
-        vec2 d(std::cos(a) * L * 0.5f, std::sin(a) * L * 0.5f);
-        float h1 = terrainHeight(x - d.x, z - d.y), h2 = terrainHeight(x + d.x, z + d.y);
-        addPrim(P_LOG, vec3(x - d.x, h1 + r * 0.6f, z - d.y) * VPM, vec3(x + d.x, h2 + r * 0.6f, z + d.y) * VPM, r * VPM, r * 0.9f * VPM, Mat::Bark, 0, rng.next());
+    // ---- tall flower spikes in the woods and meadows ----
+    static const uint8_t spikes[5] = { Mat::Blossom, Mat::FlowerBlue, Mat::FlowerWhite, Mat::FlowerYellow, Mat::FlowerRed };
+    for (int i = 0; i < count(260); ++i) {
+        float x = rng.range(3.f, X1), z = rng.range(3.f, Z1);
+        if (keepClear(x, z, 0.3f) || hillAmount(x, z) > 0.25f || torAmount(x, z) > 0.05f || biomeAt(x, z) == B_MOOR) continue;
+        uint8_t col = spikes[rng.next() % 5u];
+        int cnt = rng.irange(3, 8);
+        for (int k = 0; k < cnt; ++k) {
+            float sx = x + rng.range(-0.5f, 0.5f), sz = z + rng.range(-0.5f, 0.5f);
+            addPrim(P_STALK, ground(sx, sz), vec3(0), 0, rng.range(16.f, 34.f), col, 0, rng.next());
+        }
     }
-    printf("  placed %d trees, %zu primitives\n", n, gPrims.size());
+    // ---- stumps with roots and mushrooms ----
+    for (int i = 0; i < count(46); ++i) {
+        float x = rng.range(4.f, X1 - 1.f), z = rng.range(4.f, Z1 - 1.f);
+        if (keepClear(x, z, 1.2f) || hillAmount(x, z) > 0.2f || torAmount(x, z) > 0.05f || biomeAt(x, z) == B_MOOR) continue;
+        vec3 g0 = ground(x, z);
+        float R = rng.range(9.f, 15.f), H = rng.range(9.f, 20.f);
+        addPrim(P_CYLM, g0 - vec3(0, 6, 0), vec3(0), R, H + 6, 0, CS_STUMP, rng.next());
+        for (int k = 0; k < 4; ++k) {
+            float a = k * 1.571f + rng.f();
+            addPrim(P_TRUNK, g0 + vec3(0, 5, 0), g0 + vec3(std::cos(a) * R * 2.1f, -5, std::sin(a) * R * 2.1f), R * 0.38f, 1.5f, Mat::Bark, 0, rng.next());
+        }
+        for (int k = 0; k < 3; ++k) {
+            float a = rng.f() * 6.28f;
+            addPrim(P_MUSHROOM, ground(x + std::cos(a) * (R + 5) / VPM, z + std::sin(a) * (R + 5) / VPM), vec3(0), rng.range(2.f, 4.f), rng.range(2.f, 5.f), Mat::MushCap, 0, rng.next());
+        }
+    }
+    // ---- saplings in the clearings ----
+    for (int i = 0; i < count(90); ++i) {
+        float x = rng.range(3.f, X1), z = rng.range(3.f, Z1);
+        if (keepClear(x, z, 1.5f) || hillAmount(x, z) > 0.2f || torAmount(x, z) > 0.05f || castleBox(x, z) < 12.f || biomeAt(x, z) == B_MOOR) continue;
+        float h = terrainHeight(x, z);
+        uint32_t s = rng.next();
+        vec3 base = vec3(x, h - 0.1f, z) * VPM, top = base + vec3(rng.range(-6, 6), rng.range(0.9f, 1.7f) * VPM, rng.range(-6, 6));
+        addPrim(P_TRUNK, base, top, 2.2f, 1.2f, Mat::Bark, 0, s);
+        addPrim(P_LEAVES, top + vec3(0, 6, 0), vec3(0), rng.range(0.32f, 0.55f) * VPM, 0, Mat::Leaf2, 0, s + 1);
+    }
+    printf("  placed %d trees (%d woodland, %d meadow, %d moor), %zu primitives\n", n, nForest, nMeadow, nMoor, gPrims.size());
 }
 
 void buildColumns(Gen& g, int threads) {
@@ -2146,7 +2070,7 @@ void buildColumns(Gen& g, int threads) {
                 float h = terrainHeight(mx, mz, &hill);
                 Column c{ h * VPM, S_GRASS, 0, 0, 0, 0, 0 };
                 bool special = false;
-                if (mx > 82.f || mz > kOldZ - 14.f) {
+                if (gPlan.waterNear(mx, mz)) {
                     float dB = castleBox(mx, mz);
                     vec2 q = abs(vec2(mx, mz) - kCastle);
                     if (dB <= 0.15f) {
@@ -2203,20 +2127,20 @@ void buildColumns(Gen& g, int threads) {
                 else if (dp < 1.1f + 0.3f * perlin2(mx * 0.5f, mz * 0.5f)) c.surf = S_PATH;
                 else if (fbm2(mx * 0.08f, mz * 0.08f, 2) > 0.18f) c.surf = S_LITTER;
                 bool heath = false;
-                if (!special && mz > kOldZ - 4.f && (c.surf == S_GRASS || c.surf == S_LITTER)) {
-                    float south = smoothstep(kOldZ - 4.f, kOldZ + 8.f, mz + 5.f * perlin2(mx * 0.07f, 3.f));
+                if (!special && (c.surf == S_GRASS || c.surf == S_LITTER)) {
                     float da = length((vec2(mx, mz) - kAbbey) / vec2(1.25f, 1.f));
-                    float dl = lakeDist(mx, mz);
+                    float dl = gPlan.waterNear(mx, mz) ? lakeDist(mx, mz) : 1e9f;
+                    auto onMoor = [&]() { return gPlan.forest(mx, mz) <= 0 && gPlan.moor(mx, mz) + 0.07f * perlin2(mx * 0.21f, mz * 0.21f) > 0; };
                     if (da < 8.2f) {                                         // the abbey floor and yard
                         special = true; c.surf = S_FLAGS;
                         if ((noise::hash2i(x, z, 61) % 29u) == 0 && fbm2(mx * 0.5f, mz * 0.5f, 2) > 0.1f) c.blade = (uint8_t)(2 + noise::hash2i(x, z, 62) % 5u);
-                    } else if (dl < 9.f + 3.f * perlin2(mx * 0.2f, mz * 0.2f) && south > 0.5f) {   // the marsh round the lake
+                    } else if (dl < 9.f + 3.f * perlin2(mx * 0.2f, mz * 0.2f)) {   // the marsh round the lake
                         special = true; c.surf = S_PEAT;
                         uint32_t hh = noise::hash2i(x, z, 63);
                         float clump = fbm2(mx * 0.3f + 7.f, mz * 0.3f, 2);
                         if (clump > -0.12f && (hh & 3) != 0) { c.kind = 4; c.blade = (uint8_t)(5 + (hh >> 8) % (clump > 0.15f ? 14u : 7u)); }
                         else if ((hh & 31) == 0) { c.blade = 3; c.flower = Mat::FlowerWhite; }           // bog cotton
-                    } else if (south > 0.5f && fbm2(mx * 0.05f + 11.f, mz * 0.05f, 3) > -0.06f) heath = true;
+                    } else if (fbm2(mx * 0.05f + 11.f, mz * 0.05f, 3) > -0.06f && onMoor()) heath = true;
                 }
                 if (heath) {                                                 // heather moor: purple in bloom, with grass between
                     c.surf = fbm2(mx * 0.2f, mz * 0.2f, 2) > 0.3f ? S_LITTER : S_GRASS;
@@ -2480,8 +2404,8 @@ void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
         if (e.type == 2) continue;
         vec3 c = e.type == 1 ? e.a : (e.a + e.b) * 0.5f;
         vec3 ext = e.type == 1 ? e.b : vec3(std::max(std::fabs(e.b.x - e.a.x), 60.f), 0, std::max(std::fabs(e.b.z - e.a.z), 60.f)) * 0.5f;
-        bool grotto = e.type == 1 && std::fabs(e.a.x / VPM - 61.f) < 1.f;
-        bool lair = e.type == 1 && std::fabs(e.a.x / VPM - 24.f) < 1.f;
+        bool grotto = &e == &gCave[gGrotto];
+        bool lair = &e == &gCave[gLair];
         int nSpikes = e.type == 1 ? 26 : 6;
         for (int i = 0; i < nSpikes; ++i) {
             vec3 o = c + vec3(rng.range(-0.8f, 0.8f) * ext.x, 0, rng.range(-0.8f, 0.8f) * ext.z);
@@ -2563,13 +2487,17 @@ void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
         }
     }
     // A pair of torches flanking the cave mouth.
-    for (int s = -1; s <= 1; s += 2) {
-        vec3 o = vec3(kEntrance.x, 12.3f, kEntrance.z + 1.5f) * VPM;
-        RayHit h = w.raycast(o / VPM, vec3((float)s, 0, 0), 6.f);
-        if (!h.hit) continue;
-        vec3 tp = vec3(h.voxel) + vec3(0.5f) - vec3(s * 4.f, 6, 0);
-        mk(P_TORCH, tp, vec3(0), 0, 0, Mat::TorchWood);
-        info.lights.push_back({ (tp + vec3(-s * 6.f, 19, 0)) / VPM, vec3(3.2f, 1.5f, 0.45f) });
+    {
+        vec2 in = gPlan.caveDir(vec2(0, 1)), sd = gPlan.caveDir(vec2(1, 0));       // into the hill, and across the mouth
+        for (int k = -1; k <= 1; k += 2) {
+            vec3 side(sd.x * k, 0, sd.y * k);
+            vec3 o = vec3(kEntrance.x + in.x * 1.5f, 12.3f, kEntrance.z + in.y * 1.5f);
+            RayHit h = w.raycast(o, side, 6.f);
+            if (!h.hit) continue;
+            vec3 tp = vec3(h.voxel) + vec3(0.5f) - side * 4.f - vec3(0, 6, 0);
+            mk(P_TORCH, tp, vec3(0), 0, 0, Mat::TorchWood);
+            info.lights.push_back({ (tp + vec3(0, 19, 0) - side * 6.f) / VPM, vec3(3.2f, 1.5f, 0.45f) });
+        }
     }
     // ---- second pass: mine timbers and hanging roots near the mouth, cobwebs, the troll's hoard ----
     int webs = 0, frames = 0;
@@ -2618,7 +2546,7 @@ void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
         }
     }
     {
-        RayHit h = w.raycast(vec3(26.6f, 5.6f, 39.4f), vec3(0, -1, 0), 8.f);
+        RayHit h = w.raycast(gCave[gLair].a / VPM + vec3(2.6f, 0, -2.6f), vec3(0, -1, 0), 8.f);
         if (h.hit) {
             vec3 hp = vec3(h.voxel) + vec3(0.5f, 1.f, 0.5f);
             Prim heap{ P_ROCK, hp + vec3(0, 1, 0), vec3(30, 9, 24), 0, 0, Mat::Gold, 0, rng.next() }; finishPrim(heap); deco.push_back(heap);
@@ -2649,14 +2577,30 @@ namespace worldgen {
 
 glm::ivec3 demoWorldSize() { return ivec3(6144, 1280, 6144); }
 
+const Plan& plan(uint32_t seed) {
+    static bool have = false;
+    if (!have || gPlan.seed != seed) {
+        ivec3 dim = demoWorldSize();
+        gPlan = makePlan(seed, dim.x / VPM, dim.z / VPM);
+        buildCaves();
+        have = true;
+        const Plan& p = gPlan;
+        if (p.attempt >= 0) printf("[worldgen] seed %u: layout found on try %d\n", seed, p.attempt + 1);
+        printf("[worldgen] castle (%.0f, %.0f), abbey and dungeon (%.0f, %.0f), cave hill (%.0f, %.0f) with its mouth at (%.0f, %.0f), camp (%.0f, %.0f),\n"
+               "           lake (%.0f, %.0f), stone circle (%.0f, %.0f), %zu tors, %zu fords\n",
+               p.castle.x, p.castle.y, p.abbey.x, p.abbey.y, p.hill.x, p.hill.y, kEntrance.x, kEntrance.z, p.spawn.x, p.spawn.y,
+               p.lake.x, p.lake.y, p.circle.x, p.circle.y, p.tors.size(), p.fords.size());
+    }
+    return gPlan;
+}
+
 void generate(VoxelWorld& world, WorldInfo& info, uint32_t seed, int threads) {
     auto t0 = std::chrono::steady_clock::now();
     if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
-    noise::init(seed);
+    plan(seed);
     world.init(demoWorldSize());
     gPrims.clear();
     info.lights.clear();
-    buildCaves();
 
     Gen g;
     g.world = &world;
@@ -2678,44 +2622,100 @@ void generate(VoxelWorld& world, WorldInfo& info, uint32_t seed, int threads) {
     world.computeDistanceField(threads);
     world.computeMasks(threads);
     world.clearDirty();
-    fillSpawns(world, info);
+    fillSpawns(world, info, seed);
     double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     printf("[worldgen] done in %.1fs: %zu pages, %zu bricks, %.1f MB voxel data\n",
            secs, world.pageCount(), world.brickCount(), world.memoryBytes() / 1048576.0);
     printf("[worldgen] fine bricks (1.25 cm): %zu, %.1f MB\n", world.fineCount() - 1, world.fineBits.size() * 4 / 1048576.0);
 }
 
-void fillSpawns(const VoxelWorld& w, WorldInfo& info) {
+void fillSpawns(const VoxelWorld& w, WorldInfo& info, uint32_t seed) {
+    const Plan& P = plan(seed);
+    noise::Rng rng(seed ^ 0x5BA7715u);
     auto at = [&](float x, float z, float fromY) { return vec3(x, groundAt(w, x, z, fromY) + 0.05f, z); };
-    info.spawn = at(kSpawn.x, kSpawn.y, 31.f);
+    auto at2 = [&](vec2 p, float fromY) { return at(p.x, p.y, fromY); };
+    // A free spot on open ground at or near p: not inside a trunk or a boulder, not in the water.
+    auto land = [&](vec2 p) {
+        static const vec2 offs[9] = { {0, 0}, {1.2f, 0}, {-1.2f, 0}, {0, 1.2f}, {0, -1.2f}, {2.2f, 2.2f}, {-2.2f, 2.2f}, {2.2f, -2.2f}, {-2.2f, -2.2f} };
+        for (vec2 o : offs) {
+            vec2 q = clamp(p + o, vec2(3.f), vec2(P.sizeX - 3.f, P.sizeZ - 3.f));
+            float y = terrainHeight(q.x, q.y);
+            if (y < kWaterY) continue;
+            ivec3 v = ivec3(floor(vec3(q.x, y + 0.5f, q.y) * VPM)), v2 = ivec3(floor(vec3(q.x, y + 1.3f, q.y) * VPM));
+            if (w.solid(v.x, v.y, v.z) || w.solid(v2.x, v2.y, v2.z)) continue;
+            return at(q.x, q.y, y + 1.0f);
+        }
+        return at(p.x, p.y, 31.f);
+    };
+    auto pathLen = [](const std::vector<vec2>& l) { float s = 0; for (size_t i = 0; i + 1 < l.size(); ++i) s += length(l[i + 1] - l[i]); return s; };
+    auto pathAt = [](const std::vector<vec2>& l, float s, vec2* nrm = nullptr) {
+        for (size_t i = 0; i + 1 < l.size(); ++i) {
+            float L = length(l[i + 1] - l[i]);
+            if (s <= L || i + 2 == l.size()) { vec2 d = (l[i + 1] - l[i]) / std::max(L, 1e-4f); if (nrm) *nrm = vec2(-d.y, d.x); return l[i] + d * std::min(s, L); }
+            s -= L;
+        }
+        return l.back();
+    };
+    const vec2 C = kCastle, A = kAbbey;
+    info.spawn = land(kSpawn);
+    info.spawnYaw = P.spawnYaw;
     info.caveEntrance = at(kEntrance.x, kEntrance.z, 20.f);
-    info.goblinSpawns = { at(28, 26, 31), at(31, 20, 31), at(40, 22, 31), at(44, 33, 31), at(22, 32, 31),
-                          at(52, 50, 12.5f), at(40, 62, 10.5f), at(28, 44, 8.f), at(21, 39, 8.f) };
-    info.archerSpawns = { at(48, 38, 31), at(59, 39, 31), at(45, 59, 10.5f), at(60, 64, 10.f) };
-    info.trollSpawns = { at(24, 43, 8.f) };
-    // castle garrison: goblins in the yard and at the bridge, archers on the walls and among the graves
-    for (vec3 p : { at(111, 31, 31), at(113, 46, 31), at(116, 29, 31), at(93, 40.5f, 31), at(90, 36, 31), at(90, 59, 31) }) info.goblinSpawns.push_back(p);
-    for (vec3 p : { at(118, 26.8f, 31), at(125, 49.2f, 31), at(106.4f, 40, 31), at(143, 49, 31), at(140.5f, 45, 31) }) info.archerSpawns.push_back(p);
-    info.castle = vec3(kCastle.x, kYardY, kCastle.y);
+    info.castle = vec3(C.x, kYardY, C.y);
+    info.abbeyDoor = vec3(A.x - 10.8f, 14.f, A.y);
+    info.goblinSpawns.clear(); info.archerSpawns.clear(); info.trollSpawns.clear(); info.batSpawns.clear();
+
+    // ---- along the path through the woods, and in the caves ----
+    const float L1 = pathLen(P.pathCave);
+    {
+        const float frac[5] = { 0.26f, 0.34f, 0.5f, 0.66f, 0.42f }, side[5] = { 4.5f, -5.f, -5.5f, 4.f, 8.f };
+        for (int i = 0; i < 5; ++i) {
+            vec2 n, q = pathAt(P.pathCave, L1 * frac[i], &n);
+            vec2 c = q + n * side[i];
+            if (hillAmount(c.x, c.y) > 0.1f || keepClear(c.x, c.y, 0.f, 0.f)) c = q + n * 2.f;
+            info.goblinSpawns.push_back(land(c));
+        }
+    }
+    for (vec3 p : { at2(caveW(-2, -12), 12.5f), at2(caveW(-14, 0), 10.5f), at2(caveW(-26, -18), 8.f), at2(caveW(-33, -23), 8.f) }) info.goblinSpawns.push_back(p);
+    info.archerSpawns = { land(caveW(-6, -25)), land(caveW(5, -24)), at2(caveW(-9, -3), 10.5f), at2(caveW(6, 2), 10.f) };
+    info.trollSpawns = { at2(caveW(-30, -19), 8.f) };
+    // ---- castle garrison: goblins in the yard and at the bridge, archers on the walls and among the graves ----
+    for (vec3 p : { at(C.x - 7, C.y - 7, 31), at(C.x - 5, C.y + 8, 31), at(C.x - 2, C.y - 9, 31), land(C + vec2(-25, 2.5f)), land(C + vec2(-28, -2)), land(P.paddock + vec2(0, 2.5f)) }) info.goblinSpawns.push_back(p);
+    for (vec3 p : { at(C.x, C.y - 11.2f, 31), at(C.x + 7, C.y + 11.2f, 31), at(C.x - 11.6f, C.y + 2, 31), land(P.graveyard), land(P.graveyard + vec2(-2.5f, -4)) }) info.archerSpawns.push_back(p);
     // bats roost under the cave roofs and around the castle towers
-    info.batSpawns.clear();
     auto roost = [&](float x, float y, float z) {
         RayHit h = w.raycast(vec3(x, y, z), vec3(0, 1, 0), 6.f, true);
         info.batSpawns.push_back(vec3(x, h.hit ? std::max(y, h.pos.y - 0.7f) : y + 0.5f, z));
     };
-    roost(42, 9.5f, 63); roost(44.5f, 9.2f, 61); roost(39, 9.2f, 65); roost(61, 9.0f, 66); roost(59, 8.8f, 68.5f);
-    roost(52, 12.3f, 51); roost(24, 6.6f, 42); roost(27, 6.4f, 44.5f);
-    for (int i = 0; i < 4; ++i) info.batSpawns.push_back(vec3(kCastle.x + ((i & 1) ? 11.75f : -11.75f), ((i == 1 || i == 2) ? 28.5f : 25.f), kCastle.y + ((i & 2) ? 11.75f : -11.75f)));
-    info.batSpawns.push_back(vec3(kCastle.x + 5.75f, 27.5f, kCastle.y));
-    info.batSpawns.push_back(vec3(kCastle.x - 13.25f, 24.f, kCastle.y));
-    info.batSpawns.push_back(vec3(143, 15.5f, 49));
-    // ---- the south: a goblin camp by the stone circle, skeletons among the abbey graves, prowlers by the lake ----
-    for (vec3 p : { at(14, 93, 31), at(15.5f, 96, 31), at(12.5f, 95, 31), at(96, 112, 31), at(121, 136, 31), at(70, 126, 31), at(60, 88, 31) }) info.goblinSpawns.push_back(p);
-    for (vec3 p : { at(36, 123, 31), at(44, 122.5f, 31), at(27, 110, 31), at(126, 112, 31) }) info.archerSpawns.push_back(p);
-    info.batSpawns.push_back(vec3(kTorA.x, 23.5f, kTorA.y)); info.batSpawns.push_back(vec3(kTorB.x, 20.5f, kTorB.y));
-    info.batSpawns.push_back(vec3(kAbbey.x - 9.3f, kAbbeyY + 8.5f, kAbbey.y - 6.9f));
+    auto croost = [&](float lx, float y, float lz) { vec2 q = caveW(lx, lz); roost(q.x, y, q.y); };
+    croost(-12, 9.5f, 1); croost(-9.5f, 9.2f, -1); croost(-15, 9.2f, 3); croost(7, 9.0f, 4); croost(5, 8.8f, 6.5f);
+    croost(-2, 12.3f, -11); croost(-30, 6.6f, -20); croost(-27, 6.4f, -17.5f);
+    for (int i = 0; i < 4; ++i) info.batSpawns.push_back(vec3(C.x + ((i & 1) ? 11.75f : -11.75f), ((i == 1 || i == 2) ? 28.5f : 25.f), C.y + ((i & 2) ? 11.75f : -11.75f)));
+    info.batSpawns.push_back(vec3(C.x + 5.75f, 27.5f, C.y));
+    info.batSpawns.push_back(vec3(C.x - 13.25f, 24.f, C.y));
+    info.batSpawns.push_back(vec3(P.graveyard.x, terrainHeight(P.graveyard.x, P.graveyard.y) + 3.5f, P.graveyard.y));
+    // ---- a goblin camp by the stone circle, skeletons among the abbey graves, prowlers by the lake and on the moor ----
+    for (vec2 o : { vec2(-8, -4), vec2(-6.5f, -1), vec2(-9.5f, -2) }) info.goblinSpawns.push_back(land(kCircle + o));
+    {
+        int found = 0;
+        for (int k = 0; k < 40 && found < 2; ++k) {                          // two on the lake shore, away from the river
+            float a = rng.range(0.f, 6.2832f);
+            vec2 q = kLake + vec2(std::cos(a), std::sin(a) * 1.15f) * (12.5f * P.lakeScale + 7.f);
+            if (lakeDist(q.x, q.y) < 3.f || P.riverDist(q) < 6.f || q.x < 4 || q.y < 4 || q.x > P.sizeX - 4 || q.y > P.sizeZ - 4) continue;
+            info.goblinSpawns.push_back(land(q)); ++found;
+        }
+        found = 0;
+        for (int k = 0; k < 200 && found < 2; ++k) {                         // two roaming the open land
+            vec2 q(rng.range(8.f, P.sizeX - 8.f), rng.range(8.f, P.sizeZ - 8.f));
+            if (keepClear(q.x, q.y, 3.f) || hillAmount(q.x, q.y) > 0 || torAmount(q.x, q.y) > 0 || length(q - kSpawn) < 45.f || P.forest(q.x, q.y) > 0) continue;
+            info.goblinSpawns.push_back(land(q)); ++found;
+        }
+    }
+    for (vec2 o : { vec2(-4, 9), vec2(4, 8.5f), vec2(-13, -4) }) info.archerSpawns.push_back(land(A + o));
+    info.archerSpawns.push_back(land(P.tors[0].c + vec2(-6, 4)));
+    for (const Tor& t : P.tors) info.batSpawns.push_back(vec3(t.c.x, terrainHeight(t.c.x, t.c.y) + 3.5f, t.c.y));
+    info.batSpawns.push_back(vec3(A.x - 9.3f, kAbbeyY + 8.5f, A.y - 6.9f));
     // ---- the dungeon, level by level ----
-    auto dun = [&](float x, float z, float floorY) { return vec3(kAbbey.x + x, groundAt(w, kAbbey.x + x, kAbbey.y + z, floorY + 1.6f) + 0.05f, kAbbey.y + z); };
+    auto dun = [&](float x, float z, float floorY) { return vec3(A.x + x, groundAt(w, A.x + x, A.y + z, floorY + 1.6f) + 0.05f, A.y + z); };
     for (vec3 p : { dun(-4, 1.5f, kDun1), dun(-6, 13, kDun1), dun(-2, 16, kDun1), dun(-4, 11.5f, kDun1), dun(11, 14, kDun1),
                     dun(20, -2, kDun2), dun(24, -4, kDun2), dun(17, -5, kDun2), dun(2, -8.5f, kDun2), dun(5, -8, kDun2),
                     dun(34, 10, kDun3), dun(40, 10, kDun3) }) info.goblinSpawns.push_back(p);
@@ -2723,9 +2723,157 @@ void fillSpawns(const VoxelWorld& w, WorldInfo& info) {
                     dun(19.6f, -8, kDun2), dun(24.4f, -8, kDun2), dun(22, -9, kDun2), dun(37.5f, -5, kDun3),
                     dun(30.5f, 8, kDun3), dun(43.5f, 8, kDun3), dun(30.5f, 16, kDun3), dun(43.5f, 16, kDun3) }) info.archerSpawns.push_back(p);
     info.trollSpawns.push_back(dun(37, 15.5f, kDun3));
-    auto droost = [&](float x, float y, float z) { roost(kAbbey.x + x, y, kAbbey.y + z); };
+    auto droost = [&](float x, float y, float z) { roost(A.x + x, y, A.y + z); };
     droost(-19, kDun1 + 2.2f, 0); droost(22, kDun2 + 3.3f, -5); droost(18.5f, kDun2 + 3.3f, -2); droost(26, kDun2 + 3.3f, -7);
     droost(37, kDun3 + 3.6f, 13); droost(32, kDun3 + 3.6f, 16); droost(42, kDun3 + 3.6f, 10);
+
+    // ---- routes for the automated player ----
+    info.botCaveRoute.clear();
+    for (float s = 6.f; s < L1 - 3.f; s += 6.f) { vec2 q = pathAt(P.pathCave, s); info.botCaveRoute.push_back(vec3(q.x, 0, q.y)); }
+    for (vec2 l : { vec2(0, -14), vec2(-2, -9), vec2(-7, -4), vec2(-12, 1), vec2(-17, -2), vec2(-23, -8), vec2(-27, -15), vec2(-30, -20) }) { vec2 q = caveW(l.x, l.y); info.botCaveRoute.push_back(vec3(q.x, 0, q.y)); }
+    info.botDungeonRoute.clear();
+    static const vec2 dunRoute[] = { {-8.5f, 0}, {-4, 3.8f}, {6.5f, 3.8f}, {9.3f, 1.8f}, {8.6f, 0}, {1.5f, 0}, {-4, 0},
+                                     {-4, 4.5f}, {-4, 10.5f}, {-4, 14}, {1, 14}, {7.5f, 14}, {13.5f, 14}, {15.5f, 14}, {20.6f, 14},
+                                     {23, 14}, {23, 10}, {23, 2.4f}, {22, 1}, {22, -5}, {29, -5}, {30.5f, -5}, {35.6f, -5}, {37.5f, -5},
+                                     {37.5f, -0.5f}, {37.5f, 5.6f}, {39.6f, 7}, {39.6f, 11}, {37, 14} };
+    for (vec2 l : dunRoute) info.botDungeonRoute.push_back(vec3(A.x + l.x, 0, A.y + l.y));
+
+    // ---- camera routes for the benchmark ----
+    auto inside = [&](vec3 p) { p.x = clamp(p.x, 2.f, P.sizeX - 2.f); p.z = clamp(p.z, 2.f, P.sizeZ - 2.f); return p; };
+    auto over = [&](vec2 q, float y, float clearance) { return inside(vec3(q.x, std::max(y, terrainHeight(clamp(q.x, 0.f, P.sizeX), clamp(q.y, 0.f, P.sizeZ)) + clearance), q.y)); };
+    {
+        // Forest overview, along the path, into the cave mouth, down to the halls.
+        std::vector<vec3>& r = info.benchForest;
+        r.clear();
+        vec2 d0 = normalize(pathAt(P.pathCave, 8.f) - kSpawn);
+        r.push_back(over(kSpawn - d0 * 12.f, 22.f, 9.f));
+        r.push_back(over(kSpawn - d0 * 4.5f, 16.5f, 4.f));
+        r.push_back(over(kSpawn + d0 * 3.f, 0.f, 2.2f));
+        int nPath = std::max(4, (int)((L1 - 12.f) / 8.5f));
+        for (int i = 0; i < nPath; ++i) r.push_back(over(pathAt(P.pathCave, 10.f + (L1 - 14.f) * i / (nPath - 1)), 0.f, 1.9f));
+        info.benchCaveStart = (int)r.size() - 1;
+        static const vec3 cavePts[] = { {0, 12.9f, -15}, {-2, 11.6f, -9}, {-6.5f, 9.3f, -4.5f}, {-11, 8.6f, 0}, {-7, 8.3f, 2.3f}, {1, 8.0f, 5}, {6, 7.9f, 4.5f}, {9, 8.0f, 4} };
+        for (vec3 l : cavePts) {
+            vec3 q = caveW(l.x, l.y, l.z);
+            RayHit h = w.raycast(q + vec3(0, 0.8f, 0), vec3(0, -1, 0), 30.f, true);
+            if (h.hit) q.y = h.pos.y + 1.6f;
+            r.push_back(q);
+        }
+    }
+    {
+        // Down the road, over the bridge, through the gate, around the yard, over the wall, along the moat,
+        // out over the land beyond and back over the towers.
+        static const vec3 pts[] = { {-38, 16.5f, -6}, {-28, 14.8f, -1}, {-21, 14.0f, 0}, {-14, 13.9f, 0}, {-8.5f, 13.9f, 0}, {-5, 14.0f, 0.5f}, {-2, 14.2f, 5},
+                                    {-5, 15.0f, 9}, {-10, 19.5f, 10.5f}, {-18, 20, 14}, {-14, 17, 22}, {-6, 15.5f, 22.5f}, {6, 15.5f, 22}, {16, 16, 16},
+                                    {21.5f, 16, 10}, {20, 17, -2}, {14, 19.5f, -16}, {2, 25, -25}, {-12, 27, -20} };
+        info.benchCastle.clear();
+        for (vec3 l : pts) info.benchCastle.push_back(over(C + vec2(l.x, l.z), l.y, std::fabs(l.x) > 17.f || std::fabs(l.z) > 17.f ? 3.f : 0.f));
+    }
+    {
+        // Along the river and over the lake, past a tor and the stone circle, in at the abbey door, down the
+        // stair and through all three levels of the dungeon to the deep hall.
+        std::vector<vec3>& r = info.benchSouth;
+        r.clear();
+        const std::vector<vec2>& mid = P.riverMid;
+        float Lm = pathLen(mid);
+        r.push_back(over(pathAt(mid, Lm * 0.35f), 21.f, 8.f));
+        r.push_back(over(pathAt(mid, Lm * 0.75f), 17.5f, 6.f));
+        r.push_back(over(kLake + normalize(mid.back() - kLake) * 8.f, 15.5f, 4.f));
+        r.push_back(over(kLake - normalize(mid.back() - kLake) * 6.f, 14.6f, 3.3f));
+        const Tor& tor = P.tors[0];
+        vec2 toTor = normalize(tor.c - kLake), sideT(-toTor.y, toTor.x);
+        r.push_back(over(mix(kLake, tor.c, 0.5f), 17.f, 6.f));
+        r.push_back(over(tor.c + sideT * (tor.outer * 0.6f), 19.5f, 5.f));
+        r.push_back(over(mix(tor.c, kCircle, 0.55f), 18.f, 6.f));
+        r.push_back(over(kCircle + vec2(0, 7.f), 17.f, 5.5f));
+        r.push_back(over(A + vec2(-17.f, -11.f), 16.f, 4.f));
+        r.push_back(over(A + vec2(-16.5f, -4.f), 15.2f, 2.8f));
+        r.push_back(over(A + vec2(-11.5f, 0), 14.3f, 1.7f));
+        static const vec3 pts[] = { {-3, 14.2f, 2.6f}, {6, 14.2f, 2.9f}, {9.2f, 14.1f, 1},
+                                    {7, 13.3f, 0}, {4, 11.4f, 0}, {1.3f, 9.7f, 0}, {-3, 9.6f, 0.3f}, {-4, 9.6f, 5}, {-4, 9.6f, 10.5f}, {-2, 9.6f, 14},
+                                    {7, 9.6f, 14}, {14, 9.6f, 14}, {17.5f, 8.2f, 14}, {20.6f, 6.3f, 14}, {23, 6.2f, 12.5f}, {23, 6.2f, 5}, {22.2f, 6.5f, -1},
+                                    {22, 6.8f, -6}, {26.5f, 6.4f, -5}, {30.4f, 6.2f, -5}, {33, 4.5f, -5}, {35.7f, 2.9f, -5}, {37.5f, 2.8f, -3}, {37.5f, 2.8f, 2.5f},
+                                    {37.9f, 2.9f, 6.3f}, {39.7f, 3.1f, 9}, {38, 3.4f, 13}, {34, 3.6f, 15.5f} };
+        for (vec3 l : pts) r.push_back(vec3(A.x + l.x, l.y, A.y + l.z));
+        info.benchDungeonStart = 14;
+    }
+}
+
+// A top-down picture of the land a seed gives, without generating any voxels: one pixel per 20 cm.
+bool writeMap(uint32_t seed, const std::string& path) {
+    const Plan& P = plan(seed);
+    const float px = 0.2f;
+    int W = (int)(P.sizeX / px), H = (int)(P.sizeZ / px);
+    std::vector<uint8_t> img((size_t)W * H * 3);
+    auto put = [&](int x, int y, vec3 c) {
+        if (x < 0 || y < 0 || x >= W || y >= H) return;
+        uint8_t* o = &img[((size_t)y * W + x) * 3];
+        c = clamp(c, vec3(0.f), vec3(1.f)) * 255.f;
+        o[0] = (uint8_t)c.x; o[1] = (uint8_t)c.y; o[2] = (uint8_t)c.z;
+    };
+    std::atomic<int> row{0};
+    auto work = [&]() {
+        for (int y; (y = row++) < H;) for (int x = 0; x < W; ++x) {
+            float mx = (x + 0.5f) * px, mz = (y + 0.5f) * px;
+            vec2 p(mx, mz);
+            float hill, h = terrainHeight(mx, mz, &hill);
+            float shade = 1.f + 0.55f * clamp((terrainHeight(mx - 0.4f, mz - 0.4f) - terrainHeight(mx + 0.4f, mz + 0.4f)) / 0.8f, -1.f, 1.f);
+            float forest;
+            Biome b = biomeAt(mx, mz, &forest);
+            vec3 c = b == B_FOREST ? vec3(0.16f, 0.36f, 0.14f) : (b == B_MOOR ? vec3(0.45f, 0.34f, 0.45f) : vec3(0.42f, 0.62f, 0.26f));
+            if (hill > 0.3f || torAmount(mx, mz) > 0.15f) c = vec3(0.52f, 0.5f, 0.47f);
+            c *= (0.8f + 0.03f * (h - 12.f)) * shade;
+            float dB = castleBox(mx, mz);
+            if (dB <= 0.15f) c = dB > -1.6f ? vec3(0.35f) : vec3(0.62f, 0.58f, 0.5f);
+            else if (h < kWaterY) c = mix(vec3(0.3f, 0.55f, 0.8f), vec3(0.1f, 0.25f, 0.55f), clamp((kWaterY - h) / 1.2f, 0.f, 1.f));
+            else if (distToPath(p) < 1.1f) c = vec3(0.78f, 0.66f, 0.42f);
+            if (length((p - kAbbey) / vec2(1.25f, 1.f)) < 8.2f) c = vec3(0.6f, 0.6f, 0.56f);
+            vec2 a = p - kAbbey;                                         // the dungeon's footprint, drawn faintly
+            if (a.x > -24.4f && a.x < 46.4f && a.y > -14.4f && a.y < 21.4f && ((x + y) & 3) == 0) c = mix(c, vec3(0.9f, 0.2f, 0.2f), 0.45f);
+            put(x, y, c);
+        }
+    };
+    {
+        std::vector<std::thread> th;
+        for (unsigned i = 0; i < std::max(1u, std::thread::hardware_concurrency()); ++i) th.emplace_back(work);
+        for (auto& t : th) t.join();
+    }
+    auto disc = [&](vec2 c, float r, vec3 col) {
+        for (int y = (int)((c.y - r) / px); y <= (int)((c.y + r) / px); ++y) for (int x = (int)((c.x - r) / px); x <= (int)((c.x + r) / px); ++x)
+            if (length(vec2((x + 0.5f) * px, (y + 0.5f) * px) - c) < r) put(x, y, col);
+    };
+    for (const CaveElem& e : gCave) {                                    // the caves, as outlines of their tunnels and halls
+        if (e.type == 2) continue;
+        int n = e.type == 1 ? 1 : 24;
+        for (int k = 0; k <= n; ++k) {
+            vec3 q = e.type == 1 ? e.a : mix(e.a, e.b, (float)k / n);
+            float r = e.type == 1 ? std::max(e.b.x, e.b.z) : mix(e.ra, e.rb, (float)k / n);
+            for (float an = 0; an < 6.2832f; an += 0.02f) { vec2 o = (vec2(q.x, q.z) + vec2(std::cos(an), std::sin(an)) * r) / VPM; put((int)(o.x / px), (int)(o.y / px), vec3(1.f, 0.85f, 0.2f)); }
+        }
+    }
+    disc(kSpawn, 1.4f, vec3(1.f, 1.f, 1.f)); disc(kSpawn, 0.8f, vec3(0.9f, 0.1f, 0.1f));      // the camp
+    for (int i = 0; i < 11; ++i) { float an = i * 6.2832f / 11 + 0.2f; disc(kCircle + vec2(std::cos(an), std::sin(an)) * 4.9f, 0.5f, vec3(0.85f)); }
+    for (vec2 q : { P.paddock, P.graveyard }) for (float t = -7.f; t <= 7.f; t += 0.1f) for (int k = 0; k < 4; ++k) {
+        vec2 o = q + (k == 0 ? vec2(t, -7) : k == 1 ? vec2(t, 7) : k == 2 ? vec2(-7, t) : vec2(7, t));
+        put((int)(o.x / px), (int)(o.y / px), q == P.paddock ? vec3(0.95f, 0.85f, 0.3f) : vec3(0.2f));
+    }
+    for (vec2 f : P.fords) disc(f, 1.0f, vec3(1.f, 0.5f, 0.f));
+    // 24-bit BMP, bottom-up, rows padded to 4 bytes
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    int rowBytes = (W * 3 + 3) & ~3;
+    uint32_t size = 54 + (uint32_t)rowBytes * H;
+    uint8_t hdr[54] = { 'B', 'M' };
+    auto le = [&](int off, uint32_t v) { hdr[off] = v & 255; hdr[off + 1] = (v >> 8) & 255; hdr[off + 2] = (v >> 16) & 255; hdr[off + 3] = v >> 24; };
+    le(2, size); le(10, 54); le(14, 40); le(18, (uint32_t)W); le(22, (uint32_t)H); hdr[26] = 1; hdr[28] = 24; le(34, (uint32_t)rowBytes * H);
+    fwrite(hdr, 1, 54, f);
+    std::vector<uint8_t> line(rowBytes, 0);
+    for (int y = H - 1; y >= 0; --y) {
+        for (int x = 0; x < W; ++x) { const uint8_t* s = &img[((size_t)y * W + x) * 3]; line[x * 3] = s[2]; line[x * 3 + 1] = s[1]; line[x * 3 + 2] = s[0]; }
+        fwrite(line.data(), 1, rowBytes, f);
+    }
+    fclose(f);
+    return true;
 }
 
 std::vector<uint8_t> serializeLights(const WorldInfo& info) {
