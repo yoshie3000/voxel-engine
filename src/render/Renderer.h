@@ -31,6 +31,8 @@ struct FrameParams {
     int aoMode = 1;                    // 0 off, 1 edge neighbours (4 lookups), 2 edges and corners (8 lookups)
     int shadowMode = 1;                // 0 off, 1 sun shadow map, 2 map with traced edges, 3 fully traced
     bool sunMapValid = false;          // the uploaded sun shadow map matches sunDir
+    glm::ivec2 sunCenter{0}; float sunReach = 0;       // the shadow map's window: texel under the camera, usable radius in texels
+    glm::ivec3 lightMin{0}, lightMax{0}; float lightDeep = 0;   // cells of the light volume window that hold data; see Lighting.h
     int debugMode = 0;
     int variant = 0;
     std::vector<DynLight> lights;
@@ -44,6 +46,8 @@ public:
     void uploadWorld(const VoxelWorld& world);
     void syncWorldEdits(VoxelWorld& world);
     void uploadLightVolume(const LightVolume& lv);
+    void updateLightBox(const LightVolume& lv, glm::ivec3 cell0, glm::ivec3 size);
+    size_t maxBricks() const;          // how many bricks the brick buffers can address on this GPU
     void uploadSunMap(const SunShadowMap& m);
     void updateSunMap(const SunShadowMap& m, glm::ivec4 rect);
     int addMesh(const MeshData& md);
@@ -84,7 +88,8 @@ private:
     GLuint vaoEmpty = 0;
     GLuint coarseBuf = 0, coarseTex = 0, pageBuf = 0, pageTex = 0;
     GLuint brickBuf[4] = {0, 0, 0, 0}, brickTex[4] = {0, 0, 0, 0};
-    GLuint sunTex = 0; glm::vec3 sunU{0}, sunV{0}; glm::vec4 sunParams{0};
+    GLuint sunTex = 0; glm::vec3 sunU{0}, sunV{0}; glm::vec4 sunParams{0}; int sunSize = 0;
+    glm::ivec3 lightDim{1};
     GLuint lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     GLuint fineBuf = 0, fineTex = 0;
     uint32_t fineStart = 0, fineCount = 0;

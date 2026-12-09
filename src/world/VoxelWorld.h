@@ -7,6 +7,8 @@
 //
 // coarse[]  : one uint32 per coarse cell. empty, SOLID_BIT|mat = uniform, else page index.
 // pages[]   : 512 uint32 per page (one per brick). empty, SOLID_BIT|mat = uniform, else brick index.
+// An empty page entry with SPARSE_BIT stands for a brick that holds only a few voxels while its region is not
+// loaded (see WorldStream.h): rays pass through it, the distance transform counts it as occupied.
 // An empty entry is 0 or EMPTY_BIT|d, where d is the Chebyshev distance (in cells of that
 // level, capped at 8) to the nearest non-empty cell. Rays use d to leap over open space:
 // the cube of cells within d-1 of an empty cell is guaranteed empty.
@@ -14,16 +16,43 @@
 // Index 0 of pages and bricks is a reserved dummy so 0 can mean "empty".
 // The GPU uses exactly the same arrays (bricks are read as packed uint32).
 #include <cstdint>
+#include <cstdlib>
+#include <map>
 #include <string>
 #include <vector>
 #include <mutex>
 #include <glm/glm.hpp>
+
+// A fixed block of zeroed memory. The voxel pools are sized once and never move, so worker threads can read
+// them while the game edits, and memory that is never touched is never committed by the operating system.
+template <class T> struct PoolBuf {
+    T* p = nullptr; size_t n = 0;
+    PoolBuf() = default;
+    PoolBuf(const PoolBuf&) = delete; PoolBuf& operator=(const PoolBuf&) = delete;
+    ~PoolBuf() { free(p); }
+    void alloc(size_t count) { free(p); n = count; p = count ? (T*)calloc(count, sizeof(T)) : nullptr; }
+    T* data() { return p; } const T* data() const { return p; }
+    size_t size() const { return n; }
+    T& operator[](size_t i) { return p[i]; } const T& operator[](size_t i) const { return p[i]; }
+};
+
+// Free runs of slot indices in a pool.
+struct RangeAlloc {
+    std::map<uint32_t, uint32_t> runs;   // start -> length
+    size_t freeCount = 0;
+    void reset(uint32_t first, uint32_t count) { runs.clear(); freeCount = 0; if (count) { runs[first] = count; freeCount = count; } }
+    // Takes n slots as few runs as possible (one, when a free run is long enough). False (and nothing taken) when fewer are free.
+    bool take(uint32_t n, std::vector<std::pair<uint32_t, uint32_t>>& out);
+    uint32_t takeOne();                  // 0 when the pool is full
+    void give(uint32_t start, uint32_t count);
+};
 
 constexpr int BRICK = 8;
 constexpr int BRICK_VOXELS = 512;
 constexpr int COARSE_VOX = 64;
 constexpr uint32_t SOLID_BIT = 0x80000000u;
 constexpr uint32_t EMPTY_BIT = 0x40000000u;
+constexpr uint32_t SPARSE_BIT = 0x00001000u;
 inline bool entryEmpty(uint32_t e) { return e == 0 || (e & 0xC0000000u) == EMPTY_BIT; }
 constexpr float VOXEL_SIZE = 0.025f;       // meters
 constexpr float VOXELS_PER_METER = 40.0f;
@@ -39,16 +68,22 @@ struct RayHit {
 
 class VoxelWorld {
 public:
-    void init(glm::ivec3 dimVoxels);
+    // brickCap bricks in all, the last fineCap of them able to carry a fine brick; pageCap pages.
+    void init(glm::ivec3 dimVoxels, size_t brickCap = 400000, size_t fineCap = 60000, size_t pageCap = 20000);
     glm::ivec3 dim{0};    // voxels
     glm::ivec3 cdim{0};   // coarse cells
 
     std::vector<uint32_t> coarse;
-    std::vector<uint32_t> pages;
-    std::vector<uint8_t>  bricks;
+    PoolBuf<uint32_t> pages;            // pageCap * 512, the first pagesUsed pages in use
+    PoolBuf<uint8_t>  bricks;           // brickCap * 512
+    size_t brickCap = 0, pageCap = 0, pagesUsed = 1;
+    RangeAlloc brickFree, fineFree;     // free slots below fineStart / from fineStart up (guarded by allocMutex)
+    // Per coarse cell: 1 = its region is loaded at full detail and may be edited, 2 = edited since it was loaded.
+    std::vector<uint8_t> coarseLive;
+    std::vector<uint32_t> pageCell;     // coarse cell index of every page
     // Two uint32 per brick: a 4x4x4 occupancy mask of 2x2x2-voxel cells (bit = x + y*4 + z*16).
     // Rays test it before touching voxel data, which makes sparse bricks (grass, leaves) cheap.
-    std::vector<uint32_t> masks;
+    PoolBuf<uint32_t> masks;
     static constexpr int MASK_WORDS = 2;
     // Bricks with a fine brick sit together at [fineStart, fineStart + fineCount() - 1), in the order of their fine
     // bricks, so a ray knows from the brick index alone whether to descend (no extra data per brick on the GPU).
@@ -57,25 +92,22 @@ public:
     // voxels (a voxel is set when any of its eight 1.25 cm parts is) and adds a 16x16x16 occupancy bitmap,
     // 128 words (bit = x + y*16 + z*256). Rays descend into it; collision, lighting and physics use the 2.5 cm voxels.
     static constexpr int FINE_WORDS = 128;
-    std::vector<uint32_t> fineBits;     // index 0 is a reserved dummy
-    std::vector<uint32_t> fineOf;       // per brick: fine brick index or 0
-    std::vector<uint32_t> freeFine, dirtyFine;
-    uint32_t addFine(const uint32_t* bits);          // thread-safe
+    PoolBuf<uint32_t> fineBits;         // index 0 is a reserved dummy; the fine brick of brick b is b - fineStart + 1
+    std::vector<uint32_t> dirtyFine;
+    uint32_t fineOf(uint32_t b) const { return b >= fineStart && b < brickCap ? b - fineStart + 1 : 0u; }
     size_t fineCount() const { return fineBits.size() / FINE_WORDS; }
     bool fineBit(uint32_t f, int x, int y, int z) const { int i = x + y * 16 + z * 256; return (fineBits[(size_t)f * FINE_WORDS + (i >> 5)] >> (i & 31)) & 1u; }
-    void computeMasks(int threads = 0);
     void updateBrickMask(uint32_t brick);
-    // Worker threads (lighting, shadows, support analysis) read the arrays while the game edits
-    // voxels. That is only safe while appending never reallocates, so room is reserved up front.
-    void reserveForEdits();
-    bool editHeadroom() const;
+    // Worker threads (lighting, shadows, support analysis) read the arrays while the game edits voxels.
+    // The pools never move; edits only need free slots.
+    void reserveForEdits() {}
+    bool editHeadroom() const { return brickFree.freeCount >= 6000 && pageCap - pagesUsed >= 64; }
     // Bricks emptied by edits go back to open space (and to a free list), so rays skip them again.
     void releaseEmptyBricks();
     // After a large removal (a tree leaving the grid): free its emptied bricks and restore the
     // empty-space distances around them, so rays leap through the gap again. Voxel coordinates.
     void compactRegion(glm::ivec3 mn, glm::ivec3 mx);
-    std::vector<uint32_t> brickOwner;   // page entry index of every brick (built lazily)
-    std::vector<uint32_t> freeBricks;
+    PoolBuf<uint32_t> brickOwner;       // page entry index of every brick in use
 
     int coarseIndex(int cx, int cy, int cz) const { return cx + cdim.x * (cy + cdim.y * cz); }
     static int localIndex(int x, int y, int z) { return x + y * 8 + z * 64; }
@@ -98,12 +130,17 @@ public:
 
     void set(int x, int y, int z, uint8_t m);
 
-    // Fills the empty-space distances described above. Call after generation.
-    void computeDistanceField(int threads = 0);
+    // Fills the empty-space distances described above for the coarse level, and for the bricks of a box of
+    // coarse cells (b0 inclusive, b1 exclusive). Occupancy outside the box is read, not written.
+    void computeCoarseDistances(int threads = 0);
+    void computeBrickDistances(glm::ivec3 c0, glm::ivec3 c1);
+    void computeDistanceField(int threads = 0);   // both, for the whole world
+    static bool entryOccupied(uint32_t e) { return !entryEmpty(e) || (e != 0 && (e & SPARSE_BIT)); }
 
     // Parallel generation support: append a page / brick (thread-safe).
-    uint32_t addPage(const uint32_t* entries);
-    uint32_t addBrick(const uint8_t* data);
+    uint32_t addPage(const uint32_t* entries, uint32_t cell);
+    uint32_t addBrick(const uint8_t* data, bool fine = false);   // 0 when the pool is full
+    void freeBrick(uint32_t b);
     std::mutex allocMutex;
 
     // Ray cast in meters. collidableOnly ignores foliage/flames.
@@ -111,14 +148,18 @@ public:
 
     // Edits since last GPU sync.
     std::vector<uint32_t> dirtyBricks, dirtyPages;
+    // Whole runs of bricks placed by the region loader, to be sent to the GPU with their masks and fine bits.
+    std::vector<std::pair<uint32_t, uint32_t>> uploadRuns;
     bool coarseDirty = false;
     bool structureGrew = false; // pages/bricks were appended
     uint32_t editVersion = 0;
-    void clearDirty() { dirtyFine.clear(); dirtyBricks.clear(); dirtyPages.clear(); coarseDirty = false; structureGrew = false; }
+    glm::ivec3 editMin{1 << 30}, editMax{-(1 << 30)};   // voxels changed since resetEditBox (for relighting)
+    void resetEditBox() { editMin = glm::ivec3(1 << 30); editMax = glm::ivec3(-(1 << 30)); }
+    void clearDirty() { dirtyFine.clear(); dirtyBricks.clear(); dirtyPages.clear(); uploadRuns.clear(); coarseDirty = false; structureGrew = false; }
 
-    size_t pageCount() const { return pages.size() / 512; }
-    size_t brickCount() const { return bricks.size() / 512; }
-    size_t memoryBytes() const { return coarse.size() * 4 + pages.size() * 4 + bricks.size() + fineBits.size() * 4 + masks.size() * 4; }
+    size_t pageCount() const { return pagesUsed; }
+    size_t brickCount() const { return brickCap - 1 - brickFree.freeCount - fineFree.freeCount; }   // bricks in use
+    size_t memoryBytes() const { return coarse.size() * 4 + pagesUsed * 2048 + brickCount() * (512 + 8) + (fineCount() - 1 - fineFree.freeCount) * FINE_WORDS * 4; }
 
     // Count of solid voxels inside a brick-grid cell (for lighting).
     int brickSolidCount(int bx, int by, int bz) const;
@@ -126,9 +167,6 @@ public:
 private:
     void onBrickFilled(int bx, int by, int bz);
     void onCoarseFilled(int cx, int cy, int cz);
-    bool distancesValid = false;
 public:
-
-    bool save(const std::string& path, const std::vector<uint8_t>& extra) const;
-    bool load(const std::string& path, std::vector<uint8_t>& extra);
+    bool distancesValid = false;
 };

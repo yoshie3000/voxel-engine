@@ -17,7 +17,7 @@ inline double boxExit(const dvec3& o, const dvec3& inv, const dvec3& d, double m
 }
 
 float SunShadowMap::cast(const VoxelWorld& world, int x, int y) const {
-    dvec3 o = dvec3(u) * (double)(org.x + (x + 0.5f) * texel) + dvec3(v) * (double)(org.y + (y + 0.5f) * texel) + dvec3(s) * (double)top;
+    dvec3 o = dvec3(u) * (double)((x + 0.5f) * texel) + dvec3(v) * (double)((y + 0.5f) * texel) + dvec3(s) * (double)top;
     dvec3 d = -dvec3(s);
     for (int a = 0; a < 3; ++a) if (std::fabs(d[a]) < 1e-9) d[a] = d[a] < 0 ? -1e-9 : 1e-9;
     dvec3 inv = 1.0 / d;
@@ -55,54 +55,89 @@ float SunShadowMap::cast(const VoxelWorld& world, int x, int y) const {
     return 1e9f;
 }
 
-void SunShadowMap::bake(const VoxelWorld& world, vec3 sunDir, int threads) {
+void SunShadowMap::init(const VoxelWorld& world, vec3 sunDir, int sizeTexels) {
+    size = sizeTexels;
     s = glm::normalize(sunDir);
     vec3 ref = std::fabs(s.y) < 0.99f ? vec3(0, 1, 0) : vec3(1, 0, 0);
     u = glm::normalize(glm::cross(ref, s));
     v = glm::cross(s, u);
     vec3 dim = vec3(world.dim);
-    glm::vec2 mn(1e9f), mx(-1e9f);
     top = -1e9f;
     for (int i = 0; i < 8; ++i) {
         vec3 c((i & 1) ? dim.x : 0.f, (i & 2) ? dim.y : 0.f, (i & 4) ? dim.z : 0.f);
-        glm::vec2 q(glm::dot(c, u), glm::dot(c, v));
-        mn = glm::min(mn, q); mx = glm::max(mx, q);
         top = std::max(top, glm::dot(c, s));
     }
     top += 4.f;
-    org = mn - glm::vec2(2.f * texel);
-    w = (int)std::ceil((mx.x - org.x) / texel) + 2;
-    h = (int)std::ceil((mx.y - org.y) / texel) + 2;
-    depth.assign((size_t)w * h, 1e9f);
-    if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
-    std::atomic<int> row{0};
-    auto work = [&]() {
-        for (int y; (y = row.fetch_add(1)) < h;)
-            for (int x = 0; x < w; ++x) depth[(size_t)y * w + x] = cast(world, x, y);
+    if (depth.size() != (size_t)size * size) depth.assign((size_t)size * size, 1e9f);
+    slotTile.assign((size_t)tiles() * tiles(), glm::ivec2(0));
+    slotState.assign((size_t)tiles() * tiles(), 0);
+    complete = false;
+}
+
+void SunShadowMap::bakeTile(const VoxelWorld& world, glm::ivec2 t) {
+    for (int y = t.y * TILE; y < (t.y + 1) * TILE; ++y)
+        for (int x = t.x * TILE; x < (t.x + 1) * TILE; ++x) at(x, y) = cast(world, x, y);
+}
+
+void SunShadowMap::wanted(std::vector<glm::ivec2>& out) const {
+    out.clear();
+    int half = size / 2 - TILE / 2;
+    glm::ivec2 t0 = glm::ivec2((center.x - half) >> 8, (center.y - half) >> 8), t1 = glm::ivec2((center.x + half - 1) >> 8, (center.y + half - 1) >> 8);
+    glm::ivec2 ct = center >> 8;
+    for (int y = t0.y; y <= t1.y; ++y) for (int x = t0.x; x <= t1.x; ++x) {
+        int i = slot(glm::ivec2(x, y));
+        if (slotState[i] == 1 && slotTile[i] == glm::ivec2(x, y)) continue;
+        out.push_back(glm::ivec2(x, y));
+    }
+    // missing tiles before stale ones, and the nearest of each kind last (the caller takes from the back)
+    auto key = [&](glm::ivec2 t) {
+        int i = slot(t);
+        bool stale = slotState[i] == 2 && slotTile[i] == t;
+        int d = std::max(std::abs(t.x - ct.x), std::abs(t.y - ct.y));
+        return (stale ? 0 : 1000) - d;
     };
+    std::sort(out.begin(), out.end(), [&](glm::ivec2 a, glm::ivec2 b) { return key(a) < key(b); });
+}
+
+void SunShadowMap::invalidateBox(vec3 mn, vec3 mx) {
+    if (!size) return;
+    glm::vec2 lo(1e9f), hi(-1e9f);
+    for (int i = 0; i < 8; ++i) {
+        vec3 c((i & 1) ? mx.x : mn.x, (i & 2) ? mx.y : mn.y, (i & 4) ? mx.z : mn.z);
+        glm::vec2 q(glm::dot(c, u) / texel, glm::dot(c, v) / texel);
+        lo = glm::min(lo, q); hi = glm::max(hi, q);
+    }
+    glm::ivec2 t0 = glm::ivec2((int)std::floor(lo.x) >> 8, (int)std::floor(lo.y) >> 8), t1 = glm::ivec2((int)std::floor(hi.x) >> 8, (int)std::floor(hi.y) >> 8);
+    if (t1.x - t0.x > tiles() || t1.y - t0.y > tiles()) { for (auto& st : slotState) if (st == 1) st = 2; return; }
+    for (int y = t0.y; y <= t1.y; ++y) for (int x = t0.x; x <= t1.x; ++x) {
+        int i = slot(glm::ivec2(x, y));
+        if (slotState[i] == 1 && slotTile[i] == glm::ivec2(x, y)) slotState[i] = 2;
+    }
+}
+
+void SunShadowMap::bakeWindow(const VoxelWorld& world, int threads) {
+    if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
+    std::vector<glm::ivec2> list;
+    wanted(list);
+    std::atomic<size_t> next{0};
+    auto work = [&]() { for (size_t i; (i = next.fetch_add(1)) < list.size();) bakeTile(world, list[i]); };
     std::vector<std::thread> th;
     for (int i = 0; i < threads; ++i) th.emplace_back(work);
     for (auto& t : th) t.join();
+    for (auto& t : list) markBaked(t);
+    complete = true;
 }
 
 glm::ivec4 SunShadowMap::rectFor(vec3 c, float radius) const {
     glm::vec2 q(glm::dot(c, u), glm::dot(c, v));
     float r = radius + 2.f * texel;
-    int x0 = std::max(0, (int)std::floor((q.x - r - org.x) / texel)), x1 = std::min(w, (int)std::ceil((q.x + r - org.x) / texel) + 1);
-    int y0 = std::max(0, (int)std::floor((q.y - r - org.y) / texel)), y1 = std::min(h, (int)std::ceil((q.y + r - org.y) / texel) + 1);
+    int half = size / 2 - 1;
+    int x0 = std::max(center.x - half, (int)std::floor((q.x - r) / texel)), x1 = std::min(center.x + half, (int)std::ceil((q.x + r) / texel) + 1);
+    int y0 = std::max(center.y - half, (int)std::floor((q.y - r) / texel)), y1 = std::min(center.y + half, (int)std::ceil((q.y + r) / texel) + 1);
     return glm::ivec4(x0, y0, std::max(x0, x1), std::max(y0, y1));
 }
 
 void SunShadowMap::rebakeRows(const VoxelWorld& world, glm::ivec4 r, int row0, int row1) {
     for (int y = std::max(row0, r.y); y < std::min(row1, r.w); ++y)
-        for (int x = r.x; x < r.z; ++x) depth[(size_t)y * w + x] = cast(world, x, y);
-}
-
-glm::ivec4 SunShadowMap::rebake(const VoxelWorld& world, vec3 c, float radius) {
-    glm::vec2 q(glm::dot(c, u), glm::dot(c, v));
-    float r = radius + 2.f * texel;
-    int x0 = std::max(0, (int)std::floor((q.x - r - org.x) / texel)), x1 = std::min(w, (int)std::ceil((q.x + r - org.x) / texel) + 1);
-    int y0 = std::max(0, (int)std::floor((q.y - r - org.y) / texel)), y1 = std::min(h, (int)std::ceil((q.y + r - org.y) / texel) + 1);
-    for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) depth[(size_t)y * w + x] = cast(world, x, y);
-    return glm::ivec4(x0, y0, std::max(x0, x1), std::max(y0, y1));
+        for (int x = r.x; x < r.z; ++x) at(x, y) = cast(world, x, y);
 }

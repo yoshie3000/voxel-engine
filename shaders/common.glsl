@@ -36,6 +36,11 @@ uniform vec3 uSunMapU;
 uniform vec3 uSunMapV;
 uniform vec4 uSunMapParams;      // origin u, origin v, top plane, texels per voxel
 uniform int uSunMapOn;           // 0 when the map does not match the current sun direction
+uniform vec3 uSunWindow;         // the map is a window around the camera: centre texel (xy), usable radius in texels (z)
+uniform vec3 uLightMin;          // the light volume is a window too: first and last cell that hold data,
+uniform vec3 uLightMax;
+uniform vec3 uLightDim;          // its size in cells (it is addressed modulo this),
+uniform float uLightDeep;        // and the height (cells) below which land outside the window is dark instead of open to the sky
 int gShadowPath = 0;
 float gSky = 1.0, gVis = 1.0;    // sky visibility and sun visibility of the last shaded point
 int gMatFlags = 0;               // flags of the material last read by materialAt (8 = water, bits 4-6 flow direction)             // debug: 1 lit from map, 2 shadowed from map, 3 traced
@@ -289,8 +294,13 @@ void materialAt(uint m, ivec3 voxel, out vec3 albedo, out vec3 emissive) {
 }
 
 vec3 sampleLightVolume(vec3 pVox, out float sky) {
-    vec4 L = texture(uLight, pVox / uWorldDim);
+    vec3 c = pVox / 16.0;
+    vec4 L = texture(uLight, c / uLightDim);
     L *= L;
+    // fade to the far-land assumption over the last cells of the window
+    vec3 e = min(c - uLightMin, uLightMax - c);
+    float k = clamp((min(e.x, min(e.y, e.z)) - 0.5) / 6.0, 0.0, 1.0);
+    L = mix(vec4(0.0, 0.0, 0.0, c.y >= uLightDeep ? 1.0 : 0.0), L, k);
     sky = L.a;
     return L.rgb * 4.0;
 }
@@ -323,6 +333,9 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
         vec3 q = pVox + n * 0.05;
         float D = uSunMapParams.z - dot(q, uSunDir);
         vec2 tc = (vec2(dot(q, uSunMapU), dot(q, uSunMapV)) - uSunMapParams.xy) * uSunMapParams.w;
+        // far land lies outside the map's window: no shadows there, only the sky-visibility proxy
+        vec2 off = abs(tc - uSunWindow.xy);
+        if (max(off.x, off.y) > uSunWindow.z) return vis * proxy;
         vec4 d = textureGather(uSunMap, tc / vec2(textureSize(uSunMap, 0)));
         float ndl = dot(n, uSunDir);
         float m = min(0.3 + 0.75 * sqrt(max(1.0 - ndl * ndl, 0.0)) / max(ndl, 0.05), 6.0);

@@ -75,11 +75,10 @@ int bodyOverlap(const VoxelWorld& w, vec3 p, float radius, float height) {
 } // namespace
 
 // ---------------------------------------------------------------------------
-void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv, Renderer* ren, const Options& o) {
-    window = win; world = w; info = inf; light = lv; r = ren; opt = o;
+void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv, Renderer* ren, const Options& o, WorldStream* st, LightStore* ls) {
+    window = win; world = w; info = inf; light = lv; r = ren; opt = o; stream = st; lightStore = ls;
     shadowMode = o.shadowMode; aoMode = o.aoMode; debugMode = o.debug; variant = o.variant;
     flyMode = o.fly;
-    world->reserveForEdits();
     destruction.init(world, r);
     fire.init(world, &destruction);
     buildActorModels(*r, defs, heroDefs, arrowMesh, fireballMesh, boltMesh);
@@ -88,9 +87,12 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     choosing = o.choose || (o.hero < 0 && !o.benchmark && o.screenshot.empty() && !o.bot && !o.chop && !o.gallery && !o.fly && !o.hasCam);
     {
         double t0 = glfwGetTime();
-        sunMap.bake(*world, sunDirection());
+        vec3 start = o.hasCam ? o.cam.pos : info->spawn;
+        sunMap.init(*world, sunDirection());
+        sunMap.center = sunMap.texelOf(start * VOXELS_PER_METER);
+        sunMap.bakeWindow(*world);
         r->uploadSunMap(sunMap);
-        printf("[world] sun shadow map %dx%d in %.1fs\n", sunMap.w, sunMap.h, glfwGetTime() - t0);
+        printf("[world] sun shadow map %dx%d around the start in %.1fs\n", sunMap.size, sunMap.size, glfwGetTime() - t0);
     }
     spawnAll();
     {
@@ -1017,30 +1019,65 @@ void Game::update(float dt) {
     updateParticles(dt);
     updateCamera(dt);
 
-    // Background workers (relighting, shadow map, support analysis) read the voxel arrays while
-    // the game edits them, which is safe as long as the arrays have room and never reallocate.
-    bool readers = pendingLight.valid() || pendingSun.valid() || destruction.busy();
-    if (!world->editHeadroom() && !readers) world->reserveForEdits();
+    // Background workers (relighting, shadow map, support analysis) read the voxel pools while the game
+    // edits them; the pools never move, edits only need free slots.
     worldWritable = world->editHeadroom();
 
+    // ---- paging: the regions, the light window and the shadow map follow the camera ----
+    stream->update(camPos);
+    light->recenter(camPos);
+    {
+        std::vector<std::pair<ivec3, ivec3>> boxes;
+        loadLightBlocks(*light, *lightStore, 2, boxes);
+        for (auto& b : boxes) r->updateLightBox(*light, b.first, b.second);
+    }
     relightTimer -= dt;
     if (pendingLight.valid() && pendingLight.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        *light = pendingLight.get();
-        r->uploadLightVolume(*light);
+        LightPatch lp = pendingLight.get();
+        applyLightPatch(*light, *lightStore, lp);
+        r->updateLightBox(*light, lp.c0, lp.c1 - lp.c0);
     }
     // The sun shadow map follows the sun once it has stopped moving; until then shadows are traced.
     bool sunMoved = dot(sunDirection(), sunMap.s) < 0.9999999f;
     sunStill = (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) ? 0.f : sunStill + dt;
-    if (pendingSun.valid() && pendingSun.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        sunMap = pendingSun.get();
-        r->uploadSunMap(sunMap);
-        sunQueue.clear();
-        for (auto& c : sunLater) sunQueue.push_back({ sunMap.rectFor(vec3(c), c.w), -1 });
-        sunLater.clear();
-    } else if (!pendingSun.valid() && sunMoved && sunStill > 0.4f) {
-        const VoxelWorld* w = world; vec3 sd = sunDirection();
-        pendingSun = std::async(std::launch::async, [w, sd]() { SunShadowMap m; m.bake(*w, sd, std::max(1u, std::thread::hardware_concurrency() / 2)); return m; });
+    for (size_t i = 0; i < sunTiles.size();) {
+        SunTile& t = sunTiles[i];
+        if (t.done.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++i; continue; }
+        t.done.get();
+        if (!sunMoved) {
+            sunMap.markBaked(t.tile);
+            if (t.epoch != sunEpoch) sunMap.slotState[sunMap.slot(t.tile)] = 2;       // the land changed while it was baking
+            r->updateSunMap(sunMap, ivec4(t.tile * SunShadowMap::TILE, (t.tile + 1) * SunShadowMap::TILE));
+        }
+        sunTiles.erase(sunTiles.begin() + i);
     }
+    if (sunMoved && sunStill > 0.4f && sunTiles.empty()) {
+        sunMap.init(*world, sunDirection());
+        sunQueue.clear();
+        sunMoved = false;
+    }
+    if (!sunMoved) {
+        sunMap.center = sunMap.texelOf(camPos * VOXELS_PER_METER);
+        for (int reg : stream->changed) {
+            const WorldStream::Region& R = stream->regions[reg];
+            if (R.state != WorldStream::Loaded) continue;        // land that left keeps its finer shadows until the tile is reused
+            sunMap.invalidateBox(vec3(R.c0) * (float)COARSE_VOX, vec3(R.c1) * (float)COARSE_VOX);
+            ++sunEpoch;
+        }
+        std::vector<ivec2> want;
+        sunMap.wanted(want);
+        if (want.empty() && sunTiles.empty()) sunMap.complete = true;
+        size_t maxJobs = (size_t)clamp((int)std::thread::hardware_concurrency() / 3, 1, 3);
+        while (sunTiles.size() < maxJobs && !want.empty()) {
+            ivec2 t = want.back(); want.pop_back();
+            bool flying = false;
+            for (auto& j : sunTiles) flying |= j.tile == t;
+            if (flying) continue;
+            const VoxelWorld* w = world; SunShadowMap* m = &sunMap;
+            sunTiles.push_back({ t, sunEpoch, std::async(std::launch::async, [w, m, t]() { m->bakeTile(*w, t); return 0; }) });
+        }
+    }
+    stream->changed.clear();
     if (worldWritable) {
         for (auto& c : pendingCarves) carve(c);
         pendingCarves.clear();
@@ -1087,14 +1124,11 @@ void Game::update(float dt) {
     }
     destruction.impacts.clear();
     if (destruction.felled) { message = "TIMBER!"; messageT = 2.5f; destruction.felled = 0; }
-    for (auto& c : destruction.changed) {
-        if (pendingSun.valid() || sunMoved) sunLater.push_back(c);
-        else sunQueue.push_back({ sunMap.rectFor(vec3(c), c.w), -1 });
-    }
+    for (auto& c : destruction.changed) if (!sunMoved) sunQueue.push_back({ sunMap.rectFor(vec3(c), c.w), -1 });
     destruction.changed.clear();
     // refresh the shadow map a slice per frame
     int texels = 24000;
-    while (!sunQueue.empty() && texels > 0 && !pendingSun.valid() && !sunMoved) {
+    while (!sunQueue.empty() && texels > 0 && !sunMoved) {
         SunJob& j = sunQueue.front();
         if (j.row < 0) j.row = j.rect.y;
         int wdt = std::max(1, j.rect.z - j.rect.x);
@@ -1109,9 +1143,15 @@ void Game::update(float dt) {
     if (!pendingLight.valid() && world->editVersion != lightEditVersion && relightTimer <= 0) {
         lightEditVersion = world->editVersion;
         relightTimer = 0.5f;
-        const VoxelWorld* w = world; std::vector<LightSource> ls = info->lights;
-        // half the cores: the frame must keep its own
-        pendingLight = std::async(std::launch::async, [w, ls]() { LightVolume lv; computeLightVolume(*w, ls, lv, std::max(1u, std::thread::hardware_concurrency() / 2)); return lv; });
+        ivec3 mn = world->editMin, mx = world->editMax;
+        world->resetEditBox();
+        if (mn.x <= mx.x) {
+            const VoxelWorld* w = world; const LightVolume* lv = light;
+            std::vector<LightSource> ls;                      // the lights that can reach the edited box
+            vec3 lo = vec3(mn) * VOXEL_SIZE - vec3(24.f), hi = vec3(mx) * VOXEL_SIZE + vec3(24.f);
+            for (auto& L : info->lights) if (all(greaterThan(L.pos, lo)) && all(lessThan(L.pos, hi))) ls.push_back(L);
+            pendingLight = std::async(std::launch::async, [w, ls, lv, mn, mx]() { return relightBox(*w, ls, *lv, mn, mx); });
+        }
     }
 
     // eye adaptation from the sky light at the camera
@@ -1132,7 +1172,9 @@ FrameParams Game::frameParams(float aspect) {
     p.camPos = camPos;
     lastViewProj = p.proj * p.view;
     p.sunDir = sunDirection();
-    p.sunMapValid = sunMap.w > 0 && dot(p.sunDir, sunMap.s) > 0.9999999f;
+    p.sunMapValid = sunMap.complete && dot(p.sunDir, sunMap.s) > 0.9999999f;
+    p.sunCenter = sunMap.center; p.sunReach = (float)sunMap.reach();
+    p.lightMin = light->validMin; p.lightMax = light->validMax; p.lightDeep = light->deep;
     p.variant = variant; p.time = time; p.shadowMode = shadowMode; p.aoMode = aoMode; p.debugMode = debugMode;
     p.exposure = exposure;
     vec4 L = light->sample(camPos);

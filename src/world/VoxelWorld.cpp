@@ -7,77 +7,118 @@
 #include <atomic>
 #include <thread>
 
-void VoxelWorld::init(glm::ivec3 d) {
+bool RangeAlloc::take(uint32_t n, std::vector<std::pair<uint32_t, uint32_t>>& out) {
+    if (n == 0) return true;
+    if (freeCount < n) return false;
+    for (auto it = runs.begin(); it != runs.end(); ++it)          // first run that holds all of it
+        if (it->second >= n) {
+            uint32_t s = it->first, len = it->second;
+            runs.erase(it);
+            if (len > n) runs[s + n] = len - n;
+            out.push_back({ s, n });
+            freeCount -= n;
+            return true;
+        }
+    while (n > 0) {                                               // otherwise the longest runs first
+        auto best = runs.begin();
+        for (auto it = runs.begin(); it != runs.end(); ++it) if (it->second > best->second) best = it;
+        uint32_t s = best->first, len = best->second, k = std::min(len, n);
+        runs.erase(best);
+        if (len > k) runs[s + k] = len - k;
+        out.push_back({ s, k });
+        freeCount -= k; n -= k;
+    }
+    return true;
+}
+uint32_t RangeAlloc::takeOne() {
+    if (runs.empty()) return 0;
+    auto it = std::prev(runs.end());                              // from the top, away from the long runs regions use
+    uint32_t idx = it->first + it->second - 1;
+    if (--it->second == 0) runs.erase(it);
+    --freeCount;
+    return idx;
+}
+void RangeAlloc::give(uint32_t start, uint32_t count) {
+    if (!count) return;
+    freeCount += count;
+    auto next = runs.lower_bound(start);
+    if (next != runs.begin()) {
+        auto prev = std::prev(next);
+        if (prev->first + prev->second == start) { start = prev->first; count += prev->second; runs.erase(prev); }
+    }
+    if (next != runs.end() && start + count == next->first) { count += next->second; runs.erase(next); }
+    runs[start] = count;
+}
+
+void VoxelWorld::init(glm::ivec3 d, size_t brickCapacity, size_t fineCap, size_t pageCapacity) {
     dim = d;
     cdim = d / COARSE_VOX;
     coarse.assign((size_t)cdim.x * cdim.y * cdim.z, 0u);
-    pages.assign(512, 0u);
-    bricks.assign(512, 0u);
-    fineBits.assign(FINE_WORDS, 0u);
-    fineOf.assign(1, 0u);
-    freeFine.clear();
-    fineStart = 0;
+    coarseLive.assign(coarse.size(), 1);
+    brickCap = brickCapacity; pageCap = pageCapacity;
+    fineCap = std::min(fineCap, brickCap - 2);
+    fineStart = (uint32_t)(brickCap - fineCap);
+    pages.alloc(pageCap * 512);
+    pagesUsed = 1;
+    pageCell.assign(pageCap, 0u);
+    bricks.alloc(brickCap * 512);
+    masks.alloc(brickCap * MASK_WORDS);
+    brickOwner.alloc(brickCap);
+    fineBits.alloc((fineCap + 1) * FINE_WORDS);
+    brickFree.reset(1, fineStart - 1);
+    fineFree.reset(fineStart, (uint32_t)fineCap);
+    distancesValid = false;
+    editVersion = 0;
     clearDirty();
 }
 
 bool VoxelWorld::solid(int x, int y, int z) const { return matSolid(get(x, y, z)); }
 
-uint32_t VoxelWorld::addPage(const uint32_t* entries) {
+uint32_t VoxelWorld::addPage(const uint32_t* entries, uint32_t cell) {
     std::lock_guard<std::mutex> lk(allocMutex);
-    uint32_t idx = (uint32_t)(pages.size() / 512);
-    pages.insert(pages.end(), entries, entries + 512);
+    if (pagesUsed >= pageCap) return 0;
+    uint32_t idx = (uint32_t)pagesUsed++;
+    memcpy(&pages[(size_t)idx * 512], entries, 512 * 4);
+    pageCell[idx] = cell;
     return idx;
 }
-uint32_t VoxelWorld::addFine(const uint32_t* bits) {
-    std::lock_guard<std::mutex> lk(allocMutex);
-    if (!freeFine.empty()) {
-        uint32_t idx = freeFine.back(); freeFine.pop_back();
-        memcpy(&fineBits[(size_t)idx * FINE_WORDS], bits, FINE_WORDS * 4);
-        return idx;
+uint32_t VoxelWorld::addBrick(const uint8_t* data, bool fine) {
+    uint32_t idx;
+    {
+        std::lock_guard<std::mutex> lk(allocMutex);
+        idx = fine ? fineFree.takeOne() : brickFree.takeOne();
     }
-    uint32_t idx = (uint32_t)(fineBits.size() / FINE_WORDS);
-    fineBits.insert(fineBits.end(), bits, bits + FINE_WORDS);
-    return idx;
-}
-uint32_t VoxelWorld::addBrick(const uint8_t* data) {
-    std::lock_guard<std::mutex> lk(allocMutex);
-    if (!freeBricks.empty()) {
-        uint32_t idx = freeBricks.back(); freeBricks.pop_back();
-        memcpy(&bricks[(size_t)idx * 512], data, 512);
-        updateBrickMask(idx);
-        return idx;
-    }
-    uint32_t idx = (uint32_t)(bricks.size() / 512);
-    bricks.insert(bricks.end(), data, data + 512);
-    masks.resize((size_t)(idx + 1) * MASK_WORDS, 0u);
-    if (fineOf.size() <= idx) fineOf.resize((size_t)idx + 1, 0u);
+    if (!idx) return 0;
+    memcpy(&bricks[(size_t)idx * 512], data, 512);
     updateBrickMask(idx);
     return idx;
+}
+void VoxelWorld::freeBrick(uint32_t b) {
+    if (b == 0 || b >= brickCap) return;
+    brickOwner[b] = 0xFFFFFFFFu;
+    std::lock_guard<std::mutex> lk(allocMutex);
+    if (b >= fineStart) fineFree.give(b, 1); else brickFree.give(b, 1);
 }
 
 void VoxelWorld::releaseEmptyBricks() {
     if (dirtyBricks.empty()) return;
-    if (brickOwner.size() < brickCount()) {
-        brickOwner.assign(brickCount() + 65536, 0xFFFFFFFFu);
-        for (size_t i = 512; i < pages.size(); ++i) { uint32_t e = pages[i]; if (!entryEmpty(e) && !(e & SOLID_BIT) && e < brickOwner.size()) brickOwner[e] = (uint32_t)i; }
-    }
     for (uint32_t b : dirtyBricks) {
-        if (b == 0 || b >= brickOwner.size()) continue;
+        if (b == 0 || b >= brickCap) continue;
         const uint64_t* q = reinterpret_cast<const uint64_t*>(&bricks[(size_t)b * 512]);
         bool empty = true;
         for (int i = 0; i < 64 && empty; ++i) empty = q[i] == 0;
         uint32_t owner = brickOwner[b];
-        if (!empty || owner == 0xFFFFFFFFu || pages[owner] != b) continue;
+        if (!empty || owner == 0xFFFFFFFFu || owner >= pagesUsed * 512 || pages[owner] != b) continue;
         pages[owner] = EMPTY_BIT | 1u;
         dirtyPages.push_back(owner / 512);
-        brickOwner[b] = 0xFFFFFFFFu;
-        if (!(b < fineOf.size() && fineOf[b])) freeBricks.push_back(b);   // a fine brick's slot is tied to its index and is not reused
+        freeBrick(b);
     }
 }
 
 void VoxelWorld::set(int x, int y, int z, uint8_t m) {
     if (!inBounds(x, y, z)) return;
     int ci = coarseIndex(x >> 6, y >> 6, z >> 6);
+    if (!(coarseLive[ci] & 1)) return;           // land that is not loaded at full detail cannot be edited
     uint32_t c = coarse[ci];
     if (entryEmpty(c) || (c & SOLID_BIT)) {
         bool wasEmpty = entryEmpty(c);
@@ -85,7 +126,8 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
         if (cur == m) return;
         uint32_t fill[512];
         for (auto& f : fill) f = wasEmpty ? 0u : c;  // empty stays empty, uniform becomes uniform bricks
-        c = addPage(fill);
+        c = addPage(fill, (uint32_t)ci);
+        if (!c) return;
         coarse[ci] = c;
         coarseDirty = true;
         structureGrew = true;
@@ -100,8 +142,9 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
         uint8_t fill[512];
         memset(fill, cur, 512);
         b = addBrick(fill);
+        if (!b) return;
         pages[pi] = b;
-        if (b < brickOwner.size()) brickOwner[b] = (uint32_t)pi; else if (!brickOwner.empty()) brickOwner.clear();   // rebuilt on demand
+        brickOwner[b] = (uint32_t)pi;
         dirtyPages.push_back(c);
         structureGrew = true;
         if (wasEmpty && distancesValid) onBrickFilled(x >> 3, y >> 3, z >> 3);
@@ -109,8 +152,8 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
     uint8_t& v = bricks[(size_t)b * 512 + localIndex(x & 7, y & 7, z & 7)];
     if (v != m) {
         v = m;   // the occupancy mask is refreshed once per frame by the renderer
-        if (b < fineOf.size() && fineOf[b]) {      // an edit replaces all eight parts of the voxel
-            uint32_t f = fineOf[b];
+        coarseLive[ci] |= 2;
+        if (uint32_t f = fineOf(b)) {              // an edit replaces all eight parts of the voxel
             uint32_t* fb = &fineBits[(size_t)f * FINE_WORDS];
             int fx = (x & 7) * 2, fy = (y & 7) * 2, fz = (z & 7) * 2;
             for (int k = 0; k < 4; ++k) {
@@ -121,18 +164,8 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
         }
         dirtyBricks.push_back(b);
         ++editVersion;
+        editMin = glm::min(editMin, glm::ivec3(x, y, z)); editMax = glm::max(editMax, glm::ivec3(x, y, z));
     }
-}
-
-void VoxelWorld::reserveForEdits() {
-    bricks.reserve(bricks.size() + (size_t)40000 * 512);
-    masks.reserve(bricks.capacity() / 512 * MASK_WORDS + MASK_WORDS);
-    fineOf.reserve(bricks.capacity() / 512 + 1);
-    pages.reserve(pages.size() + (size_t)1024 * 512);
-}
-bool VoxelWorld::editHeadroom() const {
-    return bricks.capacity() - bricks.size() >= (size_t)6000 * 512 && pages.capacity() - pages.size() >= (size_t)64 * 512 &&
-           masks.capacity() >= (bricks.size() / 512 + 6000) * MASK_WORDS && fineOf.capacity() >= bricks.size() / 512 + 6000;
 }
 
 void VoxelWorld::updateBrickMask(uint32_t b) {
@@ -146,18 +179,6 @@ void VoxelWorld::updateBrickMask(uint32_t b) {
     }
     uint32_t* mk = &masks[(size_t)b * MASK_WORDS];
     mk[0] = lo; mk[1] = hi;
-}
-
-void VoxelWorld::computeMasks(int threads) {
-    if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
-    size_t n = brickCount();
-    masks.assign(n * MASK_WORDS, 0u);
-    fineOf.resize(n, 0u);
-    std::atomic<size_t> next{0};
-    auto work = [&]() { for (size_t b; (b = next.fetch_add(4096)) < n;) for (size_t i = b; i < std::min(n, b + 4096); ++i) updateBrickMask((uint32_t)i); };
-    std::vector<std::thread> th;
-    for (int i = 0; i < threads; ++i) th.emplace_back(work);
-    for (auto& t : th) t.join();
 }
 
 int VoxelWorld::brickSolidCount(int bx, int by, int bz) const {
@@ -186,7 +207,7 @@ void VoxelWorld::onBrickFilled(int bx, int by, int bz) {
                 uint32_t& e = pages[(size_t)c * 512 + localIndex(x & 7, y & 7, z & 7)];
                 if ((e & 0xC0000000u) != EMPTY_BIT) continue;
                 uint32_t d = (uint32_t)std::max(std::abs(x - bx), std::max(std::abs(y - by), std::abs(z - bz)));
-                if ((e & 0xFFu) > d) { e = EMPTY_BIT | d; dirtyPages.push_back(c); }
+                if ((e & 0xFFu) > d) { e = (e & ~0xFFu) | d; dirtyPages.push_back(c); coarseLive[coarseIndex(x >> 3, y >> 3, z >> 3)] |= 2; }
             }
     // the wide flat leaps of the same layer (bits 8-11)
     for (int z = std::max(bz - 15, 0); z <= std::min(bz + 15, bd.z - 1); ++z)
@@ -196,7 +217,7 @@ void VoxelWorld::onBrickFilled(int bx, int by, int bz) {
             uint32_t& e = pages[(size_t)c * 512 + localIndex(x & 7, by & 7, z & 7)];
             if ((e & 0xC0000000u) != EMPTY_BIT) continue;
             uint32_t d = (uint32_t)std::max(std::abs(x - bx), std::abs(z - bz));
-            if (((e >> 8) & 15u) > d) { e = (e & ~0xF00u) | (d << 8); dirtyPages.push_back(c); }
+            if (((e >> 8) & 15u) > d) { e = (e & ~0xF00u) | (d << 8); dirtyPages.push_back(c); coarseLive[coarseIndex(x >> 3, by >> 3, z >> 3)] |= 2; }
         }
 }
 void VoxelWorld::onCoarseFilled(int cx, int cy, int cz) {
@@ -206,7 +227,7 @@ void VoxelWorld::onCoarseFilled(int cx, int cy, int cz) {
                 uint32_t& e = coarse[coarseIndex(x, y, z)];
                 if ((e & 0xC0000000u) != EMPTY_BIT) continue;
                 uint32_t d = (uint32_t)std::max(std::abs(x - cx), std::max(std::abs(y - cy), std::abs(z - cz)));
-                if ((e & 0xFFu) > d) e = EMPTY_BIT | d;
+                if ((e & 0xFFu) > d) e = (e & ~0xFFu) | d;
             }
     for (int z = std::max(cz - 15, 0); z <= std::min(cz + 15, cdim.z - 1); ++z)
         for (int x = std::max(cx - 15, 0); x <= std::min(cx + 15, cdim.x - 1); ++x) {
@@ -268,9 +289,7 @@ void VoxelWorld::compactRegion(glm::ivec3 mn, glm::ivec3 mx) {
         for (int i = 0; i < 64 && empty; ++i) empty = q[i] == 0;
         if (!empty) continue;
         *e = EMPTY_BIT | 1u;
-        if (b < brickOwner.size()) brickOwner[b] = 0xFFFFFFFFu;
-        freeBricks.push_back(b);
-        dirtyBricks.push_back(b);
+        freeBrick(b);
         dirtyPages.push_back(coarse[coarseIndex(x >> 3, y >> 3, z >> 3)]);
     }
     // Distances are valid up to 8 cells, so a 16-cell margin of context is enough to rewrite an 8-cell margin.
@@ -280,57 +299,68 @@ void VoxelWorld::compactRegion(glm::ivec3 mn, glm::ivec3 mx) {
     for (int z = g0.z; z <= g1.z; ++z) for (int y = g0.y; y <= g1.y; ++y) for (int x = g0.x; x <= g1.x; ++x) {
         uint32_t c = coarse[coarseIndex(x >> 3, y >> 3, z >> 3)];
         if (entryEmpty(c)) continue;
-        if ((c & SOLID_BIT) || !entryEmpty(pages[(size_t)c * 512 + localIndex(x & 7, y & 7, z & 7)])) d[di(x, y, z)] = 0;
+        if ((c & SOLID_BIT) || entryOccupied(pages[(size_t)c * 512 + localIndex(x & 7, y & 7, z & 7)])) d[di(x, y, z)] = 0;
     }
     chebyshev(d, n, std::max(1u, std::min(4u, std::thread::hardware_concurrency() / 2)));
     glm::ivec3 w0 = glm::max(b0 - 8, glm::ivec3(0)), w1 = glm::min(b1 + 8, bd - 1);
     for (int z = w0.z; z <= w1.z; ++z) for (int y = w0.y; y <= w1.y; ++y) for (int x = w0.x; x <= w1.x; ++x) {
         uint32_t* e = entry(x, y, z);
-        if (!e || !entryEmpty(*e)) continue;
+        if (!e || entryOccupied(*e)) continue;
         uint32_t v = EMPTY_BIT | std::max<uint32_t>(1, d[di(x, y, z)]);
         if (*e != v) { *e = v; dirtyPages.push_back(coarse[coarseIndex(x >> 3, y >> 3, z >> 3)]); }
     }
 }
 
-void VoxelWorld::computeDistanceField(int threads) {
+void VoxelWorld::computeCoarseDistances(int threads) {
     if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
-    // coarse level
-    {
-        std::vector<uint8_t> d(coarse.size());
-        for (size_t i = 0; i < coarse.size(); ++i) d[i] = entryEmpty(coarse[i]) ? 8 : 0;
-        std::vector<uint8_t> flat(coarse.size());
-        for (size_t i = 0; i < coarse.size(); ++i) flat[i] = entryEmpty(coarse[i]) ? 15 : 0;
-        chebyshev(d, cdim, threads);
-        chebyshev(flat, cdim, threads, true);
-        // low byte: empty cube around the cell; bits 8-11: empty square within the cell's own layer, which is
-        // what a ray skimming over the ground or the treetops can use
-        for (size_t i = 0; i < coarse.size(); ++i) if (entryEmpty(coarse[i])) coarse[i] = EMPTY_BIT | d[i] | ((uint32_t)flat[i] << 8);
-    }
-    // brick level (global grid so leaps may cross page boundaries)
+    std::vector<uint8_t> d(coarse.size());
+    for (size_t i = 0; i < coarse.size(); ++i) d[i] = entryEmpty(coarse[i]) ? 8 : 0;
+    std::vector<uint8_t> flat(coarse.size());
+    for (size_t i = 0; i < coarse.size(); ++i) flat[i] = entryEmpty(coarse[i]) ? 15 : 0;
+    chebyshev(d, cdim, threads);
+    chebyshev(flat, cdim, threads, true);
+    // low byte: empty cube around the cell; bits 8-11: empty square within the cell's own layer, which is
+    // what a ray skimming over the ground or the treetops can use
+    for (size_t i = 0; i < coarse.size(); ++i) if (entryEmpty(coarse[i])) coarse[i] = EMPTY_BIT | d[i] | ((uint32_t)flat[i] << 8);
+}
+
+// Brick level, on the global brick grid so leaps may cross page boundaries. The box gets a margin of 16 bricks
+// of context, which is as far as a stored distance can reach.
+void VoxelWorld::computeBrickDistances(glm::ivec3 c0, glm::ivec3 c1) {
     glm::ivec3 bd = dim / 8;
-    std::vector<uint8_t> d((size_t)bd.x * bd.y * bd.z, 8);
-    auto bidx = [&](int x, int y, int z) { return (size_t)x + (size_t)bd.x * ((size_t)y + (size_t)bd.y * z); };
-    for (int cz = 0; cz < cdim.z; ++cz) for (int cy = 0; cy < cdim.y; ++cy) for (int cx = 0; cx < cdim.x; ++cx) {
+    glm::ivec3 b0 = c0 * 8, b1 = c1 * 8 - 1;
+    glm::ivec3 g0 = glm::max(b0 - 16, glm::ivec3(0)), g1 = glm::min(b1 + 16, bd - 1), n = g1 - g0 + 1;
+    std::vector<uint8_t> d((size_t)n.x * n.y * n.z, 8);
+    auto di = [&](int x, int y, int z) { return (size_t)(x - g0.x) + (size_t)n.x * ((size_t)(y - g0.y) + (size_t)n.y * (z - g0.z)); };
+    for (int cz = g0.z >> 3; cz <= g1.z >> 3; ++cz) for (int cy = g0.y >> 3; cy <= g1.y >> 3; ++cy) for (int cx = g0.x >> 3; cx <= g1.x >> 3; ++cx) {
         uint32_t c = coarse[coarseIndex(cx, cy, cz)];
         if (entryEmpty(c)) continue;
-        for (int z = 0; z < 8; ++z) for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) {
-            bool empty = !(c & SOLID_BIT) && entryEmpty(pages[(size_t)c * 512 + localIndex(x, y, z)]);
-            if (!empty) d[bidx(cx * 8 + x, cy * 8 + y, cz * 8 + z)] = 0;
-        }
+        const uint32_t* pg = (c & SOLID_BIT) ? nullptr : &pages[(size_t)c * 512];
+        for (int z = std::max(cz * 8, g0.z); z <= std::min(cz * 8 + 7, g1.z); ++z)
+            for (int y = std::max(cy * 8, g0.y); y <= std::min(cy * 8 + 7, g1.y); ++y)
+                for (int x = std::max(cx * 8, g0.x); x <= std::min(cx * 8 + 7, g1.x); ++x)
+                    if (!pg || entryOccupied(pg[localIndex(x & 7, y & 7, z & 7)])) d[di(x, y, z)] = 0;
     }
     std::vector<uint8_t> flat(d.size());
     for (size_t i = 0; i < d.size(); ++i) flat[i] = d[i] ? 15 : 0;
-    chebyshev(d, bd, threads);
-    chebyshev(flat, bd, threads, true);
-    for (int cz = 0; cz < cdim.z; ++cz) for (int cy = 0; cy < cdim.y; ++cy) for (int cx = 0; cx < cdim.x; ++cx) {
+    chebyshev(d, n, 1);
+    chebyshev(flat, n, 1, true);
+    for (int cz = c0.z; cz < c1.z; ++cz) for (int cy = c0.y; cy < c1.y; ++cy) for (int cx = c0.x; cx < c1.x; ++cx) {
         uint32_t c = coarse[coarseIndex(cx, cy, cz)];
         if (entryEmpty(c) || (c & SOLID_BIT)) continue;
         for (int z = 0; z < 8; ++z) for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) {
             uint32_t& e = pages[(size_t)c * 512 + localIndex(x, y, z)];
-            size_t bi = bidx(cx * 8 + x, cy * 8 + y, cz * 8 + z);
-            if (entryEmpty(e)) e = EMPTY_BIT | std::max<uint32_t>(1, d[bi]) | ((uint32_t)flat[bi] << 8);
+            if (!entryEmpty(e)) continue;
+            size_t bi = di(cx * 8 + x, cy * 8 + y, cz * 8 + z);
+            if (e != 0 && (e & SPARSE_BIT)) e = EMPTY_BIT | SPARSE_BIT | 1u;
+            else e = EMPTY_BIT | std::max<uint32_t>(1, d[bi]) | ((uint32_t)flat[bi] << 8);
         }
     }
+}
+
+void VoxelWorld::computeDistanceField(int threads) {
+    computeCoarseDistances(threads);
+    computeBrickDistances(glm::ivec3(0), cdim);
     distancesValid = true;
 }
 
@@ -375,52 +405,3 @@ RayHit VoxelWorld::raycast(glm::vec3 o, glm::vec3 d, float maxDist, bool collida
     return h;
 }
 
-static const uint32_t kMagic = 0x56585732; // "VXW2"
-
-bool VoxelWorld::save(const std::string& path, const std::vector<uint8_t>& extra) const {
-    FILE* f = fopen(path.c_str(), "wb");
-    if (!f) return false;
-    uint64_t hdr[6] = { kMagic, (uint64_t)dim.x, (uint64_t)dim.y, (uint64_t)dim.z, pages.size(), bricks.size() };
-    uint64_t ex = extra.size();
-    fwrite(hdr, sizeof(hdr), 1, f);
-    fwrite(&ex, 8, 1, f);
-    fwrite(coarse.data(), 4, coarse.size(), f);
-    fwrite(pages.data(), 4, pages.size(), f);
-    fwrite(bricks.data(), 1, bricks.size(), f);
-    uint64_t nf = fineBits.size(), no = fineOf.size();
-    fwrite(&nf, 8, 1, f); fwrite(&no, 8, 1, f);
-    fwrite(fineBits.data(), 4, fineBits.size(), f);
-    fwrite(fineOf.data(), 4, fineOf.size(), f);
-    if (ex) fwrite(extra.data(), 1, ex, f);
-    fclose(f);
-    return true;
-}
-
-bool VoxelWorld::load(const std::string& path, std::vector<uint8_t>& extra) {
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f) return false;
-    uint64_t hdr[6], ex = 0;
-    bool ok = fread(hdr, sizeof(hdr), 1, f) == 1 && hdr[0] == kMagic && fread(&ex, 8, 1, f) == 1;
-    if (ok) {
-        init(glm::ivec3((int)hdr[1], (int)hdr[2], (int)hdr[3]));
-        distancesValid = true;
-        pages.resize(hdr[4]);
-        bricks.resize(hdr[5]);
-        extra.resize(ex);
-        ok = fread(coarse.data(), 4, coarse.size(), f) == coarse.size() &&
-             fread(pages.data(), 4, pages.size(), f) == pages.size() &&
-             fread(bricks.data(), 1, bricks.size(), f) == bricks.size();
-        uint64_t nf = 0, no = 0;
-        ok = ok && fread(&nf, 8, 1, f) == 1 && fread(&no, 8, 1, f) == 1;
-        if (ok) {
-            fineBits.resize(nf); fineOf.resize(no);
-            ok = fread(fineBits.data(), 4, nf, f) == nf && fread(fineOf.data(), 4, no, f) == no;
-        }
-        fineStart = 0;
-        for (size_t i = 0; ok && i < fineOf.size(); ++i) if (fineOf[i]) { fineStart = (uint32_t)i; break; }
-        ok = ok && (ex == 0 || fread(extra.data(), 1, ex, f) == ex);
-        if (ok) computeMasks();
-    }
-    fclose(f);
-    return ok;
-}

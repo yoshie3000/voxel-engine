@@ -14,6 +14,7 @@
 #include "world/SunShadow.h"
 #include "world/VoxelWorld.h"
 #include "world/WorldGen.h"
+#include "world/WorldStream.h"
 
 struct GLFWwindow;
 
@@ -65,7 +66,9 @@ struct Particle {
 
 class Game {
 public:
-    void init(GLFWwindow* window, VoxelWorld* world, WorldInfo* info, LightVolume* light, Renderer* renderer, const Options& opt);
+    void init(GLFWwindow* window, VoxelWorld* world, WorldInfo* info, LightVolume* light, Renderer* renderer, const Options& opt,
+              WorldStream* stream, LightStore* lightStore);
+    glm::vec3 viewPos() const { return camPos; }
     void update(float dt);
     FrameParams frameParams(float aspect);
     void drawEntities();
@@ -146,9 +149,13 @@ private:
     std::vector<glm::vec4> pendingIgnites;   // xyz meters, w radius
     float fireHurtT = 0;
     void smash(glm::vec3 origin, glm::vec3 dir);
-    std::future<LightVolume> pendingLight;
+    std::future<LightPatch> pendingLight;
     SunShadowMap sunMap;
-    std::future<SunShadowMap> pendingSun;
+    struct SunTile { glm::ivec2 tile; uint32_t epoch; std::future<int> done; };
+    std::vector<SunTile> sunTiles;      // shadow map tiles being baked on worker threads
+    uint32_t sunEpoch = 0;              // counts changes of the land under the map
+    WorldStream* stream = nullptr;
+    LightStore* lightStore = nullptr;
     Destruction destruction;
     struct SunJob { glm::ivec4 rect; int row; };
     std::vector<SunJob> sunQueue;       // shadow map areas waiting for a refresh

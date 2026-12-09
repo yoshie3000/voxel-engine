@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 #include <glm/glm.hpp>
@@ -71,33 +72,52 @@ int main(int argc, char** argv) {
     Renderer renderer;
     if (!renderer.init(opt.renderW, opt.renderH, findShaderDir(argv[0]))) { fprintf(stderr, "Renderer init failed\n"); return 1; }
 
-    // ---- world: load cache or generate ----
+    // ---- world: open the cached one or generate it ----
+    // The land lives on disk in regions; only those around the camera are held in memory (WorldStream.h).
     VoxelWorld world;
     WorldInfo info;
-    std::string cache = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(worldgen::kVersion) + ".vxw";
-    std::vector<uint8_t> extra;
+    WorldStream stream;
+    LightStore lightStore;
+    std::string cache = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(worldgen::kVersion);
+    size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
+    size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
+    stream.cfg.loadRadius = opt.loadRadius;
     double t0 = now();
-    if (!opt.regen && world.load(cache, extra) && world.dim == worldgen::demoWorldSize()) {
-        worldgen::deserializeLights(extra, info);
-        worldgen::fillSpawns(world, info, opt.seed);
-        printf("[world] loaded %s in %.1fs (%zu bricks)\n", cache.c_str(), now() - t0, world.brickCount());
-    } else {
-        printf("[world] generating (first run only, the result is cached in %s)...\n", cache.c_str());
-        worldgen::generate(world, info, opt.seed);
-        if (!world.save(cache, worldgen::serializeLights(info))) printf("[world] could not write cache file\n");
-
+    auto openWorld = [&]() {
+        std::vector<uint8_t> extra;
+        return WorldStream::exists(cache) && stream.open(cache, world, extra, brickCap, fineCap) && world.dim == worldgen::demoWorldSize() &&
+               worldgen::deserializeInfo(extra, info) && lightStore.open(cache + "/light.bin", world.dim / LIGHT_CELL);
+    };
+    if (opt.regen || !openWorld()) {
+        printf("[world] generating (first run only, the result is kept in %s/)...\n", cache.c_str());
+        std::error_code ec;
+        std::filesystem::remove_all(cache, ec);
+        std::filesystem::create_directories(cache, ec);
+        if (!worldgen::generate(cache, info, opt.seed) || !openWorld()) { fprintf(stderr, "[world] could not generate or open %s\n", cache.c_str()); return 1; }
+        t0 = now();
     }
-    for (int v = 1; v < worldgen::kVersion; ++v)      // caches written by older generator versions are dead weight
-        std::remove(("world_" + std::to_string(opt.seed) + "_v" + std::to_string(v) + ".vxw").c_str());
-    t0 = now();
-    LightVolume lightVol;
-    computeLightVolume(world, info.lights, lightVol);
-    printf("[world] light volume %dx%dx%d in %.1fs\n", lightVol.dim.x, lightVol.dim.y, lightVol.dim.z, now() - t0);
+    for (int v = 1; v < worldgen::kVersion; ++v) {     // caches written by older generator versions are dead weight
+        std::error_code ec;
+        std::string old = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(v);
+        std::filesystem::remove_all(old, ec);
+        std::remove((old + ".vxw").c_str());
+    }
+    vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.uploadWorld(world);
+    stream.loadAround(start);
+    renderer.syncWorldEdits(world);
+    printf("[world] opened %s in %.1fs: %s\n", cache.c_str(), now() - t0, stream.status().c_str());
+    LightVolume lightVol;
+    lightVol.init(world.dim, ivec3(384, 192, 384), worldgen::kLiftVox * VOXEL_SIZE);
+    lightVol.recenter(start, true);
+    {
+        std::vector<std::pair<ivec3, ivec3>> boxes;
+        loadLightBlocks(lightVol, lightStore, 1 << 30, boxes);
+    }
     renderer.uploadLightVolume(lightVol);
 
     Game game;
-    game.init(window, &world, &info, &lightVol, &renderer, opt);
+    game.init(window, &world, &info, &lightVol, &renderer, opt, &stream, &lightStore);
 
     Benchmark bench;
     if (opt.benchmark) bench.start(opt.benchSeconds, info);
