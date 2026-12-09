@@ -121,7 +121,7 @@ int creatureByName(const char* name) {
         const char* a = kCreatures[i].name; const char* b = name;
         while (*a && *b) {
             char ca = *a, cb = (char)std::toupper((unsigned char)*b);
-            if (cb == '_' || cb == '-') cb = ' ';
+            if (cb == '_' || cb == '-' || cb == '\'') cb = ' ';
             if (ca == '-' || ca == '\'') ca = ' ';
             if (ca != cb) break;
             ++a; ++b;

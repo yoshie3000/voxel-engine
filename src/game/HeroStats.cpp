@@ -2,6 +2,7 @@
 // reach the Actor, the rolls behind every blow, experience for kills, and the character sheet.
 // The rules themselves are in Stats.cpp.
 #include "game/Game.h"
+#include "game/Bestiary.h"
 #include "render/VoxelModel.h"
 #include "world/Materials.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -39,7 +40,7 @@ void Game::initStats() {
     if (getenv("VX_LOOT"))       // test hook: a pouch on the path in front of the spawn point
         loot.push_back({ info->spawn + vec3(std::sin(0.6f), 0, std::cos(0.6f)) * 2.2f, rpg::rollTreasure(1, dice), 0.f });
     // Creatures take their hit points from the rules too.
-    for (int k = AK_GOBLIN; k < AK_COUNT; ++k) defs[k].maxHp = rpg::foe(k).hp * rpg::kHpScale;
+    for (int k = AK_GOBLIN; k < (int)defs.size(); ++k) defs[k].maxHp = rpg::foe(k).hp * rpg::kHpScale;
     {   // what a slain creature leaves behind: a tied leather pouch spilling coins
         VoxelModel m(9, 9, 9, vec3(4.5f, 0, 4.5f));
         m.ellipsoid(vec3(4.5f, 3.2f, 4.5f), vec3(4.2f, 3.4f, 4.2f), Leather);
@@ -65,7 +66,13 @@ void Game::applySheet() {
 // The hero's blow or missile lands on a foe: roll to hit against its armor. False on a clean miss.
 bool Game::heroStrikes(Actor& e, rpg::Action act, float damage, vec3 from, float knock) {
     if (!e.alive) return false;
+    if (ail.weakT > 0) damage *= 0.5f;                  // a drained arm strikes feebly
     rpg::Roll roll = sheet().attack(act, damage, rpg::foe(e.kind).armor, dice);
+    if (const rpg::Creature* c = rpg::creatureOf(e.kind)) {
+        if ((c->traits & rpg::TR_HALF_MUNDANE) && (act == rpg::ACT_MELEE || act == rpg::ACT_BOW) && hero != HERO_PRIEST) roll.damage *= 0.5f;     // plain steel bites it poorly
+        if ((c->traits & rpg::TR_FIREPROOF) && (act == rpg::ACT_BOLT || act == rpg::ACT_BLAST)) roll.damage = 0;
+        if (c->touch == rpg::T_BARB && act == rpg::ACT_MELEE && !roll.miss && !heroSaves(rpg::DEX, c->touchDC)) damageActor(player, dice.die(4) * rpg::kHpScale, e.pos, 1.f);   // its barbs tear the hand that strikes it
+    }
     vec3 at = e.pos + vec3(0, defs[e.kind].height * 0.65f, 0);
     if (roll.miss) {                                   // it saw the blow coming all the same
         e.aware = true;
@@ -82,7 +89,7 @@ bool Game::heroStrikes(Actor& e, rpg::Action act, float damage, vec3 from, float
 }
 
 float Game::defendRoll(int foeKind) {
-    rpg::Roll roll = rpg::foeAttack(foeKind, sheet().armorClass(), dice);
+    rpg::Roll roll = rpg::foeAttack(foeKind, sheet().armorClass(), dice, foeWhich, foeExtra);
     if (roll.miss) burst(player.pos + vec3(0, 1.2f, 0), 8, vec3(0.8f, 0.8f, 0.85f), 3.f, 3.f, 0.018f, 0.25f);      // turned by the armor, or dodged
     return roll.damage;
 }
