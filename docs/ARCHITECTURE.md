@@ -26,7 +26,30 @@ bricks[]  512 bytes per brick      material id per voxel (0 = air)
   they are spread over up to four buffers.
 * Edits (`set`) record dirty bricks and pages; `Renderer::syncWorldEdits` uploads only those ranges.
 
-Memory for the demo: about 440 MB of voxel data, the same again on the GPU. Foliage is the largest share.
+Foliage is the largest share of the stored bricks.
+
+## Paging (`WorldStream`)
+
+The land is far larger than what fits in memory at full detail (about 14 million bricks, 7 to 8 GB), so only the
+surroundings of the camera are held in full.
+
+* The land is cut into **regions**: columns of 16 x 16 coarse cells (25.6 m), each in two layers (what lies deep
+  under the land, and the rest). A region's bricks are stored together in `regions.bin`.
+* Pages stay in memory for the whole land. Where a region is not loaded its page entries are in **far form**:
+  each brick is one solid material (the commonest in it) or empty. Distant hills, walls and tree crowns are
+  therefore still there, at 20 cm instead of 2.5 cm, and cost nothing but their pages.
+* `WorldStream::update` keeps the regions within `--radius` (66 m) of the camera loaded. A worker thread reads a
+  region into free slots of the fixed brick pool (`--pool`, in thousands of bricks); the main thread sends the
+  bricks to the GPU a few megabytes per frame and then switches the region's page entries, 192 pages per frame.
+  Regions further than the radius plus a margin are dropped the same way in reverse.
+* The CPU pools and the GPU buffers are allocated once at their full size and never move, so background
+  workers can read them while regions come and go.
+* Only loaded land can be edited. A region that was edited is written to its own overlay file when it leaves.
+* The light volume and the sun shadow map are windows that follow the camera (154 x 77 x 154 m of light cells
+  fed from `light.bin` in blocks; shadow tiles baked on worker threads). Outside the windows the shader falls
+  back to open sky above ground and darkness below.
+* When the camera moves more than 30 m at once (a respawn, a benchmark route), `Game::jumpTo` brings in the
+  surroundings before the next frame.
 
 ## World generation (`WorldPlan`, `WorldGen`)
 
@@ -38,10 +61,15 @@ with rejection sampling against what is already there:
 
 * the castle (its gate always faces west) and the water: a river from the edge of the land into the moat, out of
   the moat to a lake, and from the lake to another edge. The lines are midpoint-displaced and corner-cut;
+* first of all the mountain and the gate of the dwarven city, which looks out along one of the four directions.
+  The city runs 190 m into and past the mountain, so the gate lies toward one edge of the land. Everything
+  placed later keeps clear of the mountain, the forecourt and the halls that reach up toward the surface;
 * the cave hill and the frame of the cave system: a rotation, an optional mirror and a slow warp that bends the
   tunnels (`Plan::caveToWorld`). Every tunnel and hall must stay clear of the water and the castle;
 * the abbey, with dry ground over the first dungeon level and no cave in the way of any level;
-* the camp where the hero starts, the stone circle, one to four tors, the paddock and the graveyard;
+* the camp where the hero starts, the stone circle, three to seven tors, the paddock and the graveyard;
+* five to seven towers at least 55 m apart, the first within 85 m of the camp, each with a track to the
+  nearest road and its door turned toward it;
 * the roads, as cheapest routes over a 1.6 m grid (slope, obstacles and a noise term that makes them wander):
   camp to cave mouth, then branches to the castle bridge, the abbey door and the stone circle. A road crosses
   the river only as a last resort, and where it does the plan records a ford;
@@ -56,6 +84,16 @@ and the clutter all read the plan. The castle, the abbey and the dungeon are lis
 to their anchor (`Plan::castle`, `Plan::abbey`), which stand on whole meters so masonry, doors and stairs fall
 on the same voxels in every land. Structures can therefore be generated or stamped separately from the terrain.
 The benchmark camera routes and the `--bot` waypoints are derived from the plan in `worldgen::fillSpawns`.
+
+The towers (`Towers.inl`) and the dwarven city (`City.inl`) are written in their own frame with a small builder
+(`Kit.inl`): u and v are meters along two horizontal axes that can point in any of the four directions, so the
+same code builds a tower with its door to the north or a city whose gate looks east. A room is a block of
+dressed stone, a floor, and a box of air cut out of it; doors are further boxes of air.
+
+The generator works region by region and keeps only a few regions in memory. Great halls would be slow if every
+brick in them were sampled voxel by voxel, so a brick (or a whole coarse cell) is skipped when it lies wholly
+inside a plain box of air, inside stone that nothing reaches, outside the round of a column or above an arch
+(`insideAir`, `insideSolid`, `reaches` in `WorldGen.cpp`).
 
 ## Ray traversal (`shaders/common.glsl: traceRay`)
 
@@ -114,7 +152,8 @@ non-solid in the material table, so characters and arrows pass through them.
 * The 1440p / 60 fps target is unverified on real hardware (see README).
 * No anti-aliasing yet. Beyond roughly 30 m a voxel is smaller than a pixel at 1440p, so distant grass and
   leaves shimmer. A temporal accumulation pass or a per-brick 4^3 mip level are the natural fixes.
-* The world is a single fixed-size region held fully in memory. Larger maps need streaming of pages and bricks.
+* The land has a fixed size. Pages for the whole land are held in memory; only bricks are paged.
+* Land seen from further than the loading radius is drawn from one material per 20 cm brick.
 * Terrain is a height field with carved caves, so there are no overhangs outside the caves.
 * The castle and the abbey are not rotated, only moved: the castle gate and the abbey door always face west.
   The cave system keeps its topology (it is turned, mirrored and bent, not regrown).

@@ -172,57 +172,73 @@ static void makeTbo(GLuint& buf, GLuint& tex, size_t bytes, const void* data, GL
     glTexBuffer(GL_TEXTURE_BUFFER, format, buf);
 }
 
+size_t Renderer::maxBricks() const {
+    GLint maxTexels = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
+    int shift = 0;
+    while (((size_t)1 << (shift + 1)) <= (size_t)maxTexels / 32 && shift < 24) ++shift;
+    return ((size_t)1 << shift) * (oneBrickBuffer ? 1 : 4);
+}
+
 void Renderer::createBrickBuffers(const VoxelWorld& world, size_t capacity) {
     GLint maxTexels = 0;
     glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
     // Bricks are stored four words to a texel (RGBA32UI), so one buffer addresses four times as many bricks as
-    // the texel limit suggests and the whole world sits in the first buffer. That matters: the shader's choice
+    // the texel limit suggests and the whole pool sits in the first buffer. That matters: the shader's choice
     // between buffers compiles to a fetch from each, and a second large buffer doubles the cache misses.
-    size_t maxBricks = (size_t)maxTexels / 32;
+    size_t maxB = (size_t)maxTexels / 32;
     brickShift = 0;
-    while (((size_t)1 << (brickShift + 1)) <= maxBricks && brickShift < 24) ++brickShift;
+    while (((size_t)1 << (brickShift + 1)) <= maxB && brickShift < 24) ++brickShift;
     bricksPerBuf = (size_t)1 << brickShift;
+    if (capacity > bricksPerBuf * (oneBrickBuffer ? 1 : 4)) fprintf(stderr, "WARNING: the brick pool (%zu) is larger than this GPU can address (%zu)\n", capacity, bricksPerBuf * (oneBrickBuffer ? 1 : 4));
     capacity = std::min(capacity, bricksPerBuf * (oneBrickBuffer ? 1 : 4));
     brickCapacity = capacity;
-    size_t have = world.brickCount();
-    if (have > capacity) fprintf(stderr, "WARNING: world has %zu bricks but this GPU can address only %zu\n", have, capacity);
     for (int i = 0; i < 4; ++i) {
         size_t first = (size_t)i * bricksPerBuf;
         size_t cap = capacity > first ? std::min(bricksPerBuf, capacity - first) : 1;
         makeTbo(brickBuf[i], brickTex[i], cap * 512, nullptr, GL_RGBA32UI);
-        if (have > first) {
-            size_t n = std::min(have - first, cap);
-            glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(n * 512), world.bricks.data() + first * 512);
-        }
     }
 }
 
+// The pools are created at their full size once; their contents arrive through syncWorldEdits as regions load.
 void Renderer::uploadWorld(const VoxelWorld& world) {
     coarseDim = world.cdim;
     worldDim = vec3(world.dim);
     makeTbo(coarseBuf, coarseTex, world.coarse.size() * 4, world.coarse.data());
-    pageCapacity = world.pageCount() + 2048;
+    pageCapacity = world.pageCap;
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
-    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pages.size() * 4), world.pages.data());
-    createBrickBuffers(world, world.brickCount() + 65536);
+    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pagesUsed * 512 * 4), world.pages.data());
+    createBrickBuffers(world, world.brickCap);
     makeTbo(maskBuf, maskTex, brickCapacity * 8, nullptr, GL_RG32UI);
-    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(std::min(world.masks.size(), brickCapacity * 2) * 4), world.masks.data());
     fineStart = world.fineStart; fineCount = (uint32_t)world.fineCount() - 1;
-    // fine bricks never grow after generation (edits only clear or fill their bits)
-    makeTbo(fineBuf, fineTex, world.fineBits.size() * 4, world.fineBits.data(), GL_RGBA32UI);
+    makeTbo(fineBuf, fineTex, world.fineBits.size() * 4, nullptr, GL_RGBA32UI);
     gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * (512 + 8) + world.fineBits.size() * 4;
-    printf("[renderer] world on GPU: %.1f MB (%zu bricks, %zu per buffer)\n", gpuWorldBytes / 1048576.0, world.brickCount(), bricksPerBuf);
+    printf("[renderer] room on the GPU: %.0f MB (%zu bricks, %zu per buffer, %zu pages)\n", gpuWorldBytes / 1048576.0, brickCapacity, bricksPerBuf, pageCapacity);
 }
 
 void Renderer::syncWorldEdits(VoxelWorld& world) {
-    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty) return;
+    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.uploadRuns.empty()) return;
     noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
-    if (world.pageCount() > pageCapacity || world.brickCount() > brickCapacity) {
-        uploadWorld(world);
-        world.clearDirty();
-        return;
-    }
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
+    // whole runs of bricks from regions that are loading
+    for (auto run : world.uploadRuns) {
+        uint32_t b = run.first, n = run.second;
+        if ((size_t)b + n > brickCapacity) continue;
+        for (uint32_t at = b; at < b + n;) {                     // a run may cross from one brick buffer into the next
+            int bi = (int)(at >> brickShift);
+            uint32_t local = at & (uint32_t)(bricksPerBuf - 1), cnt = (uint32_t)std::min<size_t>(b + n - at, bricksPerBuf - local);
+            glBindBuffer(GL_TEXTURE_BUFFER, brickBuf[bi]);
+            glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)local * 512), (GLsizeiptr)((size_t)cnt * 512), &world.bricks[(size_t)at * 512]);
+            at += cnt;
+        }
+        glBindBuffer(GL_TEXTURE_BUFFER, maskBuf);
+        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)b * 8), (GLsizeiptr)((size_t)n * 8), &world.masks[(size_t)b * 2]);
+        if (b + n > world.fineStart) {
+            uint32_t f0 = world.fineOf(std::max(b, world.fineStart)), f1 = world.fineOf(b + n - 1);
+            glBindBuffer(GL_TEXTURE_BUFFER, fineBuf);
+            glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)f0 * VoxelWorld::FINE_WORDS * 4), (GLsizeiptr)((size_t)(f1 - f0 + 1) * VoxelWorld::FINE_WORDS * 4), &world.fineBits[(size_t)f0 * VoxelWorld::FINE_WORDS]);
+        }
+    }
     uniq(world.dirtyBricks);
     world.releaseEmptyBricks();
     uniq(world.dirtyPages);
@@ -258,7 +274,8 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
     for (size_t i = 0; i < dp.size();) {
         size_t j = i;
         while (j + 1 < dp.size() && dp[j + 1] - dp[j] <= 2) ++j;
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)dp[i] * 2048), (GLsizeiptr)((size_t)(dp[j] - dp[i] + 1) * 2048), &world.pages[(size_t)dp[i] * 512]);
+        if (dp[j] < pageCapacity)
+            glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)dp[i] * 2048), (GLsizeiptr)((size_t)(dp[j] - dp[i] + 1) * 2048), &world.pages[(size_t)dp[i] * 512]);
         i = j + 1;
     }
     if (world.coarseDirty) {
@@ -271,34 +288,74 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
 void Renderer::uploadLightVolume(const LightVolume& lv) {
     if (!lightTex) glGenTextures(1, &lightTex);
     noteUpload("light", lv.rgba.size());
+    lightDim = lv.dim;
     glBindTexture(GL_TEXTURE_3D, lightTex);
     glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, lv.dim.x, lv.dim.y, lv.dim.z, 0, GL_RGBA, GL_UNSIGNED_BYTE, lv.rgba.data());
     glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_REPEAT);
+}
+
+// A box of cells of the (toroidal) light window. It is sent in up to eight pieces where it wraps around.
+void Renderer::updateLightBox(const LightVolume& lv, ivec3 c0, ivec3 size) {
+    if (!lightTex || size.x <= 0 || size.y <= 0 || size.z <= 0) return;
+    noteUpload("lightbox", (size_t)size.x * size.y * size.z * 4);
+    glBindTexture(GL_TEXTURE_3D, lightTex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, lv.dim.x);
+    glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, lv.dim.y);
+    auto wrap = [](int v, int n) { return ((v % n) + n) % n; };
+    for (int z = c0.z; z < c0.z + size.z;) {
+        int wz = wrap(z, lv.dim.z), nz = std::min(c0.z + size.z - z, lv.dim.z - wz);
+        for (int y = c0.y; y < c0.y + size.y;) {
+            int wy = wrap(y, lv.dim.y), ny = std::min(c0.y + size.y - y, lv.dim.y - wy);
+            for (int x = c0.x; x < c0.x + size.x;) {
+                int wx = wrap(x, lv.dim.x), nx = std::min(c0.x + size.x - x, lv.dim.x - wx);
+                glTexSubImage3D(GL_TEXTURE_3D, 0, wx, wy, wz, nx, ny, nz, GL_RGBA, GL_UNSIGNED_BYTE,
+                                lv.rgba.data() + 4 * ((size_t)wx + (size_t)lv.dim.x * ((size_t)wy + (size_t)lv.dim.y * wz)));
+                x += nx;
+            }
+            y += ny;
+        }
+        z += nz;
+    }
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0);
 }
 
 void Renderer::uploadSunMap(const SunShadowMap& m) {
     if (!sunTex) glGenTextures(1, &sunTex);
     glBindTexture(GL_TEXTURE_2D, sunTex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, m.w, m.h, 0, GL_RED, GL_FLOAT, m.depth.data());
+    sunSize = m.size;
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, m.size, m.size, 0, GL_RED, GL_FLOAT, m.depth.data());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    sunU = m.u; sunV = m.v; sunParams = glm::vec4(m.org.x, m.org.y, m.top, 1.f / m.texel);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    sunU = m.u; sunV = m.v; sunParams = glm::vec4(0, 0, m.top, 1.f / m.texel);
 }
 
+// A rectangle of texels (x0, y0, x1, y1 exclusive, unwrapped) of the toroidal shadow map.
 void Renderer::updateSunMap(const SunShadowMap& m, glm::ivec4 r) {
     if (!sunTex || r.z <= r.x || r.w <= r.y) return;
     noteUpload("sunrows", (size_t)(r.z - r.x) * (r.w - r.y) * 4);
+    sunU = m.u; sunV = m.v; sunParams = glm::vec4(0, 0, m.top, 1.f / m.texel);
     glBindTexture(GL_TEXTURE_2D, sunTex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, m.w);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, r.x, r.y, r.z - r.x, r.w - r.y, GL_RED, GL_FLOAT, m.depth.data() + (size_t)r.y * m.w + r.x);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, m.size);
+    int mask = m.size - 1;
+    for (int y = r.y; y < r.w;) {
+        int wy = y & mask, ny = std::min(r.w - y, m.size - wy);
+        for (int x = r.x; x < r.z;) {
+            int wx = x & mask, nx = std::min(r.z - x, m.size - wx);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, wx, wy, nx, ny, GL_RED, GL_FLOAT, m.depth.data() + (size_t)wy * m.size + wx);
+            x += nx;
+        }
+        y += ny;
+    }
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 }
 
@@ -360,6 +417,11 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform3fv(U(prog, "uSunMapU"), 1, value_ptr(sunU));
     glUniform3fv(U(prog, "uSunMapV"), 1, value_ptr(sunV));
     glUniform4fv(U(prog, "uSunMapParams"), 1, value_ptr(sunParams));
+    glUniform3f(U(prog, "uSunWindow"), (float)p.sunCenter.x, (float)p.sunCenter.y, p.sunReach);
+    glUniform3f(U(prog, "uLightMin"), (float)p.lightMin.x, (float)p.lightMin.y, (float)p.lightMin.z);
+    glUniform3f(U(prog, "uLightMax"), (float)p.lightMax.x, (float)p.lightMax.y, (float)p.lightMax.z);
+    glUniform3f(U(prog, "uLightDim"), (float)lightDim.x, (float)lightDim.y, (float)lightDim.z);
+    glUniform1f(U(prog, "uLightDeep"), p.lightDeep);
     glUniform1i(U(prog, "uBrickShift"), brickShift);
     glUniform3i(U(prog, "uCoarseDim"), coarseDim.x, coarseDim.y, coarseDim.z);
     glUniform3fv(U(prog, "uWorldDim"), 1, value_ptr(worldDim));

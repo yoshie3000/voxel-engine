@@ -3,22 +3,42 @@
 // first voxel along each sun ray, one ray per texel (about one voxel wide). The shader uses it to
 // answer most "is this point in sunlight" queries with one texture read and only traces a real
 // shadow ray where the surrounding texels disagree (shadow edges), so shadows stay voxel-exact.
+//
+// The map is a window that follows the camera: a square of `size` texels in the plane across the sun's
+// direction, stored toroidally (texel (x, y) lives at (x mod size, y mod size)) and kept up to date in
+// tiles of 256 x 256 texels. A tile is baked when it enters the window and again when the land under it
+// changes between its near and far form. Beyond the window the shader does without the map.
+#include <cmath>
 #include <vector>
 #include <glm/glm.hpp>
 #include "world/VoxelWorld.h"
 
 struct SunShadowMap {
-    int w = 0, h = 0;
+    static constexpr int TILE = 256;
+    int size = 0;                                     // texels per side, a power of two
     glm::vec3 s{0, 1, 0}, u{1, 0, 0}, v{0, 0, 1};   // sun direction and the two map axes
-    glm::vec2 org{0};                                 // map-space position of texel (0,0)'s corner, voxels
     float top = 0;                                    // dot(p, s) of the plane rays start from
     float texel = 1.0f;                               // voxels per texel
+    glm::ivec2 center{0};                             // texel under the camera
     std::vector<float> depth;                         // distance below the plane, voxels (1e9 = nothing hit)
+    std::vector<glm::ivec2> slotTile;                 // the tile each slot holds
+    std::vector<uint8_t> slotState;                   // 0 = nothing, 1 = current, 2 = out of date (still usable)
+    bool complete = false;                            // every tile of the window has been baked at least once
 
-    void bake(const VoxelWorld& world, glm::vec3 sunDir, int threads = 0);
-    // Recompute texels whose rays pass near a sphere (voxels). Returns x0, y0, x1, y1 (exclusive).
-    glm::ivec4 rebake(const VoxelWorld& world, glm::vec3 centerVox, float radiusVox);
+    void init(const VoxelWorld& world, glm::vec3 sunDir, int sizeTexels = 8192);
+    int tiles() const { return size / TILE; }
+    int slot(glm::ivec2 t) const { int n = tiles(); return (t.x & (n - 1)) + n * (t.y & (n - 1)); }
+    float& at(int x, int y) { return depth[(size_t)(y & (size - 1)) * size + (x & (size - 1))]; }
+    glm::ivec2 texelOf(glm::vec3 voxel) const { return glm::ivec2((int)std::floor(glm::dot(voxel, u) / texel), (int)std::floor(glm::dot(voxel, v) / texel)); }
+    int reach() const { return size / 2 - 2 * TILE; }   // the shader uses the map within this many texels of the centre
     float cast(const VoxelWorld& world, int x, int y) const;
+    void bakeTile(const VoxelWorld& world, glm::ivec2 tile);
+    void markBaked(glm::ivec2 tile) { int i = slot(tile); slotTile[i] = tile; slotState[i] = 1; }
+    // Tiles of the window that are missing or out of date, the most urgent last.
+    void wanted(std::vector<glm::ivec2>& out) const;
+    // The land inside a box (voxels) changed: tiles whose rays may cross it are out of date.
+    void invalidateBox(glm::vec3 mn, glm::vec3 mx);
+    void bakeWindow(const VoxelWorld& world, int threads = 0);    // blocking: every tile of the window
     // Texel rectangle (x0, y0, x1, y1 exclusive) covering a sphere, and a partial refresh of rows of it.
     glm::ivec4 rectFor(glm::vec3 centerVox, float radiusVox) const;
     void rebakeRows(const VoxelWorld& world, glm::ivec4 rect, int row0, int row1);

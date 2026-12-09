@@ -9,6 +9,9 @@
 #include <cstdio>
 #include <cstring>
 #include <thread>
+#include <unordered_map>
+#include "world/WorldStream.h"
+#include "world/Lighting.h"
 
 using namespace glm;
 using noise::perlin2; using noise::perlin3; using noise::fbm2; using noise::fbm3;
@@ -16,6 +19,24 @@ using noise::perlin2; using noise::perlin3; using noise::fbm2; using noise::fbm3
 namespace {
 
 constexpr float VPM = VOXELS_PER_METER;
+// Everything in this file works in "generator space": the land as it was first laid out, with the ground at
+// about y = 12 m. The voxel grid reaches kLiftVox below generator y = 0 to make room for what lies deep under
+// the land; a generator voxel (x, y, z) is world voxel (x, y + kLiftVox, z). GenView applies the shift.
+using worldgen::kLiftVox;
+constexpr float kLift = kLiftVox / VPM;
+struct GenView {
+    VoxelWorld* w = nullptr;
+    ivec3 lo() const { return ivec3(0, -kLiftVox, 0); }
+    ivec3 hi() const { return ivec3(w->dim.x - 1, w->dim.y - 1 - kLiftVox, w->dim.z - 1); }
+    uint8_t get(int x, int y, int z) const { return w->get(x, y + kLiftVox, z); }
+    bool solid(int x, int y, int z) const { return w->solid(x, y + kLiftVox, z); }
+    void set(int x, int y, int z, uint8_t m) const { w->set(x, y + kLiftVox, z, m); }
+    RayHit raycast(vec3 o, vec3 d, float maxDist, bool collidableOnly = true) const {
+        RayHit h = w->raycast(o + vec3(0, kLift, 0), d, maxDist, collidableOnly);
+        h.pos.y -= kLift; h.voxel.y -= kLiftVox;
+        return h;
+    }
+};
 
 // ---------------------------------------------------------------------------
 // Layout (meters). The land is laid out from the seed by worldgen::makePlan (WorldPlan.cpp): where the
@@ -86,6 +107,8 @@ Channel channelAt(float x, float z) {
 
 float hillAmount(float x, float z) { return gPlan.hillAmount(x, z); }
 
+bool gTowerFlat = true;      // off while the plan measures the untouched ground at a tower site
+
 // Terrain surface height in meters.
 float terrainHeight(float x, float z, float* hillOut = nullptr) {
     float base = 12.f + gPlan.relief * fbm2(x * 0.03f, z * 0.03f, 4) + 0.45f * fbm2(x * 0.12f, z * 0.12f, 3)
@@ -101,6 +124,32 @@ float terrainHeight(float x, float z, float* hillOut = nullptr) {
         hh += hill * (0.18f * perlin2(x * 1.9f, z * 1.9f) + 0.08f * perlin2(x * 5.3f, z * 5.3f));
     }
     float h = base + std::max(hh, 0.f);
+    // the mountain over the dwarven city: a terraced peak, with a level forecourt and a cliff where the gate is cut
+    float mt = gPlan.mountainAmount(x, z);
+    if (mt > 0.f) {
+        float mh = std::pow(mt, 1.2f) * (gPlan.mountainH + 6.f * mt * noise::ridged2(x * 0.035f, z * 0.035f, 4) + 2.5f * fbm2(x * 0.13f, z * 0.13f, 4));
+        float step = 2.6f, q = mh / step + 1.0f * perlin2(x * 0.06f + 9.f, z * 0.06f) + 0.3f * perlin2(x * 0.27f, z * 0.27f);
+        float fl = std::floor(q), fr = q - fl;
+        mh = mix(mh, (fl + smoothstep(0.7f, 0.98f, fr)) * step, 0.8f * smoothstep(0.05f, 0.3f, mt));
+        mh += mt * 0.2f * perlin2(x * 1.7f, z * 1.7f);
+        h += std::max(mh, 0.f);
+        hill = std::max(hill, mt);
+    }
+    if (gPlan.city) {
+        vec2 uv = gPlan.worldToCity(vec2(x, z));
+        if (uv.x > -34.f && uv.x < 36.f && std::fabs(uv.y) < 20.f) {
+            float av = std::fabs(uv.y);
+            float court = (1.f - smoothstep(7.f, 13.f, av)) * (1.f - smoothstep(-0.5f, 1.0f, uv.x)) * smoothstep(-32.f, -22.f, uv.x);
+            h = mix(h, worldgen::kGateY, court);
+            hill *= 1.f - court;
+            float cliff = (1.f - smoothstep(12.f, 18.f, av)) * smoothstep(1.0f, 3.0f, uv.x) * (1.f - smoothstep(27.f, 35.f, uv.x));
+            h = std::max(h, mix(h, worldgen::kGateY + 15.5f, cliff));
+        }
+    }
+    if (gTowerFlat) for (const worldgen::TowerSite& t : gPlan.towers) {
+        float d = length(vec2(x, z) - t.c);
+        if (d < 13.f) h = mix(h, t.baseY, 1.f - smoothstep(8.f, 13.f, d));
+    }
     float dp = distToPath(vec2(x, z));
     h -= 0.07f * (1.f - smoothstep(0.8f, 1.6f, dp)) * (1.f - hill);
     if (hillOut) *hillOut = hill;
@@ -149,14 +198,14 @@ float terrainHeight(float x, float z, float* hillOut = nullptr) {
             h = mix(bed, h, smoothstep(1.5f, 3.4f, c.d));
         }
     }
-    return std::min(h, 30.5f);
+    return std::min(h, 46.f);
 }
 
 // ---------------------------------------------------------------------------
 // Caves: capsules (tunnels) and ellipsoids (chambers), voxel units.
 // ---------------------------------------------------------------------------
 struct CaveElem {
-    int type;       // 0 tunnel, 1 chamber, 2 shaft (no floor)
+    int type;       // 0 tunnel, 1 chamber, 2 shaft (no floor), 3 rift (a chamber without a floor)
     vec3 a, b;      // tunnel endpoints or chamber center (a) / radii (b)
     float ra, rb;
     vec3 bmin, bmax;
@@ -177,6 +226,8 @@ void addChamber(vec3 c, vec3 radii) {
 
 // Cave coordinates are meters relative to the hill centre with the mouth toward -z; the plan turns,
 // mirrors and bends them for each seed (Plan::caveToWorld).
+int gHillCaves = 0;                   // the first gHillCaves elements are the cave hill's; the rest lie under the mountain
+void buildCityCaves();
 int gGrotto = -1, gLair = -1;         // indices of the crystal grotto and the troll's lair in gCave
 vec3 caveW(float x, float y, float z) { return gPlan.caveToWorld(vec3(x, y, z)); }
 vec2 caveW(float x, float z) { return gPlan.caveToWorld(vec2(x, z)); }
@@ -213,6 +264,8 @@ void buildCaves() {
             gPlan.covers.push_back({ vec2(q.x, q.z) / VPM, r / VPM + 1.5f, (q.y + r / 1.15f) / VPM + 1.7f });
         }
     }
+    gHillCaves = (int)gCave.size();
+    buildCityCaves();
 }
 
 // Each element is a rounded void (tube or ellipsoid) cut by a floor plane. The two parts are
@@ -230,7 +283,7 @@ inline void sdTunnel(const CaveElem& e, vec3 p, float& tube, float& floor) {
 inline void sdChamber(const CaveElem& e, vec3 p, float& tube, float& floor) {
     vec3 q = (p - e.a) / e.b;
     tube = (length(q) - 1.f) * std::min(e.b.x, std::min(e.b.y, e.b.z));
-    floor = (e.a.y - 0.55f * e.b.y) - p.y;
+    floor = e.type == 3 ? -1e9f : (e.a.y - 0.55f * e.b.y) - p.y;
 }
 
 // Cave SDF in voxels (negative = air). elems = indices into gCave.
@@ -241,7 +294,7 @@ float caveSdf(vec3 p, const std::vector<int>& elems) {
     for (int i : elems) {
         if (n >= 16) break;
         const CaveElem& e = gCave[i];
-        if (e.type == 1) sdChamber(e, p, tubes[n], floors[n]); else sdTunnel(e, p, tubes[n], floors[n]);
+        if (e.type == 1 || e.type == 3) sdChamber(e, p, tubes[n], floors[n]); else sdTunnel(e, p, tubes[n], floors[n]);
         raw = std::min(raw, std::max(tubes[n], floors[n]));
         ++n;
     }
@@ -373,8 +426,36 @@ uint8_t planks(int across, int along, int y) {
 }
 
 enum BoxStyle : uint8_t { BS_PLAIN, BS_PLANKS_X, BS_PLANKS_Z, BS_CRATE, BS_HAY, BS_BANNER, BS_THATCH, BS_AWNING, BS_GRID, BS_DOOR, BS_WINDOW, BS_PAVED, BS_MASON, BS_PLANKS_Y,
-                          BS_DUNGEON, BS_DFLOOR, BS_COFFIN, BS_RUIN };
-enum CylStyle : uint8_t { CS_PLAIN, CS_BARREL, CS_WELL, CS_HAYSTACK, CS_STUMP, CS_MASON, CS_DPILLAR };
+                          BS_DUNGEON, BS_DFLOOR, BS_COFFIN, BS_RUIN,
+                          BS_DWARF, BS_DWFLOOR, BS_DWTRIM, BS_ARCH, BS_LAVA, BS_MAGE, BS_SHELF, BS_ANVIL };
+enum CylStyle : uint8_t { CS_PLAIN, CS_BARREL, CS_WELL, CS_HAYSTACK, CS_STUMP, CS_MASON, CS_DPILLAR,
+                          CS_AIR, CS_PLANKS, CS_MAGE, CS_DCOL, CS_BOWL };
+
+// Dwarven work: large dressed blocks with fine dark joints.
+uint8_t dwarfWall(int x, int y, int z, int along) {
+    (void)x; (void)z;
+    int course = idiv(y, 24), yy = imod(y, 24);
+    int a = along + (course & 1) * 24, aa = imod(a, 48);
+    if (yy == 0 || aa == 0) return Mat::DwarfJoint;
+    uint32_t h = noise::hash3i(idiv(a, 48), course, 0, 31);
+    if ((h & 15) == 0) return Mat::DwarfStoneDark;
+    if ((h & 15) == 1) return Mat::DwarfStoneLight;
+    return Mat::DwarfStone;
+}
+uint8_t dwarfFloor(int x, int z) {
+    int tx = imod(x, 32), tz = imod(z, 32);
+    if (tx == 0 || tz == 0) return Mat::DwarfJoint;
+    int d = std::abs(tx - 16) + std::abs(tz - 16);
+    if (d == 9 || d == 10) return Mat::DwarfStoneDark;
+    return ((idiv(x, 32) + idiv(z, 32)) & 1) ? Mat::DwarfStone : Mat::DwarfStoneLight;
+}
+uint8_t mageWall(int y, int along) {
+    int course = idiv(y, 12), yy = imod(y, 12);
+    int a = along + (course & 1) * 10, aa = imod(a, 20);
+    if (yy == 0 || aa == 0) return Mat::MageStoneDark;
+    if (imod(course, 24) == 23) return Mat::MageStoneDark;                 // a dark band every few meters
+    return (noise::hash3i(idiv(a, 20), course, 0, 37) & 7) == 0 ? Mat::MageStoneDark : Mat::MageStone;
+}
 
 inline float segT(vec3 p, vec3 a, vec3 b) { vec3 ab = b - a; return clamp(dot(p - a, ab) / std::max(dot(ab, ab), 1e-6f), 0.f, 1.f); }
 
@@ -472,6 +553,47 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
             bool cross = std::abs(across - wid / 2) < 2 || (std::abs(along - len * 2 / 3) < 2 && std::abs(across - wid / 2) < wid / 3);
             return cross ? (pr.mat ? pr.mat : (uint8_t)Mat::DungeonStoneDark) : Mat::DungeonStoneLight;
         }
+        case BS_DWARF: return dwarfWall(ix, iy, iz, ix + iz);
+        case BS_DWFLOOR: return iy == b.y - 1 ? dwarfFloor(ix, iz) : dwarfWall(ix, iy, iz, ix + iz);
+        case BS_MAGE: return mageWall(iy, ix + iz);
+        case BS_DWTRIM: {                                         // a gilded key pattern on dark stone
+            int u = longX ? ix : iz, v = iy - a.y, uu = imod(u, 16);
+            if (v < 2 || v >= b.y - a.y - 2) return Mat::Gold;
+            bool key = uu == 0 || (uu < 8 ? imod(v, 8) < 2 : imod(v, 8) >= 6);
+            return key ? (uint8_t)Mat::GoldDark : (uint8_t)Mat::DwarfStoneDark;
+        }
+        case BS_ARCH: {                                           // the underside of a bridge: solid above a flat arch
+            int along = longX ? ix - a.x : iz - a.z, len = longX ? b.x - a.x : b.z - a.z;
+            float s = ((float)along + 0.5f - len * 0.5f) / (len * 0.5f);
+            float open = (float)a.y + (float)(b.y - a.y) * std::sqrt(std::max(0.f, 1.f - s * s));
+            if (p.y < open) return 0;
+            if (p.y < open + 6.f) return ((along / 12) & 1) ? Mat::DwarfStoneLight : Mat::DwarfStoneDark;      // the ring of the arch
+            return dwarfWall(ix, iy, iz, ix + iz);
+        }
+        case BS_LAVA: {
+            if (iy < b.y - 2) return Mat::Lava;
+            float n = perlin2(ix * 0.03f, iz * 0.03f) + 0.5f * perlin2(ix * 0.11f, iz * 0.11f);
+            if (n > 0.22f) return (noise::hash3i(ix, iy, iz, 41) & 7) == 0 ? Mat::Basalt : Mat::LavaCrust;
+            return iy == b.y - 1 ? (uint8_t)0 : (uint8_t)Mat::Lava;                                               // the crust floats a little higher
+        }
+        case BS_SHELF: {
+            int u = longX ? ix - a.x : iz - a.z, w = longX ? b.x - a.x : b.z - a.z, v = iy - a.y;
+            if (u < 2 || u >= w - 2 || imod(v, 14) < 2 || v >= b.y - a.y - 2) return Mat::PlankDark;
+            int depth = longX ? std::min(iz - a.z, b.z - 1 - iz) : std::min(ix - a.x, b.x - 1 - ix);
+            uint32_t h = noise::hash3i(u / 3, v / 14, 0, pr.seed);
+            if (imod(v, 14) > 3 + (int)(h % 9u)) return 0;                                                          // books of different heights
+            if (depth == 0 && (h & 31) == 0) return 0;
+            static const uint8_t spine[8] = { Mat::ClothRed, Mat::ClothBlue, Mat::ClothGreen, Mat::Leather, Mat::Linen, Mat::ClothPurple, Mat::LeatherDark, Mat::ClothRedDark };
+            return (u % 3) == 2 && depth == 0 ? (uint8_t)Mat::LeatherDark : spine[(h >> 8) & 7];
+        }
+        case BS_ANVIL: {                                          // an anvil on a block of wood
+            int v = iy - a.y, hgt = b.y - a.y;
+            int ex = std::min(ix - a.x, b.x - 1 - ix), ez = std::min(iz - a.z, b.z - 1 - iz);
+            int across = longX ? ez : ex;
+            if (v < hgt / 2) return (ex < 3 || ez < 2) ? (uint8_t)0 : (uint8_t)(imod(v, 9) == 4 ? Mat::Iron : Mat::Wood);
+            if (v < hgt - 8) return across < 5 || (longX ? ex : ez) < 8 ? (uint8_t)0 : (uint8_t)Mat::SteelDark;    // the waist
+            return across < 2 ? (uint8_t)0 : (uint8_t)(v == hgt - 1 ? Mat::Steel : Mat::SteelDark);
+        }
         case BS_RUIN: {                                           // a broken wall: masonry with a ragged, stepped top (ra = how much may be gone)
             int along = longX ? ix : iz;
             float n = 0.5f + 0.6f * perlin2(idiv(along, 22) * 0.37f + (float)(pr.seed & 63), (float)(pr.seed >> 8 & 31)) + 0.25f * perlin2(along * 0.05f, 2.f);
@@ -534,7 +656,7 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         float dx = p.x - pr.a.x, dz = p.z - pr.a.z, r = std::sqrt(dx * dx + dz * dz), R = pr.ra, H = pr.rb;
         float t = (p.y - pr.a.y) / H;
         if (t < 0.f || t >= 1.f || r > R + 2.f) return 0;
-        int hy = iy - (int)pr.a.y;
+        int hy = iy - (int)std::floor(pr.a.y);
         float ang = std::atan2(dz, dx);
         switch (pr.mat2) {
         case CS_BARREL: {
@@ -561,6 +683,35 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
             return perlin3(p.x * 0.15f, p.y * 0.1f, p.z * 0.15f) > 0.2f ? Mat::Moss : (((int)std::floor(ang * R * 1.3f) % 3) == 0 ? Mat::BarkDark : Mat::Bark);
         }
         case CS_MASON: return r > R ? 0 : (hy == (int)H - 1 ? paving(ix, iz) : masonry(ix, iy, iz, (int)std::floor(ang * R)));
+        case CS_AIR: return r > R ? (uint8_t)0 : kAir;
+        case CS_PLANKS: return r > R ? (uint8_t)0 : planks(ix, iz, iy);
+        case CS_MAGE: return r > R ? (uint8_t)0 : mageWall(iy, (int)std::floor(ang * R));
+        case CS_DCOL: {                                           // a dwarven column: plinth, eight-sided shaft with gilded rings, flaring capital
+            int Hh = (int)H;
+            float sq = std::max(std::fabs(dx), std::fabs(dz)), Rs = R * 0.62f, Rp = R * 0.70f;
+            if (hy < 24) return sq > Rp ? (uint8_t)0 : (uint8_t)(hy >= 20 ? Mat::DwarfStoneLight : dwarfWall(ix, iy, iz, ix + iz));
+            if (hy < 36) return sq > Rs + 3.f ? (uint8_t)0 : (uint8_t)Mat::DwarfStoneDark;
+            if (hy >= Hh - 16) return sq > Rp ? (uint8_t)0 : dwarfWall(ix, iy, iz, ix + iz);
+            if (hy >= Hh - 40) {
+                float k = (float)(hy - (Hh - 40)) / 24.f;
+                if (sq > Rs + (Rp - Rs) * k) return 0;
+                return hy == Hh - 40 || hy == Hh - 17 ? Mat::Gold : Mat::DwarfStoneLight;
+            }
+            float oct = std::max(sq, (std::fabs(dx) + std::fabs(dz)) * 0.7071f);
+            if (oct > Rs) return 0;
+            int band = imod(hy, 160);
+            if (band < 5) return Mat::Gold;
+            if (band < 9 || band >= 156) return Mat::DwarfStoneDark;
+            return dwarfWall(ix, iy, iz, (int)std::floor(ang * Rs * 2.f));
+        }
+        case CS_BOWL: {                                           // a fire bowl on a stem
+            if (hy < 4) return r > R * 0.6f ? (uint8_t)0 : (uint8_t)Mat::Iron;
+            if (t < 0.6f) return r > std::max(2.f, R * 0.22f) ? (uint8_t)0 : (uint8_t)((hy % 10) == 0 ? Mat::Brass : Mat::Iron);
+            float Rb = R * (0.45f + 0.55f * (t - 0.6f) / 0.4f);
+            if (r > Rb) return 0;
+            if (hy >= (int)H - 3 && r < Rb - 2.f) return (noise::hash3i(ix, iy, iz, 51) & 3) == 0 ? Mat::FlameCore : ((noise::hash3i(ix, iy, iz, 52) & 1) ? Mat::Ember : Mat::Charcoal);
+            return r > Rb - 1.5f && hy == (int)H - 1 ? Mat::Brass : Mat::Iron;
+        }
         case CS_DPILLAR: {                                        // dungeon pillar: square base and capital, banded drum
             bool cap = hy < 10 || hy >= (int)H - 10;
             if (cap) return std::max(std::fabs(dx), std::fabs(dz)) > R + 1.5f ? (uint8_t)0 : (uint8_t)((hy == 9 || hy == (int)H - 10) ? Mat::DungeonStoneLight : Mat::DungeonStoneDark);
@@ -585,6 +736,8 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         int run = std::max(1, len / steps);
         int topY = a.y + std::min(steps, along / run + 1) * 8;
         if (iy >= topY) return 0;
+        if (pr.mat == 2) return iy == topY - 1 ? ((along % run) == run - 1 ? Mat::DwarfStoneDark : Mat::DwarfStoneLight) : dwarfWall(ix, iy, iz, ix + iz);
+        if (pr.mat == 3) return iy >= topY - 2 ? ((along % run) == run - 1 ? Mat::PlankDark : Mat::Plank) : (iy < topY - 10 ? (uint8_t)0 : planks(ix, iz, iy));   // open wooden steps
         if (pr.mat == 1) return iy == topY - 1 ? ((along % run) == run - 1 ? Mat::DungeonStoneDark : Mat::DungeonStoneLight) : dungeonWall(ix, iy, iz, ix + iz);
         if (iy == topY - 1) return (along % run) == run - 1 ? Mat::CastleStoneDark : Mat::CastleStoneLight;   // worn treads
         return masonry(ix, iy, iz, ix + iz);
@@ -906,7 +1059,7 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
 // ---------------------------------------------------------------------------
 // Column data
 // ---------------------------------------------------------------------------
-enum Surf : uint8_t { S_GRASS, S_PATH, S_ROCK, S_LITTER, S_MOSSROCK, S_BED, S_SHORE, S_COBBLE, S_MASON, S_LAWN, S_PEAT, S_FLAGS };
+enum Surf : uint8_t { S_GRASS, S_PATH, S_ROCK, S_LITTER, S_MOSSROCK, S_BED, S_SHORE, S_COBBLE, S_MASON, S_LAWN, S_PEAT, S_FLAGS, S_SNOW };
 struct Column {
     float h;          // voxels
     uint8_t surf;
@@ -917,15 +1070,21 @@ struct Column {
     uint8_t kind;     // 0 grass, 1 reeds, 2 still water that may carry lily pads, 3 heather, 4 marsh grass
 };
 
+// The columns of one tile of the land (a region and a margin of one brick), and the primitives of the whole land
+// binned by coarse cell.
 struct Gen {
     VoxelWorld* world;
-    ivec3 dim;
+    ivec3 dim;                            // the whole land, voxels
+    ivec2 o{0}, n{0};                     // the tile: first voxel column and size (multiples of 8)
     std::vector<Column> cols;
     std::vector<float> bMin, bMax, bMin3; // per brick column: min surface, max top incl. blades, 3x3 min (voxels)
-    std::vector<std::vector<int>> cellPrims, cellCave;  // per coarse cell
+    std::unordered_map<int, std::vector<int>> cellPrims, cellCave;  // per coarse cell (world cell index)
     int bcx, bcz;
 
-    const Column& col(int x, int z) const { return cols[(size_t)z * dim.x + x]; }
+    const Column& col(int x, int z) const { return cols[(size_t)(z - o.y) * n.x + (x - o.x)]; }
+    size_t bi(int bx, int bz) const { return (size_t)(bz - (o.y >> 3)) * bcx + (bx - (o.x >> 3)); }
+    const std::vector<int>& prims(int ci) const { static const std::vector<int> none; auto it = cellPrims.find(ci); return it == cellPrims.end() ? none : it->second; }
+    const std::vector<int>& caves(int ci) const { static const std::vector<int> none; auto it = cellCave.find(ci); return it == cellCave.end() ? none : it->second; }
 };
 
 uint8_t strata(int x, int y, int z) {
@@ -968,6 +1127,7 @@ uint8_t terrainMat(const Gen& g, int x, int y, int z, const Column& c) {
         uint32_t hb = noise::hash3i(idiv(x + (idiv(z, 16) & 1) * 9, 19), 1, idiv(z, 16), 44);
         return (hb & 3) == 0 ? Mat::StandingStoneDark : ((hb & 3) == 1 ? Mat::CastleStone : Mat::StandingStone);
     }
+    if (c.surf == S_SNOW) return d < 3.5f ? (uint8_t)Mat::Snow : strata(x, y, z);
     if (c.surf == S_MOSSROCK) return d < 2.5f ? ((noise::hash3i(x, y, z, 3) & 7) == 0 ? Mat::Soil : Mat::Moss) : strata(x, y, z);
     uint32_t h = noise::hash3i(x, y, z, 77);
     if (d < 2.f) {
@@ -1050,8 +1210,14 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
         if (p.bmax.x < bmin.x || p.bmin.x > bmax.x || p.bmax.y < bmin.y || p.bmin.y > bmax.y || p.bmax.z < bmin.z || p.bmin.z > bmax.z) continue;
         if (nl < 64) local[nl++] = pi;
     }
+    // Deep inside a cave: nothing but air.
+    if (nl == 0 && !caves.empty()) {
+        float mx = -1e9f;
+        for (int k = 0; k < 27; ++k) mx = std::max(mx, (&lat[0][0][0])[k]);
+        if (mx < -5.f) { if (base) memset(base, 0, 512); return; }
+    }
     // Buried brick whose neighbours are all solid too: never visible, store as uniform.
-    if (nl == 0 && caveFar && (float)(bo.y + 16) <= g.bMin3[(size_t)(bo.z >> 3) * g.bcx + (bo.x >> 3)]) {
+    if (nl == 0 && caveFar && (float)(bo.y + 16) <= g.bMin3[g.bi(bo.x >> 3, bo.z >> 3)]) {
         memset(out, strata(bo.x, bo.y, bo.z), 512);
         if (base) memcpy(base, out, 512);
         return;
@@ -1279,6 +1445,8 @@ bool keepClear(float x, float z, float m, float pathM = -1.f) {
     q = abs(p - gPlan.graveyard);
     if (q.x < 7.f + m && q.y < 8.f + m) return true;
     if (length(p - (kSpawn + vec2(1.9f, -1.6f))) < 3.2f + 0.5f * m) return true;
+    if (gPlan.towerDist(p) < 9.5f + m) return true;
+    if (gPlan.city) { vec2 uv = gPlan.worldToCity(p); if (uv.x > -26.f - m && uv.x < 8.f && std::fabs(uv.y) < 12.f + m) return true; }
     return distToPath(p) < 1.6f + (pathM < 0 ? m : pathM);
 }
 
@@ -1913,6 +2081,10 @@ void buildSouth(WorldInfo& info, uint32_t seed) {
 // Trees and ground clutter over the whole land. What grows where follows the plan's biome fields:
 // woodland (dense oak and pine), meadow (scattered trees, birches by the water, blossom) and heather moor
 // (a lone birch or a dead tree here and there).
+#include "Kit.inl"
+#include "Towers.inl"
+#include "City.inl"
+
 void placeTrees(Gen& g, uint32_t seed) {
     noise::Rng rng(seed ^ 0xA5A5u);
     auto gh = [](float x, float z) { return terrainHeight(x, z) * VPM; };
@@ -2059,12 +2231,11 @@ void placeTrees(Gen& g, uint32_t seed) {
 }
 
 void buildColumns(Gen& g, int threads) {
-    ivec3 d = g.dim;
-    g.cols.resize((size_t)d.x * d.z);
-    std::atomic<int> row{0};
+    g.cols.resize((size_t)g.n.x * g.n.y);
+    std::atomic<int> row{g.o.y};
     auto work = [&]() {
-        for (int z; (z = row++) < d.z;) {
-            for (int x = 0; x < d.x; ++x) {
+        for (int z; (z = row++) < g.o.y + g.n.y;) {
+            for (int x = g.o.x; x < g.o.x + g.n.x; ++x) {
                 float mx = (x + 0.5f) / VPM, mz = (z + 0.5f) / VPM;
                 float hill;
                 float h = terrainHeight(mx, mz, &hill);
@@ -2122,6 +2293,7 @@ void buildColumns(Gen& g, int threads) {
                 float dp = distToPath(vec2(mx, mz));
                 float entr = length(vec2(mx, mz) - vec2(kEntrance.x, kEntrance.z));
                 if (special) {}
+                else if (h > 36.5f + 2.f * perlin2(mx * 0.2f, mz * 0.2f) && slope < 1.3f) c.surf = S_SNOW;
                 else if (slope > 0.9f || (hill > 0.35f && slope > 0.55f)) c.surf = S_ROCK;
                 else if (hill > 0.3f) c.surf = fbm2(mx * 0.25f, mz * 0.25f, 3) > 0.05f ? S_MOSSROCK : S_ROCK;
                 else if (dp < 1.1f + 0.3f * perlin2(mx * 0.5f, mz * 0.5f)) c.surf = S_PATH;
@@ -2169,7 +2341,7 @@ void buildColumns(Gen& g, int threads) {
                     uint32_t lh = noise::hash2i(x, z, 41);
                     if ((lh % 100u) < 9) { c.blade = 1; c.flower = (lh >> 8) & 3 ? Mat::LeafAutumn : Mat::Leaf0; }
                 }
-                g.cols[(size_t)z * d.x + x] = c;
+                g.cols[(size_t)(z - g.o.y) * g.n.x + (x - g.o.x)] = c;
             }
         }
     };
@@ -2177,11 +2349,11 @@ void buildColumns(Gen& g, int threads) {
     for (int i = 0; i < threads; ++i) th.emplace_back(work);
     for (auto& t : th) t.join();
 
-    g.bcx = d.x / 8; g.bcz = d.z / 8;
+    g.bcx = g.n.x / 8; g.bcz = g.n.y / 8;
     g.bMin.assign((size_t)g.bcx * g.bcz, 1e9f);
     g.bMax.assign((size_t)g.bcx * g.bcz, -1e9f);
-    for (int z = 0; z < d.z; ++z) for (int x = 0; x < d.x; ++x) {
-        const Column& c = g.cols[(size_t)z * d.x + x];
+    for (int z = 0; z < g.n.y; ++z) for (int x = 0; x < g.n.x; ++x) {
+        const Column& c = g.cols[(size_t)z * g.n.x + x];
         size_t bi = (size_t)(z >> 3) * g.bcx + (x >> 3);
         g.bMin[bi] = std::min(g.bMin[bi], c.h);
         g.bMax[bi] = std::max(g.bMax[bi], std::ceil(c.h) + c.blade);
@@ -2200,10 +2372,9 @@ void buildColumns(Gen& g, int threads) {
 
 void binToCells(Gen& g) {
     ivec3 cd = g.world->cdim;
-    size_t n = (size_t)cd.x * cd.y * cd.z;
-    g.cellPrims.assign(n, {});
-    g.cellCave.assign(n, {});
-    auto bin = [&](vec3 bmin, vec3 bmax, int idx, std::vector<std::vector<int>>& dst) {
+    g.cellPrims.clear(); g.cellCave.clear();
+    auto bin = [&](vec3 bmin, vec3 bmax, int idx, std::unordered_map<int, std::vector<int>>& dst) {
+        bmin.y += (float)kLiftVox; bmax.y += (float)kLiftVox;
         ivec3 a = clamp(ivec3(floor(bmin / 64.f)), ivec3(0), cd - 1);
         ivec3 b = clamp(ivec3(floor(bmax / 64.f)), ivec3(0), cd - 1);
         for (int z = a.z; z <= b.z; ++z) for (int y = a.y; y <= b.y; ++y) for (int x = a.x; x <= b.x; ++x)
@@ -2214,172 +2385,268 @@ void binToCells(Gen& g) {
 }
 
 bool gFineStructures = true;
-void generateCells(Gen& g, int threads) {
-    VoxelWorld& w = *g.world;
-    ivec3 cd = w.cdim;
-    int total = cd.x * cd.y * cd.z;
-    std::atomic<int> next{0}, done{0};
-    auto work = [&]() {
-        std::vector<uint8_t> brickBuf(512);
-        uint32_t page[512];
-        std::vector<uint8_t> local;   // bricks generated for this cell
-        std::vector<uint8_t> baseBuf(512);
-        std::vector<uint32_t> fineLocal, fineBrick;   // fine bitmaps of this cell and the local brick each belongs to
-        uint32_t fbits[VoxelWorld::FINE_WORDS];
-        for (int ci; (ci = next++) < total;) {
-            int cx = ci % cd.x, cy = (ci / cd.x) % cd.y, cz = ci / (cd.x * cd.y);
-            ivec3 co(cx * 64, cy * 64, cz * 64);
-            const auto& prims = g.cellPrims[ci];
-            const auto& caves = g.cellCave[ci];
-            float cmin = 1e9f, cmax = -1e9f;
-            for (int bz = 0; bz < 8; ++bz) for (int bx = 0; bx < 8; ++bx) {
-                size_t bi = (size_t)(cz * 8 + bz) * g.bcx + (cx * 8 + bx);
-                cmin = std::min(cmin, g.bMin[bi]); cmax = std::max(cmax, g.bMax[bi]);
-            }
-            uint32_t cval = 0;
-            if (prims.empty() && caves.empty() && (float)co.y >= cmax) cval = 0;
-            else if (prims.empty() && caves.empty() && (float)(co.y + 64) < cmin - 48.f) cval = SOLID_BIT | Mat::Stone;
-            else {
-                local.clear(); fineLocal.clear(); fineBrick.clear();
-                int nBricks = 0;
-                for (int bz = 0; bz < 8; ++bz) for (int by = 0; by < 8; ++by) for (int bx = 0; bx < 8; ++bx) {
-                    ivec3 bo = co + ivec3(bx, by, bz) * 8;
-                    size_t bi = (size_t)(bo.z >> 3) * g.bcx + (bo.x >> 3);
-                    uint32_t entry;
-                    bool primNear = false;
-                    for (int pi : prims) {
-                        const Prim& p = gPrims[pi];
-                        if (!(p.bmax.x < bo.x || p.bmin.x > bo.x + 8 || p.bmax.y < bo.y || p.bmin.y > bo.y + 8 || p.bmax.z < bo.z || p.bmin.z > bo.z + 8)) { primNear = true; break; }
-                    }
-                    bool caveNear = false;
-                    for (int ei : caves) {
-                        const CaveElem& e = gCave[ei];
-                        if (!(e.bmax.x < bo.x || e.bmin.x > bo.x + 8 || e.bmax.y < bo.y || e.bmin.y > bo.y + 8 || e.bmax.z < bo.z || e.bmin.z > bo.z + 8)) { caveNear = true; break; }
-                    }
-                    if (!primNear && !caveNear && (float)bo.y >= g.bMax[bi]) entry = 0;
-                    else if (!primNear && !caveNear && (float)(bo.y + 8) < g.bMin[bi] - 40.f) entry = SOLID_BIT | strata(bo.x, bo.y, bo.z);
-                    else {
-                        static const std::vector<int> kNone;
-                        genBrick(g, bo, primNear ? prims : kNone, caveNear ? caves : kNone, brickBuf.data(), baseBuf.data());
-                        bool fine = primNear && gFineStructures && genFine(bo, prims, baseBuf.data(), brickBuf.data(), fbits);
-                        uint8_t first = brickBuf[0];
-                        bool uniform = true;
-                        for (int i = 1; i < 512; ++i) if (brickBuf[i] != first) { uniform = false; break; }
-                        if (uniform && !fine) entry = first ? (SOLID_BIT | first) : 0;
-                        else {
-                            if (fine) { fineBrick.push_back((uint32_t)nBricks); fineLocal.insert(fineLocal.end(), fbits, fbits + VoxelWorld::FINE_WORDS); }
-                            entry = 0x40000000u | (uint32_t)nBricks++;  // temp local index
-                            local.insert(local.end(), brickBuf.begin(), brickBuf.end());
-                        }
-                    }
-                    page[bx + by * 8 + bz * 64] = entry;
-                }
-                bool uni = true;
-                for (int i = 1; i < 512; ++i) if (page[i] != page[0]) { uni = false; break; }
-                if (uni && !(page[0] & 0x40000000u)) cval = page[0];
-                else {
-                    // allocate bricks contiguously
-                    uint32_t baseIdx;
-                    {
-                        std::lock_guard<std::mutex> lk(w.allocMutex);
-                        baseIdx = (uint32_t)(w.bricks.size() / 512);
-                        w.bricks.insert(w.bricks.end(), local.begin(), local.end());
-                        w.fineOf.resize(w.bricks.size() / 512, 0u);
-                        uint32_t fbase = (uint32_t)w.fineCount();
-                        w.fineBits.insert(w.fineBits.end(), fineLocal.begin(), fineLocal.end());
-                        for (size_t i = 0; i < fineBrick.size(); ++i) w.fineOf[baseIdx + fineBrick[i]] = fbase + (uint32_t)i;
-                    }
-                    for (int i = 0; i < 512; ++i)
-                        if (page[i] & 0x40000000u && !(page[i] & SOLID_BIT)) page[i] = baseIdx + (page[i] & 0x3FFFFFFFu);
-                    cval = w.addPage(page);
-                }
-            }
-            w.coarse[ci] = cval;
-            int d = ++done;
-            if (d % 4096 == 0) { printf("  cells %d/%d\r", d, total); fflush(stdout); }
+
+// Can the primitive put anything into the box lo..hi? Its bounding box, and for round things the distance to the axis.
+inline bool reaches(const Prim& p, vec3 lo, vec3 hi) {
+    if (p.bmax.x < lo.x || p.bmin.x > hi.x || p.bmax.y < lo.y || p.bmin.y > hi.y || p.bmax.z < lo.z || p.bmin.z > hi.z) return false;
+    if (p.type == P_CYLM || p.type == P_TOWER) {
+        float dx = std::max(std::max(lo.x - p.a.x, p.a.x - hi.x), 0.f), dz = std::max(std::max(lo.z - p.a.z, p.a.z - hi.z), 0.f);
+        if (p.type == P_CYLM && p.mat2 == CS_DCOL) return std::max(dx, dz) <= p.ra * 0.70f + 1.f;
+        float R = p.ra + (p.type == P_TOWER ? 5.f : 2.5f);
+        return dx * dx + dz * dz <= R * R;
+    }
+    if (p.type == P_STAIRS) {                                     // the air over a flight of steps
+        int len = (int)((p.mat2 < 2) ? p.b.x - p.a.x : p.b.z - p.a.z);
+        float alongMax = p.mat2 == 0 ? hi.x - p.a.x : p.mat2 == 1 ? p.b.x - lo.x : p.mat2 == 2 ? hi.z - p.a.z : p.b.z - lo.z;
+        int steps = std::max(1, (int)(p.b.y - p.a.y) / 8), run = std::max(1, len / steps);
+        float top = p.a.y + (float)(std::min(steps, (int)std::max(alongMax, 0.f) / run + 1) * 8);
+        if (lo.y >= top + 1.f) return false;
+    }
+    if (p.type == P_AIR && p.mat2) {                              // the stone left standing outside the round of an arch
+        bool alongX = p.mat2 == 1;
+        float hw = (alongX ? p.b.z - p.a.z : p.b.x - p.a.x) * 0.5f, c = (alongX ? p.a.z + p.b.z : p.a.x + p.b.x) * 0.5f, sy = p.b.y - hw;
+        if (lo.y > sy) {
+            float l = alongX ? lo.z : lo.x, h = alongX ? hi.z : hi.x;
+            float d = std::max(std::max(l - c, c - h), 0.f), dy = lo.y - sy;
+            if (d * d + dy * dy > hw * hw) return false;
         }
-    };
-    std::vector<std::thread> th;
-    for (int i = 0; i < threads; ++i) th.emplace_back(work);
-    for (auto& t : th) t.join();
-    printf("  cells %d/%d\n", total, total);
+    }
+    return true;
+}
+std::atomic<long> gStatBrick{0}, gStatFine{0}, gStatFineKept{0}, gStatCells{0};
+
+// The material of a box lo..hi that lies wholly inside a plain block of stone (or lava) which nothing built later
+// reaches into: such a place is uniform. Called with a margin of one brick, so its neighbours are solid too and it is never seen.
+inline uint8_t insideSolid(vec3 lo, vec3 hi, const std::vector<int>& prims) {
+    for (int k = (int)prims.size() - 1; k >= 0; --k) {
+        const Prim& p = gPrims[prims[k]];
+        if (!reaches(p, lo, hi)) continue;
+        if (p.type == P_CYLM && p.mat2 == CS_DCOL) {              // the heart of a column's shaft
+            float dx = std::max(std::fabs(lo.x - p.a.x), std::fabs(hi.x - p.a.x)), dz = std::max(std::fabs(lo.z - p.a.z), std::fabs(hi.z - p.a.z));
+            bool in = std::sqrt(dx * dx + dz * dz) < p.ra * 0.62f - 1.f && lo.y >= p.a.y + 36.f && hi.y <= p.a.y + p.rb - 40.f;
+            return in ? (uint8_t)Mat::DwarfStone : (uint8_t)0;
+        }
+        if (p.type == P_STAIRS && p.mat == 2) {                   // the mass under a flight of steps
+            if (!(p.a.x <= lo.x && p.a.y <= lo.y && p.a.z <= lo.z && p.b.x >= hi.x && p.b.z >= hi.z)) return 0;
+            int len = (int)((p.mat2 < 2) ? p.b.x - p.a.x : p.b.z - p.a.z);
+            float alongMin = p.mat2 == 0 ? lo.x - p.a.x : p.mat2 == 1 ? p.b.x - hi.x : p.mat2 == 2 ? lo.z - p.a.z : p.b.z - hi.z;
+            int steps = std::max(1, (int)(p.b.y - p.a.y) / 8), run = std::max(1, len / steps);
+            float top = p.a.y + (float)(std::min(steps, (int)alongMin / run + 1) * 8);
+            return hi.y < top - 2.f ? (uint8_t)Mat::DwarfStone : (uint8_t)0;
+        }
+        if (p.type != P_BOXM || !(p.a.x <= lo.x && p.a.y <= lo.y && p.a.z <= lo.z && p.b.x >= hi.x && p.b.y >= hi.y && p.b.z >= hi.z)) return 0;
+        switch (p.mat2) {
+            case BS_DWARF: case BS_DWFLOOR: return Mat::DwarfStone;
+            case BS_LAVA: return Mat::Lava;
+            case BS_DUNGEON: return Mat::DungeonStone;
+            default: return 0;
+        }
+    }
+    return 0;
 }
 
-// Collapse bricks that can never be seen (fully solid with six fully solid neighbours)
-// into uniform entries, then compact brick and page storage.
-void collapseHidden(VoxelWorld& w) {
-    ivec3 bd = w.dim / 8;
-    std::vector<uint8_t> full((size_t)bd.x * bd.y * bd.z, 0);
-    auto fidx = [&](int x, int y, int z) { return (size_t)x + (size_t)bd.x * ((size_t)y + (size_t)bd.y * z); };
-    auto forEachBrick = [&](auto fn) {
-        for (int cz = 0; cz < w.cdim.z; ++cz) for (int cy = 0; cy < w.cdim.y; ++cy) for (int cx = 0; cx < w.cdim.x; ++cx) {
-            uint32_t c = w.coarse[w.coarseIndex(cx, cy, cz)];
-            for (int bz = 0; bz < 8; ++bz) for (int by = 0; by < 8; ++by) for (int bx = 0; bx < 8; ++bx)
-                fn(c, cx * 8 + bx, cy * 8 + by, cz * 8 + bz, bx + by * 8 + bz * 64);
+// True when the box lo..hi lies wholly inside a plain carved room and nothing built later reaches into it:
+// such a place is empty and need not be sampled voxel by voxel (the great halls are mostly this).
+inline bool insideAir(vec3 lo, vec3 hi, const std::vector<int>& prims) {
+    for (int k = (int)prims.size() - 1; k >= 0; --k) {
+        const Prim& p = gPrims[prims[k]];
+        if (!reaches(p, lo, hi)) continue;
+        if (p.type != P_AIR || !(p.a.x <= lo.x && p.a.y <= lo.y && p.a.z <= lo.z && p.b.x >= hi.x && p.b.y >= hi.y && p.b.z >= hi.z)) return false;
+        if (p.mat2 == 0) return true;
+        // under an arch: the two upper edges of the box must lie inside the round
+        bool alongX = p.mat2 == 1;
+        float hw = (alongX ? p.b.z - p.a.z : p.b.x - p.a.x) * 0.5f, c = (alongX ? p.a.z + p.b.z : p.a.x + p.b.x) * 0.5f, sy = p.b.y - hw;
+        if (hi.y <= sy) return true;
+        float d0 = (alongX ? lo.z : lo.x) - c, d1 = (alongX ? hi.z : hi.x) - c, dy = hi.y - sy;
+        return d0 * d0 + dy * dy < hw * hw && d1 * d1 + dy * dy < hw * hw;
+    }
+    return false;
+}
+
+// What one coarse cell generates before it is placed in the pools.
+struct CellOut {
+    uint32_t cval = 0;                    // coarse entry when the cell is uniform
+    bool paged = false;
+    uint32_t page[512];                   // empty, SOLID|mat, or 0x40000000 | local brick index
+    std::vector<uint8_t> bricks;          // local bricks, 512 bytes each
+    std::vector<uint8_t> fineFlag;        // per local brick: has a fine brick
+    std::vector<uint32_t> fine;           // fine bitmaps in the order of the flagged bricks
+};
+
+// Generates the cells c0..c1 (world coarse cells, c1 exclusive) from the columns in g and places them in the
+// world's pools. Bricks nobody can ever see (fully solid, with six fully solid neighbours) become uniform
+// entries; bricks with a fine brick go to the fine zone of the pool.
+void generateRegion(Gen& g, ivec3 c0, ivec3 c1, int threads) {
+    VoxelWorld& w = *g.world;
+    ivec3 rn = c1 - c0;
+    int total = rn.x * rn.y * rn.z;
+    std::vector<CellOut> cells((size_t)total);
+    std::atomic<int> next{0};
+    auto work = [&]() {
+        std::vector<uint8_t> brickBuf(512), baseBuf(512);
+        uint32_t fbits[VoxelWorld::FINE_WORDS];
+        for (int li; (li = next++) < total;) {
+            int cx = c0.x + li % rn.x, cy = c0.y + (li / rn.x) % rn.y, cz = c0.z + li / (rn.x * rn.y);
+            CellOut& out = cells[li];
+            ivec3 co(cx * 64, cy * 64 - kLiftVox, cz * 64);        // generator space
+            const auto& prims = g.prims(w.coarseIndex(cx, cy, cz));
+            static const std::vector<int> kNoCaves;
+            const auto& cavesHere = g.caves(w.coarseIndex(cx, cy, cz));
+            // solid rock well away from any cave needs no cave sampling
+            const auto& caves = !cavesHere.empty() && caveSdf(vec3(co) + vec3(32), cavesHere) > 104.f ? kNoCaves : cavesHere;
+            float cmin = 1e9f, cmax = -1e9f;
+            for (int bz = 0; bz < 8; ++bz) for (int bx = 0; bx < 8; ++bx) {
+                size_t bi = g.bi(cx * 8 + bx, cz * 8 + bz);
+                cmin = std::min(cmin, g.bMin[bi]); cmax = std::max(cmax, g.bMax[bi]);
+            }
+            if (prims.empty() && caves.empty() && (float)co.y >= cmax) { out.cval = 0; continue; }
+            if (!prims.empty() && insideAir(vec3(co) - vec3(1), vec3(co) + vec3(65), prims)) { out.cval = 0; continue; }
+            if (!prims.empty()) { uint8_t sm = insideSolid(vec3(co) - vec3(8), vec3(co) + vec3(72), prims); if (sm) { out.cval = SOLID_BIT | sm; continue; } }
+            if (prims.empty() && !caves.empty() && caveSdf(vec3(co) + vec3(32), caves) < -90.f) { out.cval = 0; continue; }   // deep inside a cavern
+            if (prims.empty() && caves.empty() && (float)(co.y + 64) < cmin - 48.f) { out.cval = SOLID_BIT | Mat::Stone; continue; }
+            int nBricks = 0;
+            for (int bz = 0; bz < 8; ++bz) for (int by = 0; by < 8; ++by) for (int bx = 0; bx < 8; ++bx) {
+                ivec3 bo = co + ivec3(bx, by, bz) * 8;
+                size_t bi = g.bi(bo.x >> 3, bo.z >> 3);
+                uint32_t entry;
+                bool primNear = false;
+                for (int pi : prims) {
+                    const Prim& p = gPrims[pi];
+                    if (reaches(p, vec3(bo) - vec3(1), vec3(bo) + vec3(9))) { primNear = true; break; }
+                }
+                bool caveNear = false;
+                for (int ei : caves) {
+                    const CaveElem& e = gCave[ei];
+                    if (!(e.bmax.x < bo.x || e.bmin.x > bo.x + 8 || e.bmax.y < bo.y || e.bmin.y > bo.y + 8 || e.bmax.z < bo.z || e.bmin.z > bo.z + 8)) { caveNear = true; break; }
+                }
+                float cs = caveNear ? caveSdf(vec3(bo) + vec3(4), caves) : 0.f;
+                if (cs > 48.f) caveNear = false;
+                if (!primNear && cs < -48.f) entry = 0;                                       // open cavern
+                else if (!primNear && !caveNear && (float)bo.y >= g.bMax[bi]) entry = 0;
+                else if (primNear && insideAir(vec3(bo) - vec3(1), vec3(bo) + vec3(9), prims)) entry = 0;
+                else if (uint8_t sm = primNear ? insideSolid(vec3(bo) - vec3(8), vec3(bo) + vec3(16), prims) : (uint8_t)0) entry = SOLID_BIT | sm;
+                else if (!primNear && !caveNear && (float)(bo.y + 8) < g.bMin[bi] - 40.f) entry = SOLID_BIT | strata(bo.x, bo.y, bo.z);
+                else {
+                    static const std::vector<int> kNone;
+                    genBrick(g, bo, primNear ? prims : kNone, caveNear ? caves : kNone, brickBuf.data(), baseBuf.data());
+                    ++gStatBrick; if (primNear) ++gStatFine;
+                    bool fine = primNear && gFineStructures && genFine(bo, prims, baseBuf.data(), brickBuf.data(), fbits);
+                    if (fine) ++gStatFineKept;
+                    uint8_t first = brickBuf[0];
+                    bool uniform = true;
+                    for (int i = 1; i < 512; ++i) if (brickBuf[i] != first) { uniform = false; break; }
+                    if (uniform && !fine) entry = first ? (SOLID_BIT | first) : 0;
+                    else {
+                        out.fineFlag.push_back(fine ? 1 : 0);
+                        if (fine) out.fine.insert(out.fine.end(), fbits, fbits + VoxelWorld::FINE_WORDS);
+                        entry = 0x40000000u | (uint32_t)nBricks++;  // temp local index
+                        out.bricks.insert(out.bricks.end(), brickBuf.begin(), brickBuf.end());
+                    }
+                }
+                out.page[bx + by * 8 + bz * 64] = entry;
+            }
+            bool uni = true;
+            for (int i = 1; i < 512; ++i) if (out.page[i] != out.page[0]) { uni = false; break; }
+            if (uni && !(out.page[0] & 0x40000000u)) out.cval = out.page[0];
+            else out.paged = true;
         }
     };
-    forEachBrick([&](uint32_t c, int x, int y, int z, int li) {
-        bool f = false;
-        if (c & SOLID_BIT) f = true;
-        else if (c) {
-            uint32_t b = w.pages[(size_t)c * 512 + li];
-            if (b & SOLID_BIT) f = true;
-            else if (b) { f = !w.fineOf[b]; const uint8_t* p = &w.bricks[(size_t)b * 512]; for (int i = 0; i < 512 && f; ++i) if (!p[i]) f = false; }
+    {
+        std::vector<std::thread> th;
+        for (int i = 0; i < threads; ++i) th.emplace_back(work);
+        for (auto& t : th) t.join();
+    }
+    // ---- hidden bricks ----
+    ivec3 bn = rn * 8;
+    std::vector<uint8_t> full((size_t)bn.x * bn.y * bn.z, 0);
+    auto fidx = [&](int x, int y, int z) { return (size_t)x + (size_t)bn.x * ((size_t)y + (size_t)bn.y * z); };
+    auto isLocal = [](uint32_t e) { return (e & 0xC0000000u) == 0x40000000u; };
+    for (int li = 0; li < total; ++li) {
+        const CellOut& c = cells[li];
+        int lx = li % rn.x, ly = (li / rn.x) % rn.y, lz = li / (rn.x * rn.y);
+        for (int i = 0; i < 512; ++i) {
+            bool f = false;
+            if (!c.paged) f = (c.cval & SOLID_BIT) != 0;
+            else {
+                uint32_t e = c.page[i];
+                if (e & SOLID_BIT) f = true;
+                else if (isLocal(e)) {
+                    uint32_t b = e & 0x3FFFFFFFu;
+                    f = !c.fineFlag[b];
+                    const uint8_t* p = &c.bricks[(size_t)b * 512];
+                    for (int k = 0; k < 512 && f; ++k) if (!p[k]) f = false;
+                }
+            }
+            full[fidx(lx * 8 + (i & 7), ly * 8 + ((i >> 3) & 7), lz * 8 + (i >> 6))] = f;
         }
-        full[fidx(x, y, z)] = f;
-    });
+    }
+    // outside the region the neighbour is unknown and counts as open, except beyond the edge of the land
     auto isFull = [&](int x, int y, int z) {
-        if (x < 0 || y < 0 || z < 0 || x >= bd.x || y >= bd.y || z >= bd.z) return true;
+        if (x < 0 || y < 0 || z < 0 || x >= bn.x || y >= bn.y || z >= bn.z) {
+            int wx = c0.x * 8 + x, wy = c0.y * 8 + y, wz = c0.z * 8 + z;
+            return wx < 0 || wy < 0 || wz < 0 || wx >= w.cdim.x * 8 || wy >= w.cdim.y * 8 || wz >= w.cdim.z * 8;
+        }
         return full[fidx(x, y, z)] != 0;
     };
-    std::vector<uint8_t> nb(512, 0);
-    std::vector<uint8_t> nbF;
-    std::vector<uint32_t> nfb(VoxelWorld::FINE_WORDS, 0u);
-    std::vector<uint32_t*> fineEntries;
-    size_t collapsed = 0;
-    forEachBrick([&](uint32_t c, int x, int y, int z, int li) {
-        if (!c || (c & SOLID_BIT)) return;
-        uint32_t& b = w.pages[(size_t)c * 512 + li];
-        if (!b || (b & SOLID_BIT)) return;
-        if (full[fidx(x, y, z)] && isFull(x - 1, y, z) && isFull(x + 1, y, z) && isFull(x, y - 1, z) && isFull(x, y + 1, z) && isFull(x, y, z - 1) && isFull(x, y, z + 1)) {
-            b = SOLID_BIT | w.bricks[(size_t)b * 512];
-            ++collapsed;
-        } else {
-            uint32_t ni = (uint32_t)(nb.size() / 512);
-            if (w.fineOf[b]) {          // bricks with a fine brick are gathered at the end, see VoxelWorld::fineStart
-                fineEntries.push_back(&b);
-                nbF.insert(nbF.end(), w.bricks.begin() + (size_t)b * 512, w.bricks.begin() + (size_t)b * 512 + 512);
-                const uint32_t* fb = &w.fineBits[(size_t)w.fineOf[b] * VoxelWorld::FINE_WORDS];
-                nfb.insert(nfb.end(), fb, fb + VoxelWorld::FINE_WORDS);
-                return;
-            }
-            nb.insert(nb.end(), w.bricks.begin() + (size_t)b * 512, w.bricks.begin() + (size_t)b * 512 + 512);
-            b = ni;
+    size_t collapsed = 0, nNormal = 0, nFine = 0;
+    for (int li = 0; li < total; ++li) {
+        CellOut& c = cells[li];
+        if (!c.paged) continue;
+        int lx = li % rn.x, ly = (li / rn.x) % rn.y, lz = li / (rn.x * rn.y);
+        for (int i = 0; i < 512; ++i) {
+            uint32_t& e = c.page[i];
+            if (!isLocal(e)) continue;
+            int x = lx * 8 + (i & 7), y = ly * 8 + ((i >> 3) & 7), z = lz * 8 + (i >> 6);
+            if (full[fidx(x, y, z)] && isFull(x - 1, y, z) && isFull(x + 1, y, z) && isFull(x, y - 1, z) && isFull(x, y + 1, z) && isFull(x, y, z - 1) && isFull(x, y, z + 1)) {
+                e = SOLID_BIT | c.bricks[(size_t)(e & 0x3FFFFFFFu) * 512];
+                ++collapsed;
+            } else if (c.fineFlag[e & 0x3FFFFFFFu]) ++nFine; else ++nNormal;
         }
-    });
-    w.fineStart = (uint32_t)(nb.size() / 512);
-    nb.insert(nb.end(), nbF.begin(), nbF.end());
-    w.bricks.swap(nb);
-    w.fineBits.swap(nfb);
-    w.fineOf.assign(w.bricks.size() / 512, 0u);
-    for (size_t i = 0; i < fineEntries.size(); ++i) { *fineEntries[i] = w.fineStart + (uint32_t)i; w.fineOf[w.fineStart + i] = (uint32_t)i + 1; }
-    // pages that became uniform
-    std::vector<uint32_t> np(512, 0);
-    for (auto& c : w.coarse) {
-        if (!c || (c & SOLID_BIT)) continue;
-        const uint32_t* p = &w.pages[(size_t)c * 512];
-        bool uni = (p[0] == 0 || (p[0] & SOLID_BIT));
-        for (int i = 1; i < 512 && uni; ++i) uni = p[i] == p[0];
-        if (uni) c = p[0];
-        else { uint32_t ni = (uint32_t)(np.size() / 512); np.insert(np.end(), p, p + 512); c = ni; }
     }
-    w.pages.swap(np);
-    printf("  collapsed %zu hidden bricks\n", collapsed);
+    // ---- into the pools ----
+    std::vector<std::pair<uint32_t, uint32_t>> runsN, runsF;
+    {
+        std::lock_guard<std::mutex> lk(w.allocMutex);
+        if (!w.brickFree.take((uint32_t)nNormal, runsN) || !w.fineFree.take((uint32_t)nFine, runsF)) {
+            fprintf(stderr, "[worldgen] out of brick pool (%zu + %zu fine needed)\n", nNormal, nFine);
+            std::exit(1);
+        }
+    }
+    size_t rN = 0, oN = 0, rF = 0, oF = 0;
+    auto nextSlot = [](std::vector<std::pair<uint32_t, uint32_t>>& runs, size_t& r, size_t& o) { uint32_t b = runs[r].first + (uint32_t)o; if (++o >= runs[r].second) { ++r; o = 0; } return b; };
+    for (int li = 0; li < total; ++li) {
+        CellOut& c = cells[li];
+        int cx = c0.x + li % rn.x, cy = c0.y + (li / rn.x) % rn.y, cz = c0.z + li / (rn.x * rn.y);
+        int ci = w.coarseIndex(cx, cy, cz);
+        w.coarseLive[ci] = 1;
+        if (!c.paged) { w.coarse[ci] = c.cval; continue; }
+        std::vector<int> fineOrder(c.fineFlag.size(), -1);
+        { int k = 0; for (size_t b = 0; b < c.fineFlag.size(); ++b) if (c.fineFlag[b]) fineOrder[b] = k++; }
+        for (int i = 0; i < 512; ++i) {
+            uint32_t& e = c.page[i];
+            if (!isLocal(e)) continue;
+            uint32_t lb = e & 0x3FFFFFFFu;
+            uint32_t b;
+            if (c.fineFlag[lb]) {
+                b = nextSlot(runsF, rF, oF);
+                memcpy(&w.fineBits[(size_t)w.fineOf(b) * VoxelWorld::FINE_WORDS], &c.fine[(size_t)fineOrder[lb] * VoxelWorld::FINE_WORDS], VoxelWorld::FINE_WORDS * 4);
+            } else b = nextSlot(runsN, rN, oN);
+            memcpy(&w.bricks[(size_t)b * 512], &c.bricks[(size_t)lb * 512], 512);
+            e = b;
+        }
+        bool uni = (c.page[0] == 0 || (c.page[0] & SOLID_BIT));
+        for (int i = 1; i < 512 && uni; ++i) uni = c.page[i] == c.page[0];
+        if (uni) { w.coarse[ci] = c.page[0]; continue; }
+        uint32_t pg = w.addPage(c.page, (uint32_t)ci);
+        if (!pg) { fprintf(stderr, "[worldgen] out of pages\n"); std::exit(1); }
+        w.coarse[ci] = pg;
+    }
+    (void)collapsed;
 }
 
 // Stamp a primitive into the world (only into air unless overwrite).
-void stamp(VoxelWorld& w, const Prim& p, bool overwrite) {
-    ivec3 a = max(ivec3(floor(p.bmin)), ivec3(0)), b = min(ivec3(ceil(p.bmax)), w.dim - 1);
+void stamp(const GenView& w, const Prim& p, bool overwrite) {
+    ivec3 a = max(ivec3(floor(p.bmin)), w.lo()), b = min(ivec3(ceil(p.bmax)), w.hi());
     for (int z = a.z; z <= b.z; ++z) for (int y = a.y; y <= b.y; ++y) for (int x = a.x; x <= b.x; ++x) {
         uint8_t m = evalPrim(p, vec3(x + 0.5f, y + 0.5f, z + 0.5f), x, y, z);
         if (!m || m == kAir) continue;
@@ -2388,7 +2655,7 @@ void stamp(VoxelWorld& w, const Prim& p, bool overwrite) {
     }
 }
 
-void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
+void decorateCaves(const GenView& w, WorldInfo& info, uint32_t seed) {
     noise::Rng rng(seed ^ 0xC0FFEEu);
     std::vector<Prim> deco;
     auto mk = [&](PrimType t, vec3 a, vec3 b, float ra, float rb, uint8_t mat) {
@@ -2400,7 +2667,8 @@ void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
         return m == Mat::CaveRock || m == Mat::CaveRockDark || m == Mat::CaveWet || m == Mat::Limestone || m == Mat::Gravel || m == Mat::Moss;
     };
     int stal = 0, cry = 0, torches = 0;
-    for (const CaveElem& e : gCave) {
+    for (int ei0 = 0; ei0 < gHillCaves; ++ei0) {
+        const CaveElem& e = gCave[ei0];
         if (e.type == 2) continue;
         vec3 c = e.type == 1 ? e.a : (e.a + e.b) * 0.5f;
         vec3 ext = e.type == 1 ? e.b : vec3(std::max(std::fabs(e.b.x - e.a.x), 60.f), 0, std::max(std::fabs(e.b.z - e.a.z), 60.f)) * 0.5f;
@@ -2501,7 +2769,7 @@ void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
     }
     // ---- second pass: mine timbers and hanging roots near the mouth, cobwebs, the troll's hoard ----
     int webs = 0, frames = 0;
-    for (size_t ei = 0; ei < gCave.size(); ++ei) {
+    for (size_t ei = 0; ei < (size_t)gHillCaves; ++ei) {
         const CaveElem& e = gCave[ei];
         if (e.type != 0) continue;
         vec3 dir = normalize(e.b - e.a), side = normalize(cross(dir, vec3(0, 1, 0)));
@@ -2566,8 +2834,8 @@ void decorateCaves(VoxelWorld& w, WorldInfo& info, uint32_t seed) {
     printf("  cave decoration: %d stalactites/mites, %d crystal clusters, %d torches\n", stal, cry, torches);
 }
 
-float groundAt(const VoxelWorld& w, float x, float z, float fromY) {
-    RayHit h = w.raycast(vec3(x, fromY, z), vec3(0, -1, 0), fromY + 1.f);
+float groundAt(const GenView& w, float x, float z, float fromY) {
+    RayHit h = w.raycast(vec3(x, fromY, z), vec3(0, -1, 0), fromY + 1.f + kLift);
     return h.hit ? h.pos.y : fromY;
 }
 
@@ -2575,13 +2843,20 @@ float groundAt(const VoxelWorld& w, float x, float z, float fromY) {
 
 namespace worldgen {
 
-glm::ivec3 demoWorldSize() { return ivec3(6144, 1280, 6144); }
+glm::ivec3 demoWorldSize() { return ivec3(12288, 4480, 12288); }
 
 const Plan& plan(uint32_t seed) {
     static bool have = false;
     if (!have || gPlan.seed != seed) {
         ivec3 dim = demoWorldSize();
         gPlan = makePlan(seed, dim.x / VPM, dim.z / VPM);
+        gTowerFlat = false;
+        for (worldgen::TowerSite& t : gPlan.towers) {
+            float top = 0;
+            for (int i = 0; i < 9; ++i) top = std::max(top, terrainHeight(t.c.x + (i % 3 - 1) * 5.f, t.c.y + (i / 3 - 1) * 5.f));
+            t.baseY = std::round(top * 10.f + 1.f) / 10.f;
+        }
+        gTowerFlat = true;
         buildCaves();
         have = true;
         const Plan& p = gPlan;
@@ -2590,46 +2865,156 @@ const Plan& plan(uint32_t seed) {
                "           lake (%.0f, %.0f), stone circle (%.0f, %.0f), %zu tors, %zu fords\n",
                p.castle.x, p.castle.y, p.abbey.x, p.abbey.y, p.hill.x, p.hill.y, kEntrance.x, kEntrance.z, p.spawn.x, p.spawn.y,
                p.lake.x, p.lake.y, p.circle.x, p.circle.y, p.tors.size(), p.fords.size());
+        for (const worldgen::TowerSite& t : p.towers) printf("           tower (%.0f, %.0f): %s, %d floors, ground at %.1f m\n", t.c.x, t.c.y, t.kind == 0 ? "watchtower" : t.kind == 1 ? "keep" : "spire", t.floors, t.baseY + kLift);
+        if (p.city) printf("           mountain (%.0f, %.0f) with the dwarven gate at (%.0f, %.0f), %zu towers\n", p.mountain.x, p.mountain.y, p.gate.x, p.gate.y, p.towers.size());
     }
     return gPlan;
 }
 
-void generate(VoxelWorld& world, WorldInfo& info, uint32_t seed, int threads) {
+std::vector<int> layerCuts() {
+    ivec3 cd = demoWorldSize() / 64;
+    std::vector<int> c{ 0 };
+    if (kLiftVox >= 64 * 8) c.push_back(kLiftVox / 64 + 4);      // what lies under the land (below 6.4 m) is paged separately
+    c.push_back(cd.y);
+    return c;
+}
+
+static void fillSpawnsIn(const GenView& w, WorldInfo& info, uint32_t seed);
+
+bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int threads) {
     auto t0 = std::chrono::steady_clock::now();
+    auto since = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
     plan(seed);
-    world.init(demoWorldSize());
+    VoxelWorld world;
+    ivec3 dim = demoWorldSize();
+    // Only a few regions are in memory at any time while the land is built.
+    world.init(dim, 2600000, 500000, 600000);
+    std::fill(world.coarseLive.begin(), world.coarseLive.end(), (uint8_t)0);
+    WorldStream st;
+    if (!st.beginCreate(dir, world, layerCuts())) { fprintf(stderr, "[worldgen] cannot write to %s\n", dir.c_str()); return false; }
     gPrims.clear();
-    info.lights.clear();
+    info = WorldInfo();
+    GenView view{ &world };
 
     Gen g;
     g.world = &world;
-    g.dim = world.dim;
-    printf("[worldgen] terrain columns (%d threads)...\n", threads);
-    buildColumns(g, threads);
+    g.dim = dim;
     printf("[worldgen] vegetation...\n");
     placeTrees(g, seed);
     placeDetails(info, seed);
     buildCastle(info, seed);
     buildSouth(info, seed);
+    buildTowers(info, seed);
+    buildCity(info, seed);
     binToCells(g);
-    printf("[worldgen] voxelizing bricks...\n");
-    generateCells(g, threads);
-    collapseHidden(world);
-    printf("[worldgen] cave decoration...\n");
-    decorateCaves(world, info, seed);
-    printf("[worldgen] empty-space distance field...\n");
-    world.computeDistanceField(threads);
-    world.computeMasks(threads);
-    world.clearDirty();
-    fillSpawns(world, info, seed);
-    double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    printf("[worldgen] done in %.1fs: %zu pages, %zu bricks, %.1f MB voxel data\n",
-           secs, world.pageCount(), world.brickCount(), world.memoryBytes() / 1048576.0);
-    printf("[worldgen] fine bricks (1.25 cm): %zu, %.1f MB\n", world.fineCount() - 1, world.fineBits.size() * 4 / 1048576.0);
+
+    ivec3 lc = dim / LIGHT_CELL;
+    std::vector<uint8_t> T((size_t)lc.x * lc.y * lc.z, 255);
+    int done = 0, total = st.rdim.x * st.rdim.z;
+    // VX_GEN_ONLY="x,z,r" (meters) builds only the land within r of a point and leaves the rest empty: a quick look at one place.
+    vec3 only(0, 0, -1);
+    if (const char* e = getenv("VX_GEN_ONLY")) sscanf(e, "%f,%f,%f", &only.x, &only.y, &only.z);
+    auto genColumn = [&](int rx, int rz) {
+        const int R = REGION_CELLS * 64;
+        if (only.z > 0) {
+            vec2 lo = vec2(rx, rz) * (R / VPM), hi = lo + vec2(R / VPM), q = clamp(vec2(only.x, only.y), lo, hi);
+            if (length(q - vec2(only.x, only.y)) > only.z) { for (int ry = 0; ry < st.rdim.y; ++ry) st.adopt(st.regionIndex(rx, ry, rz)); ++done; return; }
+        }
+        ivec2 a = max(ivec2(rx * R - 8, rz * R - 8), ivec2(0)), b = min(ivec2((rx + 1) * R + 8, (rz + 1) * R + 8), ivec2(dim.x, dim.z));
+        g.o = a; g.n = b - a;
+        buildColumns(g, threads);
+        for (int ry = 0; ry < st.rdim.y; ++ry) {
+            int r = st.regionIndex(rx, ry, rz);
+            generateRegion(g, st.regions[r].c0, st.regions[r].c1, threads);
+            st.adopt(r);
+        }
+        if (getenv("VX_GEN_STATS")) printf("  column %d,%d: %ld bricks sampled, %ld near structures, %ld fine kept (%.1fs)\n", rx, rz, gStatBrick.exchange(0), gStatFine.exchange(0), gStatFineKept.exchange(0), since());
+        printf("  land %d/%d  (%.0fs)\r", ++done, total, since()); fflush(stdout);
+    };
+    auto finishColumn = [&](int rx, int rz) {
+        for (int ry = 0; ry < st.rdim.y; ++ry) {
+            int r = st.regionIndex(rx, ry, rz);
+            fillTransmittance(world, st.regions[r].c0 * 4, st.regions[r].c1 * 4, T, lc, threads);
+            if (!st.store(r)) { fprintf(stderr, "[worldgen] write error\n"); std::exit(1); }
+            st.evict(r);
+        }
+    };
+    // The cave system is decorated by looking at its finished voxels, so the regions it runs through are
+    // generated first and kept in memory together.
+    std::vector<uint8_t> first((size_t)total, 0);
+    for (int ei = 0; ei < gHillCaves; ++ei) {
+        const CaveElem& e = gCave[ei];
+        ivec2 a = clamp(ivec2(floor((vec2(e.bmin.x, e.bmin.z) - 8.f * VPM) / (REGION_CELLS * 64.f))), ivec2(0), ivec2(st.rdim.x - 1, st.rdim.z - 1));
+        ivec2 b = clamp(ivec2(floor((vec2(e.bmax.x, e.bmax.z) + 8.f * VPM) / (REGION_CELLS * 64.f))), ivec2(0), ivec2(st.rdim.x - 1, st.rdim.z - 1));
+        for (int z = a.y; z <= b.y; ++z) for (int x = a.x; x <= b.x; ++x) first[(size_t)z * st.rdim.x + x] = 1;
+    }
+    printf("[worldgen] voxelizing the land, %d x %d regions (%d threads)...\n", st.rdim.x, st.rdim.z, threads);
+    for (int z = 0; z < st.rdim.z; ++z) for (int x = 0; x < st.rdim.x; ++x) if (first[(size_t)z * st.rdim.x + x]) genColumn(x, z);
+    decorateCaves(view, info, seed);
+    for (int z = 0; z < st.rdim.z; ++z) for (int x = 0; x < st.rdim.x; ++x) if (first[(size_t)z * st.rdim.x + x]) finishColumn(x, z);
+    for (int z = 0; z < st.rdim.z; ++z) for (int x = 0; x < st.rdim.x; ++x) if (!first[(size_t)z * st.rdim.x + x]) { genColumn(x, z); finishColumn(x, z); }
+    printf("\n[worldgen] empty-space distance field... (%.0fs)\n", since());
+    world.computeCoarseDistances(threads);
+    {
+        std::atomic<size_t> next{0};
+        auto work = [&]() { for (size_t r; (r = next++) < st.regions.size();) world.computeBrickDistances(st.regions[r].c0, st.regions[r].c1); };
+        std::vector<std::thread> th;
+        for (int i = 0; i < threads; ++i) th.emplace_back(work);
+        for (auto& t : th) t.join();
+    }
+    world.distancesValid = true;
+    fillSpawnsIn(view, info, seed);
+    {
+        int n[5] = { 0, 0, 0, 0, 0 };
+        for (const EncounterSpot& e : info.encounters) ++n[std::min<int>(e.site, 4)];
+        printf("[worldgen] places to meet creatures: %d on the land, %d in the dungeon, %d in caves, %d in towers, %d in the city\n", n[0], n[1], n[2], n[3], n[4]);
+    }
+    printf("[worldgen] light (%zu lights)... (%.0fs)\n", info.lights.size(), since());
+    {
+        LightStore ls;
+        if (!ls.create(dir + "/light.bin", lc)) return false;
+        std::atomic<int> next{0};
+        int nb = (int)ls.table.size();
+        auto work = [&]() {
+            std::vector<uint8_t> out;
+            for (int b; (b = next++) < nb;) {
+                ivec3 bc(b % ls.bdim.x, (b / ls.bdim.x) % ls.bdim.y, b / (ls.bdim.x * ls.bdim.y));
+                int kind = bakeLightBlock(T, lc, info.lights, bc, out);
+                ls.put(b, kind, out.data());
+            }
+        };
+        std::vector<std::thread> th;
+        for (int i = 0; i < threads; ++i) th.emplace_back(work);
+        for (auto& t : th) t.join();
+        if (!ls.finish()) return false;
+    }
+    size_t bricks = 0, fine = 0;
+    for (auto& R : st.regions) { bricks += R.nNormal + R.nFine; fine += R.nFine; }
+    if (!st.finishCreate(serializeInfo(info))) return false;
+    printf("[worldgen] done in %.1fs: %zu pages, %zu bricks (%zu of them with 1.25 cm detail), %.1f GB on disk\n",
+           since(), world.pageCount(), bricks, fine, (bricks * 512.0 + fine * 512.0 + world.pageCount() * 4096.0) / 1073741824.0);
+    return true;
 }
 
-void fillSpawns(const VoxelWorld& w, WorldInfo& info, uint32_t seed) {
+static void liftInfo(WorldInfo& info) {
+    const float L = kLift;
+    auto up = [&](std::vector<vec3>& v) { for (auto& p : v) p.y += L; };
+    info.spawn.y += L; info.caveEntrance.y += L; info.castle.y += L; info.abbeyDoor.y += L;
+    for (auto& l : info.lights) l.pos.y += L;
+    up(info.goblinSpawns); up(info.archerSpawns); up(info.trollSpawns); up(info.batSpawns);
+    up(info.botCaveRoute); up(info.botDungeonRoute); up(info.benchForest); up(info.benchCastle); up(info.benchSouth);
+    up(info.botCityRoute); up(info.benchCity);
+    for (auto& e : info.encounters) e.pos.y += L;
+}
+
+static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed);
+static void fillSpawnsIn(const GenView& w, WorldInfo& info, uint32_t seed) {
+    fillSpawnsCore(w, info, seed);
+    liftInfo(info);
+}
+
+static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
     const Plan& P = plan(seed);
     noise::Rng rng(seed ^ 0x5BA7715u);
     auto at = [&](float x, float z, float fromY) { return vec3(x, groundAt(w, x, z, fromY) + 0.05f, z); };
@@ -2729,7 +3114,7 @@ void fillSpawns(const VoxelWorld& w, WorldInfo& info, uint32_t seed) {
 
     // ---- where creatures are met, and how deep each place lies ----
     // Every place above becomes an encounter spot; the game chooses the creature from the tier (see WorldGen.h).
-    info.encounters.clear();
+    // (the towers and the dwarven city have added theirs already, while they were built)
     {
         auto add = [&](vec3 p, bool air) {
             EncounterSpot e{ p, 0, ES_LAND, (uint8_t)(air ? ES_AIR | ES_HIGH : 0) };
@@ -2860,7 +3245,8 @@ bool writeMap(uint32_t seed, const std::string& path) {
             Biome b = biomeAt(mx, mz, &forest);
             vec3 c = b == B_FOREST ? vec3(0.16f, 0.36f, 0.14f) : (b == B_MOOR ? vec3(0.45f, 0.34f, 0.45f) : vec3(0.42f, 0.62f, 0.26f));
             if (hill > 0.3f || torAmount(mx, mz) > 0.15f) c = vec3(0.52f, 0.5f, 0.47f);
-            c *= (0.8f + 0.03f * (h - 12.f)) * shade;
+            if (h > 37.f) c = vec3(0.92f, 0.94f, 0.97f);
+            c *= (0.8f + 0.03f * std::min(h - 12.f, 8.f)) * shade;
             float dB = castleBox(mx, mz);
             if (dB <= 0.15f) c = dB > -1.6f ? vec3(0.35f) : vec3(0.62f, 0.58f, 0.5f);
             else if (h < kWaterY) c = mix(vec3(0.3f, 0.55f, 0.8f), vec3(0.1f, 0.25f, 0.55f), clamp((kWaterY - h) / 1.2f, 0.f, 1.f));
@@ -2868,6 +3254,10 @@ bool writeMap(uint32_t seed, const std::string& path) {
             if (length((p - kAbbey) / vec2(1.25f, 1.f)) < 8.2f) c = vec3(0.6f, 0.6f, 0.56f);
             vec2 a = p - kAbbey;                                         // the dungeon's footprint, drawn faintly
             if (a.x > -24.4f && a.x < 46.4f && a.y > -14.4f && a.y < 21.4f && ((x + y) & 3) == 0) c = mix(c, vec3(0.9f, 0.2f, 0.2f), 0.45f);
+            if (P.city) {                                                // the halls under the mountain, drawn faintly
+                vec2 uv = P.worldToCity(p);
+                if (uv.x > 0 && uv.x < worldgen::kCityLen && std::fabs(uv.y) < worldgen::kCityHalf && ((x + y) & 7) == 0) c = mix(c, vec3(0.2f, 0.5f, 1.f), 0.4f);
+            }
             put(x, y, c);
         }
     };
@@ -2882,10 +3272,11 @@ bool writeMap(uint32_t seed, const std::string& path) {
     };
     for (const CaveElem& e : gCave) {                                    // the caves, as outlines of their tunnels and halls
         if (e.type == 2) continue;
-        int n = e.type == 1 ? 1 : 24;
+        bool hall = e.type == 1 || e.type == 3;
+        int n = hall ? 1 : 24;
         for (int k = 0; k <= n; ++k) {
-            vec3 q = e.type == 1 ? e.a : mix(e.a, e.b, (float)k / n);
-            float r = e.type == 1 ? std::max(e.b.x, e.b.z) : mix(e.ra, e.rb, (float)k / n);
+            vec3 q = hall ? e.a : mix(e.a, e.b, (float)k / n);
+            float r = hall ? std::max(e.b.x, e.b.z) : mix(e.ra, e.rb, (float)k / n);
             for (float an = 0; an < 6.2832f; an += 0.02f) { vec2 o = (vec2(q.x, q.z) + vec2(std::cos(an), std::sin(an)) * r) / VPM; put((int)(o.x / px), (int)(o.y / px), vec3(1.f, 0.85f, 0.2f)); }
         }
     }
@@ -2896,6 +3287,8 @@ bool writeMap(uint32_t seed, const std::string& path) {
         put((int)(o.x / px), (int)(o.y / px), q == P.paddock ? vec3(0.95f, 0.85f, 0.3f) : vec3(0.2f));
     }
     for (vec2 f : P.fords) disc(f, 1.0f, vec3(1.f, 0.5f, 0.f));
+    for (const worldgen::TowerSite& t : P.towers) { disc(t.c, 5.2f, vec3(0.25f)); disc(t.c, 3.8f, t.kind == 0 ? vec3(0.7f) : t.kind == 1 ? vec3(0.8f, 0.7f, 0.5f) : vec3(0.6f, 0.45f, 0.85f)); }
+    if (P.city) { disc(P.gate, 2.4f, vec3(0.1f)); disc(P.gate, 1.5f, vec3(1.f, 0.8f, 0.2f)); }
     // 24-bit BMP, bottom-up, rows padded to 4 bytes
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) return false;
@@ -2914,14 +3307,37 @@ bool writeMap(uint32_t seed, const std::string& path) {
     return true;
 }
 
-std::vector<uint8_t> serializeLights(const WorldInfo& info) {
-    std::vector<uint8_t> out(info.lights.size() * sizeof(LightSource));
-    if (!out.empty()) memcpy(out.data(), info.lights.data(), out.size());
-    return out;
+namespace {
+struct Blob {
+    std::vector<uint8_t> d; size_t at = 0; bool ok = true;
+    template <class T> void put(const T& v) { const uint8_t* p = (const uint8_t*)&v; d.insert(d.end(), p, p + sizeof(T)); }
+    template <class T> void putv(const std::vector<T>& v) { put<uint64_t>(v.size()); const uint8_t* p = (const uint8_t*)v.data(); d.insert(d.end(), p, p + v.size() * sizeof(T)); }
+    template <class T> void get(T& v) { if (at + sizeof(T) > d.size()) { ok = false; return; } memcpy(&v, &d[at], sizeof(T)); at += sizeof(T); }
+    template <class T> void getv(std::vector<T>& v) {
+        uint64_t n = 0; get(n);
+        if (!ok || at + n * sizeof(T) > d.size()) { ok = false; return; }
+        v.resize(n); if (n) memcpy(v.data(), &d[at], n * sizeof(T)); at += n * sizeof(T);
+    }
+};
+template <class B, class I> void infoFields(B& b, I& i, bool write) {
+    auto f = [&](auto& v) { if (write) b.put(v); else b.get(const_cast<std::remove_const_t<std::remove_reference_t<decltype(v)>>&>(v)); };
+    auto fv = [&](auto& v) { if (write) b.putv(v); else b.getv(const_cast<std::remove_const_t<std::remove_reference_t<decltype(v)>>&>(v)); };
+    f(i.spawn); f(i.caveEntrance); fv(i.lights); fv(i.goblinSpawns); fv(i.archerSpawns); fv(i.trollSpawns); fv(i.batSpawns);
+    fv(i.encounters); f(i.castle); f(i.spawnYaw); f(i.abbeyDoor); fv(i.botCaveRoute); fv(i.botDungeonRoute);
+    fv(i.benchForest); fv(i.benchCastle); fv(i.benchSouth); f(i.benchCaveStart); f(i.benchDungeonStart);
+    fv(i.botCityRoute); fv(i.benchCity);
 }
-void deserializeLights(const std::vector<uint8_t>& data, WorldInfo& info) {
-    info.lights.resize(data.size() / sizeof(LightSource));
-    if (!info.lights.empty()) memcpy(info.lights.data(), data.data(), info.lights.size() * sizeof(LightSource));
+}
+
+std::vector<uint8_t> serializeInfo(const WorldInfo& info) {
+    Blob b;
+    infoFields(b, info, true);
+    return b.d;
+}
+bool deserializeInfo(const std::vector<uint8_t>& data, WorldInfo& info) {
+    Blob b; b.d = data;
+    infoFields(b, info, false);
+    return b.ok;
 }
 
 } // namespace worldgen

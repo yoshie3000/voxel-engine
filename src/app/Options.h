@@ -31,6 +31,8 @@ struct Options {
     bool hasIgnite = false, hasSmash = false; glm::vec3 ignite{0}, smash{0};   // test hooks: start a fire / hammer a spot
     int hero = -1; bool choose = false;    // --hero picks one and skips the selection screen
     bool newHeroes = false, sheet = false; int level = 0;    // character statistics: see the help text
+    int poolBricks = 3400, poolFine = 520;     // thousands of bricks held in memory (and on the GPU); poolFine of them for 1.25 cm structures
+    float loadRadius = 66.f;                   // meters around the camera kept at full detail
 
     bool parse(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
@@ -56,7 +58,7 @@ struct Options {
             else if (a == "--ao") { std::string m = next(); aoMode = m == "off" ? 0 : m == "full" ? 2 : 1; }
             else if (a == "--no-enemies") enemies = false;
             else if (a == "--no-hud") hud = false;
-            else if (a == "--bot") { bot = true; if (i + 1 < argc && argv[i + 1][0] != '-') botRoute = std::string(next()) == "dungeon" ? 1 : 0; }
+            else if (a == "--bot") { bot = true; if (i + 1 < argc && argv[i + 1][0] != '-') { std::string r = next(); botRoute = r == "dungeon" ? 1 : r == "city" ? 2 : 0; } }
             else if (a == "--chop") chop = true;
             else if (a == "--gallery") gallery = true;
             else if (a == "--choose") choose = true;
@@ -68,6 +70,8 @@ struct Options {
             else if (a == "--smash") { hasSmash = true; sscanf(next(), "%f,%f,%f", &smash.x, &smash.y, &smash.z); }
             else if (a == "--debug") debug = atoi(next());
             else if (a == "--variant") variant = atoi(next());
+            else if (a == "--pool") { poolBricks = atoi(next()); poolFine = std::min(poolFine, poolBricks / 4); }
+            else if (a == "--radius") loadRadius = (float)atof(next());
             else {
                 printf("Voxel engine demo\n"
                        "  --res WxH          internal ray tracing resolution (default 2560x1440)\n"
@@ -79,7 +83,9 @@ struct Options {
                        "  --seed N           world seed (default 1337): every seed gives a different land, always with the castle,\n"
                        "                     the abbey over its dungeon and the cave system somewhere in it\n"
                        "  --map f.bmp        write a top-down map of the land the seed gives and exit (no window, takes seconds)\n"
-                       "  --regen            regenerate the world even if a cache file exists\n"
+                       "  --regen            regenerate the world even if a cached one exists\n"
+                       "  --radius M         meters around the camera kept at full detail (default 66); further land is drawn in 20 cm blocks\n"
+                       "  --pool N           room for N thousand bricks in memory and on the GPU (default 3400, about 1.8 GB each)\n"
                        "  --shadows MODE     off, map (default: baked sun shadow map), edges (map plus exact rays at shadow edges),\n"
                        "                     traced (one shadow ray per pixel)\n"
                        "  --ao MODE          off, fast (default: 4 neighbours per pixel), full (8 neighbours, darker inner corners)\n"

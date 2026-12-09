@@ -40,6 +40,8 @@ enum : uint8_t {
     DungeonStone, DungeonStoneDark, DungeonStoneLight, DungeonMortar, DungeonFloor, DungeonFloorDark, RuneGlow, Slime, Blood,
     Heather, HeatherDark, Peat, MarshGrass, StandingStone, StandingStoneDark,
     Ash, AshDark, Charcoal,
+    // towers, the mountain and the dwarven city
+    DwarfStone, DwarfStoneDark, DwarfStoneLight, DwarfJoint, Basalt, BasaltDark, Lava, LavaCrust, Snow, Copper, Verdigris, MageStone, MageStoneDark,
     // the bestiary: hides, scales, shells and stranger things
     FurBrown, FurBrownDark, FurGrey, FurGreyDark, FurTan, FurTanDark, FurBlack, FurWhite,
     ScaleGreen, ScaleGreenDark, ScaleRed, ScaleRedDark, ScaleSea, ScaleSeaDark,

@@ -2,111 +2,361 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <thread>
 
 using namespace glm;
 
+void LightVolume::init(ivec3 worldVoxels, ivec3 windowCells, float deepMeters) {
+    world = worldVoxels / LIGHT_CELL;
+    ivec3 wb = (world + LIGHT_BLOCK - 1) / LIGHT_BLOCK * LIGHT_BLOCK;
+    dim = min(windowCells / LIGHT_BLOCK * LIGHT_BLOCK, wb);
+    org = ivec3(0);
+    validMin = validMax = ivec3(0);
+    deep = deepMeters * VOXELS_PER_METER / LIGHT_CELL;
+    rgba.assign((size_t)dim.x * dim.y * dim.z * 4, 0);
+    pending.clear();
+}
+
+bool LightVolume::recenter(vec3 cam, bool force) {
+    ivec3 c = ivec3(floor(cam * VOXELS_PER_METER / (float)LIGHT_CELL));
+    ivec3 wb = (world + LIGHT_BLOCK - 1) / LIGHT_BLOCK * LIGHT_BLOCK;
+    ivec3 want;
+    for (int a = 0; a < 3; ++a) {
+        int o = (int)std::floor((c[a] - dim[a] / 2) / (float)LIGHT_BLOCK + 0.5f) * LIGHT_BLOCK;
+        // hysteresis: only follow once the camera is more than three quarters of a block off centre
+        if (!force && std::abs(o - org[a]) == LIGHT_BLOCK && std::abs(c[a] - (org[a] + dim[a] / 2)) < LIGHT_BLOCK * 3 / 4) o = org[a];
+        want[a] = clamp(o, 0, std::max(0, wb[a] - dim[a]));
+    }
+    if (!force && want == org) return false;
+    ivec3 old0 = org, old1 = org + dim;
+    if (force) old1 = old0;
+    org = want;
+    // blocks of the old window that were never read are still missing in the new one
+    std::vector<ivec3> missing;
+    if (!force) missing.swap(pending);
+    pending.clear();
+    auto inside = [&](ivec3 b) { ivec3 c0 = b * LIGHT_BLOCK; return all(greaterThanEqual(c0, org)) && all(lessThan(c0, org + dim)); };
+    if (force) taken.clear();
+    taken.erase(std::remove_if(taken.begin(), taken.end(), [&](ivec3 b) { return !inside(b); }), taken.end());
+    auto isMissing = [&](ivec3 b) { return std::find(missing.begin(), missing.end(), b) != missing.end(); };
+    auto isTaken = [&](ivec3 b) { return std::find(taken.begin(), taken.end(), b) != taken.end(); };
+    ivec3 b0 = org / LIGHT_BLOCK, b1 = (org + dim) / LIGHT_BLOCK;
+    for (int z = b0.z; z < b1.z; ++z) for (int y = b0.y; y < b1.y; ++y) for (int x = b0.x; x < b1.x; ++x) {
+        ivec3 c0 = ivec3(x, y, z) * LIGHT_BLOCK;
+        bool had = all(greaterThanEqual(c0, old0)) && all(lessThan(c0, old1));
+        if (isTaken(ivec3(x, y, z))) continue;
+        if (!had || isMissing(ivec3(x, y, z))) pending.push_back(ivec3(x, y, z));
+    }
+    // nearest blocks first
+    ivec3 cb = c / LIGHT_BLOCK;
+    std::sort(pending.begin(), pending.end(), [&](ivec3 a, ivec3 b) { ivec3 da = abs(a - cb), db = abs(b - cb); return da.x + da.y + da.z > db.x + db.y + db.z; });
+    validMin = max(old0, org); validMax = min(old1, org + dim);
+    if (any(greaterThanEqual(validMin, validMax))) validMin = validMax = ivec3(0);
+    return true;
+}
+
 glm::vec4 LightVolume::sample(glm::vec3 p) const {
-    if (rgba.empty()) return vec4(0, 0, 0, 1);
-    ivec3 c = clamp(ivec3(floor(p * VOXELS_PER_METER / (float)LIGHT_CELL)), ivec3(0), dim - 1);
-    const uint8_t* t = &rgba[4 * ((size_t)c.x + (size_t)dim.x * ((size_t)c.y + (size_t)dim.y * c.z))];
+    ivec3 c = ivec3(floor(p * VOXELS_PER_METER / (float)LIGHT_CELL));
+    if (rgba.empty() || !valid(c)) return vec4(0, 0, 0, (float)c.y >= deep ? 1.f : 0.f);
+    const uint8_t* t = &rgba[at(c.x, c.y, c.z)];
     vec4 v(t[0], t[1], t[2], t[3]);
     v /= 255.f; v *= v;
     return vec4(vec3(v) * 4.f, v.a);
 }
 
-void computeLightVolume(const VoxelWorld& w, const std::vector<LightSource>& lights, LightVolume& out, int threads) {
-    if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
-    ivec3 d = w.dim / LIGHT_CELL;
-    out.dim = d;
-    size_t n = (size_t)d.x * d.y * d.z;
-    auto idx = [&](int x, int y, int z) { return (size_t)x + (size_t)d.x * ((size_t)y + (size_t)d.y * z); };
-
-    // Transmittance per cell from solid fraction.
-    std::vector<float> T(n);
-    std::atomic<int> zi{0};
-    auto work = [&]() {
-        for (int z; (z = zi++) < d.z;)
-            for (int y = 0; y < d.y; ++y) for (int x = 0; x < d.x; ++x) {
-                int cnt = 0;
-                for (int k = 0; k < 8; ++k) cnt += w.brickSolidCount(x * 2 + (k & 1), y * 2 + ((k >> 1) & 1), z * 2 + (k >> 2));
-                float frac = cnt / 4096.f;
-                T[idx(x, y, z)] = clamp(1.f - frac * 1.6f, 0.f, 1.f);
-            }
-    };
-    {
-        std::vector<std::thread> th;
-        for (int i = 0; i < threads; ++i) th.emplace_back(work);
-        for (auto& t : th) t.join();
+// ---------------------------------------------------------------------------------------------------
+bool LightStore::create(const std::string& path, ivec3 worldCells) {
+    bdim = (worldCells + LIGHT_BLOCK - 1) / LIGHT_BLOCK;
+    table.assign((size_t)bdim.x * bdim.y * bdim.z, 0);
+    if (f) fclose(f);
+    f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    uint64_t hdr[4] = { 0x544C5856u, (uint64_t)bdim.x, (uint64_t)bdim.y, (uint64_t)bdim.z };
+    fwrite(hdr, 8, 4, f);
+    fwrite(table.data(), 8, table.size(), f);
+    return true;
+}
+void LightStore::put(int block, int kind, const uint8_t* texels) {
+    std::lock_guard<std::mutex> lk(mutex);
+    if (kind < 2) { table[block] = (uint64_t)kind; return; }
+    fseeko(f, 0, SEEK_END);
+    table[block] = (uint64_t)ftello(f);
+    fwrite(texels, 1, (size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4, f);
+}
+bool LightStore::finish() {
+    if (!f) return false;
+    fseeko(f, 32, SEEK_SET);
+    bool ok = fwrite(table.data(), 8, table.size(), f) == table.size();
+    fclose(f); f = nullptr;
+    return ok;
+}
+bool LightStore::open(const std::string& path, ivec3 worldCells) {
+    bdim = (worldCells + LIGHT_BLOCK - 1) / LIGHT_BLOCK;
+    table.assign((size_t)bdim.x * bdim.y * bdim.z, 0);
+    edited.clear();
+    if (f) fclose(f);
+    f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+    uint64_t hdr[4];
+    bool ok = fread(hdr, 8, 4, f) == 4 && hdr[0] == 0x544C5856u && (int)hdr[1] == bdim.x && (int)hdr[2] == bdim.y && (int)hdr[3] == bdim.z;
+    ok = ok && fread(table.data(), 8, table.size(), f) == table.size();
+    return ok;
+}
+void LightStore::read(int block, uint8_t* out) {
+    const size_t n = (size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4;
+    std::lock_guard<std::mutex> lk(mutex);
+    auto it = edited.find(block);
+    if (it != edited.end()) { memcpy(out, it->second.data(), n); return; }
+    uint64_t t = block >= 0 && block < (int)table.size() ? table[block] : 1;
+    if (t >= 2 && f) {
+        fseeko(f, (off_t)t, SEEK_SET);
+        if (fread(out, 1, n, f) == n) return;
+        t = 0;
     }
+    if (t == 0) memset(out, 0, n);
+    else for (size_t i = 0; i < n; i += 4) { out[i] = out[i + 1] = out[i + 2] = 0; out[i + 3] = 255; }
+}
 
-    static const ivec3 nb[6] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
+void loadLightBlocks(LightVolume& lv, LightStore& store, int maxBlocks, std::vector<std::pair<ivec3, ivec3>>& boxes) {
+    static thread_local std::vector<uint8_t> buf((size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4);
+    while (maxBlocks-- > 0 && !lv.pending.empty()) {
+        ivec3 b = lv.pending.back(); lv.pending.pop_back();
+        store.read(store.index(b), buf.data());
+        ivec3 c0 = b * LIGHT_BLOCK;
+        for (int z = 0; z < LIGHT_BLOCK; ++z) for (int y = 0; y < LIGHT_BLOCK; ++y)
+            memcpy(&lv.rgba[lv.at(c0.x, c0.y + y, c0.z + z)], &buf[4 * ((size_t)LIGHT_BLOCK * (y + (size_t)LIGHT_BLOCK * z))], (size_t)LIGHT_BLOCK * 4);
+        boxes.push_back({ c0, ivec3(LIGHT_BLOCK) });
+    }
+    if (lv.pending.empty() && lv.taken.empty()) { lv.validMin = lv.org; lv.validMax = lv.org + lv.dim; }
+}
 
-    // ---- sky light ----
-    std::vector<float> sky(n, 0.f);
+std::vector<ivec3> takeLightBlocks(LightVolume& lv, int maxBlocks) {
+    std::vector<ivec3> out;
+    while (maxBlocks-- > 0 && !lv.pending.empty()) { out.push_back(lv.pending.back()); lv.taken.push_back(lv.pending.back()); lv.pending.pop_back(); }
+    return out;
+}
+std::vector<LightRead> readLightBlocks(LightStore& store, const std::vector<ivec3>& blocks) {
+    std::vector<LightRead> out(blocks.size());
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        out[i].block = blocks[i];
+        out[i].texels.resize((size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4);
+        store.read(store.index(blocks[i]), out[i].texels.data());
+    }
+    return out;
+}
+bool placeLightBlock(LightVolume& lv, const LightRead& r, std::vector<std::pair<ivec3, ivec3>>& boxes) {
+    auto it = std::find(lv.taken.begin(), lv.taken.end(), r.block);
+    if (it == lv.taken.end()) return false;
+    lv.taken.erase(it);
+    ivec3 c0 = r.block * LIGHT_BLOCK;
+    for (int z = 0; z < LIGHT_BLOCK; ++z) for (int y = 0; y < LIGHT_BLOCK; ++y)
+        memcpy(&lv.rgba[lv.at(c0.x, c0.y + y, c0.z + z)], &r.texels[4 * ((size_t)LIGHT_BLOCK * (y + (size_t)LIGHT_BLOCK * z))], (size_t)LIGHT_BLOCK * 4);
+    boxes.push_back({ c0, ivec3(LIGHT_BLOCK) });
+    if (lv.pending.empty() && lv.taken.empty()) { lv.validMin = lv.org; lv.validMax = lv.org + lv.dim; }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------------
+namespace {
+const ivec3 kNb[6] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
+
+// The light of a box of cells: transmittance in, flood fill, texels out.
+struct Field {
+    ivec3 o{0}, n{0};
+    std::vector<float> T, sky, blk[3];
     std::deque<uint32_t> q;
-    for (int z = 0; z < d.z; ++z) for (int x = 0; x < d.x; ++x) {
-        float s = 1.f;
-        for (int y = d.y - 1; y >= 0 && s > 0.02f; --y) {
-            size_t i = idx(x, y, z);
-            s *= std::pow(T[i], 0.7f);
-            sky[i] = s;
-            if (s > 0.02f) q.push_back((uint32_t)i);
-        }
+    size_t idx(int x, int y, int z) const { return (size_t)x + (size_t)n.x * ((size_t)y + (size_t)n.y * z); }
+    void init(ivec3 c0, ivec3 c1) {
+        o = c0; n = c1 - c0;
+        size_t N = (size_t)n.x * n.y * n.z;
+        T.assign(N, 0.f); sky.assign(N, 0.f);
+        for (auto& b : blk) b.assign(N, 0.f);
+        q.clear();
     }
-    auto relax = [&](std::vector<float>& f, float decay) {
+    void relax(std::vector<float>& f, float decay) {
         while (!q.empty()) {
             uint32_t i = q.front(); q.pop_front();
-            int x = i % d.x, y = (i / d.x) % d.y, z = i / (d.x * d.y);
+            int x = i % n.x, y = (i / n.x) % n.y, z = i / (n.x * n.y);
             float v = f[i] * decay;
             if (v < 0.01f) continue;
-            for (auto& o : nb) {
-                int X = x + o.x, Y = y + o.y, Z = z + o.z;
-                if (X < 0 || Y < 0 || Z < 0 || X >= d.x || Y >= d.y || Z >= d.z) continue;
+            for (auto& d : kNb) {
+                int X = x + d.x, Y = y + d.y, Z = z + d.z;
+                if (X < 0 || Y < 0 || Z < 0 || X >= n.x || Y >= n.y || Z >= n.z) continue;
                 size_t j = idx(X, Y, Z);
                 float c = v * T[j];
                 if (c > f[j] + 0.01f) { f[j] = c; q.push_back((uint32_t)j); }
             }
         }
-    };
-    relax(sky, 0.80f);
-
-    // ---- block light, one channel at a time ----
-    std::vector<float> blk[3];
-    for (int ch = 0; ch < 3; ++ch) {
-        blk[ch].assign(n, 0.f);
+    }
+    void seedLights(const std::vector<LightSource>& lights, int ch) {
         for (const auto& L : lights) {
-            ivec3 c = ivec3(floor(L.pos * VOXELS_PER_METER / (float)LIGHT_CELL));
-            if (c.x < 0 || c.y < 0 || c.z < 0 || c.x >= d.x || c.y >= d.y || c.z >= d.z) continue;
-            // seed the best open cell near the light
-            size_t best = idx(c.x, c.y, c.z);
-            for (auto& o : nb) {
-                ivec3 e = clamp(c + o, ivec3(0), d - 1);
+            ivec3 c = ivec3(floor(L.pos * VOXELS_PER_METER / (float)LIGHT_CELL)) - o;
+            if (c.x < 0 || c.y < 0 || c.z < 0 || c.x >= n.x || c.y >= n.y || c.z >= n.z) continue;
+            size_t best = idx(c.x, c.y, c.z);      // the best open cell near the light
+            for (auto& d : kNb) {
+                ivec3 e = clamp(c + d, ivec3(0), n - 1);
                 if (T[idx(e.x, e.y, e.z)] > T[best]) best = idx(e.x, e.y, e.z);
             }
             if (L.color[ch] > blk[ch][best]) { blk[ch][best] = L.color[ch]; q.push_back((uint32_t)best); }
         }
-        relax(blk[ch], 0.86f);
     }
-
-    // ---- dilate into solid cells so trilinear filtering does not darken surfaces ----
-    out.rgba.assign(n * 4, 0);
-    for (int z = 0; z < d.z; ++z) for (int y = 0; y < d.y; ++y) for (int x = 0; x < d.x; ++x) {
+    // Texel of a cell; solid cells take the average of their open neighbours so filtering does not darken surfaces.
+    void texel(int x, int y, int z, uint8_t* out) const {
         size_t i = idx(x, y, z);
         float v[4] = { blk[0][i], blk[1][i], blk[2][i], sky[i] };
         if (T[i] < 0.5f) {
             float acc[4] = { 0, 0, 0, 0 }, wsum = 0;
-            for (auto& o : nb) {
-                int X = x + o.x, Y = y + o.y, Z = z + o.z;
-                if (X < 0 || Y < 0 || Z < 0 || X >= d.x || Y >= d.y || Z >= d.z) continue;
+            for (auto& d : kNb) {
+                int X = x + d.x, Y = y + d.y, Z = z + d.z;
+                if (X < 0 || Y < 0 || Z < 0 || X >= n.x || Y >= n.y || Z >= n.z) continue;
                 size_t j = idx(X, Y, Z);
                 if (T[j] < 0.5f) continue;
                 acc[0] += blk[0][j]; acc[1] += blk[1][j]; acc[2] += blk[2][j]; acc[3] += sky[j]; wsum += 1;
             }
             if (wsum > 0) for (int k = 0; k < 4; ++k) v[k] = std::max(v[k], acc[k] / wsum);
         }
-        for (int k = 0; k < 3; ++k) out.rgba[i * 4 + k] = (uint8_t)(255.f * std::sqrt(clamp(v[k] / 4.f, 0.f, 1.f)) + 0.5f);
-        out.rgba[i * 4 + 3] = (uint8_t)(255.f * std::sqrt(clamp(v[3], 0.f, 1.f)) + 0.5f);
+        for (int k = 0; k < 3; ++k) out[k] = (uint8_t)(255.f * std::sqrt(clamp(v[k] / 4.f, 0.f, 1.f)) + 0.5f);
+        out[3] = (uint8_t)(255.f * std::sqrt(clamp(v[3], 0.f, 1.f)) + 0.5f);
+    }
+};
+
+inline float cellT(const VoxelWorld& w, int x, int y, int z) {
+    int cnt = 0;
+    for (int k = 0; k < 8; ++k) cnt += w.brickSolidCount(x * 2 + (k & 1), y * 2 + ((k >> 1) & 1), z * 2 + (k >> 2));
+    return clamp(1.f - (cnt / 4096.f) * 1.6f, 0.f, 1.f);
+}
+}
+
+void fillTransmittance(const VoxelWorld& w, ivec3 c0, ivec3 c1, std::vector<uint8_t>& T, ivec3 wc, int threads) {
+    if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
+    std::atomic<int> zi{c0.z};
+    auto work = [&]() {
+        for (int z; (z = zi++) < c1.z;)
+            for (int y = c0.y; y < c1.y; ++y) for (int x = c0.x; x < c1.x; ++x)
+                T[(size_t)x + (size_t)wc.x * ((size_t)y + (size_t)wc.y * z)] = (uint8_t)(255.f * cellT(w, x, y, z) + 0.5f);
+    };
+    std::vector<std::thread> th;
+    for (int i = 0; i < threads; ++i) th.emplace_back(work);
+    for (auto& t : th) t.join();
+}
+
+int bakeLightBlock(const std::vector<uint8_t>& Tg, ivec3 wc, const std::vector<LightSource>& lights, ivec3 block, std::vector<uint8_t>& out) {
+    const int M = 26;     // margin of context: light does not reach further in amounts that matter
+    ivec3 i0 = block * LIGHT_BLOCK, i1 = min(i0 + LIGHT_BLOCK, wc);
+    ivec3 d0 = max(i0 - M, ivec3(0)), d1 = min(i1 + M, wc);
+    static thread_local Field F;
+    static float pw[256];
+    static std::once_flag once;
+    std::call_once(once, []() { for (int i = 0; i < 256; ++i) pw[i] = std::pow(i / 255.f, 0.7f); });
+    F.init(d0, d1);
+    auto tg = [&](int x, int y, int z) { return Tg[(size_t)x + (size_t)wc.x * ((size_t)y + (size_t)wc.y * z)]; };
+    bool allSolid = true, allOpen = true;
+    for (int z = d0.z; z < d1.z; ++z) for (int y = d0.y; y < d1.y; ++y) for (int x = d0.x; x < d1.x; ++x) {
+        uint8_t t = tg(x, y, z);
+        F.T[F.idx(x - d0.x, y - d0.y, z - d0.z)] = t / 255.f;
+        allSolid &= t == 0; allOpen &= t == 255;
+    }
+    bool lit = false;
+    for (const auto& L : lights) {
+        ivec3 c = ivec3(floor(L.pos * VOXELS_PER_METER / (float)LIGHT_CELL));
+        if (all(greaterThanEqual(c, d0)) && all(lessThan(c, d1))) { lit = true; break; }
+    }
+    out.assign((size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4, 0);
+    if (allSolid) return 0;
+    // sky light straight down each column, from the top of the world
+    bool skyFull = true;
+    for (int z = d0.z; z < d1.z; ++z) for (int x = d0.x; x < d1.x; ++x) {
+        float s = 1.f;
+        for (int y = wc.y - 1; y >= d0.y && s > 0.02f; --y) {
+            s *= pw[tg(x, y, z)];
+            if (y < d1.y) {
+                size_t i = F.idx(x - d0.x, y - d0.y, z - d0.z);
+                F.sky[i] = s;
+                if (s > 0.02f) F.q.push_back((uint32_t)i);
+            }
+        }
+        skyFull &= s >= 0.999f;
+    }
+    if (allOpen && skyFull && !lit) return 1;
+    F.relax(F.sky, 0.80f);
+    if (lit) for (int ch = 0; ch < 3; ++ch) { F.seedLights(lights, ch); F.relax(F.blk[ch], 0.86f); }
+    bool dark = true;
+    for (int z = i0.z; z < i1.z; ++z) for (int y = i0.y; y < i1.y; ++y) for (int x = i0.x; x < i1.x; ++x) {
+        uint8_t* t = &out[4 * ((size_t)(x - i0.x) + (size_t)LIGHT_BLOCK * ((y - i0.y) + (size_t)LIGHT_BLOCK * (z - i0.z)))];
+        F.texel(x - d0.x, y - d0.y, z - d0.z, t);
+        dark &= (t[0] | t[1] | t[2] | t[3]) == 0;
+    }
+    return dark ? 0 : 2;
+}
+
+LightPatch relightBox(const VoxelWorld& w, const std::vector<LightSource>& lights, const LightVolume& lv, ivec3 voxMin, ivec3 voxMax) {
+    const int R = 20;     // cells around the edit whose light is recomputed
+    LightPatch P;
+    ivec3 lo = max(lv.validMin, ivec3(0)), hi = min(lv.validMax, lv.world);
+    P.c0 = max(voxMin / LIGHT_CELL - R, lo);
+    P.c1 = min(voxMax / LIGHT_CELL + 1 + R, hi);
+    if (any(greaterThanEqual(P.c0, P.c1))) { P.c1 = P.c0; return P; }
+    ivec3 d0 = max(P.c0 - 1, lo), d1 = min(P.c1 + 1, hi);
+    Field F;
+    F.init(d0, d1);
+    for (int z = d0.z; z < d1.z; ++z) for (int y = d0.y; y < d1.y; ++y) for (int x = d0.x; x < d1.x; ++x)
+        F.T[F.idx(x - d0.x, y - d0.y, z - d0.z)] = cellT(w, x, y, z);
+    auto stored = [&](int x, int y, int z, int k) { float v = lv.rgba[lv.at(x, y, z) + k] / 255.f; v *= v; return k < 3 ? v * 4.f : v; };
+    auto inner = [&](int x, int y, int z) { return x >= P.c0.x && y >= P.c0.y && z >= P.c0.z && x < P.c1.x && y < P.c1.y && z < P.c1.z; };
+    // the shell keeps its light and feeds the inside
+    std::vector<uint32_t> shell;
+    for (int z = d0.z; z < d1.z; ++z) for (int y = d0.y; y < d1.y; ++y) for (int x = d0.x; x < d1.x; ++x) {
+        if (inner(x, y, z)) continue;
+        size_t i = F.idx(x - d0.x, y - d0.y, z - d0.z);
+        if (F.T[i] < 0.5f) continue;                 // solid shell cells hold filtered values, not light
+        F.sky[i] = stored(x, y, z, 3);
+        for (int k = 0; k < 3; ++k) F.blk[k][i] = stored(x, y, z, k);
+        shell.push_back((uint32_t)i);
+    }
+    // sky light straight down from the top of the box
+    for (int z = P.c0.z; z < P.c1.z; ++z) for (int x = P.c0.x; x < P.c1.x; ++x) {
+        float s = d1.y > P.c1.y ? stored(x, P.c1.y, z, 3) : ((P.c1.y >= lv.world.y || (float)P.c1.y >= lv.deep) ? 1.f : 0.f);
+        if (d1.y > P.c1.y && F.T[F.idx(x - d0.x, P.c1.y - d0.y, z - d0.z)] < 0.5f) s = 0.f;
+        for (int y = P.c1.y - 1; y >= P.c0.y && s > 0.02f; --y) {
+            size_t i = F.idx(x - d0.x, y - d0.y, z - d0.z);
+            s *= std::pow(F.T[i], 0.7f);
+            F.sky[i] = s;
+            if (s > 0.02f) F.q.push_back((uint32_t)i);
+        }
+    }
+    for (uint32_t i : shell) if (F.sky[i] > 0.02f) F.q.push_back(i);
+    F.relax(F.sky, 0.80f);
+    for (int ch = 0; ch < 3; ++ch) {
+        for (uint32_t i : shell) if (F.blk[ch][i] > 0.02f) F.q.push_back(i);
+        F.seedLights(lights, ch);
+        F.relax(F.blk[ch], 0.86f);
+    }
+    ivec3 n = P.c1 - P.c0;
+    P.rgba.resize((size_t)n.x * n.y * n.z * 4);
+    for (int z = P.c0.z; z < P.c1.z; ++z) for (int y = P.c0.y; y < P.c1.y; ++y) for (int x = P.c0.x; x < P.c1.x; ++x)
+        F.texel(x - d0.x, y - d0.y, z - d0.z, &P.rgba[4 * ((size_t)(x - P.c0.x) + (size_t)n.x * ((y - P.c0.y) + (size_t)n.y * (z - P.c0.z)))]);
+    return P;
+}
+
+void applyLightPatch(LightVolume& lv, LightStore& store, const LightPatch& p) {
+    ivec3 n = p.c1 - p.c0;
+    if (n.x <= 0 || p.rgba.empty()) return;
+    for (int z = p.c0.z; z < p.c1.z; ++z) for (int y = p.c0.y; y < p.c1.y; ++y) for (int x = p.c0.x; x < p.c1.x; ++x) {
+        if (!lv.valid(ivec3(x, y, z))) continue;
+        memcpy(&lv.rgba[lv.at(x, y, z)], &p.rgba[4 * ((size_t)(x - p.c0.x) + (size_t)n.x * ((y - p.c0.y) + (size_t)n.y * (z - p.c0.z)))], 4);
+    }
+    // keep the relit blocks, so the change survives the window moving away and back
+    const size_t N = (size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4;
+    ivec3 b0 = p.c0 / LIGHT_BLOCK, b1 = (p.c1 - 1) / LIGHT_BLOCK;
+    std::lock_guard<std::mutex> lk(store.mutex);
+    for (int bz = b0.z; bz <= b1.z; ++bz) for (int by = b0.y; by <= b1.y; ++by) for (int bx = b0.x; bx <= b1.x; ++bx) {
+        ivec3 c0 = ivec3(bx, by, bz) * LIGHT_BLOCK;
+        if (!lv.valid(c0) || !lv.valid(c0 + LIGHT_BLOCK - 1)) continue;
+        std::vector<uint8_t>& blk = store.edited[store.index(ivec3(bx, by, bz))];
+        blk.resize(N);
+        for (int z = 0; z < LIGHT_BLOCK; ++z) for (int y = 0; y < LIGHT_BLOCK; ++y)
+            memcpy(&blk[4 * ((size_t)LIGHT_BLOCK * (y + (size_t)LIGHT_BLOCK * z))], &lv.rgba[lv.at(c0.x, c0.y + y, c0.z + z)], (size_t)LIGHT_BLOCK * 4);
     }
 }

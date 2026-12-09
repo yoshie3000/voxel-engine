@@ -1,6 +1,7 @@
 #pragma once
 // Gameplay layer of the demo: over-the-shoulder camera, player and enemy
 // melee/ranged combat, projectiles, particles and HUD.
+#include <deque>
 #include <future>
 #include <string>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "world/SunShadow.h"
 #include "world/VoxelWorld.h"
 #include "world/WorldGen.h"
+#include "world/WorldStream.h"
 
 struct GLFWwindow;
 
@@ -84,7 +86,9 @@ struct Particle {
 
 class Game {
 public:
-    void init(GLFWwindow* window, VoxelWorld* world, WorldInfo* info, LightVolume* light, Renderer* renderer, const Options& opt);
+    void init(GLFWwindow* window, VoxelWorld* world, WorldInfo* info, LightVolume* light, Renderer* renderer, const Options& opt,
+              WorldStream* stream, LightStore* lightStore);
+    glm::vec3 viewPos() const { return camPos; }
     void update(float dt);
     FrameParams frameParams(float aspect);
     void drawEntities();
@@ -100,6 +104,9 @@ private:
     void buildModels();
     void spawnAll();
     void respawnPlayer();
+    void jumpTo(glm::vec3 pos);
+    glm::vec3 streamPos{0}; bool streamPosValid = false;
+    float lavaT = 0;
     void updatePlayer(float dt);
     void updateEnemy(Actor& a, float dt);
     void updateBat(Actor& a, float dt);
@@ -181,13 +188,18 @@ private:
     std::vector<glm::vec4> pendingIgnites;   // xyz meters, w radius
     float fireHurtT = 0;
     void smash(glm::vec3 origin, glm::vec3 dir);
-    std::future<LightVolume> pendingLight;
+    std::future<LightPatch> pendingLight;
+    std::future<std::vector<LightRead>> lightReads;      // light blocks being read from disk for the window
+    std::deque<LightRead> lightReady;
     SunShadowMap sunMap;
-    std::future<SunShadowMap> pendingSun;
+    struct SunTile { glm::ivec2 tile; uint32_t epoch; std::future<int> done; };
+    std::vector<SunTile> sunTiles;      // shadow map tiles being baked on worker threads
+    uint32_t sunEpoch = 0;              // counts changes of the land under the map
+    WorldStream* stream = nullptr;
+    LightStore* lightStore = nullptr;
     Destruction destruction;
     struct SunJob { glm::ivec4 rect; int row; };
     std::vector<SunJob> sunQueue;       // shadow map areas waiting for a refresh
-    std::vector<glm::vec4> sunLater;    // changes made while the whole map was being rebuilt
     bool worldWritable = true;
     float shotT = 0; bool chopFound = false; int chopMiss = 0; float chopYaw = 0, chopLogT = 0; glm::vec3 chopStand{0};
     float sunStill = 0;            // seconds since the sun last moved
