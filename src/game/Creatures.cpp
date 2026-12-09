@@ -109,7 +109,7 @@ void Game::updateEncounters(float dt) {
     size_t live = 0;
     for (auto& e : enemies) if (e.alive) ++live;
     const vec3 focus = overrideCam || flyMode ? camPos : player.pos;      // a flying camera (the benchmark) wakes the land it looks at
-    int nearest = -1; float nearD = 1e9f;
+    int nearest = -1, filled = 0; float nearD = 1e9f;
     for (size_t i = 0; i < spots.size(); ++i) {
         const EncounterSpot& es = info->encounters[i];
         SpotState& st = spots[i];
@@ -123,7 +123,7 @@ void Game::updateEncounters(float dt) {
             if (!busy) { for (auto& e : enemies) if (e.spot == (int)i) e.removed = true; st.live = false; }
             continue;
         }
-        if (st.live || st.cleared || d > kNear || live >= 44) continue;
+        if (st.live || st.cleared || d > kNear || live >= 44 || filled >= 2) continue;      // two places a tick: a jump of the camera fills the land over a second, not in one frame
         bool open = es.site == ES_LAND;
         if (d < (open ? 20.f : 9.f)) continue;                          // never appear under the hero's nose
         if (st.creature < 0) {
@@ -162,7 +162,7 @@ void Game::updateEncounters(float dt) {
                 break;
             }
         }
-        if (made > 0) { st.live = true; st.alive = made; if (getenv("VX_BOTLOG") || getenv("VX_CREATURES")) printf("[encounter] spot %zu tier %d site %d: %d x %s (level %d)\n", i, es.tier, es.site, made, c.name, c.foe.level); }
+        if (made > 0) { ++filled; st.live = true; st.alive = made; if (getenv("VX_BOTLOG") || getenv("VX_CREATURES")) printf("[encounter] spot %zu tier %d site %d: %d x %s (level %d)\n", i, es.tier, es.site, made, c.name, c.foe.level); }
     }
     // How deep the hero is, for the banner.
     int tierNow = 0, siteNow = 0;
