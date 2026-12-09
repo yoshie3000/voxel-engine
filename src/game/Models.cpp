@@ -20,12 +20,7 @@ void collectDebris(const VoxelModel& m, std::vector<uint8_t>& out) {
 uint8_t chain(int x, int y, int z) { return ((x + z) & 1) == (y & 1) ? Chain : SteelDark; }
 
 // Grow a model's grid (lo cells before the origin, hi after it) so details can stick out.
-VoxelModel pad(const VoxelModel& m, ivec3 lo, ivec3 hi) {
-    VoxelModel o(m.dim.x + lo.x + hi.x, m.dim.y + lo.y + hi.y, m.dim.z + lo.z + hi.z, m.pivot + vec3(lo));
-    for (int z = 0; z < m.dim.z; ++z) for (int y = 0; y < m.dim.y; ++y) for (int x = 0; x < m.dim.x; ++x)
-        o.set(x + lo.x, y + lo.y, z + lo.z, m.get(x, y, z));
-    return o;
-}
+VoxelModel pad(const VoxelModel& m, ivec3 lo, ivec3 hi) { return m.padded(lo, hi); }
 // Sprinkle material b over material a (surface texture such as warts, cracks, stains).
 void speckle(VoxelModel& m, uint8_t a, uint8_t b, int oneIn, int cell, uint32_t seed) {
     m.paint([=](int x, int y, int z, uint8_t c) -> uint8_t { return c == a && (noise::hash3i(x / cell, y / cell, z / cell, seed) % (uint32_t)oneIn) == 0 ? b : c; });
@@ -985,7 +980,8 @@ VoxelModel makeBolt() {
 
 } // namespace
 
-void buildActorModels(Renderer& r, ActorDef defs[AK_COUNT], ActorDef heroes[HERO_COUNT], int& arrowMesh, int& fireballMesh, int& boltMesh) {
+static void buildAll(Renderer& r, ActorDef defs[AK_COUNT], ActorDef heroes[HERO_COUNT], int& arrowMesh, int& fireballMesh, int& boltMesh) {
+
     knight(r, heroes[HERO_KNIGHT]); heroes[HERO_KNIGHT].hero = 0;
     wizard(r, heroes[HERO_WIZARD]);
     thief(r, heroes[HERO_THIEF]);
@@ -998,4 +994,19 @@ void buildActorModels(Renderer& r, ActorDef defs[AK_COUNT], ActorDef heroes[HERO
     bat(r, defs[AK_BAT]);
     arrowMesh = r.addMesh(makeArrow().mesh());
     fireballMesh = r.addMesh(makeFireball().mesh());
+}
+
+// Everything is built twice from the same description: once in 2.5 cm voxels, which is what a creature is
+// drawn with at a distance, and once in 1.25 cm voxels with rounded edges for close up.
+void buildActorModels(Renderer& r, ActorDef defs[AK_COUNT], ActorDef heroes[HERO_COUNT], int& arrowMesh, int& fireballMesh, int& boltMesh) {
+    std::vector<ActorDef> d0(AK_COUNT), h0(HERO_COUNT);
+    int a0, f0, b0;
+    int first = r.meshCount();
+    VoxelModel::buildRes = 1;
+    buildAll(r, d0.data(), h0.data(), a0, f0, b0);
+    int n = r.meshCount() - first;
+    VoxelModel::buildRes = 2;
+    buildAll(r, defs, heroes, arrowMesh, fireballMesh, boltMesh);
+    VoxelModel::buildRes = 1;
+    if (r.meshCount() - first == 2 * n) for (int i = 0; i < n; ++i) r.setLod(first + n + i, first + i);
 }

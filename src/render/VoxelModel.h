@@ -10,6 +10,7 @@ struct MeshVertex {
     uint8_t normal, mat, ao, pad;
 };
 struct MeshData {
+    float voxelsPerMeter = 40.f;   // size of the voxels the mesh was cut from
     std::vector<MeshVertex> verts;
     std::vector<uint32_t> indices;
 };
@@ -17,34 +18,67 @@ struct MeshData {
 struct ModelCell { int16_t x, y, z; uint8_t mat, pad; };
 
 struct VoxelModel {
-    glm::ivec3 dim;
-    glm::vec3 pivot;            // voxels
+    // Models are authored in 2.5 cm cells. With buildRes 2 each cell holds 2x2x2 voxels of 1.25 cm: boxes fill
+    // whole cells, ellipsoids are rasterized at the fine size (so curves come out rounder), and mesh()
+    // bevels the edges of anything thick enough. All coordinates below are cells unless they say fine.
+    static int buildRes;
+    int res;
+    glm::ivec3 dim;             // cells
+    glm::ivec3 fdim;            // voxels
+    glm::vec3 pivot;            // cells
     std::vector<uint8_t> v;
 
-    VoxelModel(int x, int y, int z, glm::vec3 pivotVox) : dim(x, y, z), pivot(pivotVox), v((size_t)x * y * z, 0) {}
+    VoxelModel(int x, int y, int z, glm::vec3 pivotVox) : res(buildRes), dim(x, y, z), fdim(x * buildRes, y * buildRes, z * buildRes), pivot(pivotVox), v((size_t)fdim.x * fdim.y * fdim.z, 0) {}
     bool in(int x, int y, int z) const { return (unsigned)x < (unsigned)dim.x && (unsigned)y < (unsigned)dim.y && (unsigned)z < (unsigned)dim.z; }
-    uint8_t get(int x, int y, int z) const { return in(x, y, z) ? v[x + dim.x * (y + dim.y * z)] : 0; }
-    void set(int x, int y, int z, uint8_t m) { if (in(x, y, z)) v[x + dim.x * (y + dim.y * z)] = m; }
+    bool inFine(int x, int y, int z) const { return (unsigned)x < (unsigned)fdim.x && (unsigned)y < (unsigned)fdim.y && (unsigned)z < (unsigned)fdim.z; }
+    uint8_t getFine(int x, int y, int z) const { return inFine(x, y, z) ? v[x + fdim.x * (y + fdim.y * z)] : 0; }
+    void setFine(int x, int y, int z, uint8_t m) { if (inFine(x, y, z)) v[x + fdim.x * (y + fdim.y * z)] = m; }
+    // A cell reads as filled if any of its voxels is (the material of the first one found).
+    uint8_t get(int x, int y, int z) const {
+        if (!in(x, y, z)) return 0;
+        for (int k = 0; k < res; ++k) for (int j = 0; j < res; ++j) for (int i = 0; i < res; ++i) {
+            uint8_t m = v[x * res + i + fdim.x * (y * res + j + fdim.y * (z * res + k))];
+            if (m) return m;
+        }
+        return 0;
+    }
+    void set(int x, int y, int z, uint8_t m) {
+        if (!in(x, y, z)) return;
+        for (int k = 0; k < res; ++k) for (int j = 0; j < res; ++j) for (int i = 0; i < res; ++i)
+            v[x * res + i + fdim.x * (y * res + j + fdim.y * (z * res + k))] = m;
+    }
     // inclusive box
     void box(int x0, int y0, int z0, int x1, int y1, int z1, uint8_t m) {
         for (int z = z0; z <= z1; ++z) for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) set(x, y, z, m);
     }
     void ellipsoid(glm::vec3 c, glm::vec3 r, uint8_t m) {
-        for (int z = (int)(c.z - r.z - 1); z <= (int)(c.z + r.z + 1); ++z)
-            for (int y = (int)(c.y - r.y - 1); y <= (int)(c.y + r.y + 1); ++y)
-                for (int x = (int)(c.x - r.x - 1); x <= (int)(c.x + r.x + 1); ++x) {
-                    glm::vec3 d = (glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f) - c) / r;
-                    if (glm::dot(d, d) <= 1.f) set(x, y, z, m);
+        glm::vec3 fc = c * (float)res, fr = r * (float)res;
+        for (int z = (int)(fc.z - fr.z - 1); z <= (int)(fc.z + fr.z + 1); ++z)
+            for (int y = (int)(fc.y - fr.y - 1); y <= (int)(fc.y + fr.y + 1); ++y)
+                for (int x = (int)(fc.x - fr.x - 1); x <= (int)(fc.x + fr.x + 1); ++x) {
+                    glm::vec3 d = (glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f) - fc) / fr;
+                    if (glm::dot(d, d) <= 1.f) setFine(x, y, z, m);
                 }
     }
-    // Replace material a with b where pred(x,y,z) holds.
+    // Replace each voxel's material with f(cell x, y, z, material).
     template <class F> void paint(F f) {
-        for (int z = 0; z < dim.z; ++z) for (int y = 0; y < dim.y; ++y) for (int x = 0; x < dim.x; ++x) {
-            uint8_t& m = v[x + dim.x * (y + dim.y * z)];
-            if (m) m = f(x, y, z, m);
+        for (int z = 0; z < fdim.z; ++z) for (int y = 0; y < fdim.y; ++y) for (int x = 0; x < fdim.x; ++x) {
+            uint8_t& m = v[x + fdim.x * (y + fdim.y * z)];
+            if (m) m = f(x / res, y / res, z / res, m);
         }
     }
+    // The same model in a larger grid: lo cells added before the origin, hi after it.
+    VoxelModel padded(glm::ivec3 lo, glm::ivec3 hi) const {
+        int keep = buildRes; buildRes = res;
+        VoxelModel o(dim.x + lo.x + hi.x, dim.y + lo.y + hi.y, dim.z + lo.z + hi.z, pivot + glm::vec3(lo));
+        buildRes = keep;
+        for (int z = 0; z < fdim.z; ++z) for (int y = 0; y < fdim.y; ++y) for (int x = 0; x < fdim.x; ++x)
+            o.setFine(x + lo.x * res, y + lo.y * res, z + lo.z * res, v[x + fdim.x * (y + fdim.y * z)]);
+        return o;
+    }
+    void bevel();
     MeshData mesh() const;
+    MeshData meshFine() const;
     // Same, visiting only the listed cells (large sparse models such as a falling tree).
     MeshData meshCells(const ModelCell* cells, size_t n) const;
     void emitFaces(MeshData& md, int x, int y, int z, uint8_t m) const;

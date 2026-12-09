@@ -47,6 +47,9 @@ public:
     void uploadSunMap(const SunShadowMap& m);
     void updateSunMap(const SunShadowMap& m, glm::ivec4 rect);
     int addMesh(const MeshData& md);
+    int meshCount() const { return (int)meshes.size(); }
+    void setLod(int mesh, int coarse) { if (mesh >= 0 && mesh < (int)meshes.size()) meshes[mesh].lod = coarse; }
+    bool drawCoarse = false;       // draw meshes that have a coarse version with it (set per creature, by distance)
 
     void beginFrame(const FrameParams& p);                         // world pass
     void freeMesh(int mesh);
@@ -87,7 +90,7 @@ private:
     int brickShift = 20;
     size_t bricksPerBuf = 0, pageCapacity = 0, brickCapacity = 0;
     glm::ivec3 coarseDim{0}; glm::vec3 worldDim{0};
-    struct Mesh { GLuint vao, vbo, ibo; GLsizei count; };
+    struct Mesh { GLuint vao, vbo, ibo; GLsizei count; float voxelsPerMeter; int lod; };
     std::vector<Mesh> meshes;
     std::vector<int> freeMeshes;
     GLuint cubeVao = 0, cubeVbo = 0, instVbo = 0;

@@ -8,6 +8,7 @@
 #include "app/Options.h"
 #include "game/Destruction.h"
 #include "game/Stats.h"
+#include "game/Fire.h"
 #include "render/Renderer.h"
 #include "world/Lighting.h"
 #include "world/SunShadow.h"
@@ -141,6 +142,10 @@ private:
     std::vector<Particle> particles;
     std::vector<DynLight> flashes;
     std::vector<glm::vec3> pendingCarves;
+    Fire fire;
+    std::vector<glm::vec4> pendingIgnites;   // xyz meters, w radius
+    float fireHurtT = 0;
+    void smash(glm::vec3 origin, glm::vec3 dir);
     std::future<LightVolume> pendingLight;
     SunShadowMap sunMap;
     std::future<SunShadowMap> pendingSun;
