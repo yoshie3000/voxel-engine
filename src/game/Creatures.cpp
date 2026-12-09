@@ -108,11 +108,12 @@ void Game::updateEncounters(float dt) {
     const float kNear = 46.f, kFar = 72.f;
     size_t live = 0;
     for (auto& e : enemies) if (e.alive) ++live;
+    const vec3 focus = overrideCam || flyMode ? camPos : player.pos;      // a flying camera (the benchmark) wakes the land it looks at
     int nearest = -1; float nearD = 1e9f;
     for (size_t i = 0; i < spots.size(); ++i) {
         const EncounterSpot& es = info->encounters[i];
         SpotState& st = spots[i];
-        vec3 dv = es.pos - player.pos;
+        vec3 dv = es.pos - focus;
         float d = length(vec3(dv.x, dv.y * 2.f, dv.z));                 // floors above and below count as farther away
         float flat = length(vec2(dv.x, dv.z));
         if (flat < 16.f && std::fabs(dv.y) < 2.6f && flat < nearD) { nearD = flat; nearest = (int)i; }
