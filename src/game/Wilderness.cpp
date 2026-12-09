@@ -63,7 +63,8 @@ void Game::updateTravel(float dt) {
     for (auto& e : enemies) if (e.alive && e.aware && distance(e.pos, focus) < 32.f) return;
     const float hours = dt / hourSeconds();
     travelHours += hours;
-    const int every = rpg::checkHours(danger);
+    static const bool force = getenv("VX_TRAVEL_TEST") != nullptr;   // testing: every hex deadly, every check a 1
+    const int every = force ? 1 : rpg::checkHours(danger);
     if (every == 0) { sinceCheck = 0; return; }
     sinceCheck += hours;
     if (sinceCheck < (float)every) return;
@@ -71,12 +72,12 @@ void Game::updateTravel(float dt) {
     // under a roof (a cave between two of its chambers, a tower's stair) the hero is not travelling
     if (world->raycast(focus + vec3(0, 1.6f, 0), UP, 70.f, true).hit) return;
     ++travelChecks;
-    const bool met = rpg::encounterCheck(dice);
+    const bool met = rpg::encounterCheck(dice) || force;
     if (log) printf("[travel] day %d hour %d: encounter check in %s %s country: %s\n", 1 + (int)(travelHours / 24.f), (int)std::fmod(travelHours, 24.f), rpg::dangerName(danger), rpg::terrainName(terrain), met ? "a 1" : "nothing");
     if (!met) return;
     size_t live = 0;
-    for (auto& e : enemies) if (e.alive) ++live;
-    if (live >= 60) return;
+    for (auto& e : enemies) if (e.alive && e.spot <= kWildSpot) ++live;    // wandering bands have a count of their own
+    if (live >= 16) { if (log) printf("[travel] too many creatures about already (%zu)\n", live); return; }
     rpg::Encounter enc;
     if (!rpg::rollEncounter(terrain, dice, sheet().mod(rpg::CHA), enc)) return;
 
@@ -108,7 +109,7 @@ void Game::updateTravel(float dt) {
         const ActorDef& d0 = defs[kind];
         if (d0.swims) continue;
         int count = std::min(enc.band[b].count, 8), here = 0;         // no more of one kind than the game keeps alive at once
-        for (int i = 0; i < count && live < 72; ++i, ++n) {
+        for (int i = 0; i < count && live < 24; ++i, ++n) {
             for (int tries = 0; tries < 6; ++tries) {
                 float ang = (n + tries * 0.37f) * 2.4f + centre.x, rad = n == 0 && tries == 0 ? 0.f : (0.6f + d0.radius * 2.f) * std::sqrt((float)(n + tries));
                 vec3 p = centre + vec3(std::cos(ang) * rad, 0, std::sin(ang) * rad);
@@ -134,7 +135,7 @@ void Game::updateTravel(float dt) {
             what += b2;
         }
     }
-    if (!made) return;
+    if (!made) { if (log) printf("[travel] d100 %d: nothing could be placed (%d bands, first %s)\n", enc.roll, enc.bands, rpg::creature(enc.band[0].creature).name); return; }
     ++travelMet;
     static const char* far[3] = { "CLOSE BY", "NEAR", "FAR OFF" };
     char buf[200];

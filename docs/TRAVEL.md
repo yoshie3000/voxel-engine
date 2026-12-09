@@ -64,4 +64,6 @@ encounter is placed within 8 m of the walls, and the townsfolk and the watch can
 `WorldInfo::encounters` lists where creatures live, with a site and a depth (see `docs/CREATURES.md`). The
 castle is now a site of its own (yard and grounds 1, wall walk 2, the keep's hall 3), the dungeon and the caves
 have a place in every room and tunnel, the towers two on every floor, and every place holds one more creature
-than the bestiary's pick. Up to 72 creatures are alive around the hero at once (44 before).
+than the bestiary's pick. Up to 72 creatures are alive around the hero at once (44 before),
+and wandering bands have a count of their own (no new band while 16 wanderers are about) so that a crowded
+stronghold nearby does not keep the road empty. `VX_TRAVEL_TEST=1` makes every check bring an encounter, for testing.
