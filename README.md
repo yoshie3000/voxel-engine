@@ -59,6 +59,9 @@ Every hero has a character sheet (`P`): six abilities, hit points, armor class, 
 attack rolls behind every blow. Creatures drop treasure, and treasure is what earns experience. See
 [docs/STATS.md](docs/STATS.md).
 
+Eighty-six kinds of creature live in the land, and the deeper you go the worse they get: see
+[docs/CREATURES.md](docs/CREATURES.md).
+
 | Hero | Left click | Right click | Q |
 |---|---|---|---|
 | Knight | sword | hold to draw the bow | fireball |

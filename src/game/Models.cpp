@@ -998,7 +998,7 @@ static void buildAll(Renderer& r, ActorDef defs[AK_COUNT], ActorDef heroes[HERO_
 
 // Everything is built twice from the same description: once in 2.5 cm voxels, which is what a creature is
 // drawn with at a distance, and once in 1.25 cm voxels with rounded edges for close up.
-void buildActorModels(Renderer& r, ActorDef defs[AK_COUNT], ActorDef heroes[HERO_COUNT], int& arrowMesh, int& fireballMesh, int& boltMesh) {
+void buildActorModels(Renderer& r, ActorDef* defs, ActorDef heroes[HERO_COUNT], int& arrowMesh, int& fireballMesh, int& boltMesh) {
     std::vector<ActorDef> d0(AK_COUNT), h0(HERO_COUNT);
     int a0, f0, b0;
     int first = r.meshCount();

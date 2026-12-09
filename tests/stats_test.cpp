@@ -1,5 +1,6 @@
 // Checks of the character rules that need no window: build target voxel_stats_test.
 #include "game/Stats.h"
+#include "game/Bestiary.h"
 #include <cstdio>
 #include <cstdlib>
 using namespace rpg;
@@ -61,6 +62,41 @@ int main() {
         Treasure t{ "TEST", 30, 3 };
         int gained = 0; for (int i = 0; i < 4; ++i) gained += s.collect(t, rng);
         CHECK(gained == 1 && s.level == 2 && s.xp == 2 && s.gold == 120 && s.finds.size() == 4);
+    }
+    // the bestiary: every creature is usable, and deeper places hold higher levels
+    {
+        int perLevel[4] = {};
+        for (int i = 0; i < creatureCount(); ++i) {
+            const Creature& c = creature(i);
+            CHECK(c.foe.level >= 1 && c.foe.level <= 3 && c.foe.hp > 0 && c.foe.armor >= 7 && c.group >= 1 && c.habitat != 0);
+            CHECK(creatureByName(c.name) == i && creatureOf(actorKind(i)) == &c);
+            CHECK(&foe(actorKind(i)) == &c.foe || c.legacyKind >= 0);
+            ++perLevel[c.foe.level];
+        }
+        CHECK(perLevel[1] == 19 && perLevel[2] == 34 && perLevel[3] == 33);
+        double mean[6] = {};
+        for (int tier = 1; tier <= 5; ++tier) for (int site = 1; site <= 4; ++site) {
+            int seen = 0; double sum = 0;
+            for (uint32_t h = 0; h < 2000; ++h) {
+                int count = 0, id = pickEncounter(tier, site, (h & 1) ? 4 : 0, 0.f, h * 7919u + tier, count);
+                CHECK(id >= 0 && count >= 1 && count <= 7);
+                if (id < 0) continue;
+                int lv = creature(id).foe.level;
+                if (tier == 1) CHECK(lv == 1);
+                if (tier == 2) CHECK(lv <= 2);
+                if (tier >= 3) CHECK(lv >= 2);
+                sum += lv; ++seen;
+            }
+            mean[tier] += sum / seen / 4;
+        }
+        CHECK(mean[1] < mean[2] && mean[2] < mean[3] && mean[3] <= mean[4] + 0.05);
+        int c0 = 0, same = pickEncounter(3, 1, 0, 0.f, 4242u, c0), c1 = 0;
+        CHECK(pickEncounter(3, 1, 0, 0.f, 4242u, c1) == same && c0 == c1);          // a place always holds the same thing
+        int sw = 0, swimmer = pickEncounter(0, 0, 1 | 16, 200.f, 99u, sw);
+        CHECK(swimmer >= 0 && (creature(swimmer).traits & TR_AQUATIC));
+        Rng r2; int hits = 0;
+        for (int i = 0; i < 2000; ++i) { Roll a = foeAttack(actorKind(creatureByName("WIGHT")), 12, r2, 0); if (!a.miss) { ++hits; CHECK(a.damage >= 10 && a.damage <= 200); } }
+        CHECK(hits > 1000 && hits < 1500);
     }
     // save and load
     Party p; p.create(rng);

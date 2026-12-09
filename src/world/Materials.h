@@ -42,6 +42,11 @@ enum : uint8_t {
     Ash, AshDark, Charcoal,
     // towers, the mountain and the dwarven city
     DwarfStone, DwarfStoneDark, DwarfStoneLight, DwarfJoint, Basalt, BasaltDark, Lava, LavaCrust, Snow, Copper, Verdigris, MageStone, MageStoneDark,
+    // the bestiary: hides, scales, shells and stranger things
+    FurBrown, FurBrownDark, FurGrey, FurGreyDark, FurTan, FurTanDark, FurBlack, FurWhite,
+    ScaleGreen, ScaleGreenDark, ScaleRed, ScaleRedDark, ScaleSea, ScaleSeaDark,
+    SkinGrey, SkinGreyDark, SkinPale, SkinPaleDark, SkinRusset, SkinRussetDark, SkinViolet, SkinVioletDark,
+    Chitin, ChitinDark, ChitinRust, ChitinRustDark, WaspYellow, OozeGrey, OozeGreyDark, ShadowStuff, WispGlow, Feather, FeatherDark,
     Count
 };
 }

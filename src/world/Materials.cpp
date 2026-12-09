@@ -96,6 +96,17 @@ static std::array<Material, 256> build() {
     def(LavaCrust, 0x5a1c0a, 0.25f, MF_SOLID, glm::vec3(0.9f, 0.16f, 0.02f));
     def(Snow, 0xeef2f8, 0.04f); def(Copper, 0xb8703e, 0.06f); def(Verdigris, 0x4e9c88, 0.10f);
     def(MageStone, 0x6c6480, 0.07f); def(MageStoneDark, 0x4a4460, 0.07f);
+    def(FurBrown, 0x6a4a2c, 0.14f); def(FurBrownDark, 0x3e2a18, 0.12f); def(FurGrey, 0x77746e, 0.14f); def(FurGreyDark, 0x45433f, 0.12f);
+    def(FurTan, 0xb89460, 0.12f); def(FurTanDark, 0x8a6a3c, 0.12f); def(FurBlack, 0x1c1a1e, 0.14f); def(FurWhite, 0xe2ddd0, 0.08f);
+    def(ScaleGreen, 0x4a7a3a, 0.14f); def(ScaleGreenDark, 0x2c4c26, 0.12f); def(ScaleRed, 0xa83a22, 0.12f); def(ScaleRedDark, 0x6a2014, 0.12f);
+    def(ScaleSea, 0x3a8a7a, 0.12f); def(ScaleSeaDark, 0x1f5650, 0.12f);
+    def(SkinGrey, 0x7c8088, 0.08f); def(SkinGreyDark, 0x4e525a, 0.08f); def(SkinPale, 0x9aa890, 0.10f); def(SkinPaleDark, 0x5e6a58, 0.10f);
+    def(SkinRusset, 0xa0522c, 0.08f); def(SkinRussetDark, 0x6c3418, 0.08f); def(SkinViolet, 0x7a4a9a, 0.10f); def(SkinVioletDark, 0x4a2a66, 0.10f);
+    def(Chitin, 0x2a2622, 0.10f); def(ChitinDark, 0x141210, 0.08f); def(ChitinRust, 0x8a4a22, 0.12f); def(ChitinRustDark, 0x552a12, 0.10f);
+    def(WaspYellow, 0xe0b020, 0.08f); def(OozeGrey, 0x74787a, 0.05f); def(OozeGreyDark, 0x54585c, 0.05f);
+    def(ShadowStuff, 0x08080c, 0.03f);
+    def(WispGlow, 0xc8f0ff, 0.04f, MF_SOLID, glm::vec3(1.2f, 2.6f, 3.4f));
+    def(Feather, 0xe8e4d8, 0.08f); def(FeatherDark, 0x4a3a2e, 0.12f);
     return m;
 }
 

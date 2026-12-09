@@ -21,7 +21,7 @@ struct VoxelModel {
     // Models are authored in 2.5 cm cells. With buildRes 2 each cell holds 2x2x2 voxels of 1.25 cm: boxes fill
     // whole cells, ellipsoids are rasterized at the fine size (so curves come out rounder), and mesh()
     // bevels the edges of anything thick enough. All coordinates below are cells unless they say fine.
-    static int buildRes;
+    static thread_local int buildRes;      // per thread: creature models are built on workers
     int res;
     glm::ivec3 dim;             // cells
     glm::ivec3 fdim;            // voxels
