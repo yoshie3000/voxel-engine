@@ -81,6 +81,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     flyMode = o.fly;
     world->reserveForEdits();
     destruction.init(world, r);
+    fire.init(world, &destruction);
     buildActorModels(*r, defs, heroDefs, arrowMesh, fireballMesh, boltMesh);
     setHero(o.hero >= 0 ? o.hero : HERO_KNIGHT);
     choosing = o.choose || (o.hero < 0 && !o.benchmark && o.screenshot.empty() && !o.bot && !o.chop && !o.gallery && !o.fly && !o.hasCam);
@@ -214,6 +215,7 @@ void Game::fireArrow(vec3 origin, vec3 dir, float speed, float damage, bool from
 
 void Game::explode(vec3 pos) {
     pendingCarves.push_back(pos);
+    pendingIgnites.push_back(vec4(pos, 1.5f));
     burst(pos, 70, vec3(1.0f, 0.45f, 0.1f), 7.f, 6.f, 0.045f, 0.9f);
     flashes.push_back({ pos, 14.f, vec3(14, 6, 1.5f) });
     auto hurt = [&](Actor& a) {
@@ -222,6 +224,24 @@ void Game::explode(vec3 pos) {
     };
     for (auto& e : enemies) hurt(e);
     if (distance(player.pos, pos) < 1.6f) hurt(player);
+}
+
+// The hammer breaks whatever it lands on: stone and masonry chip away in a fist-sized bite, wood splinters,
+// earth is dented. Loose boulders come apart blow by blow, and walls can be tunnelled through.
+void Game::smash(vec3 origin, vec3 dir) {
+    RayHit h = world->raycast(origin, dir, 1.9f, false);
+    if (!h.hit) return;
+    if (opt.hasSmash) printf("[smash] hit (%.2f %.2f %.2f) material %d class %d\n", h.pos.x, h.pos.y, h.pos.z, (int)h.mat, (int)cutClass(h.mat));
+    CutClass cc = cutClass(h.mat);
+    vec3 at = h.pos + dir * 0.07f;
+    if (cc == CC_STONE) {
+        destruction.cut(at, 6.5f, CUT_ALL, true);
+        burst(h.pos, 14, materials()[h.mat].albedo, 3.5f, 0, 0.035f, 0.9f);
+        burst(h.pos, 6, vec3(1.0f, 0.8f, 0.4f), 4.f, 5.f, 0.015f, 0.25f);
+        burst(h.pos, 8, vec3(0.5f, 0.5f, 0.48f), 0.8f, 0, 0.07f, 1.1f);
+    } else if (cc == CC_WOOD) destruction.cut(at, 7.5f, CUT_PLANT | CUT_LEAF | CUT_WOOD, true);
+    else if (cc == CC_SOIL) destruction.cut(at, 7.f, CUT_PLANT | CUT_SOIL | CUT_STONE);
+    else destruction.cut(h.pos, 6.f, CUT_PLANT | CUT_LEAF);
 }
 
 // Remove a rough sphere of voxels (the world is fully destructible).
@@ -434,7 +454,10 @@ void Game::updatePlayer(float dt) {
             if (opt.chop && ++chopMiss >= 2) { chopFound = false; chopMiss = 0; }   // nothing left in reach: find the trunk again
             // The blade sweeps an arc and cuts what it meets: grass and leaves fall, wood is notched,
             // soil is scraped. Stone only throws sparks. Looking up or down aims the stroke.
-            if (worldWritable && hero != HERO_WIZARD) {
+            if (worldWritable && hero == HERO_PRIEST) {
+                float dy = clamp(camFwd.y, -0.85f, 0.45f), ch = std::sqrt(1.f - dy * dy);
+                smash(p.pos + vec3(0, 1.15f, 0), vec3(std::sin(p.yaw) * ch, dy, std::cos(p.yaw) * ch));
+            } else if (worldWritable && hero != HERO_WIZARD) {
                 float dy = opt.chop ? -0.12f : clamp(camFwd.y, -0.85f, 0.45f), ch = std::sqrt(1.f - dy * dy);
                 vec3 origin = p.pos + vec3(0, 1.15f, 0);
                 bool sparks = false;
@@ -802,7 +825,8 @@ void Game::updateProjectiles(float dt) {
             else if (p.type == 2) {            // a fire bolt scorches what burns and splashes those standing close
                 burst(h.pos, 22, vec3(1.0f, 0.45f, 0.1f), 4.f, 6.f, 0.03f, 0.5f);
                 flashes.push_back({ h.pos, 6.f, vec3(6, 2.6f, 0.7f) });
-                if (worldWritable) destruction.cut(h.pos, 4.5f, CUT_WOOD | CUT_PLANT | CUT_LEAF | CUT_SOIL, true);
+                if (worldWritable) destruction.cut(h.pos, 3.0f, CUT_WOOD | CUT_PLANT | CUT_LEAF | CUT_SOIL, true);
+                fire.ignite(h.pos, 0.3f);
                 for (auto& e : enemies) if (e.alive && distance(e.pos + vec3(0, defs[e.kind].height * 0.5f, 0), h.pos) < 1.3f) damageActor(e, p.damage * 0.5f, h.pos, 2.f);
                 p.life = 0;
             } else {
@@ -1007,6 +1031,27 @@ void Game::update(float dt) {
         for (auto& c : pendingCarves) carve(c);
         pendingCarves.clear();
     }
+    // Fire: a fireball lights what is left around its crater; flames, smoke and sparks rise from what burns.
+    if (opt.hasIgnite && time >= 0.5f && time - dt < 0.5f) explode(opt.ignite);
+    if (opt.hasSmash && worldWritable && time > 0.5f && std::fmod(time, 0.4f) < dt) { vec3 dv = normalize(opt.smash - camPos); smash(opt.smash - dv * 1.2f, dv); }
+    for (auto& ig : pendingIgnites) fire.ignite(vec3(ig), ig.w);
+    pendingIgnites.clear();
+    fire.update(dt, worldWritable);
+    if (opt.hasIgnite && std::fmod(time, 1.f) < dt) printf("[fire] t=%.1f burning=%zu particles=%zu writable=%d\n", time, fire.burning(), particles.size(), (int)worldWritable);
+    for (auto& pf : fire.puffs) {
+        if (particles.size() >= 4000) break;
+        vec3 pp(pf);
+        if (pf.w < 0.5f) particles.push_back({ pp, vec3(frand(-0.15f, 0.15f), frand(0.7f, 1.6f), frand(-0.15f, 0.15f)), vec3(1.0f, frand(0.22f, 0.42f), 0.04f), frand(0.35f, 0.7f), 0.7f, frand(0.06f, 0.12f), 2.2f, -1.2f });
+        else if (pf.w < 1.5f) particles.push_back({ pp + vec3(0, 0.15f, 0), vec3(frand(-0.2f, 0.2f), frand(0.8f, 1.5f), frand(-0.2f, 0.2f)), vec3(0.008f, 0.008f, 0.008f), frand(1.2f, 2.4f), 2.4f, frand(0.06f, 0.11f), 0, -0.5f });
+        else particles.push_back({ pp, vec3(frand(-0.8f, 0.8f), frand(1.0f, 2.6f), frand(-0.8f, 0.8f)), vec3(1.0f, 0.45f, 0.08f), frand(0.6f, 1.4f), 1.4f, 0.02f, 3.f, 2.5f });
+    }
+    fire.puffs.clear();
+    fireHurtT -= dt;
+    if (fireHurtT <= 0 && fire.burning()) {
+        fireHurtT = 0.5f;
+        if (player.alive && fire.burningAt(player.pos + vec3(0, 0.3f, 0), 0.25f)) damageActor(player, 5.f, player.pos, 0.f);
+        for (auto& e : enemies) if (e.alive && !defs[e.kind].flying && fire.burningAt(e.pos + vec3(0, 0.3f, 0), 0.25f)) damageActor(e, 9.f, e.pos, 0.f);
+    }
 
     // Falling pieces, and what they do when they land.
     destruction.update(dt, worldWritable);
@@ -1089,6 +1134,11 @@ FrameParams Game::frameParams(float aspect) {
     if ((overrideCam || flyMode) && sky < 0.5f) p.lights.push_back({ camPos, 10.f, vec3(1.6f, 1.2f, 0.8f) * (1.f - sky) });
     for (auto& pr : projectiles) if (pr.type >= 1 && p.lights.size() < 8) p.lights.push_back({ pr.pos, pr.type == 2 ? 6.f : 9.f, pr.type == 2 ? vec3(4, 1.7f, 0.5f) : vec3(7, 3, 0.8f) });
     for (auto& f : flashes) if (p.lights.size() < 8) p.lights.push_back(f);
+    {
+        vec3 fp; float fs;
+        if (p.lights.size() < 8 && fire.lightNear(camPos, fp, fs))
+            p.lights.push_back({ fp, 7.f + 9.f * fs, vec3(5.5f, 2.3f, 0.6f) * (0.35f + 0.65f * fs) * (0.86f + 0.14f * std::sin(time * 17.f) * std::sin(time * 7.3f)) });
+    }
     // character shadow occluders
     auto occ = [&](const Actor& a) {
         if (a.removed || p.occluders.size() >= 15 || distance(a.pos, camPos) > 45.f) return;

@@ -13,11 +13,11 @@ using namespace glm;
 CutClass cutClass(uint8_t m) {
     using namespace Mat;
     if (m == Air || matWater(m)) return CC_AIR;
-    if (m == Dirt || m == DirtDark || m == Soil || m == Litter || m == Path || m == Clay || m == LeafLitter || m == Mud || m == Sand || m == Peat) return CC_SOIL;
+    if (m == Dirt || m == DirtDark || m == Soil || m == Litter || m == Path || m == Clay || m == LeafLitter || m == Mud || m == Sand || m == Peat || m == Ash || m == AshDark) return CC_SOIL;
     if ((m >= Grass0 && m <= FlowerWhite) || m == MushCap || m == MushStem || m == MushSpot || m == GlowShroom || m == Fern || m == FernLight || m == Cobweb ||
         m == Hay || m == HayDark || m == Reed || m == ReedHead || m == LilyPad || m == LilyFlower || m == Heather || m == HeatherDark || m == MarshGrass) return CC_PLANT;
     if ((m >= Leaf0 && m <= Needle1) || m == Fruit || m == Blossom || m == Ivy) return CC_LEAF;
-    if (m == Bark || m == BarkDark || m == Wood || m == Moss || m == WoodRing || m == Plank || m == PlankDark || m == Birch || m == BirchMark || m == Thatch) return CC_WOOD;
+    if (m == Bark || m == BarkDark || m == Wood || m == Moss || m == WoodRing || m == Plank || m == PlankDark || m == Birch || m == BirchMark || m == Thatch || m == Charcoal || m == Ember) return CC_WOOD;
     return CC_STONE;
 }
 
