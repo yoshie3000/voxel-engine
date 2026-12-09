@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "render/Renderer.h"
 #include "world/Materials.h"
 #include <algorithm>
@@ -48,7 +49,7 @@ static GLuint compileStage(GLenum type, const std::string& src, const char* name
 }
 
 GLuint Renderer::compile(const std::string& vsName, const std::string& fsName, bool withCommon, bool noWorld) {
-    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "") + (noWorld ? "#define NO_WORLD\n" : "");
+    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "") + (noWorld ? "#define NO_WORLD\n" : "") + (getenv("VX_NOFINE") ? "#define NO_FINE\n" : "");
     std::string common = withCommon ? readFile(shaderDir + "/common.glsl") : "";
     std::string vs = header + readFile(shaderDir + "/" + vsName);
     std::string fs = header + common + "\n#line 1\n" + readFile(shaderDir + "/" + fsName);

@@ -44,13 +44,14 @@ const uint SOLID_BIT = 0x80000000u;
 const uint EMPTY_BIT = 0x40000000u;
 bool isEmpty(uint e) { return e == 0u || (e & 0xC0000000u) == EMPTY_BIT; }
 
+bool gFineHit = false;            // the last primary hit was on a structure's half-size voxel, gFineVoxel
+ivec3 gFineVoxel = ivec3(0);
+
 struct Hit {
     float t;
     vec3 n;
     uint mat;
     ivec3 voxel;
-    ivec3 fine;      // half-size voxel that was hit (only when isFine)
-    bool isFine;
     int steps;
 };
 
@@ -124,7 +125,7 @@ vec3 exitNormal(vec3 tm, vec3 sgn, out float te) {
 bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit h) {
     // shadow rays stop at cell level almost at once; primary rays beyond 60 m, where a cell (5 cm) is under a pixel
     float coarseFrom = anyHit ? ((uVariant & 8) != 0 ? 2.0 : 6.0) : ((uVariant & 16) != 0 ? 1e9 : uFarCells);
-    h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0; h.isFine = false; h.fine = ivec3(0);
+    h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
     vec3 sgn = sign(rd);
@@ -214,6 +215,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                         if (mq != 0u) { h.t = tv; h.n = n; h.mat = mq; h.voxel = vq; return true; }
                     }
                 }
+#ifndef NO_FINE
                 if (fineIdx < uFineCount) {
                     // A structure brick: walk the cell's 4x4x4 half-size voxels through its occupancy bits.
                     // The material is that of the 2.5 cm voxel around the one that is hit.
@@ -231,7 +233,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                         if (((wd >> uint(idx & 31)) & 1u) != 0u) {
                             ivec3 lv = l >> 1;
                             int iv = lv.x + lv.y * 8 + lv.z * 64;
-                            h.t = tq; h.n = nq; h.voxel = bmin + lv; h.fine = fv; h.isFine = true;
+                            h.t = tq; h.n = nq; h.voxel = bmin + lv; gFineVoxel = fv; gFineHit = true;
                             h.mat = (brickWord(bv, iv >> 2) >> uint((iv & 3) * 8)) & 255u;
                             return true;
                         }
@@ -240,7 +242,9 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                         else { fv.z += istep.z; tq = tNextF.z; tNextF.z += tDeltaF.z; nq = vec3(0.0, 0.0, -sgn.z); }
                         if (any(lessThan(fv, fmin)) || any(greaterThan(fv, fmin + 3))) break;
                     }
-                } else {
+                } else
+#endif
+                {
                 ivec3 vv = clamp(ivec3(floor(ro + rd * tv - n * 0.01)), cmin, cmin + 1);
                 vec3 tNext = (vec3(vv) + stp - ro) * inv;
                 float tq = tv;

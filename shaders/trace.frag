@@ -74,7 +74,7 @@ void main() {
         materialAt(h.mat, h.voxel, albedo, emissive);
         int mflags = gMatFlags;
         float ao = 1.0;
-        if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(h.isFine ? fineAO(h.fine, n, p * 2.0) : voxelAO(h.voxel, n, p), 1.0, smoothstep(480.0, 640.0, h.t));
+        if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(gFineHit ? fineAO(gFineVoxel, n, p * 2.0) : voxelAO(h.voxel, n, p), 1.0, smoothstep(480.0, 640.0, h.t));
         bool water = (mflags & 8) != 0 && (uVariant & 1) == 0;
         vec3 sn = n;
         float shallow = 0.0;
