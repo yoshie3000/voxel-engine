@@ -169,7 +169,7 @@ private:
     std::vector<SpotState> spots;
     float encounterT = 0; int heroTier = 0, shownTier = -1; float tierT = 0;
     struct Ailments { float poisonT = 0, poisonTick = 0, poisonDmg = 0, stunT = 0, stunGuardT = 0, slowT = 0, weakT = 0, darkT = 0, pullT = 0; glm::vec3 pullTo{0}; } ail;
-    int webMesh = -1, spitMesh = -1;
+    int webMesh = -1, spitMesh = -1, warmNext = 0;
     float fireCooldownMax = 2.5f;
     Actor player;
     std::vector<Actor> enemies;

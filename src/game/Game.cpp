@@ -1308,6 +1308,9 @@ bool Game::inView(Actor& a) {
 }
 
 void Game::drawEntities() {
+    // Some drivers only ready a mesh's buffers at its first draw, which is a hitch when a band of new creatures
+    // walks into view. So every mesh is drawn once, collapsed to a point, a few per frame from the start.
+    for (int n = 0; n < 12 && warmNext < r->meshCount(); ++n) r->warmMesh(warmNext++);
     if (choosing || opt.gallery) {
         // the four heroes side by side: on the selection screen, and in the model gallery
         vec3 f = yawDir(info->spawnYaw), rt = normalize(cross(f, UP));

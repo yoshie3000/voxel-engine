@@ -451,6 +451,17 @@ void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     statTris += meshes[mesh].count / 3; frameTris += meshes[mesh].count / 3;
 }
 
+void Renderer::warmMesh(int mesh) {
+    if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
+    mat4 none(0.f); none[3][3] = 1.f;
+    glUseProgram(progEntity);
+    glUniform1f(U(progEntity, "uVoxelsPerMeter"), meshes[mesh].voxelsPerMeter);
+    glUniformMatrix4fv(U(progEntity, "uModel"), 1, GL_FALSE, value_ptr(none));
+    glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(vec4(0)));
+    glBindVertexArray(meshes[mesh].vao);
+    glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
+}
+
 void Renderer::drawMeshDepth(int mesh, const mat4& model) {
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao || !progDepth) return;
     glUseProgram(progDepth);
