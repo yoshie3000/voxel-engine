@@ -33,12 +33,21 @@ bool LightVolume::recenter(vec3 cam, bool force) {
     ivec3 old0 = org, old1 = org + dim;
     if (force) old1 = old0;
     org = want;
+    // blocks of the old window that were never read are still missing in the new one
+    std::vector<ivec3> missing;
+    if (!force) missing.swap(pending);
     pending.clear();
+    auto inside = [&](ivec3 b) { ivec3 c0 = b * LIGHT_BLOCK; return all(greaterThanEqual(c0, org)) && all(lessThan(c0, org + dim)); };
+    if (force) taken.clear();
+    taken.erase(std::remove_if(taken.begin(), taken.end(), [&](ivec3 b) { return !inside(b); }), taken.end());
+    auto isMissing = [&](ivec3 b) { return std::find(missing.begin(), missing.end(), b) != missing.end(); };
+    auto isTaken = [&](ivec3 b) { return std::find(taken.begin(), taken.end(), b) != taken.end(); };
     ivec3 b0 = org / LIGHT_BLOCK, b1 = (org + dim) / LIGHT_BLOCK;
     for (int z = b0.z; z < b1.z; ++z) for (int y = b0.y; y < b1.y; ++y) for (int x = b0.x; x < b1.x; ++x) {
         ivec3 c0 = ivec3(x, y, z) * LIGHT_BLOCK;
         bool had = all(greaterThanEqual(c0, old0)) && all(lessThan(c0, old1));
-        if (!had) pending.push_back(ivec3(x, y, z));
+        if (isTaken(ivec3(x, y, z))) continue;
+        if (!had || isMissing(ivec3(x, y, z))) pending.push_back(ivec3(x, y, z));
     }
     // nearest blocks first
     ivec3 cb = c / LIGHT_BLOCK;
@@ -120,7 +129,33 @@ void loadLightBlocks(LightVolume& lv, LightStore& store, int maxBlocks, std::vec
             memcpy(&lv.rgba[lv.at(c0.x, c0.y + y, c0.z + z)], &buf[4 * ((size_t)LIGHT_BLOCK * (y + (size_t)LIGHT_BLOCK * z))], (size_t)LIGHT_BLOCK * 4);
         boxes.push_back({ c0, ivec3(LIGHT_BLOCK) });
     }
-    if (lv.pending.empty()) { lv.validMin = lv.org; lv.validMax = lv.org + lv.dim; }
+    if (lv.pending.empty() && lv.taken.empty()) { lv.validMin = lv.org; lv.validMax = lv.org + lv.dim; }
+}
+
+std::vector<ivec3> takeLightBlocks(LightVolume& lv, int maxBlocks) {
+    std::vector<ivec3> out;
+    while (maxBlocks-- > 0 && !lv.pending.empty()) { out.push_back(lv.pending.back()); lv.taken.push_back(lv.pending.back()); lv.pending.pop_back(); }
+    return out;
+}
+std::vector<LightRead> readLightBlocks(LightStore& store, const std::vector<ivec3>& blocks) {
+    std::vector<LightRead> out(blocks.size());
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        out[i].block = blocks[i];
+        out[i].texels.resize((size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4);
+        store.read(store.index(blocks[i]), out[i].texels.data());
+    }
+    return out;
+}
+bool placeLightBlock(LightVolume& lv, const LightRead& r, std::vector<std::pair<ivec3, ivec3>>& boxes) {
+    auto it = std::find(lv.taken.begin(), lv.taken.end(), r.block);
+    if (it == lv.taken.end()) return false;
+    lv.taken.erase(it);
+    ivec3 c0 = r.block * LIGHT_BLOCK;
+    for (int z = 0; z < LIGHT_BLOCK; ++z) for (int y = 0; y < LIGHT_BLOCK; ++y)
+        memcpy(&lv.rgba[lv.at(c0.x, c0.y + y, c0.z + z)], &r.texels[4 * ((size_t)LIGHT_BLOCK * (y + (size_t)LIGHT_BLOCK * z))], (size_t)LIGHT_BLOCK * 4);
+    boxes.push_back({ c0, ivec3(LIGHT_BLOCK) });
+    if (lv.pending.empty() && lv.taken.empty()) { lv.validMin = lv.org; lv.validMax = lv.org + lv.dim; }
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------------------

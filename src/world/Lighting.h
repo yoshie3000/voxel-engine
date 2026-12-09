@@ -25,6 +25,7 @@ struct LightVolume {
     float deep = 0;           // cells: see above
     std::vector<uint8_t> rgba;
     std::vector<glm::ivec3> pending;       // blocks (in block coordinates) still to be read into the window
+    std::vector<glm::ivec3> taken;         // blocks a background read is fetching; they are not in `pending`
 
     void init(glm::ivec3 worldVoxels, glm::ivec3 windowCells, float deepMeters);
     size_t at(int x, int y, int z) const {
@@ -55,6 +56,12 @@ struct LightStore {
 
 // Reads the next few pending blocks into the window. Appends the cell box (min, size) of each for the renderer.
 void loadLightBlocks(LightVolume& lv, LightStore& store, int maxBlocks, std::vector<std::pair<glm::ivec3, glm::ivec3>>& boxes);
+// The same in two steps, so that the disk is read off the main thread: take blocks from `pending`, read them on any thread,
+// then place each into the window. placeLightBlock returns false when the window no longer wants the block.
+struct LightRead { glm::ivec3 block; std::vector<uint8_t> texels; };
+std::vector<glm::ivec3> takeLightBlocks(LightVolume& lv, int maxBlocks);
+std::vector<LightRead> readLightBlocks(LightStore& store, const std::vector<glm::ivec3>& blocks);
+bool placeLightBlock(LightVolume& lv, const LightRead& r, std::vector<std::pair<glm::ivec3, glm::ivec3>>& boxes);
 
 // ---- baking (world generation) ----
 // Transmittance of the cells of a box (cells, c1 exclusive) from the voxels currently in the world.

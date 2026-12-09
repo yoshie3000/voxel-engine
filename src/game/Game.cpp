@@ -976,6 +976,7 @@ void Game::updateCamera(float dt) {
 
 // ---------------------------------------------------------------------------
 void Game::update(float dt) {
+    const double hT0 = glfwGetTime();
     time += dt;
     if (keyPressed(GLFW_KEY_ESCAPE)) {
         if (mouseCaptured) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); mouseCaptured = false; }
@@ -1068,15 +1069,31 @@ void Game::update(float dt) {
 
     // ---- paging: the regions, the light window and the shadow map follow the camera ----
     if (!streamPosValid) streamPos = opt.hasCam ? opt.cam.pos : info->spawn;       // where the land was loaded at the start
+    const double hT1 = glfwGetTime();
     if (length(camPos - streamPos) > 30.f) jumpTo(camPos);
     streamPos = camPos; streamPosValid = true;
+    const double hT2 = glfwGetTime();
     stream->update(camPos);
+    const double hT3 = glfwGetTime();
     light->recenter(camPos);
     {
+        // the disk is read in the background; one block (1 MB) a frame goes into the window and to the GPU
         std::vector<std::pair<ivec3, ivec3>> boxes;
-        loadLightBlocks(*light, *lightStore, 2, boxes);
+        if (lightReads.valid() && lightReads.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            for (auto& lr : lightReads.get()) lightReady.push_back(std::move(lr));
+        if (!lightReads.valid() && lightReady.size() < 4 && !light->pending.empty()) {
+            LightStore* ls = lightStore;
+            std::vector<ivec3> blocks = takeLightBlocks(*light, 4);
+            lightReads = std::async(std::launch::async, [ls, blocks]() { return readLightBlocks(*ls, blocks); });
+        }
+        while (!lightReady.empty()) {
+            bool placed = placeLightBlock(*light, lightReady.front(), boxes);
+            lightReady.pop_front();
+            if (placed) break;
+        }
         for (auto& b : boxes) r->updateLightBox(*light, b.first, b.second);
     }
+    const double hT4 = glfwGetTime();
     relightTimer -= dt;
     if (pendingLight.valid() && pendingLight.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         LightPatch lp = pendingLight.get();
@@ -1124,6 +1141,7 @@ void Game::update(float dt) {
         }
     }
     stream->changed.clear();
+    const double hT5 = glfwGetTime();
     if (worldWritable) {
         for (auto& c : pendingCarves) carve(c);
         pendingCarves.clear();
@@ -1204,6 +1222,12 @@ void Game::update(float dt) {
     vec4 L = light->sample(camPos);
     float target = mix(2.6f, 1.0f, smoothstep(0.0f, 0.45f, L.a));
     exposure += (target - exposure) * std::min(1.f, dt * 1.6f);
+    // VX_HITCH=ms prints where a slow update spent its time
+    static const double hitch = getenv("VX_HITCH") ? atof(getenv("VX_HITCH")) * 1e-3 : 0.0;
+    const double hT6 = glfwGetTime();
+    if (hitch > 0 && hT6 - hT0 - (hT2 - hT1) > hitch)
+        printf("[hitch] t=%.1f at (%.0f %.0f %.0f): actors %.1f, paging %.1f, light window %.1f, shadow map %.1f, rest %.1f ms\n", time, camPos.x, camPos.y, camPos.z,
+               (hT1 - hT0) * 1e3, (hT3 - hT2) * 1e3, (hT4 - hT3) * 1e3, (hT5 - hT4) * 1e3, (hT6 - hT5) * 1e3);
 }
 
 vec3 Game::sunDirection() const {

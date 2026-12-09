@@ -1,6 +1,7 @@
 #pragma once
 // Gameplay layer of the demo: over-the-shoulder camera, player and enemy
 // melee/ranged combat, projectiles, particles and HUD.
+#include <deque>
 #include <future>
 #include <string>
 #include <vector>
@@ -153,6 +154,8 @@ private:
     float fireHurtT = 0;
     void smash(glm::vec3 origin, glm::vec3 dir);
     std::future<LightPatch> pendingLight;
+    std::future<std::vector<LightRead>> lightReads;      // light blocks being read from disk for the window
+    std::deque<LightRead> lightReady;
     SunShadowMap sunMap;
     struct SunTile { glm::ivec2 tile; uint32_t epoch; std::future<int> done; };
     std::vector<SunTile> sunTiles;      // shadow map tiles being baked on worker threads
