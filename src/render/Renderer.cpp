@@ -204,11 +204,12 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
     glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pages.size() * 4), world.pages.data());
     createBrickBuffers(world, world.brickCount() + 65536);
-    makeTbo(maskBuf, maskTex, brickCapacity * 16, nullptr, GL_RGBA32UI);
-    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(std::min(world.masks.size(), brickCapacity * 4) * 4), world.masks.data());
+    makeTbo(maskBuf, maskTex, brickCapacity * 8, nullptr, GL_RG32UI);
+    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(std::min(world.masks.size(), brickCapacity * 2) * 4), world.masks.data());
+    fineStart = world.fineStart; fineCount = (uint32_t)world.fineCount() - 1;
     // fine bricks never grow after generation (edits only clear or fill their bits)
     makeTbo(fineBuf, fineTex, world.fineBits.size() * 4, world.fineBits.data(), GL_RGBA32UI);
-    gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * (512 + 16) + world.fineBits.size() * 4;
+    gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * (512 + 8) + world.fineBits.size() * 4;
     printf("[renderer] world on GPU: %.1f MB (%zu bricks, %zu per buffer)\n", gpuWorldBytes / 1048576.0, world.brickCount(), bricksPerBuf);
 }
 
@@ -241,7 +242,7 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
     for (size_t i = 0; i < db.size();) {
         size_t j = i;
         while (j + 1 < db.size() && db[j + 1] - db[j] <= 256) ++j;
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)db[i] * 16), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 16), &world.masks[(size_t)db[i] * 4]);
+        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)db[i] * 8), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 8), &world.masks[(size_t)db[i] * 2]);
         i = j + 1;
     }
     if (!world.dirtyFine.empty()) {
@@ -351,6 +352,8 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uMaterials"), 7);
     glUniform1i(U(prog, "uMasks"), 8);
     glUniform1i(U(prog, "uFine"), 10);
+    glUniform1ui(U(prog, "uFineStart"), fineStart);
+    glUniform1ui(U(prog, "uFineCount"), (p.variant & 4096) ? 0u : fineCount);
     glUniform1i(U(prog, "uSunMap"), 9);
     glUniform1i(U(prog, "uSunMapOn"), (sunTex && p.sunMapValid) ? 1 : 0);
     glUniform3fv(U(prog, "uSunMapU"), 1, value_ptr(sunU));

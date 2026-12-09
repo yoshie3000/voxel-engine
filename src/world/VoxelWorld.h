@@ -48,9 +48,11 @@ public:
     std::vector<uint8_t>  bricks;
     // Two uint32 per brick: a 4x4x4 occupancy mask of 2x2x2-voxel cells (bit = x + y*4 + z*16).
     // Rays test it before touching voxel data, which makes sparse bricks (grass, leaves) cheap.
-    // A third word per brick (the fourth is spare) is the index of its fine brick, or 0.
     std::vector<uint32_t> masks;
-    static constexpr int MASK_WORDS = 4;
+    static constexpr int MASK_WORDS = 2;
+    // Bricks with a fine brick sit together at [fineStart, fineStart + fineCount() - 1), in the order of their fine
+    // bricks, so a ray knows from the brick index alone whether to descend (no extra data per brick on the GPU).
+    uint32_t fineStart = 0;
     // Fine bricks: structures are stored at half the voxel size. A brick that has one keeps its 512 material
     // voxels (a voxel is set when any of its eight 1.25 cm parts is) and adds a 16x16x16 occupancy bitmap,
     // 128 words (bit = x + y*16 + z*256). Rays descend into it; collision, lighting and physics use the 2.5 cm voxels.
