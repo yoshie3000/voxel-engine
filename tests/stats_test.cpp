@@ -1,0 +1,82 @@
+// Checks of the character rules that need no window: build target voxel_stats_test.
+#include "game/Stats.h"
+#include <cstdio>
+#include <cstdlib>
+using namespace rpg;
+static int fails = 0;
+#define CHECK(c) do { if (!(c)) { printf("FAILED line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
+
+int main() {
+    const int want[19] = { 0, 0, 0, -4, -3, -3, -2, -2, -1, -1, 0, 0, 1, 1, 2, 2, 3, 3, 4 };
+    for (int s = 3; s <= 18; ++s) CHECK(modifier(s) == want[s]);
+
+    Rng rng; rng.s = 4242;
+    for (int trial = 0; trial < 2000; ++trial) {
+        for (int c = 0; c < CLASS_COUNT; ++c) {
+            Sheet s; s.create(c, rng);
+            static const int prime[] = { STR, INT, DEX, WIS };
+            for (int a = 0; a < ABILITY_COUNT; ++a) { CHECK(s.score[a] >= 3 && s.score[a] <= 18); CHECK(s.score[a] <= s.score[prime[c]]); }
+            CHECK(s.maxHp >= 1 && s.level == 1 && s.xp == 0);
+            CHECK(s.talents.size() + s.pending.size() >= 1);
+            int hp = s.maxHp, levels = 0;
+            for (int k = 0; k < 400; ++k) {
+                int g = s.addXp(3, rng);
+                levels += g;
+                if (g) { CHECK(s.maxHp > hp); hp = s.maxHp; }
+                CHECK(s.level == kMaxLevel || s.xp < s.xpToNext());
+            }
+            CHECK(s.level == kMaxLevel && levels == 9 && s.xp == 0);
+            s.chooseForMe();
+            CHECK(s.pending.empty());
+            CHECK(s.talents.size() >= 5);          // levels 1, 3, 5, 7, 9 (a double six counts twice)
+            for (int a = 0; a < ABILITY_COUNT; ++a) CHECK(s.score[a] <= 18);
+            CHECK(s.armorClass() >= 6 && s.armorClass() <= 25);
+            // rolls
+            for (int k = 0; k < 20; ++k) {
+                float d = s.rollDamage(ACT_MELEE, false, rng);
+                CHECK(d >= kHpScale);
+                Roll r = s.attack(ACT_MELEE, d, 12, rng);
+                CHECK(r.d20 >= 1 && r.d20 <= 20);
+                CHECK(r.miss ? r.damage == 0 : r.crit ? r.damage == d * 2 : r.damage == d);
+                CHECK(r.crit == (r.d20 == 20));
+                CHECK(r.miss == (r.d20 == 1 || (r.d20 != 20 && r.total < 12)));
+                for (int kind = 1; kind <= 4; ++kind) {
+                    Roll q = foeAttack(kind, s.armorClass(), rng);
+                    CHECK(q.damage >= 0 && q.damage <= 200.f && (q.miss == (q.damage == 0)));
+                }
+            }
+        }
+    }
+    // a thief's blow from the shadows is always worth more dice
+    { Sheet t; t.create(THIEF, rng); int n, sides, flat, n2; t.damageDice(ACT_MELEE, false, n, sides, flat); t.damageDice(ACT_MELEE, true, n2, sides, flat); CHECK(n2 > n); }
+    // treasure: the low table is mostly normal finds, some poor, a few fabulous
+    {
+        int xp[4] = {}, gp = 0, N = 20000;
+        for (int i = 0; i < N; ++i) { Treasure t = rollTreasure(1, rng); CHECK(!t.name.empty() && (t.xp == 0 || t.xp == 1 || t.xp == 3)); ++xp[t.xp]; gp += t.gp; }
+        CHECK(xp[0] > N * 0.15 && xp[0] < N * 0.27 && xp[3] > N * 0.07 && xp[3] < N * 0.11 && xp[1] > N * 0.6);
+        CHECK(gp / N > 20 && gp / N < 45);
+        int hi = 0; for (int i = 0; i < N; ++i) hi += rollTreasure(5, rng).gp;
+        CHECK(hi / N > 50);
+        Sheet s; s.create(FIGHTER, rng);
+        Treasure t{ "TEST", 30, 3 };
+        int gained = 0; for (int i = 0; i < 4; ++i) gained += s.collect(t, rng);
+        CHECK(gained == 1 && s.level == 2 && s.xp == 2 && s.gold == 120 && s.finds.size() == 4);
+    }
+    // save and load
+    Party p; p.create(rng);
+    for (auto& s : p.sheet) { s.addXp(47, rng); s.collect(rollTreasure(2, rng), rng); }
+    const char* path = "stats_test.sav";
+    CHECK(p.save(path));
+    Party q; CHECK(q.load(path));
+    for (int c = 0; c < CLASS_COUNT; ++c) {
+        const Sheet& a = p.sheet[c]; const Sheet& b = q.sheet[c];
+        CHECK(a.level == b.level && a.xp == b.xp && a.maxHp == b.maxHp && a.talents == b.talents && a.gold == b.gold && a.finds == b.finds && a.pending.size() == b.pending.size());
+        for (int i = 0; i < ABILITY_COUNT; ++i) CHECK(a.score[i] == b.score[i]);
+        CHECK(a.armorClass() == b.armorClass() && a.attackMod(ACT_MELEE) == b.attackMod(ACT_MELEE) && a.attackMod(ACT_BLAST) == b.attackMod(ACT_BLAST));
+        for (size_t i = 0; i < a.pending.size(); ++i) CHECK(a.pending[i].options.size() == b.pending[i].options.size());
+    }
+    remove(path);
+    Party none; CHECK(!none.load("no_such_file.sav"));
+    printf(fails ? "%d checks FAILED\n" : "all stats checks passed\n", fails);
+    return fails ? 1 : 0;
+}

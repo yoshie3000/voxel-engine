@@ -28,6 +28,7 @@ struct Options {
     int debug = 0, variant = 0;
     int botRoute = 0;                      // 0 = forest and caves, 1 = abbey and dungeon
     int hero = -1; bool choose = false;    // --hero picks one and skips the selection screen
+    bool newHeroes = false, sheet = false; int level = 0;    // character statistics: see the help text
 
     bool parse(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
@@ -57,6 +58,9 @@ struct Options {
             else if (a == "--gallery") gallery = true;
             else if (a == "--choose") choose = true;
             else if (a == "--hero") { std::string h = next(); hero = h == "wizard" ? 1 : h == "thief" ? 2 : h == "priest" ? 3 : 0; }
+            else if (a == "--new-heroes") newHeroes = true;
+            else if (a == "--sheet") sheet = true;
+            else if (a == "--level") level = atoi(next());
             else if (a == "--debug") debug = atoi(next());
             else if (a == "--variant") variant = atoi(next());
             else {
@@ -81,6 +85,9 @@ struct Options {
                        "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
                        "  --no-enemies, --no-hud\n"
                        "  --hero NAME        knight, wizard, thief or priest: start as that hero without the selection screen\n"
+                       "  --new-heroes       roll four fresh level 1 characters instead of loading heroes.sav\n"
+                       "  --level N          this run only: the heroes start at level N (nothing is saved)\n"
+                       "  --sheet            start with the character sheet open\n"
                        "  --bot [dungeon]    the hero plays itself (automated gameplay test / attract mode): the path into the caves,\n"
                        "                     or with \"dungeon\" in at the abbey door and down through all three levels\n"
                        "  --chop             the knight walks to the nearest tree and fells it (destruction test)\n");

@@ -82,6 +82,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     world->reserveForEdits();
     destruction.init(world, r);
     buildActorModels(*r, defs, heroDefs, arrowMesh, fireballMesh, boltMesh);
+    initStats();
     setHero(o.hero >= 0 ? o.hero : HERO_KNIGHT);
     choosing = o.choose || (o.hero < 0 && !o.benchmark && o.screenshot.empty() && !o.bot && !o.chop && !o.gallery && !o.fly && !o.hasCam);
     {
@@ -141,11 +142,9 @@ void Game::spawnAll() {
 void Game::setHero(int h) {
     float frac = defs[AK_PLAYER].maxHp > 0 && player.hp > 0 ? player.hp / defs[AK_PLAYER].maxHp : 1.f;
     hero = clamp(h, 0, HERO_COUNT - 1);
-    defs[AK_PLAYER] = heroDefs[hero];
+    applySheet();
     player.hp = defs[AK_PLAYER].maxHp * frac;
     player.attackT = -1; player.draw = 0; player.block = 0;
-    static const float cd[HERO_COUNT] = { 2.5f, 1.6f, 4.f, 8.f };
-    fireCooldownMax = cd[hero];
     fireCooldown = std::min(fireCooldown, fireCooldownMax);
 }
 
@@ -179,9 +178,13 @@ void Game::burst(vec3 pos, int n, vec3 color, float speed, float emissive, float
     }
 }
 
-void Game::damageActor(Actor& a, float dmg, vec3 from, float knock) {
+void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind) {
     if (!a.alive) return;
     if (&a == &player && (player.rollT >= 0 || overrideCam || choosing)) return;
+    if (&a == &player) {
+        if (foeKind != kNoRoll) { dmg = defendRoll(foeKind); if (dmg <= 0) return; }
+        knock *= sheet().knockScale();
+    }
     if (&a == &player && hero == HERO_PRIEST && player.block > 0.5f) {       // a raised shield stops most of a blow from the front
         vec3 to = from - a.pos; to.y = 0;
         if (dot(to, to) > 1e-4f && dot(normalize(to), yawDir(player.yaw)) > 0.1f) {
@@ -203,6 +206,7 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock) {
         a.alive = false; a.deathT = 0; a.attackT = -1;
         if (&a != &player) {
             ++kills;
+            dropTreasure(a);
             if (a.kind == AK_TROLL) { trollSlain = true; message = "THE CAVE TROLL IS SLAIN!"; messageT = 6; }
         } else { message = "YOU DIED - PRESS R TO RISE AGAIN"; messageT = 1e9f; }
     }
@@ -212,13 +216,13 @@ void Game::fireArrow(vec3 origin, vec3 dir, float speed, float damage, bool from
     projectiles.push_back({ origin, normalize(dir) * speed, 0, fromPlayer, false, 10.f, damage });
 }
 
-void Game::explode(vec3 pos) {
+void Game::explode(vec3 pos, float damage) {
     pendingCarves.push_back(pos);
     burst(pos, 70, vec3(1.0f, 0.45f, 0.1f), 7.f, 6.f, 0.045f, 0.9f);
     flashes.push_back({ pos, 14.f, vec3(14, 6, 1.5f) });
     auto hurt = [&](Actor& a) {
         float d = distance(a.pos + vec3(0, defs[a.kind].height * 0.5f, 0), pos);
-        if (d < 3.0f) damageActor(a, 70.f * (1.f - d / 3.2f), pos, 7.f);
+        if (d < 3.0f) { a.burnT = rpg::kRound; damageActor(a, damage * (1.f - d / 3.2f), pos, 7.f); }
     };
     for (auto& e : enemies) hurt(e);
     if (distance(player.pos, pos) < 1.6f) hurt(player);
@@ -415,7 +419,7 @@ void Game::updatePlayer(float dt) {
                     if (along < 1 || along > (h.hit ? h.t + 1.5f : 60.f)) continue;
                     if (length(c - (camPos + camFwd * along)) < defs[e.kind].radius + 0.35f) { target = c; break; }
                 }
-                projectiles.push_back({ origin, normalize(target - origin) * 30.f, 2, true, false, 2.5f, def.meleeDamage });
+                projectiles.push_back({ origin, normalize(target - origin) * 30.f, 2, true, false, 2.5f, sheet().rollDamage(rpg::ACT_BOLT, false, dice) });
                 flashes.push_back({ origin, 5.f, vec3(4, 1.8f, 0.5f) });
                 any = true;
             } else
@@ -426,10 +430,10 @@ void Game::updatePlayer(float dt) {
                 if (dist > def.meleeRange + defs[e.kind].radius || std::fabs(d.y) > (defs[e.kind].flying ? 2.8f : 2.2f)) continue;
                 if (dist > 0.3f && dot(normalize(vec3(d.x, 0, d.z)), fw) < 0.35f) continue;
                 bool backstab = hero == HERO_THIEF && !e.aware;                 // an unseen blade strikes deep
-                damageActor(e, def.meleeDamage * (backstab ? 3.f : 1.f), p.pos, e.kind == AK_TROLL ? 1.f : (hero == HERO_PRIEST ? 8.f : (hero == HERO_THIEF ? 2.f : 4.5f)));
+                any = true;
+                if (!heroStrikes(e, rpg::ACT_MELEE, sheet().rollDamage(rpg::ACT_MELEE, backstab, dice), p.pos, e.kind == AK_TROLL ? 1.f : (hero == HERO_PRIEST ? 8.f : (hero == HERO_THIEF ? 2.f : 4.5f)))) continue;
                 if (backstab) { message = "BACKSTAB!"; messageT = 1.2f; }
                 burst(e.pos + vec3(0, defs[e.kind].height * 0.65f, 0), 8, vec3(1.0f, 0.8f, 0.4f), 4.f, 4.f, 0.02f, 0.3f);
-                any = true;
             }
             if (opt.chop && ++chopMiss >= 2) { chopFound = false; chopMiss = 0; }   // nothing left in reach: find the trunk again
             // The blade sweeps an arc and cuts what it meets: grass and leaves fall, wood is notched,
@@ -472,7 +476,7 @@ void Game::updatePlayer(float dt) {
             vec3 d = target - origin;
             float tt = length(d) / sp;
             d.y += 0.5f * 9.8f * tt * tt;      // compensate for drop
-            fireArrow(origin, d, sp, 18.f + 20.f * p.draw, true);
+            fireArrow(origin, d, sp, sheet().rollDamage(rpg::ACT_BOW, false, dice) * (0.5f + 0.5f * p.draw), true);
         }
         p.draw = 0;
     }
@@ -481,17 +485,25 @@ void Game::updatePlayer(float dt) {
         vec3 origin = p.pos + vec3(0, 1.4f, 0) + yawDir(camYaw) * 0.6f;
         RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, 60.f, true);
         vec3 target = h.hit ? h.pos : camPos + camFwd * 60.f;
-        if (hero == HERO_PRIEST) {                       // a prayer: light, and wounds close
-            p.hp = std::min(def.maxHp, p.hp + 50.f);
+        // The great spell or prayer asks a casting roll: a 1 wastes it, a poor roll halves it, a 20 doubles it.
+        float want = sheet().rollDamage(hero == HERO_PRIEST ? rpg::ACT_HEAL : rpg::ACT_BLAST, false, dice);
+        rpg::Roll spell = sheet().cast(want, hero == HERO_PRIEST ? 1 : 3, dice);
+        if (spell.miss) {
+            message = hero == HERO_PRIEST ? "THE PRAYER GOES UNANSWERED" : "THE SPELL FIZZLES"; messageT = 1.5f;
+            burst(origin, 14, vec3(0.45f, 0.45f, 0.5f), 1.5f, 0, 0.025f, 0.6f);
+        } else if (hero == HERO_PRIEST) {                // a prayer: light, and wounds close
+            p.hp = std::min(def.maxHp, p.hp + spell.damage);
             burst(p.pos + vec3(0, 1.0f, 0), 60, vec3(1.0f, 0.9f, 0.5f), 2.5f, 6.f, 0.03f, 1.1f);
             flashes.push_back({ p.pos + vec3(0, 1.4f, 0), 12.f, vec3(9, 7.5f, 4) });
-            for (auto& e : enemies)                     // the undead shrink from it
-                if (e.alive && e.kind == AK_SKELETON && distance(e.pos, p.pos) < 6.f) damageActor(e, 30.f, p.pos, 6.f);
+            turnUndead(spell);                          // the undead shrink from it
         } else if (hero == HERO_THIEF) {                 // three arrows loosed as one
             vec3 d = normalize(target - origin);
             vec3 side = normalize(cross(d, UP));
-            for (int k = -1; k <= 1; ++k) fireArrow(origin, d + side * (0.07f * k) + vec3(0, 0.02f, 0), 42.f, 24.f, true);
-        } else projectiles.push_back({ origin, normalize(target - origin) * 20.f, 1, true, false, 4.f, 70.f });
+            for (int k = -1; k <= 1; ++k) fireArrow(origin, d + side * (0.07f * k) + vec3(0, 0.02f, 0), 42.f, sheet().rollDamage(rpg::ACT_BOW, false, dice), true);
+        } else {
+            if (spell.crit) { message = "THE FIRE ROARS!"; messageT = 1.2f; }
+            projectiles.push_back({ origin, normalize(target - origin) * 20.f, 1, true, false, 4.f, spell.damage });
+        }
         fireCooldown = fireCooldownMax;
         p.yaw = camYaw;
     }
@@ -583,6 +595,7 @@ void Game::updateEnemy(Actor& a, float dt) {
     const ActorDef& def = defs[a.kind];
     a.hurtT = std::max(0.f, a.hurtT - dt);
     a.cooldown = std::max(0.f, a.cooldown - dt);
+    foeUpkeep(a, dt);
     if (!a.alive) {
         a.deathT += dt;
         a.vel.x *= 0.9f; a.vel.z *= 0.9f;
@@ -659,7 +672,7 @@ void Game::updateEnemy(Actor& a, float dt) {
                     a.attackHitDone = true;
                     vec3 fw = yawDir(a.yaw);
                     if (flat < def.meleeRange * 1.15f + 0.3f && std::fabs(to.y) < 2.2f && (flat < 0.4f || dot(vec3(to.x, 0, to.z) / flat, fw) > 0.3f))
-                        damageActor(player, def.meleeDamage, a.pos, a.kind == AK_TROLL ? 9.f : 3.f);
+                        damageActor(player, def.meleeDamage, a.pos, a.kind == AK_TROLL ? 9.f : 3.f, a.kind);
                     if (a.kind == AK_TROLL) {
                         vec3 hitp = a.pos + fw * 2.0f;
                         burst(hitp + vec3(0, 0.1f, 0), 40, vec3(0.3f, 0.28f, 0.25f), 4.f, 0, 0.05f, 1.0f);
@@ -668,6 +681,7 @@ void Game::updateEnemy(Actor& a, float dt) {
                 if (a.attackT >= def.attackTime) { a.attackT = -1; a.cooldown = def.attackCooldown * frand(0.8f, 1.3f); }
             }
         }
+        if (a.fleeT > 0) { wish = -dir; a.yaw = turnToward(a.yaw, want + 3.14159f, dt * 7.f); }      // turned: it runs
         // getting around obstacles
         if (dot(wish, wish) > 0.01f) {
             a.stuckT += dt;
@@ -726,7 +740,7 @@ void Game::updateBat(Actor& a, float dt) {
         } else if (a.mode == 2) {
             goal = head; speed *= 1.7f;
             if (dist < 0.7f) {
-                damageActor(player, def.meleeDamage, a.pos, 1.2f);
+                damageActor(player, def.meleeDamage, a.pos, 1.2f, a.kind);
                 a.mode = 3; a.modeT = frand(1.2f, 2.2f); a.cooldown = def.attackCooldown;
             } else if (a.modeT <= 0) { a.mode = 3; a.modeT = 1.0f; }
         } else {
@@ -791,14 +805,15 @@ void Game::updateProjectiles(float dt) {
         else test(player);
         if (victim) {
             vec3 hp = p.pos + dir * tHit;
-            if (p.type == 1) explode(hp);
+            if (p.type == 1) explode(hp, p.damage);
             else {
-                damageActor(*victim, p.damage, p.pos - dir, p.type == 2 ? 3.5f : 2.5f);
+                if (p.fromPlayer) heroStrikes(*victim, p.type == 2 ? rpg::ACT_BOLT : rpg::ACT_BOW, p.damage, p.pos - dir, p.type == 2 ? 3.5f : 2.5f);
+                else damageActor(*victim, p.damage, p.pos - dir, 2.5f, AK_SKELETON);
                 if (p.type == 2) { burst(hp, 22, vec3(1.0f, 0.45f, 0.1f), 4.f, 6.f, 0.03f, 0.5f); flashes.push_back({ hp, 6.f, vec3(6, 2.6f, 0.7f) }); }
             }
             p.life = 0;
         } else if (h.hit) {
-            if (p.type == 1) { explode(h.pos - dir * 0.05f); p.life = 0; }
+            if (p.type == 1) { explode(h.pos - dir * 0.05f, p.damage); p.life = 0; }
             else if (p.type == 2) {            // a fire bolt scorches what burns and splashes those standing close
                 burst(h.pos, 22, vec3(1.0f, 0.45f, 0.1f), 4.f, 6.f, 0.03f, 0.5f);
                 flashes.push_back({ h.pos, 6.f, vec3(6, 2.6f, 0.7f) });
@@ -917,6 +932,7 @@ void Game::update(float dt) {
         if (keyPressed(GLFW_KEY_RIGHT) || keyPressed(GLFW_KEY_D)) sel = (sel + 1) % HERO_COUNT;
         for (int k = 0; k < HERO_COUNT; ++k) if (keyPressed(GLFW_KEY_1 + k)) sel = k;
         if (sel != hero) { setHero(sel); chooseT = 0; }
+        if (keyPressed(GLFW_KEY_R) && sheet().untouched()) { sheet().create(hero, dice); setHero(hero); saveHeroes(); }   // roll the abilities again
         bool click = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         if (keyPressed(GLFW_KEY_ENTER) || keyPressed(GLFW_KEY_SPACE) || keyPressed(GLFW_KEY_KP_ENTER) || (click && !prevLmb && mouseCaptured && chooseT > 0.3f)) {
             choosing = false; respawnPlayer(); helpT = 14; prevLmb = true;
@@ -933,6 +949,7 @@ void Game::update(float dt) {
         if (keyPressed(GLFW_KEY_F7) && cur > 0) renderScale = scales[cur - 1];
         if (keyPressed(GLFW_KEY_F8) && cur < 5) renderScale = scales[cur + 1];
     }
+    updateSheet();
     if (keyPressed(GLFW_KEY_F9)) { spawnAll(); message = "ENEMIES RESPAWNED"; messageT = 2; trollSlain = false; }
     if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS) sunAngle -= dt * 0.5f;
     if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) sunAngle += dt * 0.5f;
@@ -954,7 +971,7 @@ void Game::update(float dt) {
     while (remaining > 1e-5f) {
         float h = std::min(remaining, 1.f / 90.f);
         remaining -= h;
-        if (opt.gallery || choosing) break;
+        if (opt.gallery || choosing || sheetOpen) break;
         updatePlayer(h);
         for (auto& e : enemies) if (!e.removed) updateEnemy(e, h);
         // keep characters from overlapping
@@ -1263,6 +1280,7 @@ void Game::drawEntities() {
       if (++fr % 120 == 0 && getenv("VX_UPLOADS")) { printf("[inview] %.3f ms avg, %.3f worst, %zu visible\n", acc / 120, worst, vis.size()); acc = worst = 0; }
       for (Actor* e : vis) drawActor(*e); }
     destruction.draw();
+    drawLoot();
     for (auto& p : projectiles) {
         vec3 f = normalize(p.vel);
         vec3 rt = normalize(cross(std::fabs(f.y) > 0.99f ? vec3(1, 0, 0) : UP, f));
@@ -1323,6 +1341,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         r->hudText(cx - Renderer::textWidth(blurb[hero][1], s * 1.5f) / 2, fbH * 0.865f + 24 * s, s * 1.5f, blurb[hero][1], vec4(0.8f, 0.9f, 1, 0.9f));
         const char* how = "1 TO 4 OR LEFT / RIGHT TO LOOK   ENTER OR CLICK TO BEGIN   (H CHANGES HERO LATER)";
         r->hudText(cx - Renderer::textWidth(how, s * 1.6f) / 2, fbH * 0.865f + 44 * s, s * 1.6f, how, vec4(1, 0.85f, 0.4f, 0.9f));
+        drawHeroLine(fbW, fbH, s);
         return;
     }
 
@@ -1350,13 +1369,17 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     float bw = 150 * s, bh = 9 * s, bx = 12 * s, by = fbH - 26 * s;
     r->hudRect(bx - s, by - s, bw + 2 * s, bh + 2 * s, vec4(0, 0, 0, 0.6f));
     r->hudRect(bx, by, bw * clamp(player.hp / defs[AK_PLAYER].maxHp, 0.f, 1.f), bh, vec4(0.8f, 0.12f, 0.1f, 0.95f));
-    snprintf(buf, sizeof(buf), "HP %d", (int)std::max(0.f, std::ceil(player.hp)));
+    snprintf(buf, sizeof(buf), "HP %d/%d", (int)std::max(0.f, std::ceil(player.hp / rpg::kHpScale)), sheet().maxHp);
     r->hudText(bx + 3 * s, by + s, s, buf, vec4(1));
     r->hudRect(bx - s, by + 12 * s - s, bw * 0.6f + 2 * s, 4 * s + 2 * s, vec4(0, 0, 0, 0.6f));
     r->hudRect(bx, by + 12 * s, bw * 0.6f * (1.f - fireCooldown / fireCooldownMax), 4 * s, fireCooldown > 0 ? vec4(0.5f, 0.3f, 0.1f, 0.9f) : vec4(1.0f, 0.55f, 0.1f, 0.95f));
     static const char* qName[HERO_COUNT] = { "FIREBALL (Q)", "GREAT FIREBALL (Q)", "VOLLEY (Q)", "HEALING PRAYER (Q)" };
     r->hudText(bx + bw * 0.6f + 5 * s, by + 11 * s, s, qName[hero], vec4(1, 0.8f, 0.5f, 0.9f));
-    r->hudText(bx, by - 12 * s, s * 1.2f, defs[AK_PLAYER].name, vec4(1, 0.85f, 0.4f, 0.9f));
+    if (sheet().level >= rpg::kMaxLevel) snprintf(buf, sizeof(buf), "%s  LEVEL %d", defs[AK_PLAYER].name, sheet().level);
+    else snprintf(buf, sizeof(buf), "%s  LEVEL %d  XP %d/%d", defs[AK_PLAYER].name, sheet().level, sheet().xp, sheet().xpToNext());
+    r->hudText(bx, by - 12 * s, s * 1.2f, buf, vec4(1, 0.85f, 0.4f, 0.9f));
+    if (!sheet().pending.empty() && !sheetOpen && std::fmod(time, 1.2f) < 0.9f) r->hudText(bx, by - 24 * s, s * 1.2f, "A TALENT TO CHOOSE: PRESS P", vec4(0.6f, 1, 0.6f, 1));
+    drawSheet(fbW, fbH, s);
     snprintf(buf, sizeof(buf), "KILLS %d   ENEMIES LEFT %d", kills, (int)std::count_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.alive; }));
     r->hudText(fbW - Renderer::textWidth(buf, s) - 10 * s, fbH - 16 * s, s, buf, vec4(1, 1, 1, 0.9f));
 
@@ -1373,7 +1396,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   Q FIREBALL   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
             "L LANTERN   TAB FREE CAMERA   [ ] MOVE SUN   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
-            "F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
+            "P CHARACTER SHEET   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
         };
         for (int i = 0; i < 5; ++i)
