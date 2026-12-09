@@ -112,9 +112,13 @@ void Game::setHero(int h) {
     player.hp = defs[AK_PLAYER].maxHp * frac;
     player.attackT = -1; player.draw = 0; player.block = 0;
     fireCooldown = std::min(fireCooldown, fireCooldownMax);
+    endFocus();
+    { Magic fresh; fresh.lightT = magic.lightPlaced ? magic.lightT : 0; fresh.lightPlaced = magic.lightPlaced; fresh.lightPos = magic.lightPos; fresh.lightRange = magic.lightRange; magic = fresh; }     // spells end with the change; a light left on a wall stays
+    buildBar();
 }
 
 void Game::respawnPlayer() {
+    endFocus(); magic = Magic();
     player = Actor();
     player.kind = AK_PLAYER;
     player.pos = info->spawn;
@@ -186,6 +190,7 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
     if (&a == &player) {
         if (foeKind != kNoRoll) { dmg = defendRoll(foeKind); if (dmg <= 0) return; }
         knock *= sheet().knockScale();
+        if (dmg > 0) heroHurt();
     }
     if (&a == &player && hero == HERO_PRIEST && player.block > 0.5f) {       // a raised shield stops most of a blow from the front
         vec3 to = from - a.pos; to.y = 0;
@@ -199,7 +204,7 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
     a.hurtT = 0.25f;
     a.aware = true;
     if (&a != &player) {             // struck: it fights back, and so do its fellows
-        a.provoked = true;
+        a.provoked = true; a.sleepT = 0;
         if (a.spot >= 0 && dmg > 0) for (auto& e : enemies) if (e.spot == a.spot && e.alive) { e.provoked = true; if (distance(e.pos, a.pos) < 14.f) e.aware = true; }
         if (a.hp <= 0 && being && (being->traits & rpg::TR_RELENTLESS) && dice.die(20) + being->foe.mod[rpg::CON] >= 15) {
             a.hp = rpg::kHpScale;        // the dead thing will not lie down
@@ -228,18 +233,31 @@ void Game::fireArrow(vec3 origin, vec3 dir, float speed, float damage, bool from
     projectiles.push_back({ origin, normalize(dir) * speed, 0, fromPlayer, false, 10.f, damage });
 }
 
-void Game::explode(vec3 pos, float damage) {
-    pendingCarves.push_back(pos);
-    pendingIgnites.push_back(vec4(pos, 1.5f));
-    burst(pos, 70, vec3(1.0f, 0.45f, 0.1f), 7.f, 6.f, 0.045f, 0.9f);
-    flashes.push_back({ pos, 14.f, vec3(14, 6, 1.5f) });
+void Game::explode(vec3 pos, float damage, int rule) {
+    if (rule != 2) pendingCarves.push_back(pos);
+    pendingIgnites.push_back(vec4(pos, rule == 2 ? 1.2f : 1.5f));
+    burst(pos, rule == 2 ? 40 : 70, vec3(1.0f, 0.45f, 0.1f), rule == 2 ? 4.f : 7.f, 6.f, 0.045f, 0.9f);
+    flashes.push_back({ pos, rule == 2 ? 9.f : 14.f, vec3(14, 6, 1.5f) });
+    // The fireball spell burns all within its blast alike (the rules' near-sized cube, brought down to this game's
+    // rooms); burning oil covers a close area and keeps burning three more rounds.
+    const float reach = rule == 1 ? 3.6f : (rule == 2 ? rpg::kClose + 0.3f : 3.0f);
+    int n = 0;
     auto hurt = [&](Actor& a) {
-        float d = distance(a.pos + vec3(0, defs[a.kind].height * 0.5f, 0), pos);
+        if (!a.alive) return;
+        float d = distance(a.pos + vec3(0, defs[a.kind].height * 0.5f, 0), pos) - (rule ? defs[a.kind].radius : 0.f);
         const rpg::Creature* c = &a == &player ? nullptr : rpg::creatureOf(a.kind);
         if (c && (c->traits & rpg::TR_FIREPROOF)) return;
-        if (d < 3.0f) { a.burnT = rpg::kRound; damageActor(a, damage * (1.f - d / 3.2f), pos, 7.f); }
+        if (d >= reach) return;
+        a.burnT = rpg::kRound; ++n;
+        if (rule == 2 && &a != &player) { a.dotSides = 4; a.dotDice = 1; a.dotT = 3 * rpg::kRound + 0.5f; a.dotTick = rpg::kRound; }
+        damageActor(a, rule && &a != &player ? damage : damage * (1.f - d / (reach + 0.2f)), pos, rule == 2 ? 1.f : 7.f);
     };
     for (auto& e : enemies) hurt(e);
+    if (rule) {
+        char b[96];
+        snprintf(b, sizeof(b), rule == 1 ? "FIREBALL = %d TO %d IN THE BLAST" : "BURNING OIL  1D4 = %d TO %d, AND EACH ROUND FOR THREE MORE", (int)(damage / rpg::kHpScale), n);
+        rollNote(b, vec3(1.0f, 0.9f, 0.6f));
+    }
     if (distance(player.pos, pos) < 1.6f) hurt(player);
 }
 
@@ -406,7 +424,7 @@ void Game::updatePlayer(float dt) {
     bool aiming = rmb && hasBow && !flyMode && !overrideCam && p.rollT < 0;
     bool blocking = rmb && hero == HERO_PRIEST && !flyMode && !overrideCam && p.rollT < 0 && p.attackT < 0;
     p.block = approach(p.block, blocking ? 1.f : 0.f, dt * 9.f);
-    if (hero == HERO_WIZARD && rmb && !prevRmb) fireKey = true;                  // the wizard's right hand throws the great fireball
+    if (hero == HERO_WIZARD && rmb && !prevRmb) fireKey = true;                  // the wizard's right hand casts the second spell on the bar
     bool sprint = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS && !aiming;
     float speed = def.speed * (aiming || blocking ? 0.5f : (sprint ? 1.5f : 1.f)) * (p.attackT >= 0 ? (hero == HERO_THIEF ? 0.8f : 0.45f) : 1.f) * (ail.slowT > 0 ? 0.45f : 1.f);
 
@@ -451,19 +469,10 @@ void Game::updatePlayer(float dt) {
             p.attackHitDone = true;
             vec3 fw = yawDir(p.yaw);
             bool any = false;
-            if (hero == HERO_WIZARD) {       // a bolt of fire from the staff, as fast as it can be swung
-                vec3 origin = p.pos + vec3(0, 1.5f, 0) + yawDir(camYaw) * 0.6f;
-                RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, 60.f, true);
-                vec3 target = h.hit ? h.pos : camPos + camFwd * 60.f;
-                for (auto& e : enemies) {
-                    if (!e.alive) continue;
-                    vec3 c = e.pos + vec3(0, defs[e.kind].height * 0.6f, 0);
-                    float along = dot(c - camPos, camFwd);
-                    if (along < 1 || along > (h.hit ? h.t + 1.5f : 60.f)) continue;
-                    if (length(c - (camPos + camFwd * along)) < defs[e.kind].radius + 0.35f) { target = c; break; }
-                }
-                projectiles.push_back({ origin, normalize(target - origin) * 30.f, 2, true, false, 2.5f, sheet().rollDamage(rpg::ACT_BOLT, false, dice) });
-                flashes.push_back({ origin, 5.f, vec3(4, 1.8f, 0.5f) });
+            const bool missile = hero == HERO_WIZARD && sheet().knows(rpg::SP_MAGIC_MISSILE) && lostT[rpg::SP_MAGIC_MISSILE] <= 0;
+            if (missile) {                   // the staff hand casts magic missile, each one a casting roll; with the spell lost the staff is only a stick
+                readyT[rpg::SP_MAGIC_MISSILE] = 0;
+                castSpell(rpg::SP_MAGIC_MISSILE);
                 any = true;
             } else
             for (auto& e : enemies) {
@@ -474,7 +483,7 @@ void Game::updatePlayer(float dt) {
                 if (dist > 0.3f && dot(normalize(vec3(d.x, 0, d.z)), fw) < 0.35f) continue;
                 bool backstab = hero == HERO_THIEF && !e.aware;                 // an unseen blade strikes deep
                 any = true;
-                if (!heroStrikes(e, rpg::ACT_MELEE, sheet().rollDamage(rpg::ACT_MELEE, backstab, dice), p.pos, e.kind == AK_TROLL ? 1.f : (hero == HERO_PRIEST ? 8.f : (hero == HERO_THIEF ? 2.f : 4.5f)))) continue;
+                if (!heroStrikes(e, rpg::ACT_MELEE, backstab, p.pos, e.kind == AK_TROLL ? 1.f : (hero == HERO_PRIEST ? 8.f : (hero == HERO_THIEF ? 2.f : 4.5f)))) continue;
                 if (backstab) { message = "BACKSTAB!"; messageT = 1.2f; }
                 burst(e.pos + vec3(0, defs[e.kind].height * 0.65f, 0), 8, vec3(1.0f, 0.8f, 0.4f), 4.f, 4.f, 0.02f, 0.3f);
             }
@@ -522,37 +531,12 @@ void Game::updatePlayer(float dt) {
             vec3 d = target - origin;
             float tt = length(d) / sp;
             d.y += 0.5f * 9.8f * tt * tt;      // compensate for drop
-            fireArrow(origin, d, sp, sheet().rollDamage(rpg::ACT_BOW, false, dice) * (0.5f + 0.5f * p.draw), true);
+            fireArrow(origin, d, sp, 0.f, true);       // the dice are rolled when it arrives
         }
         p.draw = 0;
     }
-    // ---- fireball ----
-    if (canAct && fireKey && fireCooldown <= 0) {
-        vec3 origin = p.pos + vec3(0, 1.4f, 0) + yawDir(camYaw) * 0.6f;
-        RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, 60.f, true);
-        vec3 target = h.hit ? h.pos : camPos + camFwd * 60.f;
-        // The great spell or prayer asks a casting roll: a 1 wastes it, a poor roll halves it, a 20 doubles it.
-        float want = sheet().rollDamage(hero == HERO_PRIEST ? rpg::ACT_HEAL : rpg::ACT_BLAST, false, dice);
-        rpg::Roll spell = sheet().cast(want, hero == HERO_PRIEST ? 1 : 3, dice);
-        if (spell.miss) {
-            message = hero == HERO_PRIEST ? "THE PRAYER GOES UNANSWERED" : "THE SPELL FIZZLES"; messageT = 1.5f;
-            burst(origin, 14, vec3(0.45f, 0.45f, 0.5f), 1.5f, 0, 0.025f, 0.6f);
-        } else if (hero == HERO_PRIEST) {                // a prayer: light, and wounds close
-            p.hp = std::min(def.maxHp, p.hp + spell.damage);
-            burst(p.pos + vec3(0, 1.0f, 0), 60, vec3(1.0f, 0.9f, 0.5f), 2.5f, 6.f, 0.03f, 1.1f);
-            flashes.push_back({ p.pos + vec3(0, 1.4f, 0), 12.f, vec3(9, 7.5f, 4) });
-            turnUndead(spell);                          // the undead shrink from it
-        } else if (hero == HERO_THIEF) {                 // three arrows loosed as one
-            vec3 d = normalize(target - origin);
-            vec3 side = normalize(cross(d, UP));
-            for (int k = -1; k <= 1; ++k) fireArrow(origin, d + side * (0.07f * k) + vec3(0, 0.02f, 0), 42.f, sheet().rollDamage(rpg::ACT_BOW, false, dice), true);
-        } else {
-            if (spell.crit) { message = "THE FIRE ROARS!"; messageT = 1.2f; }
-            projectiles.push_back({ origin, normalize(target - origin) * 20.f, 1, true, false, 4.f, spell.damage });
-        }
-        fireCooldown = fireCooldownMax;
-        p.yaw = camYaw;
-    }
+    // ---- the hot bar: class abilities and spells ----
+    updateAbilities(dt, canAct, fireKey);
     moveActor(p, dt);
     p.hurtT = std::max(0.f, p.hurtT - dt);
     sinceDamage += dt;
@@ -653,6 +637,7 @@ void Game::updateEnemy(Actor& a, float dt) {
         }
         return;
     }
+    if (foeHelpless(a, dt)) return;
     a.trickT = std::max(0.f, a.trickT - dt); a.hideT = std::max(0.f, a.hideT - dt);
     const rpg::Creature* being = def.creature >= 0 ? &rpg::creature(def.creature) : nullptr;
     const bool calm = being && (being->traits & rpg::TR_PEACEFUL) && !a.provoked;
@@ -664,7 +649,7 @@ void Game::updateEnemy(Actor& a, float dt) {
     vec3 to = player.pos - a.pos;
     float dist = length(to);
     float flat = length(vec2(to.x, to.z));
-    bool playerOk = player.alive && !overrideCam && !flyMode;
+    bool playerOk = player.alive && !overrideCam && !flyMode && magic.hiddenT <= 0;
     a.aiTimer -= dt;
     bool los = false;
     if (playerOk && dist < 26.f) {
@@ -768,7 +753,7 @@ void Game::updateBat(Actor& a, float dt) {
     vec3 head = player.pos + vec3(0, 1.5f, 0);
     vec3 to = head - a.pos;
     float dist = length(to);
-    bool playerOk = player.alive && !overrideCam && !flyMode;
+    bool playerOk = player.alive && !overrideCam && !flyMode && magic.hiddenT <= 0;
     a.aiTimer -= dt;
     if (a.aiTimer <= 0) {
         a.aiTimer = 0.3f;
@@ -836,6 +821,9 @@ void Game::updateBat(Actor& a, float dt) {
     a.moveAmount = length(a.vel) / def.speed;
 }
 
+static vec3 boltColor(const Projectile& p) { return p.look == 5 ? vec3(0.45f, 0.95f, 0.15f) : (p.look == 4 ? vec3(0.45f, 0.6f, 1.0f) : vec3(1.0f, 0.45f, 0.1f)); }
+static int blastRule(const Projectile& p) { return p.spell == rpg::SP_FIREBALL ? 1 : (p.spell == kOilFlask ? 2 : 0); }
+
 void Game::updateProjectiles(float dt) {
     for (auto& p : projectiles) {
         p.life -= dt;
@@ -878,21 +866,20 @@ void Game::updateProjectiles(float dt) {
         else test(player);
         if (victim) {
             vec3 hp = p.pos + dir * tHit;
-            if (p.type == 1) explode(hp, p.damage);
+            if (p.type == 1) explode(hp, p.damage, blastRule(p));
             else {
-                if (p.fromPlayer) heroStrikes(*victim, p.type == 2 ? rpg::ACT_BOLT : rpg::ACT_BOW, p.damage, p.pos - dir, p.type == 2 ? 3.5f : 2.5f);
+                if (p.fromPlayer && p.spell >= 0) spellStrikes(*victim, p);
+                else if (p.fromPlayer) heroStrikes(*victim, rpg::ACT_BOW, hero == HERO_THIEF && !victim->aware, p.pos - dir, 2.5f);
                 else { foeWhich = p.kind >= AK_COUNT ? 1 : -1; damageActor(*victim, p.damage, p.pos - dir, 2.5f, p.kind); foeWhich = -1; }
-                if (p.type == 2) { burst(hp, 22, vec3(1.0f, 0.45f, 0.1f), 4.f, 6.f, 0.03f, 0.5f); flashes.push_back({ hp, 6.f, vec3(6, 2.6f, 0.7f) }); }
+                if (p.type == 2) { burst(hp, 22, boltColor(p), 4.f, 6.f, 0.03f, 0.5f); flashes.push_back({ hp, 6.f, boltColor(p) * 6.f }); }
             }
             p.life = 0;
         } else if (h.hit) {
-            if (p.type == 1) { explode(h.pos - dir * 0.05f, p.damage); p.life = 0; }
-            else if (p.type == 2) {            // a fire bolt scorches what burns and splashes those standing close
-                burst(h.pos, 22, vec3(1.0f, 0.45f, 0.1f), 4.f, 6.f, 0.03f, 0.5f);
-                flashes.push_back({ h.pos, 6.f, vec3(6, 2.6f, 0.7f) });
+            if (p.type == 1) { explode(h.pos - dir * 0.05f, p.damage, blastRule(p)); p.life = 0; }
+            else if (p.type == 2) {            // a missile of force or acid that found no one: it marks what it struck
+                burst(h.pos, 22, boltColor(p), 4.f, 6.f, 0.03f, 0.5f);
+                flashes.push_back({ h.pos, 6.f, boltColor(p) * 6.f });
                 if (worldWritable) destruction.cut(h.pos, 3.0f, CUT_WOOD | CUT_PLANT | CUT_LEAF | CUT_SOIL, true);
-                fire.ignite(h.pos, 0.3f);
-                for (auto& e : enemies) if (e.alive && distance(e.pos + vec3(0, defs[e.kind].height * 0.5f, 0), h.pos) < 1.3f) damageActor(e, p.damage * 0.5f, h.pos, 2.f);
                 p.life = 0;
             } else {
                 CutClass cc = cutClass(h.mat);     // arrows splinter wood and dig into soil, stone stops them
@@ -908,9 +895,9 @@ void Game::updateProjectiles(float dt) {
                 if (cc == CC_PLANT || cc == CC_LEAF) destruction.cut(p.pos, 1.8f, CUT_PLANT | CUT_LEAF);
             }
             if (p.type >= 1 && particles.size() < 4000)
-                particles.push_back({ p.pos + vec3(frand(-0.1f, 0.1f), frand(-0.1f, 0.1f), frand(-0.1f, 0.1f)) * (p.type == 2 ? 0.5f : 1.f), vec3(0, 0.5f, 0), vec3(1.0f, 0.4f, 0.08f), 0.35f, 0.35f, p.type == 2 ? 0.03f : 0.05f, 5.f, -1.f });
+                particles.push_back({ p.pos + vec3(frand(-0.1f, 0.1f), frand(-0.1f, 0.1f), frand(-0.1f, 0.1f)) * (p.type == 2 ? 0.5f : 1.f), vec3(0, 0.5f, 0), p.type == 2 ? boltColor(p) : vec3(1.0f, 0.4f, 0.08f), 0.35f, 0.35f, p.type == 2 ? 0.03f : 0.05f, 5.f, -1.f });
         }
-        if (p.type == 1 && p.life <= 0 && !victim && !h.hit) explode(p.pos, p.damage);
+        if (p.type == 1 && p.life <= 0 && !victim && !h.hit) explode(p.pos, p.damage, blastRule(p));
     }
     projectiles.erase(std::remove_if(projectiles.begin(), projectiles.end(), [](const Projectile& p) { return p.life <= 0; }), projectiles.end());
 }
@@ -1266,6 +1253,8 @@ FrameParams Game::frameParams(float aspect) {
         float k = mix(1.0f, 0.25f, sky);
         p.lights.push_back({ player.pos + vec3(0, 1.3f, 0) + yawDir(player.yaw) * 0.3f, 9.f, vec3(2.2f, 1.5f, 0.8f) * k * (0.93f + 0.07f * std::sin(time * 11.f)) });
     }
+    if (magic.lightT > 0 && ail.darkT <= 0 && (magic.lightPlaced ? distance(magic.lightPos, camPos) < 60.f : (!overrideCam && !flyMode)))      // the light spell: brighter and wider than the lantern
+        p.lights.push_back({ magic.lightPlaced ? magic.lightPos : player.pos + vec3(0, 1.9f, 0) + yawDir(player.yaw) * 0.25f, magic.lightRange, vec3(2.6f, 2.7f, 3.0f) * mix(1.0f, 0.3f, sky) });
     if ((overrideCam || flyMode) && sky < 0.5f) p.lights.push_back({ camPos, 10.f, vec3(1.6f, 1.2f, 0.8f) * (1.f - sky) });
     for (auto& pr : projectiles) if (pr.type >= 1 && p.lights.size() < 8) p.lights.push_back({ pr.pos, pr.type == 2 ? 6.f : 9.f, pr.type == 2 ? vec3(4, 1.7f, 0.5f) : vec3(7, 3, 0.8f) });
     for (auto& f : flashes) if (p.lights.size() < 8) p.lights.push_back(f);
@@ -1446,7 +1435,7 @@ void Game::drawEntities() {
             drawActor(a, heroDefs[k]);
         }
     }
-    if (!choosing) drawActor(player);
+    if (!choosing) { drawActor(player); drawImages(); }
     { double t0 = glfwGetTime(); int nv = 0; std::vector<Actor*> vis; for (auto& e : enemies) if (!e.removed && !(variant & 1024) && inView(e)) vis.push_back(&e);
       static double acc = 0, worst = 0; static int fr = 0; double dtv = (glfwGetTime() - t0) * 1000; acc += dtv; worst = std::max(worst, dtv); (void)nv;
       if (++fr % 120 == 0 && getenv("VX_UPLOADS")) { printf("[inview] %.3f ms avg, %.3f worst, %zu visible\n", acc / 120, worst, vis.size()); acc = worst = 0; }
@@ -1491,10 +1480,10 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     if (overrideCam) return;
     if (choosing) {
         static const char* blurb[HERO_COUNT][2] = {
-            { "SWORD AND BOW, WITH A FIREBALL IN RESERVE", "LEFT CLICK SWORD   RIGHT CLICK BOW   Q FIREBALL" },
-            { "FIRE FROM THE STAFF, AS FAST AS YOU CAN CAST", "HOLD LEFT CLICK FIRE BOLTS   RIGHT CLICK OR Q GREAT FIREBALL" },
-            { "TWO DAGGERS OR A BOW. FAST, AND DEADLY FROM BEHIND", "HOLD LEFT CLICK DAGGERS   RIGHT CLICK BOW   Q THREE ARROWS AT ONCE" },
-            { "ARMOR, SHIELD AND HAMMER. SLOW TO FALL", "LEFT CLICK HAMMER   HOLD RIGHT CLICK SHIELD   Q HEALING PRAYER" },
+            { "SWORD AND BOW, MASTERY AND GRIT, AND A FLASK OF BURNING OIL", "LEFT CLICK SWORD   RIGHT CLICK BOW   1 OR Q OIL FLASK" },
+            { "SPELLS: EACH ONE A ROLL OF THE DICE, AND LOST FOR A WHILE IF IT FAILS", "HOLD LEFT CLICK MAGIC MISSILE   NUMBER KEYS CAST THE OTHER SPELLS" },
+            { "TWO DAGGERS OR A BOW. FAST, AND DEADLY FROM THE SHADOWS", "HOLD LEFT CLICK DAGGERS   RIGHT CLICK BOW   1 VOLLEY   2 HIDE" },
+            { "ARMOR, SHIELD AND HAMMER, AND THE SPELLS OF A GOD", "LEFT CLICK HAMMER   HOLD RIGHT CLICK SHIELD   NUMBER KEYS PRAY" },
         };
         float cx = fbW * 0.5f;
         const char* title = "CHOOSE YOUR HERO";
@@ -1544,14 +1533,13 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     r->hudRect(bx, by, bw * clamp(player.hp / defs[AK_PLAYER].maxHp, 0.f, 1.f), bh, vec4(0.8f, 0.12f, 0.1f, 0.95f));
     snprintf(buf, sizeof(buf), "HP %d/%d", (int)std::max(0.f, std::ceil(player.hp / rpg::kHpScale)), sheet().maxHp);
     r->hudText(bx + 3 * s, by + s, s, buf, vec4(1));
-    r->hudRect(bx - s, by + 12 * s - s, bw * 0.6f + 2 * s, 4 * s + 2 * s, vec4(0, 0, 0, 0.6f));
-    r->hudRect(bx, by + 12 * s, bw * 0.6f * (1.f - fireCooldown / fireCooldownMax), 4 * s, fireCooldown > 0 ? vec4(0.5f, 0.3f, 0.1f, 0.9f) : vec4(1.0f, 0.55f, 0.1f, 0.95f));
-    static const char* qName[HERO_COUNT] = { "FIREBALL (Q)", "GREAT FIREBALL (Q)", "VOLLEY (Q)", "HEALING PRAYER (Q)" };
-    r->hudText(bx + bw * 0.6f + 5 * s, by + 11 * s, s, qName[hero], vec4(1, 0.8f, 0.5f, 0.9f));
+    snprintf(buf, sizeof(buf), "AC %d", heroArmor());
+    r->hudText(bx + bw + 5 * s, by + s, s, buf, vec4(0.8f, 0.9f, 1, 0.95f));
+    if (!sheetOpen) drawBar(fbW, fbH, s);
     if (sheet().level >= rpg::kMaxLevel) snprintf(buf, sizeof(buf), "%s  LEVEL %d", defs[AK_PLAYER].name, sheet().level);
     else snprintf(buf, sizeof(buf), "%s  LEVEL %d  XP %d/%d", defs[AK_PLAYER].name, sheet().level, sheet().xp, sheet().xpToNext());
     r->hudText(bx, by - 12 * s, s * 1.2f, buf, vec4(1, 0.85f, 0.4f, 0.9f));
-    if (!sheet().pending.empty() && !sheetOpen && std::fmod(time, 1.2f) < 0.9f) r->hudText(bx, by - 24 * s, s * 1.2f, "A TALENT TO CHOOSE: PRESS P", vec4(0.6f, 1, 0.6f, 1));
+    if (!sheet().pending.empty() && !sheetOpen && std::fmod(time, 1.2f) < 0.9f) r->hudText(bx, by - 24 * s, s * 1.2f, (sheet().pending.front().options[0].type == rpg::FX_LEARN_SPELL ? "A SPELL TO LEARN: PRESS P" : "A TALENT TO CHOOSE: PRESS P"), vec4(0.6f, 1, 0.6f, 1));
     drawSheet(fbW, fbH, s);
     snprintf(buf, sizeof(buf), "KILLS %d   ENEMIES LEFT %d", kills, (int)std::count_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.alive; }));
     r->hudText(fbW - Renderer::textWidth(buf, s) - 10 * s, fbH - 16 * s, s, buf, vec4(1, 1, 1, 0.9f));
@@ -1563,10 +1551,10 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     if (helpT > 0) {
         const char* lines[] = {
             "WASD MOVE   MOUSE LOOK   SHIFT SPRINT   SPACE JUMP   CTRL/C DODGE ROLL",
-            hero == HERO_WIZARD ? "HOLD LEFT CLICK FIRE BOLTS   RIGHT CLICK OR Q GREAT FIREBALL   H CHANGE HERO" :
-            hero == HERO_THIEF ? "HOLD LEFT CLICK DAGGERS   HOLD RIGHT CLICK DRAW BOW   Q THREE ARROWS   H CHANGE HERO" :
-            hero == HERO_PRIEST ? "LEFT CLICK HAMMER   HOLD RIGHT CLICK RAISE SHIELD   Q HEALING PRAYER   H CHANGE HERO" :
-            "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   Q FIREBALL   H CHANGE HERO",
+            hero == HERO_WIZARD ? "HOLD LEFT CLICK MAGIC MISSILE   NUMBER KEYS CAST THE SPELLS BELOW (Q OR RIGHT CLICK = 2)   H CHANGE HERO" :
+            hero == HERO_THIEF ? "HOLD LEFT CLICK DAGGERS   HOLD RIGHT CLICK DRAW BOW   1 OR Q THREE ARROWS   2 HIDE   H CHANGE HERO" :
+            hero == HERO_PRIEST ? "LEFT CLICK HAMMER   HOLD RIGHT CLICK RAISE SHIELD   NUMBER KEYS PRAY (Q HEALS)   H CHANGE HERO" :
+            "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   1 OR Q OIL FLASK   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
             "L LANTERN   TAB FREE CAMERA   [ ] MOVE SUN   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
             "P CHARACTER SHEET   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
