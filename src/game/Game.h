@@ -69,6 +69,9 @@ struct Actor {
     int spot = -1;                         // the encounter spot it belongs to
     float trickT = 0, hideT = 0, size = 1; // time to its next trick, time left unseen, how much it has grown
     bool provoked = false, shooting = false, raged = false;
+    // creatures of a random encounter (Wilderness.cpp); their spot is kWildSpot or below, one number per band
+    bool friendly = false, wary = false, noTreasure = false;   // how the band took to the hero; half carry no treasure
+    float notice = 1.f;                    // how far it notices the hero, by what it was doing
     // what the hero's spells and oil have done to it (Abilities.cpp)
     float sleepT = 0, heldT = 0;           // asleep until hurt; held fast while the caster keeps focus
     float dotT = 0, dotTick = 0;           // acid or burning oil: time left, and time to the next round's damage
@@ -209,6 +212,16 @@ private:
     void creatureTouch(Actor& a, float hpBefore);          // what its blow does beyond the wound
     void updateSwimmer(Actor& a, float dt);
     void updateEncounters(float dt);
+    // Travel over the open land (Wilderness.cpp): the clock, the checks hex by hex, the town's peace.
+    static constexpr int kWildSpot = -2;
+    void updateTravel(float dt);
+    void drawTravelHud(int fbW, int fbH, float s);
+    bool inTown(glm::vec3 p, float margin) const;
+    float hourSeconds() const;
+    float travelHours = 8.f, sinceCheck = 0, travelTickT = 0;
+    int hexNow = -1, wildSerial = 0, travelChecks = 0, travelMet = 0;
+    int hudTerrain = 0, hudDanger = 0; bool hudAbroad = false, hudTown = false, wasInTown = false;
+    bool heroSafe = false;                 // the hero is inside the town walls: nothing notices or attacks them
     void updateAilments(float dt);
     Actor& spawnCreature(int kind, glm::vec3 p, int spot);
     bool heroSaves(int ability, int dc);

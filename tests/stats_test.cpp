@@ -1,6 +1,7 @@
 // Checks of the character rules that need no window: build target voxel_stats_test.
 #include "game/Stats.h"
 #include "game/Bestiary.h"
+#include "game/Travel.h"
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
@@ -115,6 +116,38 @@ int main() {
         Rng r2; int hits = 0;
         for (int i = 0; i < 2000; ++i) { Roll a = foeAttack(actorKind(creatureByName("WIGHT")), 12, r2, 0); if (!a.miss) { ++hits; CHECK(a.damage >= 10 && a.damage <= 200); } }
         CHECK(hits > 1000 && hits < 1500);
+    }
+    // travel: every line of the encounter tables names creatures the game has and keeps to its range of the d100
+    {
+        for (int t = 0; t < TE_COUNT; ++t) {
+            int prev = 0;
+            CHECK(tableLines(t) >= 10);
+            for (int i = 0; i < tableLines(t); ++i) {
+                int lo, hi; const char* a; const char* b;
+                CHECK(tableLine(t, i, lo, hi, a, b));
+                CHECK(lo > prev && hi >= lo && hi <= 97);
+                prev = hi;
+                CHECK(creatureByName(a) >= 0);
+                if (b) CHECK(creatureByName(b) >= 0);
+            }
+        }
+        CHECK(checkHours(DG_SAFE) == 0 && checkHours(DG_UNSAFE) == 3 && checkHours(DG_RISKY) == 2 && checkHours(DG_DEADLY) == 1);
+        Rng tr; int ones = 0, dist[3] = { 0, 0, 0 }, hostile = 0, noTreasure = 0, met = 0, undeadCalm = 0;
+        for (int i = 0; i < 6000; ++i) if (encounterCheck(tr)) ++ones;
+        CHECK(ones > 850 && ones < 1150);                                         // one check in six
+        for (int i = 0; i < 6000; ++i) {
+            Encounter e;
+            if (!rollEncounter(i % TE_COUNT, tr, 0, e)) continue;
+            ++met; ++dist[e.distance];
+            CHECK(e.bands >= 1 && e.bands <= 4);
+            for (int k = 0; k < e.bands; ++k) { CHECK(e.band[k].creature >= 0 && e.band[k].count >= 1 && e.band[k].count <= 40); if (creature(e.band[k].creature).foe.undead && e.attitude != AT_HOSTILE) ++undeadCalm; }
+            if (e.attitude == AT_HOSTILE) ++hostile;
+            if (!e.treasure) ++noTreasure;
+        }
+        CHECK(met > 5900 && undeadCalm == 0);
+        CHECK(dist[DI_CLOSE] > met / 6 - 150 && dist[DI_CLOSE] < met / 6 + 150 && dist[DI_NEAR] > met / 2 - 200 && dist[DI_NEAR] < met / 2 + 200);
+        CHECK(hostile > met * 38 / 100 && hostile < met * 48 / 100);              // 2d6 of 6 or less is 15 in 36; the undead add a little
+        CHECK(noTreasure > met * 45 / 100 && noTreasure < met * 55 / 100);
     }
     // save and load
     Party p; p.create(rng);

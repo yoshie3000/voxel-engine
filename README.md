@@ -14,10 +14,13 @@ Three rules drive the design:
 ![Cave mouth](docs/cave_mouth.png)
 ![Crystal grotto](docs/crystal_grotto.png)
 
-The demo is a 307 m x 307 m land, 112 m from its deepest cave to the sky (12288 x 4480 x 12288 voxels, about
-14 million stored bricks, paged from disk around the hero), and **every seed gives a different one**: `--seed N`
+The demo is a 435 m x 435 m land, 112 m from its deepest cave to the sky (17408 x 4480 x 17408 voxels, about
+27 million stored bricks, paged from disk around the hero), and **every seed gives a different one**: `--seed N`
 decides where everything lies, how the ground rolls and what grows on it.
-Five things are in every land, placed by the generator where they fit:
+Six things are in every land, placed by the generator where they fit:
+
+* **The town:** a walled town with a gatehouse, a market square, an inn, a chapel, a smithy and cottages. The
+  hero starts here, and nothing hostile comes inside the walls.
 
 * **The castle:** curtain wall, corner towers, gatehouse, a keep with a furnished hall, a yard with a well, market
   stall and stable. It stands in a moat fed by a river whose water visibly flows; a road with lamp posts leads over a
@@ -29,7 +32,7 @@ Five things are in every land, placed by the generator where they fit:
   a crypt and a guard room; a second stair to a landing, a pillared chapel of bones and a prison; a third to a
   vestibule and the deep hall, where a troll sits on a hoard among glowing runes.
 
-* **Towers to climb:** five to seven of them, a track leading to each door. Round watchtowers with a beacon on
+* **Towers to climb:** eight to eleven of them, a track leading to each door. Round watchtowers with a beacon on
   the battlements, square keeps, and wizards' spires with a crystal in the room under the roof. Every floor is
   a room; flights of wooden steps change sides from floor to floor up to the roof.
 * **The dwarven city under the mountain.** A gate in a cliff, a pillared gate hall, and a great stair of 150
@@ -39,7 +42,7 @@ Five things are in every land, placed by the generator where they fit:
   road, a bare span over the lava, and natural caves with glowing fungi and crystals).
 
 Around them the generator lays out the river (in at one edge of the land, round the moat, on into a marshy lake with
-reed beds, islands, a jetty and a fisher's hut, and out again), woodland, meadows and heather moor, three to seven rocky
+reed beds, islands, a jetty and a fisher's hut, and out again), woodland, meadows and heather moor, six to eleven rocky
 tors, a stone circle with a goblin camp beside it, and the roads that join it all up. Where a road has to cross the
 river there is a ford.
 
@@ -60,7 +63,9 @@ attack rolls behind every blow. Creatures drop treasure, and treasure is what ea
 [docs/STATS.md](docs/STATS.md).
 
 Eighty-six kinds of creature live in the land, and the deeper you go the worse they get: see
-[docs/CREATURES.md](docs/CREATURES.md).
+[docs/CREATURES.md](docs/CREATURES.md). The castle, the towers, the dungeon, the caves and the dwarven city are
+crowded with them; on the open land between, what you meet is rolled hex by hex as you travel: see
+[docs/TRAVEL.md](docs/TRAVEL.md).
 
 | Hero | Left click | Right click | Number keys (the hot bar) |
 |---|---|---|---|

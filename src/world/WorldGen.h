@@ -1,6 +1,7 @@
 #pragma once
 // Procedural "forest + cave system" demo world.
 #include "world/VoxelWorld.h"
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,9 @@ struct EncounterSpot {
     uint8_t site;       // ES_LAND ...
     uint8_t flags;      // ES_WATER ...
 };
-enum : uint8_t { ES_LAND = 0, ES_DUNGEON = 1, ES_CAVE = 2, ES_TOWER = 3, ES_CITY = 4 };
+enum : uint8_t { ES_LAND = 0, ES_DUNGEON = 1, ES_CAVE = 2, ES_TOWER = 3, ES_CITY = 4,
+                 ES_CASTLE = 5,      // tier 1 the yard and the grounds, 2 the wall walk, 3 the keep
+                 ES_TOWN = 6 };      // nobody hostile: tier 1 townsfolk, 2 the watch
 enum : uint8_t { ES_WATER = 1,       // water within a few meters (swimmers)
                  ES_HIGH = 2,        // ceiling at least 4 m up (flyers)
                  ES_LARGE = 4,       // a large room (packs)
@@ -39,10 +42,34 @@ struct WorldInfo {
     std::vector<glm::vec3> benchCity;                          // camera route through the dwarven city
     std::vector<glm::vec3> benchForest, benchCastle, benchSouth;   // camera routes for --benchmark
     int benchCaveStart = 0, benchDungeonStart = 0;             // index of the first point underground
+    // The walled town where the hero starts (spawn lies in its square). townHalf = 0: this land has none.
+    glm::vec3 town{0}; float townHalf = 0;
+    glm::vec3 camp{0};                                         // outside the town gate, where the road to the caves begins
+    // The land outside the walls is divided into hexes for travel (game/Travel.cpp). Rows of pointy-topped hexes,
+    // hexAcross meters from flat side to flat side; every second row is shifted by half a hex.
+    float hexAcross = 64.f; int hexCols = 0, hexRows = 0;
+    std::vector<uint8_t> hexes;                                // terrain (HT_) in the low four bits, danger (HD_) above
+    glm::vec2 hexCentre(int col, int row) const { return glm::vec2((col + ((row & 1) ? 0.5f : 0.f)) * hexAcross, row * hexAcross * 0.8660254f); }
+    int hexAt(float x, float z) const {                        // index into hexes, or -1
+        if (hexes.empty()) return -1;
+        int r0 = (int)std::floor(z / (hexAcross * 0.8660254f) + 0.5f), best = -1; float bd = 1e30f;
+        for (int r = r0 - 1; r <= r0 + 1; ++r) {
+            if (r < 0 || r >= hexRows) continue;
+            int c0 = (int)std::floor(x / hexAcross - ((r & 1) ? 0.5f : 0.f) + 0.5f);
+            for (int c = c0 - 1; c <= c0 + 1; ++c) {
+                if (c < 0 || c >= hexCols) continue;
+                glm::vec2 d = hexCentre(c, r) - glm::vec2(x, z); float dd = d.x * d.x + d.y * d.y;
+                if (dd < bd) { bd = dd; best = r * hexCols + c; }
+            }
+        }
+        return best;
+    }
 };
+enum : uint8_t { HT_GRASSLAND = 0, HT_FOREST, HT_SWAMP, HT_RIVER, HT_MOUNTAIN, HT_COUNT };
+enum : uint8_t { HD_SAFE = 0, HD_UNSAFE, HD_RISKY, HD_DEADLY };
 
 namespace worldgen {
-constexpr int kVersion = 16;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 17;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 // The voxel grid reaches this far below the generator's y = 0 (see WorldGen.cpp). Multiple of 64.

@@ -42,7 +42,7 @@ void buildTowers(WorldInfo& info, uint32_t seed) {
                 else { k.crate(-3.9f, y, 1.6f, 0.4f); k.crate(-3.9f, y, 0.75f, 0.3f); k.box(BS_HAY, 0, -4.4f, y, -2.6f, -3.2f, y + 0.5f, -0.9f); }
             }
             for (int f = 0; f < F; ++f) k.sconce(-I + 0.15f, f * FH + 1.6f, (f & 1) ? -2.6f : 2.6f);
-            for (int f = 0; f < F; ++f) k.spot(1.2f, f * FH, 0, f + 1, ES_TOWER, 0);
+            for (int f = 0; f < F; ++f) { k.spot(1.2f, f * FH, 0, f + 1, ES_TOWER, 0); k.spot(-2.2f, f * FH, (f & 1) ? 1.4f : -1.4f, f + 1, ES_TOWER, 0); }
             k.spot(0, H, 0, F + 1, ES_TOWER, ES_HIGH);
             k.brazier(-3.6f, H, (F & 1) ? -3.6f : 3.6f, 0.5f, 1.1f);
         } else {
@@ -69,7 +69,7 @@ void buildTowers(WorldInfo& info, uint32_t seed) {
             s0 = 0.65f; s1 = 1.75f;
             const float d = Ri * 0.69f;
             for (int f = 0; f < F; ++f) k.sconce(-d, f * FH + 1.6f, (f & 1) ? -d : d);
-            for (int f = 0; f < F; ++f) k.spot(0, f * FH, ((f & 1) ? -1.f : 1.f) * (Ri - 1.2f), f + 1, ES_TOWER, 0);
+            for (int f = 0; f < F; ++f) { k.spot(0, f * FH, ((f & 1) ? -1.f : 1.f) * (Ri - 1.2f), f + 1, ES_TOWER, 0); k.spot(-(Ri - 0.9f), f * FH, 0, f + 1, ES_TOWER, 0); }
             if (mage) {
                 for (int f = 0; f < F - 1; ++f) k.box(BS_SHELF, 0, -Ri + 0.12f, f * FH, -0.6f, -Ri + 0.5f, f * FH + 2.1f, 0.6f);
                 // the top room: a crystal on a pedestal, shelves, a desk

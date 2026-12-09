@@ -30,7 +30,7 @@ Foliage is the largest share of the stored bricks.
 
 ## Paging (`WorldStream`)
 
-The land is far larger than what fits in memory at full detail (about 14 million bricks, 7 to 8 GB), so only the
+The land is far larger than what fits in memory at full detail (about 27 million bricks, 15 GB), so only the
 surroundings of the camera are held in full.
 
 * The land is cut into **regions**: columns of 16 x 16 coarse cells (25.6 m), each in two layers (what lies deep
@@ -67,8 +67,10 @@ with rejection sampling against what is already there:
 * the cave hill and the frame of the cave system: a rotation, an optional mirror and a slow warp that bends the
   tunnels (`Plan::caveToWorld`). Every tunnel and hall must stay clear of the water and the castle;
 * the abbey, with dry ground over the first dungeon level and no cave in the way of any level;
-* the camp where the hero starts, the stone circle, three to seven tors, the paddock and the graveyard;
-* five to seven towers at least 55 m apart, the first within 85 m of the camp, each with a track to the
+* the walled town where the hero starts (48 m square, on ground clear of water, caves and halls, its gate turned
+  toward the caves) with a camp outside the gate where the road begins, then the stone circle, six to eleven
+  tors, the paddock and the graveyard;
+* eight to eleven towers at least 55 m apart, the first within 85 m of the camp, each with a track to the
   nearest road and its door turned toward it;
 * the roads, as cheapest routes over a 1.6 m grid (slope, obstacles and a noise term that makes them wander):
   camp to cave mouth, then branches to the castle bridge, the abbey door and the stone circle. A road crosses

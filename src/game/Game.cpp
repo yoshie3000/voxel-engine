@@ -57,7 +57,10 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
 void Game::spawnAll() {
     enemies.clear(); projectiles.clear(); particles.clear();
     respawnPlayer();
-    if (opt.gallery) {       // one of each creature in a row, standing still, for looking at the models
+    if (opt.gallery) {       // one of each creature in a row, standing still, for looking at the models (on the open ground outside the town)
+        const vec3 spawn0 = info->spawn;
+        struct Back { WorldInfo* i; vec3 s; ~Back() { i->spawn = s; } } back{ info, spawn0 };
+        if (info->townHalf > 0) info->spawn = info->camp;
         float gx = info->spawn.x - 2.6f;
         for (int k = 0; k < AK_COUNT; ++k) {
             Actor a; a.kind = (ActorKind)k; a.hp = defs[k].maxHp; a.yaw = 3.14159f;
@@ -95,6 +98,7 @@ void Game::spawnAll() {
         enemies.push_back(a);
     };
     for (auto& p : info->trollSpawns) add(AK_TROLL, p);
+    travelHours = 8.f; sinceCheck = 0; hexNow = -1; travelChecks = travelMet = 0; wasInTown = false;
     // Everything else is met at the land's encounter spots, as the hero comes near them (updateEncounters).
     spots.assign(info->encounters.size(), SpotState());
     ail = Ailments();
@@ -187,6 +191,8 @@ void Game::burst(vec3 pos, int n, vec3 color, float speed, float emissive, float
 void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind) {
     if (!a.alive) return;
     if (&a == &player && (player.rollT >= 0 || overrideCam || choosing)) return;
+    // the peace of the town holds both ways: its people cannot be harmed
+    if (&a != &player && a.spot >= 0 && a.spot < (int)info->encounters.size() && info->encounters[a.spot].site == ES_TOWN) return;
     if (&a == &player) {
         if (foeKind != kNoRoll) { dmg = defendRoll(foeKind); if (dmg <= 0) return; }
         knock *= sheet().knockScale();
@@ -205,7 +211,7 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
     a.aware = true;
     if (&a != &player) {             // struck: it fights back, and so do its fellows
         a.provoked = true; a.sleepT = 0;
-        if (a.spot >= 0 && dmg > 0) for (auto& e : enemies) if (e.spot == a.spot && e.alive) { e.provoked = true; if (distance(e.pos, a.pos) < 14.f) e.aware = true; }
+        if ((a.spot >= 0 || a.spot <= kWildSpot) && dmg > 0) for (auto& e : enemies) if (e.spot == a.spot && e.alive) { e.provoked = true; if (distance(e.pos, a.pos) < 14.f) e.aware = true; }
         if (a.hp <= 0 && being && (being->traits & rpg::TR_RELENTLESS) && dice.die(20) + being->foe.mod[rpg::CON] >= 15) {
             a.hp = rpg::kHpScale;        // the dead thing will not lie down
             burst(a.pos + vec3(0, defs[a.kind].height * 0.6f, 0), 12, vec3(0.3f, 0.5f, 0.2f), 2.f, 1.f, 0.03f, 0.6f);
@@ -555,7 +561,10 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
     Actor& p = player;
     Actor* tgt = nullptr; float best = 16.f;
     for (auto& e : enemies) {
-        if (!e.alive) continue;
+        if (!e.alive || heroSafe) continue;
+        // leave alone what leaves the hero alone: townsfolk, gentle creatures and bands that did not turn hostile
+        if (e.spot >= 0 && e.spot < (int)info->encounters.size() && info->encounters[e.spot].site == ES_TOWN) continue;
+        if (!e.provoked && !e.aware) { const rpg::Creature* c = rpg::creatureOf(e.kind); if (e.friendly || (c && (c->traits & rpg::TR_PEACEFUL))) continue; }
         float d = distance(e.pos, p.pos);
         if (d < best && (e.aware || d < 9.f)) {
             if (d > 3.f) {      // only chase what can be seen: rock in the way means there is no straight path either
@@ -640,7 +649,8 @@ void Game::updateEnemy(Actor& a, float dt) {
     if (foeHelpless(a, dt)) return;
     a.trickT = std::max(0.f, a.trickT - dt); a.hideT = std::max(0.f, a.hideT - dt);
     const rpg::Creature* being = def.creature >= 0 ? &rpg::creature(def.creature) : nullptr;
-    const bool calm = being && (being->traits & rpg::TR_PEACEFUL) && !a.provoked;
+    const bool calm = heroSafe || (being && ((being->traits & rpg::TR_PEACEFUL) || a.friendly) && !a.provoked);
+    if (heroSafe) a.aware = false;
     const bool lurks = being && (being->traits & (rpg::TR_STATUE | rpg::TR_AMBUSH | rpg::TR_ROOTED));
     if (def.swims) { updateSwimmer(a, dt); return; }
     if (def.flying) { updateBat(a, dt); return; }
@@ -659,8 +669,8 @@ void Game::updateEnemy(Actor& a, float dt) {
         }
         if (a.aiTimer <= 0) {
             a.aiTimer = 0.25f;
-            if (los && !calm && dist < (a.kind == AK_SKELETON ? 22.f : (lurks ? (being->traits & rpg::TR_STATUE ? 4.5f : 8.f) : 15.f))) {
-                if (!a.aware && a.spot >= 0) for (auto& e : enemies) if (e.spot == a.spot && e.alive && !e.aware && distance(e.pos, a.pos) < 12.f) e.aware = true;     // one sees, all know
+            if (los && !calm && dist < a.notice * (a.kind == AK_SKELETON ? 22.f : (lurks ? (being->traits & rpg::TR_STATUE ? 4.5f : 8.f) : 15.f))) {
+                if (!a.aware && (a.spot >= 0 || a.spot <= kWildSpot)) for (auto& e : enemies) if (e.spot == a.spot && e.alive && !e.aware && distance(e.pos, a.pos) < 12.f) e.aware = true;     // one sees, all know
                 a.aware = true;
             }
             if (a.aware && dist > 30.f) a.aware = false;
@@ -760,7 +770,8 @@ void Game::updateBat(Actor& a, float dt) {
         bool los = false;
         if (playerOk && dist < 16.f) { RayHit h = world->raycast(a.pos, to, dist, true); los = !h.hit; }
         const rpg::Creature* being = def.creature >= 0 ? &rpg::creature(def.creature) : nullptr;
-        if (los && dist < 13.f && !(being && (being->traits & rpg::TR_PEACEFUL) && !a.provoked)) a.aware = true;
+        if (los && dist < 13.f * a.notice && !heroSafe && !(being && ((being->traits & rpg::TR_PEACEFUL) || a.friendly) && !a.provoked)) a.aware = true;
+        if (heroSafe) { a.aware = false; a.mode = 0; }
         if (being && a.aware && los) { vec3 w(0); float sp = 0; creatureThinks(a, 0.3f, los, length(vec2(to.x, to.z)), to, w, sp); }
         if (a.aware && (!playerOk || dist > 26.f || distance(a.pos, a.home) > 34.f)) { a.aware = false; a.mode = 0; }
     }
@@ -1020,6 +1031,11 @@ void Game::update(float dt) {
         botLogT -= dt;
         if (botLogT <= 0) {
             botLogT = getenv("VX_BOTLOG") ? 0.5f : 5.f;
+            if (getenv("VX_BOTLOG")) {
+                const Actor* near = nullptr; float nd = 1e9f;
+                for (auto& e : enemies) if (e.alive && distance(e.pos, player.pos) < nd) { nd = distance(e.pos, player.pos); near = &e; }
+                if (near) printf("[bot] nearest: %s at %.1f m (%.1f %.1f %.1f)%s%s\n", defs[near->kind].name, nd, near->pos.x, near->pos.y, near->pos.z, near->aware ? " aware" : "", near->provoked ? " provoked" : "");
+            }
             printf("[bot] t=%.0fs pos=(%.1f %.1f %.1f) hp=%.0f kills=%d deaths=%d waypoint=%d enemies=%zu bricks=%zu\n", time, player.pos.x, player.pos.y, player.pos.z,
                    player.hp, kills, botDeaths, botWaypoint, enemies.size(), world->brickCount());
             for (auto& e : enemies) if (e.alive && distance(e.pos, player.pos) < 8.f)
@@ -1028,7 +1044,7 @@ void Game::update(float dt) {
         }
     }
 
-    if (!opt.gallery && !choosing && !sheetOpen) { updateEncounters(dt); updateAilments(dt); }
+    if (!opt.gallery && !choosing && !sheetOpen) { updateEncounters(dt); updateTravel(dt); updateAilments(dt); }
     // fixed-size simulation steps
     float remaining = dt;
     while (remaining > 1e-5f) {
@@ -1478,6 +1494,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     }
     if (!status.empty()) r->hudText(fbW * 0.5f - Renderer::textWidth(status, s * 2) * 0.5f, 26 * s, s * 2, status, vec4(1, 0.9f, 0.5f, 1));
     if (overrideCam) return;
+    if (!choosing && !opt.gallery) drawTravelHud(fbW, fbH, s);
     if (choosing) {
         static const char* blurb[HERO_COUNT][2] = {
             { "SWORD AND BOW, MASTERY AND GRIT, AND A FLASK OF BURNING OIL", "LEFT CLICK SWORD   RIGHT CLICK BOW   1 OR Q OIL FLASK" },

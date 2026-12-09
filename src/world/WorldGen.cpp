@@ -152,6 +152,10 @@ float terrainHeight(float x, float z, float* hillOut = nullptr) {
     }
     float dp = distToPath(vec2(x, z));
     h -= 0.07f * (1.f - smoothstep(0.8f, 1.6f, dp)) * (1.f - hill);
+    if (gTowerFlat && gPlan.hasTown) {
+        float dT = gPlan.townBox(x, z);
+        if (dT < 9.f) h = mix(h, gPlan.townY, 1.f - smoothstep(1.f, 9.f, dT));
+    }
     if (hillOut) *hillOut = hill;
     vec2 p(x, z);
     // the ground over the caves that run out from under the hill is kept thick enough to roof them
@@ -427,7 +431,7 @@ uint8_t planks(int across, int along, int y) {
 
 enum BoxStyle : uint8_t { BS_PLAIN, BS_PLANKS_X, BS_PLANKS_Z, BS_CRATE, BS_HAY, BS_BANNER, BS_THATCH, BS_AWNING, BS_GRID, BS_DOOR, BS_WINDOW, BS_PAVED, BS_MASON, BS_PLANKS_Y,
                           BS_DUNGEON, BS_DFLOOR, BS_COFFIN, BS_RUIN,
-                          BS_DWARF, BS_DWFLOOR, BS_DWTRIM, BS_ARCH, BS_LAVA, BS_MAGE, BS_SHELF, BS_ANVIL };
+                          BS_DWARF, BS_DWFLOOR, BS_DWTRIM, BS_ARCH, BS_LAVA, BS_MAGE, BS_SHELF, BS_ANVIL, BS_TIMBER };
 enum CylStyle : uint8_t { CS_PLAIN, CS_BARREL, CS_WELL, CS_HAYSTACK, CS_STUMP, CS_MASON, CS_DPILLAR,
                           CS_AIR, CS_PLANKS, CS_MAGE, CS_DCOL, CS_BOWL };
 
@@ -602,6 +606,18 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
             if (iy >= top - 2 && (noise::hash3i(ix, iy, iz, 12) & 3) != 0) return Mat::Moss;
             if (perlin3(ix * 0.03f, iy * 0.03f, iz * 0.03f) > 0.3f && (noise::hash3i(ix, iy, iz, 13) & 3) == 0) return Mat::Ivy;
             return masonry(ix, iy, iz, ix + iz);
+        }
+        case BS_TIMBER: {                                         // wattle and daub between dark timbers, on a stone footing
+            int v = iy - a.y - 36, hgt = b.y - a.y - 36;          // the footing reaches 40 cm above the street (the box starts 50 cm below it)
+            if (v < 0) return masonry(ix, iy, iz, ix + iz);
+            int ux = ix - a.x, uz = iz - a.z, wx = b.x - a.x, wz = b.z - a.z;
+            bool faceX = ux < 3 || ux >= wx - 3, faceZ = uz < 3 || uz >= wz - 3;
+            if (faceX && faceZ) return Mat::PlankDark;            // corner posts
+            int u = faceX ? uz : ux;
+            if (v < 4 || v >= hgt - 5 || imod(v, 48) < 4 || imod(u, 40) < 4) return (noise::hash3i(ix, iy / 7, iz, 5) & 7) == 0 ? Mat::BarkDark : Mat::PlankDark;
+            int pu = imod(u, 40), pv = imod(v, 48);
+            if (((idiv(u, 40) + idiv(v, 48)) & 3) == 0 && std::abs(pu - pv * 40 / 48) < 2) return Mat::PlankDark;      // a brace now and then
+            return (noise::hash3i(ix, iy, iz, 7) & 15) == 0 ? Mat::LinenDark : Mat::Linen;
         }
         case BS_CRATE: {
             int ex = std::min(ix - a.x, b.x - 1 - ix), ey = std::min(iy - a.y, b.y - 1 - iy), ez = std::min(iz - a.z, b.z - 1 - iz);
@@ -1446,6 +1462,7 @@ bool keepClear(float x, float z, float m, float pathM = -1.f) {
     if (q.x < 7.f + m && q.y < 8.f + m) return true;
     if (length(p - (kSpawn + vec2(1.9f, -1.6f))) < 3.2f + 0.5f * m) return true;
     if (gPlan.towerDist(p) < 9.5f + m) return true;
+    if (gPlan.townBox(x, z) < 3.5f + m) return true;
     if (gPlan.city) { vec2 uv = gPlan.worldToCity(p); if (uv.x > -26.f - m && uv.x < 8.f && std::fabs(uv.y) < 12.f + m) return true; }
     return distToPath(p) < 1.6f + (pathM < 0 ? m : pathM);
 }
@@ -2084,6 +2101,7 @@ void buildSouth(WorldInfo& info, uint32_t seed) {
 #include "Kit.inl"
 #include "Towers.inl"
 #include "City.inl"
+#include "Town.inl"
 
 void placeTrees(Gen& g, uint32_t seed) {
     noise::Rng rng(seed ^ 0xA5A5u);
@@ -2285,6 +2303,14 @@ void buildColumns(Gen& g, int threads) {
                             }
                         }
                     }
+                }
+                if (!special && gPlan.townBox(mx, mz) < 0.5f) {             // the streets of the town are cobbled
+                    special = true;
+                    bool raised;
+                    cobble(x, z, &raised);
+                    c.surf = S_COBBLE;
+                    if (raised) c.h += 1.f;
+                    if (!raised && (noise::hash2i(x, z, 21) % 41u) == 0 && fbm2(mx * 0.4f, mz * 0.4f, 2) > 0.25f) c.blade = (uint8_t)(1 + noise::hash2i(x, z, 22) % 3u);
                 }
                 // slope from neighbors
                 float hx = terrainHeight(mx + 0.25f, mz) - terrainHeight(mx - 0.25f, mz);
@@ -2843,7 +2869,7 @@ float groundAt(const GenView& w, float x, float z, float fromY) {
 
 namespace worldgen {
 
-glm::ivec3 demoWorldSize() { return ivec3(12288, 4480, 12288); }
+glm::ivec3 demoWorldSize() { return ivec3(17408, 4480, 17408); }      // 435.2 m square, 112 m tall
 
 const Plan& plan(uint32_t seed) {
     static bool have = false;
@@ -2855,6 +2881,11 @@ const Plan& plan(uint32_t seed) {
             float top = 0;
             for (int i = 0; i < 9; ++i) top = std::max(top, terrainHeight(t.c.x + (i % 3 - 1) * 5.f, t.c.y + (i / 3 - 1) * 5.f));
             t.baseY = std::round(top * 10.f + 1.f) / 10.f;
+        }
+        if (gPlan.hasTown) {                                   // the town stands level, at the height of the highest ground under it
+            float top = 0;
+            for (int i = 0; i < 49; ++i) top = std::max(top, terrainHeight(gPlan.town.x + (i % 7 - 3) * 8.f, gPlan.town.y + (i / 7 - 3) * 8.f));
+            gPlan.townY = std::round(top * 10.f + 1.f) / 10.f;
         }
         gTowerFlat = true;
         buildCaves();
@@ -2907,6 +2938,7 @@ bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int thread
     buildSouth(info, seed);
     buildTowers(info, seed);
     buildCity(info, seed);
+    buildTown(info, seed);
     binToCells(g);
 
     ivec3 lc = dim / LIGHT_CELL;
@@ -3000,7 +3032,7 @@ bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int thread
 static void liftInfo(WorldInfo& info) {
     const float L = kLift;
     auto up = [&](std::vector<vec3>& v) { for (auto& p : v) p.y += L; };
-    info.spawn.y += L; info.caveEntrance.y += L; info.castle.y += L; info.abbeyDoor.y += L;
+    info.spawn.y += L; info.caveEntrance.y += L; info.castle.y += L; info.abbeyDoor.y += L; info.town.y += L; info.camp.y += L;
     for (auto& l : info.lights) l.pos.y += L;
     up(info.goblinSpawns); up(info.archerSpawns); up(info.trollSpawns); up(info.batSpawns);
     up(info.botCaveRoute); up(info.botDungeonRoute); up(info.benchForest); up(info.benchCastle); up(info.benchSouth);
@@ -3012,6 +3044,43 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed);
 static void fillSpawnsIn(const GenView& w, WorldInfo& info, uint32_t seed) {
     fillSpawnsCore(w, info, seed);
     liftInfo(info);
+}
+
+// The hexes of the open land: what kind of country each is, and how dangerous (the rules' d6: 1 safe, 2-3 unsafe,
+// 4-5 risky, 6 deadly). The kind of country is read off the land itself.
+static void fillHexes(WorldInfo& info, const Plan& P, uint32_t seed) {
+    const float A = info.hexAcross, rowStep = A * 0.8660254f;
+    info.hexCols = (int)std::ceil(P.sizeX / A) + 1; info.hexRows = (int)std::ceil(P.sizeZ / rowStep) + 1;
+    info.hexes.assign((size_t)info.hexCols * info.hexRows, 0);
+    for (int r = 0; r < info.hexRows; ++r) for (int c = 0; c < info.hexCols; ++c) {
+        vec2 ctr = info.hexCentre(c, r);
+        int n[HT_COUNT] = { 0 }, all = 0;
+        for (int k = 0; k < 37; ++k) {                                   // sample the hex in three rings
+            int ring = k == 0 ? 0 : (k < 7 ? 1 : (k < 19 ? 2 : 3)), first = ring == 0 ? 0 : (ring == 1 ? 1 : (ring == 2 ? 7 : 19)), cnt = ring == 0 ? 1 : ring * 6;
+            float an = (k - first) * 6.2832f / cnt + ring * 0.3f, rad = ring * A * 0.15f;
+            vec2 q = ctr + vec2(std::cos(an), std::sin(an)) * rad;
+            if (q.x < 1 || q.y < 1 || q.x > P.sizeX - 1 || q.y > P.sizeZ - 1) continue;
+            ++all;
+            if (P.mountainAmount(q.x, q.y) > 0.12f || hillAmount(q.x, q.y) > 0.2f || torAmount(q.x, q.y) > 0.2f) ++n[HT_MOUNTAIN];
+            else if (lakeDist(q.x, q.y) < 5.f || P.riverDist(q) < 7.f) ++n[HT_RIVER];
+            else { Biome b = biomeAt(q.x, q.y); ++n[b == B_FOREST ? HT_FOREST : (b == B_MOOR ? HT_SWAMP : HT_GRASSLAND)]; }
+        }
+        int terrain = HT_GRASSLAND;
+        if (all > 0) {
+            // high ground and water mark a hex even when they do not fill it
+            if (n[HT_MOUNTAIN] * 10 >= all * 3) terrain = HT_MOUNTAIN;
+            else if (n[HT_RIVER] * 10 >= all * 2) terrain = HT_RIVER;
+            else { terrain = HT_GRASSLAND; for (int t : { (int)HT_FOREST, (int)HT_SWAMP }) if (n[t] > n[terrain]) terrain = t; }
+        }
+        // danger level: d6, 1 safe, 2-3 unsafe, 4-5 risky, 6 deadly
+        int d6 = 1 + (int)(noise::hash3i(c, r, (int)seed, 0xD6u) % 6u);
+        int danger = d6 == 1 ? HD_SAFE : (d6 <= 3 ? HD_UNSAFE : (d6 <= 5 ? HD_RISKY : HD_DEADLY));
+        info.hexes[(size_t)r * info.hexCols + c] = (uint8_t)(terrain | (danger << 4));
+    }
+    if (P.hasTown) {                                                     // the hex the town stands in is safe
+        int hx = info.hexAt(P.town.x, P.town.y);
+        if (hx >= 0) info.hexes[hx] = (uint8_t)((info.hexes[hx] & 15) | (HD_SAFE << 4));
+    }
 }
 
 static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
@@ -3042,8 +3111,16 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
         return l.back();
     };
     const vec2 C = kCastle, A = kAbbey;
-    info.spawn = land(kSpawn);
+    info.camp = land(kSpawn);
+    info.spawn = info.camp;
     info.spawnYaw = P.spawnYaw;
+    if (P.hasTown) {                                           // the hero wakes in the market square, facing the gate
+        vec2 U = Plan::dirVec(P.townDir), s = P.town + U * 1.0f;
+        info.spawn = vec3(s.x, P.townY + 0.05f, s.y);
+        info.spawnYaw = std::atan2(U.x, U.y);
+        info.town = vec3(P.town.x, P.townY, P.town.y);
+        info.townHalf = worldgen::kTownHalf;
+    }
     info.caveEntrance = at(kEntrance.x, kEntrance.z, 20.f);
     info.castle = vec3(C.x, kYardY, C.y);
     info.abbeyDoor = vec3(A.x - 10.8f, 14.f, A.y);
@@ -3113,45 +3190,69 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
     droost(37, kDun3 + 3.6f, 13); droost(32, kDun3 + 3.6f, 16); droost(42, kDun3 + 3.6f, 10);
 
     // ---- where creatures are met, and how deep each place lies ----
-    // Every place above becomes an encounter spot; the game chooses the creature from the tier (see WorldGen.h).
-    // (the towers and the dwarven city have added theirs already, while they were built)
+    // Creatures live in the castle, the towers, the dungeon under the abbey, the caves and the dwarven city, and
+    // those places are full of them. The open land between has no fixed inhabitants: what is met there is rolled
+    // while travelling, hex by hex (see the hexes below and game/Travel.cpp). The towers, the city and the town
+    // have added their places already, while they were built.
     {
         auto add = [&](vec3 p, bool air) {
             EncounterSpot e{ p, 0, ES_LAND, (uint8_t)(air ? ES_AIR | ES_HIGH : 0) };
+            vec2 q(p.x, p.z);
             float gy = terrainHeight(clamp(p.x, 0.f, P.sizeX), clamp(p.z, 0.f, P.sizeZ));
             if (p.y < gy - 2.5f) {
-                if (hillAmount(p.x, p.z) > 0.02f) { e.site = ES_CAVE; e.tier = p.y > 10.f ? 1 : 2; }
+                vec2 da = q - kAbbey;
+                bool underAbbey = da.x > -28.f && da.x < 50.f && da.y > -18.f && da.y < 25.f;      // the dungeon's footprint
+                if (!underAbbey) { e.site = ES_CAVE; e.tier = p.y > 10.f ? 1 : 2; }                 // the caves run out from under their hill
                 else { e.site = ES_DUNGEON; e.tier = p.y < kDun3 + 2.6f + (air ? 2.f : 0.f) ? 3 : (p.y < kDun2 + 2.6f + (air ? 2.f : 0.f) ? 2 : 1); }
+            } else {
+                float cb = castleBox(p.x, p.z);
+                vec2 dp = abs(q - P.paddock), dg = abs(q - P.graveyard);
+                if (cb < 0.f) { e.site = ES_CASTLE; e.tier = p.y > kYardY + 4.5f ? 2 : 1; }
+                else if (cb < 18.f || std::max(dp.x, dp.y) < 9.f || std::max(dg.x, dg.y) < 9.f) { e.site = ES_CASTLE; e.tier = 1; }     // the bridge and the grounds
+                else if (length((q - kAbbey) / vec2(1.25f, 1.f)) < 16.f) { e.site = ES_DUNGEON; e.tier = 1; }                            // the ruin over the dungeon
+                else if (hillAmount(p.x, p.z) > 0.f || length(q - vec2(kEntrance.x, kEntrance.z)) < 9.f) { e.site = ES_CAVE; e.tier = 1; }   // the cave mouth
+                else return;                                                 // open land
             }
-            if (!air && (lakeDist(p.x, p.z) < 6.f || P.riverDist(vec2(p.x, p.z)) < 5.f)) e.flags |= ES_WATER;
+            if (!air && (lakeDist(p.x, p.z) < 6.f || P.riverDist(q) < 5.f)) e.flags |= ES_WATER;
             info.encounters.push_back(e);
         };
         for (vec3 p : info.goblinSpawns) add(p, false);
         for (vec3 p : info.archerSpawns) add(p, false);
         for (vec3 p : info.batSpawns) add(p, true);
-        noise::Rng er(seed ^ 0xE9C0117u);
-        int found = 0;
-        for (int k = 0; k < 600 && found < 26; ++k) {                        // the open land has its own beasts
-            float qx = er.range(6.f, P.sizeX - 6.f);
-            float qz = er.range(6.f, P.sizeZ - 6.f);
-            vec2 q(qx, qz);
-            if (keepClear(q.x, q.y, 2.f) || hillAmount(q.x, q.y) > 0 || torAmount(q.x, q.y) > 0 || length(q - kSpawn) < 30.f) continue;
-            if (terrainHeight(q.x, q.y) < kWaterY + 0.2f) continue;
+        // the castle: more in the yard and at the gate, a watch on every stretch of wall, and the keep's hall
+        for (vec2 o : { vec2(-8, 2), vec2(-4, -3), vec2(0, 9.3f), vec2(-9.5f, -9), vec2(-3, 3.5f), vec2(-10.4f, 0) }) add(at(C.x + o.x, C.y + o.y, kYardY + 2.f), false);
+        for (vec2 o : { vec2(-6, -11.2f), vec2(8, -11.2f), vec2(11.2f, -5), vec2(11.2f, 6), vec2(-11.2f, -7), vec2(-3, 11.2f) }) add(at(C.x + o.x, C.y + o.y, 31.f), false);
+        for (vec2 o : { vec2(4, -1.5f), vec2(6.5f, 2), vec2(8, -2.5f), vec2(3.2f, 2.4f) })
+            info.encounters.push_back({ at(C.x + o.x, C.y + o.y, kYardY + 2.f), 3, ES_CASTLE, (uint8_t)(o.x > 6 ? ES_LARGE | ES_FIRE : ES_LARGE) });
+        // the dungeon: every room and passage of its three levels
+        for (vec3 l : { vec3(-4, kDun1, 5), vec3(-4, kDun1, 10.5f), vec3(-2, kDun1, 14), vec3(7, kDun1, 14), vec3(13.5f, kDun1, 14),
+                        vec3(23, kDun2, 12.5f), vec3(23, kDun2, 5), vec3(22.2f, kDun2, -1), vec3(22, kDun2, -6), vec3(26.5f, kDun2, -5),
+                        vec3(37.5f, kDun3, -3), vec3(37.5f, kDun3, 2.5f), vec3(39.7f, kDun3, 9), vec3(38, kDun3, 13), vec3(34, kDun3, 15.5f) }) {
+            vec3 p = dun(l.x, l.z, l.y);
             bool close = false;
-            for (const EncounterSpot& o : info.encounters) close = close || (o.site == ES_LAND && length(vec2(o.pos.x, o.pos.z) - q) < 14.f);
-            if (close) continue;
-            add(land(q), false); ++found;
+            for (const EncounterSpot& o : info.encounters) close = close || (o.site == ES_DUNGEON && distance(o.pos, p) < 2.2f);
+            if (!close) add(p, false);
         }
-        for (int k = 0; k < 5; ++k) {                                        // the lake and its shore
-            float a = k * 1.2566f + 0.4f;
-            vec2 q = kLake + vec2(std::cos(a), std::sin(a) * 1.15f) * (6.f * P.lakeScale);
-            if (lakeDist(q.x, q.y) > -2.f) continue;
-            info.encounters.push_back({ vec3(q.x, kWaterY - 0.7f, q.y), 0, ES_LAND, (uint8_t)(ES_WATER | ES_AIR) });
+        // the caves: along the tunnels from the mouth to the halls
+        for (vec3 l : { vec3(0, 12.9f, -15), vec3(-6.5f, 9.3f, -4.5f), vec3(-11, 8.6f, 0), vec3(-7, 8.3f, 2.3f), vec3(1, 8.0f, 5), vec3(6, 7.9f, 4.5f), vec3(9, 8.0f, 4) }) {
+            vec3 q = caveW(l.x, l.y, l.z);
+            RayHit h = w.raycast(q + vec3(0, 0.4f, 0), vec3(0, -1, 0), 12.f, true);
+            if (!h.hit) continue;
+            vec3 p(q.x, h.pos.y + 0.05f, q.z);
+            bool close = false;
+            for (const EncounterSpot& o : info.encounters) close = close || (o.site == ES_CAVE && distance(o.pos, p) < 2.2f);
+            if (!close) add(p, false);
         }
     }
+    fillHexes(info, P, seed);
 
     // ---- routes for the automated player ----
     info.botCaveRoute.clear();
+    if (P.hasTown) {                                           // out of the square, down the gate street and through the gate
+        vec2 U = Plan::dirVec(P.townDir);
+        for (float u : { 8.f, 16.f, worldgen::kTownHalf - 2.f, worldgen::kTownHalf + 4.f }) { vec2 q = P.town + U * u; info.botCaveRoute.push_back(vec3(q.x, 0, q.y)); }
+        info.botCaveRoute.push_back(vec3(kSpawn.x, 0, kSpawn.y));
+    }
     for (float s = 6.f; s < L1 - 3.f; s += 6.f) { vec2 q = pathAt(P.pathCave, s); info.botCaveRoute.push_back(vec3(q.x, 0, q.y)); }
     for (vec2 l : { vec2(0, -14), vec2(-2, -9), vec2(-7, -4), vec2(-12, 1), vec2(-17, -2), vec2(-23, -8), vec2(-27, -15), vec2(-30, -20) }) { vec2 q = caveW(l.x, l.y); info.botCaveRoute.push_back(vec3(q.x, 0, q.y)); }
     info.botDungeonRoute.clear();
@@ -3169,8 +3270,18 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
         std::vector<vec3>& r = info.benchForest;
         r.clear();
         vec2 d0 = normalize(pathAt(P.pathCave, 8.f) - kSpawn);
-        r.push_back(over(kSpawn - d0 * 12.f, 22.f, 9.f));
-        r.push_back(over(kSpawn - d0 * 4.5f, 16.5f, 4.f));
+        if (P.hasTown) {                                       // over the town wall, down to the square and out through the gate
+            vec2 U = Plan::dirVec(P.townDir), V(-U.y, U.x); const float TY = P.townY;
+            r.push_back(vec3(P.town.x - U.x * 34.f + V.x * 8.f, TY + 17.f, P.town.y - U.y * 34.f + V.y * 8.f));
+            r.push_back(vec3(P.town.x - U.x * 16.f + V.x * 5.f, TY + 10.f, P.town.y - U.y * 16.f + V.y * 5.f));
+            r.push_back(vec3(P.town.x - U.x * 3.f + V.x * 1.f, TY + 3.2f, P.town.y - U.y * 3.f + V.y * 1.f));
+            r.push_back(vec3(P.town.x + U.x * 9.f, TY + 2.0f, P.town.y + U.y * 9.f));
+            r.push_back(vec3(P.town.x + U.x * 20.f, TY + 1.9f, P.town.y + U.y * 20.f));
+            r.push_back(vec3(P.town.x + U.x * 27.f, TY + 2.0f, P.town.y + U.y * 27.f));
+        } else {
+            r.push_back(over(kSpawn - d0 * 12.f, 22.f, 9.f));
+            r.push_back(over(kSpawn - d0 * 4.5f, 16.5f, 4.f));
+        }
         r.push_back(over(kSpawn + d0 * 3.f, 0.f, 2.2f));
         int nPath = std::max(4, (int)((L1 - 12.f) / 8.5f));
         for (int i = 0; i < nPath; ++i) r.push_back(over(pathAt(P.pathCave, 10.f + (L1 - 14.f) * i / (nPath - 1)), 0.f, 1.9f));
@@ -3252,6 +3363,8 @@ bool writeMap(uint32_t seed, const std::string& path) {
             else if (h < kWaterY) c = mix(vec3(0.3f, 0.55f, 0.8f), vec3(0.1f, 0.25f, 0.55f), clamp((kWaterY - h) / 1.2f, 0.f, 1.f));
             else if (distToPath(p) < 1.1f) c = vec3(0.78f, 0.66f, 0.42f);
             if (length((p - kAbbey) / vec2(1.25f, 1.f)) < 8.2f) c = vec3(0.6f, 0.6f, 0.56f);
+            float dT = P.townBox(mx, mz);
+            if (dT < 0.f) c = dT > -1.6f ? vec3(0.3f) : (((int)(mx * 0.5f) + (int)(mz * 0.5f)) & 1 ? vec3(0.7f, 0.62f, 0.5f) : vec3(0.64f, 0.57f, 0.47f));
             vec2 a = p - kAbbey;                                         // the dungeon's footprint, drawn faintly
             if (a.x > -24.4f && a.x < 46.4f && a.y > -14.4f && a.y < 21.4f && ((x + y) & 3) == 0) c = mix(c, vec3(0.9f, 0.2f, 0.2f), 0.45f);
             if (P.city) {                                                // the halls under the mountain, drawn faintly
@@ -3281,6 +3394,17 @@ bool writeMap(uint32_t seed, const std::string& path) {
         }
     }
     disc(kSpawn, 1.4f, vec3(1.f, 1.f, 1.f)); disc(kSpawn, 0.8f, vec3(0.9f, 0.1f, 0.1f));      // the camp
+    {   // the travel hexes: outlines, and a dot at each centre coloured by danger (green safe, yellow unsafe, orange risky, red deadly)
+        WorldInfo hi;
+        fillHexes(hi, P, seed);
+        static const vec3 dcol[4] = { {0.2f, 0.9f, 0.3f}, {1.f, 0.95f, 0.2f}, {1.f, 0.55f, 0.1f}, {0.95f, 0.1f, 0.1f} };
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+            float mx = (x + 0.5f) * px, mz = (y + 0.5f) * px;
+            int a = hi.hexAt(mx, mz);
+            if (a != hi.hexAt(mx + px, mz) || a != hi.hexAt(mx, mz + px)) { uint8_t* o = &img[((size_t)y * W + x) * 3]; o[0] = (uint8_t)(o[0] * 0.45f); o[1] = (uint8_t)(o[1] * 0.45f); o[2] = (uint8_t)(o[2] * 0.45f); }
+        }
+        for (int r = 0; r < hi.hexRows; ++r) for (int c = 0; c < hi.hexCols; ++c) { vec2 q = hi.hexCentre(c, r); disc(q, 2.2f, vec3(0.05f)); disc(q, 1.6f, dcol[hi.hexes[(size_t)r * hi.hexCols + c] >> 4]); }
+    }
     for (int i = 0; i < 11; ++i) { float an = i * 6.2832f / 11 + 0.2f; disc(kCircle + vec2(std::cos(an), std::sin(an)) * 4.9f, 0.5f, vec3(0.85f)); }
     for (vec2 q : { P.paddock, P.graveyard }) for (float t = -7.f; t <= 7.f; t += 0.1f) for (int k = 0; k < 4; ++k) {
         vec2 o = q + (k == 0 ? vec2(t, -7) : k == 1 ? vec2(t, 7) : k == 2 ? vec2(-7, t) : vec2(7, t));
@@ -3326,6 +3450,7 @@ template <class B, class I> void infoFields(B& b, I& i, bool write) {
     fv(i.encounters); f(i.castle); f(i.spawnYaw); f(i.abbeyDoor); fv(i.botCaveRoute); fv(i.botDungeonRoute);
     fv(i.benchForest); fv(i.benchCastle); fv(i.benchSouth); f(i.benchCaveStart); f(i.benchDungeonStart);
     fv(i.botCityRoute); fv(i.benchCity);
+    f(i.town); f(i.townHalf); f(i.camp); f(i.hexAcross); f(i.hexCols); f(i.hexRows); fv(i.hexes);
 }
 }
 

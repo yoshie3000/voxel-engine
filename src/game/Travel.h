@@ -1,0 +1,48 @@
+#pragma once
+// Travel over open land by the rules: the land is divided into hexes, each a kind of country with a danger
+// level; while the hero is abroad a check for a random encounter falls due every few hours (how often depends
+// on the danger), and a d6 that shows 1 brings one. What is met comes from the d100 table of that country,
+// then how far off it is, what it is doing and how it takes to the hero are rolled as the rules say.
+// Like Stats.h and Bestiary.h this knows nothing about rendering or the world.
+#include "game/Bestiary.h"
+
+namespace rpg {
+
+enum Terrain : uint8_t { TE_GRASSLAND = 0, TE_FOREST, TE_SWAMP, TE_RIVER, TE_MOUNTAIN, TE_COUNT };     // == HT_ in WorldGen.h
+enum Danger : uint8_t { DG_SAFE = 0, DG_UNSAFE, DG_RISKY, DG_DEADLY };                                   // == HD_ in WorldGen.h
+const char* terrainName(int terrain);
+const char* dangerName(int danger);
+
+// Crossing a hex on foot takes 4 hours.
+constexpr float kHoursPerHex = 4.f;
+// Hours between checks for a random encounter: unsafe 3, risky 2, deadly 1. Safe country is never checked.
+int checkHours(int danger);
+// The check itself: 1 on a d6.
+inline bool encounterCheck(Rng& d) { return d.die(6) == 1; }
+
+enum Distance : uint8_t { DI_CLOSE = 0, DI_NEAR, DI_FAR };               // d6: 1 close, 2-4 near, 5-6 far
+enum Activity : uint8_t { AC_HUNTING = 0, AC_EATING, AC_NESTING, AC_SOCIAL, AC_GUARDING, AC_SLEEPING };   // 2d6
+enum Attitude : uint8_t { AT_HOSTILE = 0, AT_SUSPICIOUS, AT_NEUTRAL, AT_CURIOUS, AT_FRIENDLY };           // 2d6 + CHA
+int rollDistance(Rng& d);
+int rollActivity(Rng& d);
+int rollAttitude(Rng& d, int chaMod, bool alwaysHostile);
+const char* activityName(int a);
+const char* attitudeName(int a);
+
+// One party of a random encounter: a creature of the bestiary and how many.
+struct Band { int creature = -1, count = 0; };
+struct Encounter {
+    Band band[4]; int bands = 0;
+    int roll = 0;                    // the d100 that chose it (the first, when two were combined)
+    int distance = DI_NEAR, activity = AC_HUNTING, attitude = AT_HOSTILE;
+    bool treasure = true;            // half of all random encounters carry none
+};
+// Rolls on the table of a kind of country. Lines of the tables that call for something the game cannot show
+// (a creature above level 3, a storm, a landmark) are rolled again; false if nothing came of it.
+bool rollEncounter(int terrain, Rng& d, int chaMod, Encounter& out);
+
+// For the checks in tests/stats_test.cpp.
+int tableLines(int terrain);
+bool tableLine(int terrain, int i, int& lo, int& hi, const char*& a, const char*& b);
+
+}  // namespace rpg
