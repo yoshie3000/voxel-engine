@@ -15,18 +15,48 @@ namespace rpg {
 enum Ability { STR = 0, DEX, CON, INT, WIS, CHA, ABILITY_COUNT };
 enum Class { FIGHTER = 0, WIZARD, THIEF, PRIEST, CLASS_COUNT };    // same order as the Hero enum in Game.h
 enum Action {
-    ACT_MELEE = 0,    // sword, daggers or hammer
+    ACT_MELEE = 0,    // sword, daggers, hammer or staff
     ACT_BOW,          // a drawn shot (and each arrow of the thief's volley)
-    ACT_BOLT,         // the wizard's staff bolt
-    ACT_BLAST,        // the fireball
-    ACT_HEAL,         // the priest's prayer, on the priest
+    ACT_BOLT,         // (casting modifier, for the sheet)
+    ACT_BLAST,
+    ACT_HEAL,
+    ACT_FLASK,        // the fighter's thrown flask of burning oil
     ACTION_COUNT
 };
+
+// The spells the game knows: those of the first three tiers that fight, guard, heal or give light.
+enum Spell {
+    SP_MAGIC_MISSILE = 0, SP_BURNING_HANDS, SP_LIGHT, SP_MAGE_ARMOR, SP_SLEEP,      // wizard, tier 1 (light is the priest's too)
+    SP_ACID_ARROW, SP_MIRROR_IMAGE, SP_MISTY_STEP, SP_HOLD_PERSON,                 // wizard, tier 2
+    SP_FIREBALL, SP_LIGHTNING_BOLT,                                                // wizard, tier 3
+    SP_TURN_UNDEAD, SP_CURE_WOUNDS, SP_HOLY_WEAPON, SP_SHIELD_OF_FAITH,            // priest, tier 1
+    SP_SMITE, SP_CLEANSING_WEAPON, SP_BLESS,                                       // priest, tier 2
+    SP_MASS_CURE,                                                                  // priest, tier 3
+    SPELL_COUNT
+};
+constexpr int kFocus = 255;          // SpellInfo::rounds of a spell that lasts while the caster holds focus
+constexpr int kSpellTiers = 3;
+struct SpellInfo {
+    const char* name;
+    const char* tile[2];             // two short lines for its button
+    int tier;
+    int classes;                     // bit per Class
+    int dice, sides;                 // damage or healing; dice 0: one die and one more per two levels
+    int rounds;                      // how long it lasts: 0 at once, kFocus while focus holds
+    float recast;                    // seconds before the same spell can be tried again (the game's stand-in for one action a round)
+    bool advantage;                  // always cast with the better of two dice
+    const char* text;                // one line for the sheet
+};
+const SpellInfo& spell(int id);
+int spellsKnownAt(int cls, int level, int tier);     // how many spells of a tier a caster of that level knows
 
 constexpr float kHpScale = 10.f;
 constexpr int kMaxLevel = 10;
 constexpr int kStartHp = 4;          // sheet hit points every hero starts with on top of the hit die
 constexpr float kRound = 6.f;        // seconds one round of the rules lasts for effects counted in rounds
+constexpr float kRest = 20.f;        // seconds until a spell lost to a failed casting roll comes back (the game has no camp to rest in)
+constexpr float kNear = 9.f;         // meters: the rules' "near" (30 feet)
+constexpr float kClose = 2.2f;       // meters: "close", an arm's reach and a step
 
 struct Rng {
     uint32_t s = 0x9E3779B9u;
@@ -48,6 +78,10 @@ enum EffectType {
     FX_FLEET,         // amount percent faster on foot
     FX_FREE_POINT,    // amount points to spread over any ability scores, chosen one at a time
     FX_ABILITY_OF,    // +amount to one of several abilities (ability is a bit mask), chosen next
+    FX_LEARN_SPELL,   // learn the spell whose id is in ability
+    FX_ADV_SPELL,     // cast the spell whose id is in ability with the better of two dice from now on
+    FX_EXTRA_SPELL,   // wizard: one more spell of any tier already known, chosen next
+    FX_ADV_ANY,       // advantage on casting one known spell, chosen next
 };
 struct Effect { int type = FX_ATTACK, ability = 0, amount = 1; };
 struct Choice { int level = 1; std::vector<Effect> options; };
@@ -56,6 +90,19 @@ struct Roll {
     float damage = 0;       // in Actor hit points, after the roll
     int d20 = 0, total = 0, need = 0;
     bool crit = false, miss = false;
+    int hp = 0;             // the damage as the dice gave it, in sheet hit points
+    char dice[24] = "";     // what was rolled for it, such as 2D8+1
+};
+// What a blessing, a spell or a creature's state adds to one attack.
+struct Boon {
+    int attack = 0, damage = 0;     // flat
+    int dieSides = 0;               // one more damage die of this size
+    int edge = 0;                   // +1 the better of two d20, -1 the worse
+};
+// A casting roll: d20 + the casting ability against 10 + the spell's tier.
+struct Cast {
+    int d20 = 0, total = 0, need = 0;
+    bool ok = false, crit = false, fumble = false;
 };
 
 // A creature as the rules describe it.
@@ -73,7 +120,8 @@ struct Foe {
 const Foe& foe(int actorKind);          // indexed like ActorKind in Game.h
 // One attack by a creature against armorClass: damage in Actor hit points, doubled on a 20.
 // which: 0 the usual attack, 1 the second, -1 the second now and then (when it has one).
-Roll foeAttack(int actorKind, int armorClass, Rng& rng, int which = -1, int extra = 0);
+// edge: +1 rolls two d20 and keeps the better, -1 the worse. A 20 doubles the damage dice, not what is added to them.
+Roll foeAttack(int actorKind, int armorClass, Rng& rng, int which = -1, int extra = 0, int edge = 0);
 
 // Treasure is what experience comes from: nothing for poor finds, 1 for a normal one, 3 for a fabulous one.
 struct Treasure { std::string name; int gp = 0, xp = 0; };
@@ -89,6 +137,16 @@ struct Sheet {
     int score[ABILITY_COUNT] = { 10, 10, 10, 10, 10, 10 };
     int attackBonus = 0, spellBonus = 0, armorBonus = 0, mastery = 1, backstabDice = 0, spellDice = 0;
     int quickCast = 0, fleet = 0;       // percent
+    uint32_t known = 0, sure = 0;       // bit per Spell: known, and cast with the better of two dice
+    int extraSpells[kSpellTiers] = { 0, 0, 0 };    // spells learned beyond the table (a wizard's talent), per tier
+    bool knows(int sp) const { return sp >= 0 && sp < SPELL_COUNT && (known >> sp & 1); }
+    bool caster() const { return cls == WIZARD || cls == PRIEST; }
+    int knownInTier(int tier) const;
+    int topTier() const;                // the highest tier this level may know spells of (0: none)
+    // Brings the spells known up to what the level allows: the first ones are given, later ones wait on the sheet.
+    void learnDue();
+    // Old save files: turns what earlier versions kept differently into today's choices, then learnDue().
+    void migrate();
     int gold = 0;                       // value of everything found so far, in gold pieces
     std::vector<std::string> finds;     // the latest treasures, newest last
     int collect(const Treasure& t, Rng& rng);      // adds it and its experience; returns levels gained
@@ -118,15 +176,20 @@ struct Sheet {
     void damageDice(Action a, bool backstab, int& count, int& sides, int& flat) const;
     std::string damageText(Action a, bool backstab = false) const;
 
-    // Damage of one use, before the attack roll, in Actor hit points.
-    float rollDamage(Action a, bool backstab, Rng& rng) const;
-    // d20 + bonuses against a foe's armor. 1 always misses, 20 doubles the damage.
-    Roll attack(Action a, float damage, int targetArmor, Rng& rng) const;
-    // A casting roll against 10 + the spell's tier, for magic that has no single target.
-    Roll cast(float amount, int tier, Rng& rng) const;
+    // One blow or shot that has reached its target: d20 + bonuses against the armor, then the weapon's damage dice.
+    // A 1 always misses; a 20 always hits and doubles the damage dice.
+    Roll strike(Action a, bool backstab, int targetArmor, Rng& rng, const Boon& boon = Boon()) const;
+    // The casting roll for a spell. edge adds to the spell's own advantage: -1 cancels it or makes the roll the worse of two.
+    Cast castRoll(int sp, Rng& rng, int edge = 0) const;
+    // What a spell's dice give for this caster, in sheet hit points (0 for a spell without dice). critical doubles the dice.
+    int spellRoll(int sp, Rng& rng, bool critical = false) const;
+    std::string spellDiceText(int sp) const;
+    int sacrifice(int sp) const;        // gold a priest owes for a spell lost to a roll of 1
 
 private:
     void rollTalent(Rng& rng);
+    void offerSpell(int tier, int atLevel);       // tier 0: any tier already known
+    void offerAdvantage(int atLevel);
     std::vector<Effect> talentMenu() const;      // every entry of the class's table, for the double six
     void apply(const Effect& e, int atLevel);
 };

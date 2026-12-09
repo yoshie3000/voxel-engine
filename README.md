@@ -62,12 +62,17 @@ attack rolls behind every blow. Creatures drop treasure, and treasure is what ea
 Eighty-six kinds of creature live in the land, and the deeper you go the worse they get: see
 [docs/CREATURES.md](docs/CREATURES.md).
 
-| Hero | Left click | Right click | Q |
+| Hero | Left click | Right click | Number keys (the hot bar) |
 |---|---|---|---|
-| Knight | sword | hold to draw the bow | fireball |
-| Wizard | hold for fire bolts from the staff | great fireball | great fireball |
-| Thief | hold for two daggers (three times the damage on an enemy that has not seen her) | hold to draw the bow, quickly | three arrows at once |
-| Priest | war hammer, slow and heavy | hold to raise the shield (stops most damage from the front) | healing prayer that also burns nearby skeletons |
+| Knight | sword | hold to draw the bow | 1 flask of burning oil. Weapon mastery and grit always apply |
+| Wizard | hold for magic missiles (the staff when the spell is lost) | the second spell on the bar | the spells known: burning hands and light to begin with |
+| Thief | hold for two daggers (backstab dice on an enemy that has not seen her) | hold to draw the bow, quickly | 1 three arrows at once, 2 hide |
+| Priest | hammer | hold to raise the shield (stops most damage from the front) | turn undead, cure wounds, light, and more with levels |
+
+A blow, an arrow or a spell still has to reach its target in the world. When it does, the dice decide: a d20
+against armor class, then the damage dice, for heroes and creatures alike. Spells ask a casting roll, and a failed
+one is lost for a while. The rolls are listed at the lower right of the screen. `Q` uses the first tile of the bar
+(the wizard's second, the priest's healing). All of it is described in [docs/STATS.md](docs/STATS.md).
 
 ## Build
 
@@ -113,7 +118,7 @@ and `F4` cycles to a traversal-cost heat map.
 | Shift / Space / Ctrl or C | Sprint / jump / dodge roll (brief invulnerability) |
 | Left click | Sword swing |
 | Hold right click, release | Draw the bow and shoot (longer draw = faster arrow) |
-| Q | Fireball: area damage, and it blasts a crater out of the voxel world |
+| 1 to 9, 0, Q | The hot bar: class abilities and spells (the fireball spell blasts a crater out of the voxel world) |
 | Left mouse (on the world) | The sword cuts grass, leaves, wood and soil. Stone only sparks. Notch a trunk and the tree falls toward the notch |
 | L | Lantern on/off |
 | Tab | Free camera (W A S D, Q/E down/up, Shift fast) |
