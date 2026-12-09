@@ -204,9 +204,11 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
     glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pages.size() * 4), world.pages.data());
     createBrickBuffers(world, world.brickCount() + 65536);
-    makeTbo(maskBuf, maskTex, brickCapacity * 8, nullptr, GL_RG32UI);
-    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(std::min(world.masks.size(), brickCapacity * 2) * 4), world.masks.data());
-    gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * 512;
+    makeTbo(maskBuf, maskTex, brickCapacity * 16, nullptr, GL_RGBA32UI);
+    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(std::min(world.masks.size(), brickCapacity * 4) * 4), world.masks.data());
+    // fine bricks never grow after generation (edits only clear or fill their bits)
+    makeTbo(fineBuf, fineTex, world.fineBits.size() * 4, world.fineBits.data(), GL_RGBA32UI);
+    gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * (512 + 16) + world.fineBits.size() * 4;
     printf("[renderer] world on GPU: %.1f MB (%zu bricks, %zu per buffer)\n", gpuWorldBytes / 1048576.0, world.brickCount(), bricksPerBuf);
 }
 
@@ -239,8 +241,15 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
     for (size_t i = 0; i < db.size();) {
         size_t j = i;
         while (j + 1 < db.size() && db[j + 1] - db[j] <= 256) ++j;
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)db[i] * 8), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 8), &world.masks[(size_t)db[i] * 2]);
+        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)db[i] * 16), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 16), &world.masks[(size_t)db[i] * 4]);
         i = j + 1;
+    }
+    if (!world.dirtyFine.empty()) {
+        uniq(world.dirtyFine);
+        glBindBuffer(GL_TEXTURE_BUFFER, fineBuf);
+        for (uint32_t f : world.dirtyFine)
+            if ((size_t)(f + 1) * VoxelWorld::FINE_WORDS <= world.fineBits.size())
+                glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)f * VoxelWorld::FINE_WORDS * 4), VoxelWorld::FINE_WORDS * 4, &world.fineBits[(size_t)f * VoxelWorld::FINE_WORDS]);
     }
     glBindBuffer(GL_TEXTURE_BUFFER, pageBuf);
     const std::vector<uint32_t>& dp = world.dirtyPages;
@@ -328,6 +337,7 @@ void Renderer::bindWorldTextures() {
     glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, matTex);
     glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_BUFFER, maskTex);
     glActiveTexture(GL_TEXTURE9); glBindTexture(GL_TEXTURE_2D, sunTex);
+    glActiveTexture(GL_TEXTURE10); glBindTexture(GL_TEXTURE_BUFFER, fineTex);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -340,6 +350,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uLight"), 6);
     glUniform1i(U(prog, "uMaterials"), 7);
     glUniform1i(U(prog, "uMasks"), 8);
+    glUniform1i(U(prog, "uFine"), 10);
     glUniform1i(U(prog, "uSunMap"), 9);
     glUniform1i(U(prog, "uSunMapOn"), (sunTex && p.sunMapValid) ? 1 : 0);
     glUniform3fv(U(prog, "uSunMapU"), 1, value_ptr(sunU));

@@ -13,6 +13,9 @@ void VoxelWorld::init(glm::ivec3 d) {
     coarse.assign((size_t)cdim.x * cdim.y * cdim.z, 0u);
     pages.assign(512, 0u);
     bricks.assign(512, 0u);
+    fineBits.assign(FINE_WORDS, 0u);
+    fineOf.assign(1, 0u);
+    freeFine.clear();
     clearDirty();
 }
 
@@ -22,6 +25,17 @@ uint32_t VoxelWorld::addPage(const uint32_t* entries) {
     std::lock_guard<std::mutex> lk(allocMutex);
     uint32_t idx = (uint32_t)(pages.size() / 512);
     pages.insert(pages.end(), entries, entries + 512);
+    return idx;
+}
+uint32_t VoxelWorld::addFine(const uint32_t* bits) {
+    std::lock_guard<std::mutex> lk(allocMutex);
+    if (!freeFine.empty()) {
+        uint32_t idx = freeFine.back(); freeFine.pop_back();
+        memcpy(&fineBits[(size_t)idx * FINE_WORDS], bits, FINE_WORDS * 4);
+        return idx;
+    }
+    uint32_t idx = (uint32_t)(fineBits.size() / FINE_WORDS);
+    fineBits.insert(fineBits.end(), bits, bits + FINE_WORDS);
     return idx;
 }
 uint32_t VoxelWorld::addBrick(const uint8_t* data) {
@@ -34,7 +48,8 @@ uint32_t VoxelWorld::addBrick(const uint8_t* data) {
     }
     uint32_t idx = (uint32_t)(bricks.size() / 512);
     bricks.insert(bricks.end(), data, data + 512);
-    masks.resize((size_t)(idx + 1) * 2, 0u);
+    masks.resize((size_t)(idx + 1) * MASK_WORDS, 0u);
+    if (fineOf.size() <= idx) fineOf.resize((size_t)idx + 1, 0u);
     updateBrickMask(idx);
     return idx;
 }
@@ -56,6 +71,7 @@ void VoxelWorld::releaseEmptyBricks() {
         dirtyPages.push_back(owner / 512);
         brickOwner[b] = 0xFFFFFFFFu;
         freeBricks.push_back(b);
+        if (b < fineOf.size() && fineOf[b]) { freeFine.push_back(fineOf[b]); fineOf[b] = 0; }
     }
 }
 
@@ -93,6 +109,16 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
     uint8_t& v = bricks[(size_t)b * 512 + localIndex(x & 7, y & 7, z & 7)];
     if (v != m) {
         v = m;   // the occupancy mask is refreshed once per frame by the renderer
+        if (b < fineOf.size() && fineOf[b]) {      // an edit replaces all eight parts of the voxel
+            uint32_t f = fineOf[b];
+            uint32_t* fb = &fineBits[(size_t)f * FINE_WORDS];
+            int fx = (x & 7) * 2, fy = (y & 7) * 2, fz = (z & 7) * 2;
+            for (int k = 0; k < 4; ++k) {
+                int i = fx + (fy + (k & 1)) * 16 + (fz + (k >> 1)) * 256;
+                if (m) fb[i >> 5] |= 3u << (i & 31); else fb[i >> 5] &= ~(3u << (i & 31));
+            }
+            dirtyFine.push_back(f);
+        }
         dirtyBricks.push_back(b);
         ++editVersion;
     }
@@ -100,12 +126,13 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
 
 void VoxelWorld::reserveForEdits() {
     bricks.reserve(bricks.size() + (size_t)40000 * 512);
-    masks.reserve(bricks.capacity() / 512 * 2 + 2);
+    masks.reserve(bricks.capacity() / 512 * MASK_WORDS + MASK_WORDS);
+    fineOf.reserve(bricks.capacity() / 512 + 1);
     pages.reserve(pages.size() + (size_t)1024 * 512);
 }
 bool VoxelWorld::editHeadroom() const {
     return bricks.capacity() - bricks.size() >= (size_t)6000 * 512 && pages.capacity() - pages.size() >= (size_t)64 * 512 &&
-           masks.capacity() >= (bricks.size() / 512 + 6000) * 2;
+           masks.capacity() >= (bricks.size() / 512 + 6000) * MASK_WORDS && fineOf.capacity() >= bricks.size() / 512 + 6000;
 }
 
 void VoxelWorld::updateBrickMask(uint32_t b) {
@@ -117,13 +144,15 @@ void VoxelWorld::updateBrickMask(uint32_t b) {
         int bit = (x >> 1) + (y >> 1) * 4 + (z >> 1) * 16;
         if (bit < 32) lo |= 1u << bit; else hi |= 1u << (bit - 32);
     }
-    masks[(size_t)b * 2] = lo; masks[(size_t)b * 2 + 1] = hi;
+    uint32_t* mk = &masks[(size_t)b * MASK_WORDS];
+    mk[0] = lo; mk[1] = hi; mk[2] = b < fineOf.size() ? fineOf[b] : 0u; mk[3] = 0u;
 }
 
 void VoxelWorld::computeMasks(int threads) {
     if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
     size_t n = brickCount();
-    masks.assign(n * 2, 0u);
+    masks.assign(n * MASK_WORDS, 0u);
+    fineOf.resize(n, 0u);
     std::atomic<size_t> next{0};
     auto work = [&]() { for (size_t b; (b = next.fetch_add(4096)) < n;) for (size_t i = b; i < std::min(n, b + 4096); ++i) updateBrickMask((uint32_t)i); };
     std::vector<std::thread> th;
@@ -346,7 +375,7 @@ RayHit VoxelWorld::raycast(glm::vec3 o, glm::vec3 d, float maxDist, bool collida
     return h;
 }
 
-static const uint32_t kMagic = 0x56585731; // "VXW1"
+static const uint32_t kMagic = 0x56585732; // "VXW2"
 
 bool VoxelWorld::save(const std::string& path, const std::vector<uint8_t>& extra) const {
     FILE* f = fopen(path.c_str(), "wb");
@@ -358,6 +387,10 @@ bool VoxelWorld::save(const std::string& path, const std::vector<uint8_t>& extra
     fwrite(coarse.data(), 4, coarse.size(), f);
     fwrite(pages.data(), 4, pages.size(), f);
     fwrite(bricks.data(), 1, bricks.size(), f);
+    uint64_t nf = fineBits.size(), no = fineOf.size();
+    fwrite(&nf, 8, 1, f); fwrite(&no, 8, 1, f);
+    fwrite(fineBits.data(), 4, fineBits.size(), f);
+    fwrite(fineOf.data(), 4, fineOf.size(), f);
     if (ex) fwrite(extra.data(), 1, ex, f);
     fclose(f);
     return true;
@@ -376,8 +409,14 @@ bool VoxelWorld::load(const std::string& path, std::vector<uint8_t>& extra) {
         extra.resize(ex);
         ok = fread(coarse.data(), 4, coarse.size(), f) == coarse.size() &&
              fread(pages.data(), 4, pages.size(), f) == pages.size() &&
-             fread(bricks.data(), 1, bricks.size(), f) == bricks.size() &&
-             (ex == 0 || fread(extra.data(), 1, ex, f) == ex);
+             fread(bricks.data(), 1, bricks.size(), f) == bricks.size();
+        uint64_t nf = 0, no = 0;
+        ok = ok && fread(&nf, 8, 1, f) == 1 && fread(&no, 8, 1, f) == 1;
+        if (ok) {
+            fineBits.resize(nf); fineOf.resize(no);
+            ok = fread(fineBits.data(), 4, nf, f) == nf && fread(fineOf.data(), 4, no, f) == no;
+        }
+        ok = ok && (ex == 0 || fread(extra.data(), 1, ex, f) == ex);
         if (ok) computeMasks();
     }
     fclose(f);

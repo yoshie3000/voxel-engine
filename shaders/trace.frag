@@ -35,6 +35,23 @@ float voxelAO(ivec3 v, vec3 n, vec3 p) {
     return 0.45 + 0.55 * a;
 }
 
+// The same on a structure's half-size voxels.
+float fineAO(ivec3 v, vec3 n, vec3 p2) {
+    ivec3 ni = ivec3(n);
+    ivec3 o = v + ni;
+    ivec3 u, w;
+    if (ni.x != 0) { u = ivec3(0, 1, 0); w = ivec3(0, 0, 1); }
+    else if (ni.y != 0) { u = ivec3(1, 0, 0); w = ivec3(0, 0, 1); }
+    else { u = ivec3(1, 0, 0); w = ivec3(0, 1, 0); }
+    vec3 f3 = p2 - vec3(v);
+    vec2 f = clamp(vec2(dot(f3, vec3(u)), dot(f3, vec3(w))), 0.0, 1.0);
+    bool up = solidFine(o + u), un = solidFine(o - u), wp = solidFine(o + w), wn = solidFine(o - w);
+    float a00 = cornerAO(un, wn, false), a10 = cornerAO(up, wn, false);
+    float a01 = cornerAO(un, wp, false), a11 = cornerAO(up, wp, false);
+    float a = mix(mix(a00, a10, f.x), mix(a01, a11, f.x), f.y) / 3.0;
+    return 0.45 + 0.55 * a;
+}
+
 void main() {
     vec2 ndc = vUV * 2.0 - 1.0;
     vec4 a = uInvViewProj * vec4(ndc, -1.0, 1.0);
@@ -57,7 +74,7 @@ void main() {
         materialAt(h.mat, h.voxel, albedo, emissive);
         int mflags = gMatFlags;
         float ao = 1.0;
-        if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(voxelAO(h.voxel, n, p), 1.0, smoothstep(480.0, 640.0, h.t));
+        if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(h.isFine ? fineAO(h.fine, n, p * 2.0) : voxelAO(h.voxel, n, p), 1.0, smoothstep(480.0, 640.0, h.t));
         bool water = (mflags & 8) != 0 && (uVariant & 1) == 0;
         vec3 sn = n;
         float shallow = 0.0;
