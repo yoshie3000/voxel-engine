@@ -305,6 +305,7 @@ int Renderer::addMesh(const MeshData& md) {
     glEnableVertexAttribArray(1); glVertexAttribIPointer(1, 4, GL_UNSIGNED_BYTE, sizeof(MeshVertex), (void*)12);
     glBindVertexArray(0);
     m.count = (GLsizei)md.indices.size();
+    m.voxelsPerMeter = md.voxelsPerMeter; m.lod = -1;
     if (!freeMeshes.empty()) { int id = freeMeshes.back(); freeMeshes.pop_back(); meshes[id] = m; return id; }
     meshes.push_back(m);
     return (int)meshes.size() - 1;
@@ -425,7 +426,9 @@ void Renderer::beginFrame(const FrameParams& p) {
 void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
     if (cur.variant & 2048) { drawMeshDepth(mesh, model); return; }   // cost experiment: geometry only, nothing shaded
+    if (drawCoarse && meshes[mesh].lod >= 0) mesh = meshes[mesh].lod;
     glUseProgram(progEntity);
+    glUniform1f(U(progEntity, "uVoxelsPerMeter"), meshes[mesh].voxelsPerMeter);
     glUniformMatrix4fv(U(progEntity, "uModel"), 1, GL_FALSE, value_ptr(model));
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(tint));
     glBindVertexArray(meshes[mesh].vao);

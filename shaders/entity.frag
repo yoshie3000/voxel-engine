@@ -7,11 +7,12 @@ flat in vec3 vNormalW;
 flat in vec3 vNormalL;
 flat in uint vMat;
 out vec4 oColor;
+uniform float uVoxelsPerMeter;   // 40 for 2.5 cm models, 80 for 1.25 cm
 uniform vec4 uTint;          // rgb flash colour, a = amount
 uniform vec3 uFogColor;
 uniform float uFogDensity;
 void main() {
-    ivec3 voxel = ivec3(floor(vLocal * 40.0 - vNormalL * 0.5));
+    ivec3 voxel = ivec3(floor(vLocal * uVoxelsPerMeter - vNormalL * 0.5));
     vec3 albedo, emissive;
     materialAt(vMat, voxel, albedo, emissive);
     vec3 p = vWorld * 40.0;

@@ -3,6 +3,8 @@
 
 using namespace glm;
 
+int VoxelModel::buildRes = 1;
+
 void VoxelModel::emitFaces(MeshData& md, int x, int y, int z, uint8_t m) const {
     static const ivec3 N[6] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
     static const ivec3 U[6] = { {0,1,0},{0,0,1},{0,0,1},{1,0,0},{1,0,0},{0,1,0} };
@@ -35,11 +37,41 @@ void VoxelModel::emitFaces(MeshData& md, int x, int y, int z, uint8_t m) const {
 // Faces whose four corners are unoccluded and that share a material are merged into larger rectangles; the
 // fragment shader finds the voxel under each pixel from the position, so the picture is the same with a
 // fraction of the triangles. Faces with corner shading stay single quads.
+// Round off the model: a voxel on an edge or corner of something at least three voxels thick is removed,
+// which turns every hard 2.5 cm step into two 1.25 cm ones. Thin parts (one cell) keep their full section.
+void VoxelModel::bevel() {
+    std::vector<uint8_t> src = v;
+    auto g = [&](int x, int y, int z) -> bool { return inFine(x, y, z) && src[x + fdim.x * (y + fdim.y * z)]; };
+    for (int z = 0; z < fdim.z; ++z) for (int y = 0; y < fdim.y; ++y) for (int x = 0; x < fdim.x; ++x) {
+        if (!g(x, y, z)) continue;
+        int exposedAxes = 0;
+        static const int D[3][3] = { {1,0,0}, {0,1,0}, {0,0,1} };
+        for (int a = 0; a < 3; ++a) {
+            int dx = D[a][0], dy = D[a][1], dz = D[a][2];
+            bool neg = g(x - dx, y - dy, z - dz), pos = g(x + dx, y + dy, z + dz);
+            if (!neg && pos && g(x + 2 * dx, y + 2 * dy, z + 2 * dz)) ++exposedAxes;
+            else if (!pos && neg && g(x - 2 * dx, y - 2 * dy, z - 2 * dz)) ++exposedAxes;
+        }
+        if (exposedAxes >= 2) v[x + fdim.x * (y + fdim.y * z)] = 0;
+    }
+}
+
 MeshData VoxelModel::mesh() const {
+    if (res > 1) { VoxelModel soft = *this; soft.bevel(); return soft.meshFine(); }
+    return meshFine();
+}
+
+MeshData VoxelModel::meshFine() const {
     static const ivec3 N[6] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
     static const ivec3 U[6] = { {0,1,0},{0,0,1},{0,0,1},{1,0,0},{1,0,0},{0,1,0} };
     static const ivec3 W[6] = { {0,0,1},{0,1,0},{1,0,0},{0,0,1},{0,1,0},{1,0,0} };
     MeshData md;
+    md.voxelsPerMeter = (float)res / VOXEL_SIZE;
+    const ivec3 dim = fdim;                      // everything below works on voxels
+    const float vs = VOXEL_SIZE / (float)res;
+    const vec3 fpivot = pivot * (float)res;
+    auto get = [&](int x, int y, int z) { return getFine(x, y, z); };
+    auto in = [&](int x, int y, int z) { return inFine(x, y, z); };
     size_t cells = (size_t)dim.x * dim.y * dim.z;
     auto at = [&](ivec3 p) { return (size_t)p.x + (size_t)dim.x * ((size_t)p.y + (size_t)dim.y * p.z); };
     std::vector<uint8_t> flat(cells);
@@ -63,7 +95,7 @@ MeshData VoxelModel::mesh() const {
             uint32_t i0 = (uint32_t)md.verts.size();
             for (int k = 0; k < 4; ++k) {
                 int i = (k == 1 || k == 2), j = (k >= 2);
-                vec3 pos = (vec3(base + U[f] * i + W[f] * j) - pivot) * VOXEL_SIZE;
+                vec3 pos = (vec3(base + U[f] * i + W[f] * j) - fpivot) * vs;
                 md.verts.push_back({ pos.x, pos.y, pos.z, (uint8_t)f, m, aos[k], 0 });
             }
             if (aos[0] + aos[2] >= aos[1] + aos[3]) { for (uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) md.indices.push_back(i0 + k); }
@@ -86,7 +118,7 @@ MeshData VoxelModel::mesh() const {
             uint32_t i0 = (uint32_t)md.verts.size();
             for (int k = 0; k < 4; ++k) {
                 int i = (k == 1 || k == 2), j = (k >= 2);
-                vec3 pos = (vec3(base + U[f] * (i * a) + W[f] * (j * b)) - pivot) * VOXEL_SIZE;
+                vec3 pos = (vec3(base + U[f] * (i * a) + W[f] * (j * b)) - fpivot) * vs;
                 md.verts.push_back({ pos.x, pos.y, pos.z, (uint8_t)f, m, 3, 0 });
             }
             for (uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) md.indices.push_back(i0 + k);
