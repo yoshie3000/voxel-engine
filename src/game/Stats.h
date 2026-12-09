@@ -67,10 +67,13 @@ struct Foe {
     bool undead;
     int regenDice;                      // d6s of hit points regained every round unless burned
     int treasureChance;                 // percent
+    int attacks = 1;                    // blows per round
+    int bonus = 0, bonus2 = 0;          // flat damage added to the first and the second attack
 };
 const Foe& foe(int actorKind);          // indexed like ActorKind in Game.h
 // One attack by a creature against armorClass: damage in Actor hit points, doubled on a 20.
-Roll foeAttack(int actorKind, int armorClass, Rng& rng);
+// which: 0 the usual attack, 1 the second, -1 the second now and then (when it has one).
+Roll foeAttack(int actorKind, int armorClass, Rng& rng, int which = -1, int extra = 0);
 
 // Treasure is what experience comes from: nothing for poor finds, 1 for a normal one, 3 for a fabulous one.
 struct Treasure { std::string name; int gp = 0, xp = 0; };

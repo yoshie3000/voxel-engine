@@ -17,7 +17,8 @@
 
 struct GLFWwindow;
 
-enum ActorKind { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_BAT, AK_COUNT };
+// Kinds from AK_COUNT up are the creatures of the bestiary (rpg::actorKind in Bestiary.h).
+enum ActorKind : int { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_BAT, AK_COUNT };
 enum Hero { HERO_KNIGHT = 0, HERO_WIZARD, HERO_THIEF, HERO_PRIEST, HERO_COUNT };
 
 struct ActorDef {
@@ -31,6 +32,19 @@ struct ActorDef {
     int wing[4] = { -1, -1, -1, -1 };      // flying creatures: inner and outer wing, left then right
     std::vector<uint8_t> debrisMats;
     const char* name = "";
+    // Creatures of the bestiary (CreatureModels.cpp, Creatures.cpp): the body plan decides how the parts
+    // are put together and moved; part[] and m[] mean what that plan's builder says they mean.
+    int body = -1, creature = -1;
+    int part[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+    float m[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    float stride = 3.6f;                   // walk cycle speed per meter walked
+    bool shield = false, swims = false, built = false;
+};
+
+// Meshes of one creature, made off the main thread and handed to the renderer afterwards.
+struct MeshSink {
+    std::vector<MeshData> lo, hi;
+    int add(MeshData&& l, MeshData&& h) { lo.push_back(std::move(l)); hi.push_back(std::move(h)); return (int)lo.size() - 1; }
 };
 
 struct Actor {
@@ -49,6 +63,10 @@ struct Actor {
     float seenT = -10.f; int seenK = 0;    // when the camera last had a clear line to it, see Game::inView
     float fleeT = 0, burnT = 0, regenT = 0;    // rules upkeep (HeroStats.cpp): turned undead run, burns stop a troll's healing
     int mode = 0; float modeT = 0;         // flyers: 0 circling, 1 hovering near the player, 2 swooping, 3 climbing away
+    // bestiary creatures (Creatures.cpp)
+    int spot = -1;                         // the encounter spot it belongs to
+    float trickT = 0, hideT = 0, size = 1; // time to its next trick, time left unseen, how much it has grown
+    bool provoked = false, shooting = false, raged = false;
 };
 
 struct Projectile {
@@ -56,6 +74,7 @@ struct Projectile {
     int type;            // 0 arrow, 1 fireball
     bool fromPlayer, stuck;
     float life, damage;
+    int kind = AK_SKELETON, look = 0;      // who shot it (for the attack roll); 1 venom, 2 web, 3 dark bolt
 };
 
 struct Particle {
@@ -107,7 +126,7 @@ private:
     Renderer* r = nullptr;
     Options opt;
 
-    ActorDef defs[AK_COUNT];
+    std::vector<ActorDef> defs;
     ActorDef heroDefs[HERO_COUNT];
     int hero = HERO_KNIGHT;
     bool choosing = false; float chooseT = 0;   // the hero selection screen
@@ -123,6 +142,7 @@ private:
     void applySheet();                           // hit points, pace and cooldown of the player from the sheet
     void saveHeroes();
     bool heroStrikes(Actor& e, rpg::Action act, float damage, glm::vec3 from, float knock);
+    int foeWhich = -1, foeExtra = 0;             // which attack the next defendRoll is against, and damage added to it
     float defendRoll(int foeKind);               // a foe's attack roll against the hero's armor; 0 = a miss
     void foeUpkeep(Actor& a, float dt);          // regeneration and fleeing
     void turnUndead(const rpg::Roll& prayer);
@@ -135,6 +155,21 @@ private:
     void drawSheet(int fbW, int fbH, float s);
     void drawHeroLine(int fbW, int fbH, float s);   // the abilities under the selection screen
     int arrowMesh = -1, fireballMesh = -1, boltMesh = -1;
+    // The bestiary (Creatures.cpp): models, drawing, tricks, and who is met where.
+    void initCreatures();
+    void drawCreature(const Actor& a, const ActorDef& d);
+    bool creatureThinks(Actor& a, float dt, bool los, float flat, glm::vec3 to, glm::vec3& wish, float& speed);   // true: it has acted this step
+    void creatureTouch(Actor& a, float hpBefore);          // what its blow does beyond the wound
+    void updateSwimmer(Actor& a, float dt);
+    void updateEncounters(float dt);
+    void updateAilments(float dt);
+    Actor& spawnCreature(int kind, glm::vec3 p, int spot);
+    bool heroSaves(int ability, int dc);
+    struct SpotState { int creature = -1, count = 0, alive = 0; bool live = false, cleared = false; float restT = 0; };
+    std::vector<SpotState> spots;
+    float encounterT = 0; int heroTier = 0, shownTier = -1; float tierT = 0;
+    struct Ailments { float poisonT = 0, poisonTick = 0, poisonDmg = 0, stunT = 0, stunGuardT = 0, slowT = 0, weakT = 0, darkT = 0, pullT = 0; glm::vec3 pullTo{0}; } ail;
+    int webMesh = -1, spitMesh = -1;
     float fireCooldownMax = 2.5f;
     Actor player;
     std::vector<Actor> enemies;
@@ -180,4 +215,10 @@ private:
 };
 
 // Models.cpp
-void buildActorModels(Renderer& r, ActorDef defs[AK_COUNT], ActorDef heroes[HERO_COUNT], int& arrowMesh, int& fireballMesh, int& boltMesh);
+void buildActorModels(Renderer& r, ActorDef* defs, ActorDef heroes[HERO_COUNT], int& arrowMesh, int& fireballMesh, int& boltMesh);
+
+// CreatureModels.cpp: the shared weapons are made first, on the main thread; after that any thread may
+// build a creature's meshes into a sink, and the main thread hands them to the renderer.
+void buildCreatureWeapons(Renderer& r);
+void buildCreatureModel(int creatureId, ActorDef& d, MeshSink& sink);
+void uploadCreatureModel(Renderer& r, ActorDef& d, MeshSink& sink);

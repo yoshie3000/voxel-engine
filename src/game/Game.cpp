@@ -1,4 +1,6 @@
 #include "game/Game.h"
+#include "game/GameUtil.h"
+#include "game/Bestiary.h"
 #include "world/Materials.h"
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -10,69 +12,7 @@
 
 using namespace glm;
 
-namespace {
-const float GRAVITY = 16.0f;
-const float STEP_HEIGHT = 0.45f;
-const vec3 UP(0, 1, 0);
-
-float ease(float t) { t = clamp(t, 0.f, 1.f); return t * t * (3.f - 2.f * t); }
-float approach(float v, float target, float rate) { return v + clamp(target - v, -rate, rate); }
-float wrapAngle(float a) { while (a > 3.14159265f) a -= 6.2831853f; while (a < -3.14159265f) a += 6.2831853f; return a; }
-float turnToward(float yaw, float target, float maxStep) { return yaw + clamp(wrapAngle(target - yaw), -maxStep, maxStep); }
-vec3 yawDir(float yaw) { return vec3(std::sin(yaw), 0, std::cos(yaw)); }
-mat4 rotX(float a) { return rotate(mat4(1), a, vec3(1, 0, 0)); }
-mat4 rotY(float a) { return rotate(mat4(1), a, vec3(0, 1, 0)); }
-mat4 rotZ(float a) { return rotate(mat4(1), a, vec3(0, 0, 1)); }
-mat4 fwd(float a) { return rotX(-a); }   // swing a limb forward by a radians
-
-// Highest walkable surface under a footprint, searching [y - down, y + up]. Returns false if none.
-bool groundHeight(const VoxelWorld& w, vec3 p, float radius, float up, float down, float& out) {
-    static const vec2 offs[5] = { {0, 0}, {0.6f, 0}, {-0.6f, 0}, {0, 0.6f}, {0, -0.6f} };
-    bool found = false;
-    float best = -1e9f;
-    int y1 = (int)std::floor((p.y + up) * VOXELS_PER_METER), y0 = (int)std::floor((p.y - down) * VOXELS_PER_METER);
-    for (const vec2& o : offs) {
-        int x = (int)std::floor((p.x + o.x * radius) * VOXELS_PER_METER), z = (int)std::floor((p.z + o.y * radius) * VOXELS_PER_METER);
-        if (w.solid(x, y1, z)) continue;   // column starts inside a wall
-        for (int y = y1 - 1; y >= y0; --y) {
-            if (w.solid(x, y, z)) {
-                float h = (y + 1) * VOXEL_SIZE;
-                if (h > best) best = h;
-                found = true;
-                break;
-            }
-        }
-    }
-    out = best;
-    return found;
-}
-
-// Is the body cylinder blocked (ignoring anything below the step height)?
-bool bodyBlocked(const VoxelWorld& w, vec3 p, float radius, float height) {
-    static const vec2 ring[9] = { {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {0.7f, 0.7f}, {-0.7f, 0.7f}, {0.7f, -0.7f}, {-0.7f, -0.7f} };
-    for (float h = STEP_HEIGHT + 0.05f; h < height; h += 0.14f) {
-        int y = (int)std::floor((p.y + h) * VOXELS_PER_METER);
-        for (const vec2& o : ring) {
-            int x = (int)std::floor((p.x + o.x * radius) * VOXELS_PER_METER), z = (int)std::floor((p.z + o.y * radius) * VOXELS_PER_METER);
-            if (w.solid(x, y, z)) return true;
-        }
-    }
-    return false;
-}
-// How much of the body overlaps solid voxels (number of blocked samples).
-int bodyOverlap(const VoxelWorld& w, vec3 p, float radius, float height) {
-    static const vec2 ring[9] = { {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {0.7f, 0.7f}, {-0.7f, 0.7f}, {0.7f, -0.7f}, {-0.7f, -0.7f} };
-    int n = 0;
-    for (float h = STEP_HEIGHT + 0.05f; h < height; h += 0.14f) {
-        int y = (int)std::floor((p.y + h) * VOXELS_PER_METER);
-        for (const vec2& o : ring) {
-            int x = (int)std::floor((p.x + o.x * radius) * VOXELS_PER_METER), z = (int)std::floor((p.z + o.y * radius) * VOXELS_PER_METER);
-            if (w.solid(x, y, z)) ++n;
-        }
-    }
-    return n;
-}
-} // namespace
+using namespace gameutil;
 
 // ---------------------------------------------------------------------------
 void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv, Renderer* ren, const Options& o) {
@@ -82,7 +22,9 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     world->reserveForEdits();
     destruction.init(world, r);
     fire.init(world, &destruction);
-    buildActorModels(*r, defs, heroDefs, arrowMesh, fireballMesh, boltMesh);
+    defs.resize(AK_COUNT + rpg::creatureCount());
+    buildActorModels(*r, defs.data(), heroDefs, arrowMesh, fireballMesh, boltMesh);
+    initCreatures();
     initStats();
     setHero(o.hero >= 0 ? o.hero : HERO_KNIGHT);
     choosing = o.choose || (o.hero < 0 && !o.benchmark && o.screenshot.empty() && !o.bot && !o.chop && !o.gallery && !o.fly && !o.hasCam);
@@ -125,6 +67,23 @@ void Game::spawnAll() {
             a.visualY = a.pos.y; a.home = a.pos; a.walkPhase += 0.6f; a.moveAmount = 0.4f;
             if (k == AK_PLAYER) { player = a; player.pos = a.pos; } else enemies.push_back(a);
         }
+        // the bestiary behind them, a row for each level (VX_GALLERY=name shows one kind alone, up close)
+        const char* only = getenv("VX_GALLERY");
+        float rowX[4] = { 0, 0, 0, 0 };
+        for (int i = 0; i < rpg::creatureCount(); ++i) {
+            const rpg::Creature& c = rpg::creature(i);
+            if (c.legacyKind >= 0 || (only && rpg::creatureByName(only) != i)) continue;
+            int k = rpg::actorKind(i), row = only ? 0 : c.foe.level;
+            float wide = std::max(defs[k].radius * 2.4f, 0.7f) + (c.body == rpg::B_QUAD || c.body == rpg::B_CRAWLER || c.body == rpg::B_FISH ? 0.9f : 0.35f);
+            Actor a; a.kind = (ActorKind)k; a.hp = defs[k].maxHp; a.yaw = 3.14159f + (c.body == rpg::B_BIPED ? 0.f : 0.7f);
+            a.pos = vec3(info->spawn.x - 6.f + rowX[row] + wide * 0.5f, info->spawn.y, info->spawn.z + (only ? 1.2f : 2.f + row * 7.f));
+            rowX[row] += wide;
+            float g;
+            if (groundHeight(*world, a.pos + vec3(0, 2, 0), 0.2f, 1.f, 6.f, g)) a.pos.y = g;
+            if (defs[k].flying || defs[k].swims) a.pos.y += 1.0f;
+            a.visualY = a.pos.y; a.home = a.pos; a.walkPhase = 0.6f; a.moveAmount = 0.4f;
+            enemies.push_back(a);
+        }
         return;
     }
     if (!opt.enemies) return;
@@ -133,9 +92,13 @@ void Game::spawnAll() {
         a.visualY = p.y; a.lastPos = p;
         enemies.push_back(a);
     };
+    for (auto& p : info->trollSpawns) add(AK_TROLL, p);
+    // Everything else is met at the land's encounter spots, as the hero comes near them (updateEncounters).
+    spots.assign(info->encounters.size(), SpotState());
+    ail = Ailments();
+    if (!info->encounters.empty() && !getenv("VX_OLD_SPAWNS")) return;
     for (auto& p : info->goblinSpawns) add(AK_GOBLIN, p);
     for (auto& p : info->archerSpawns) add(AK_SKELETON, p);
-    for (auto& p : info->trollSpawns) add(AK_TROLL, p);
     for (auto& p : info->batSpawns) { add(AK_BAT, p); enemies.back().strafeDir = (enemies.size() & 1) ? 1.f : -1.f; }
 }
 
@@ -193,14 +156,23 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
             burst(a.pos + vec3(0, 1.2f, 0) + yawDir(player.yaw) * 0.45f, 10, vec3(1.0f, 0.85f, 0.5f), 3.f, 4.f, 0.02f, 0.3f);
         }
     }
+    const rpg::Creature* being = &a == &player ? nullptr : rpg::creatureOf(a.kind);
     a.hp -= dmg;
     a.hurtT = 0.25f;
     a.aware = true;
+    if (&a != &player) {             // struck: it fights back, and so do its fellows
+        a.provoked = true;
+        if (a.spot >= 0 && dmg > 0) for (auto& e : enemies) if (e.spot == a.spot && e.alive) { e.provoked = true; if (distance(e.pos, a.pos) < 14.f) e.aware = true; }
+        if (a.hp <= 0 && being && (being->traits & rpg::TR_RELENTLESS) && dice.die(20) + being->foe.mod[rpg::CON] >= 15) {
+            a.hp = rpg::kHpScale;        // the dead thing will not lie down
+            burst(a.pos + vec3(0, defs[a.kind].height * 0.6f, 0), 12, vec3(0.3f, 0.5f, 0.2f), 2.f, 1.f, 0.03f, 0.6f);
+        }
+    } else if (ail.stunT > 0.3f && dmg > 0) ail.stunT = std::min(ail.stunT, 0.3f);      // pain breaks sleep and stupor
     vec3 d = a.pos - from; d.y = 0;
     if (dot(d, d) > 1e-4f) { d = normalize(d); a.vel += d * knock; a.vel.y += knock * 0.25f; }
     const ActorDef& def = defs[a.kind];
     vec3 c = a.pos + vec3(0, def.height * 0.6f, 0);
-    vec3 col = a.kind == AK_SKELETON ? vec3(0.8f, 0.78f, 0.65f) : (a.kind == AK_PLAYER ? vec3(0.5f, 0.02f, 0.02f) : (a.kind == AK_BAT ? vec3(0.12f, 0.08f, 0.08f) : vec3(0.15f, 0.3f, 0.05f)));
+    vec3 col = a.kind >= AK_COUNT && !def.debrisMats.empty() ? materials()[def.debrisMats[(size_t)(frand() * (def.debrisMats.size() - 1))]].albedo * 0.8f : a.kind == AK_SKELETON ? vec3(0.8f, 0.78f, 0.65f) : (a.kind == AK_PLAYER ? vec3(0.5f, 0.02f, 0.02f) : (a.kind == AK_BAT ? vec3(0.12f, 0.08f, 0.08f) : vec3(0.15f, 0.3f, 0.05f)));
     burst(c, 14, col, 3.0f, 0, 0.03f);
     if (&a == &player) sinceDamage = 0;
     if (a.hp <= 0) {
@@ -208,6 +180,7 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
         if (&a != &player) {
             ++kills;
             dropTreasure(a);
+            if (a.spot >= 0 && a.spot < (int)spots.size() && --spots[a.spot].alive <= 0) spots[a.spot].cleared = true;
             if (a.kind == AK_TROLL) { trollSlain = true; message = "THE CAVE TROLL IS SLAIN!"; messageT = 6; }
         } else { message = "YOU DIED - PRESS R TO RISE AGAIN"; messageT = 1e9f; }
     }
@@ -224,6 +197,8 @@ void Game::explode(vec3 pos, float damage) {
     flashes.push_back({ pos, 14.f, vec3(14, 6, 1.5f) });
     auto hurt = [&](Actor& a) {
         float d = distance(a.pos + vec3(0, defs[a.kind].height * 0.5f, 0), pos);
+        const rpg::Creature* c = &a == &player ? nullptr : rpg::creatureOf(a.kind);
+        if (c && (c->traits & rpg::TR_FIREPROOF)) return;
         if (d < 3.0f) { a.burnT = rpg::kRound; damageActor(a, damage * (1.f - d / 3.2f), pos, 7.f); }
     };
     for (auto& e : enemies) hurt(e);
@@ -332,7 +307,7 @@ void Game::moveActor(Actor& a, float dt) {
     if (std::fabs(a.pos.y - a.visualY) > 0.6f) a.visualY = a.pos.y;
     float hs = length(vec2(a.vel.x, a.vel.z));
     a.moveAmount = approach(a.moveAmount, clamp(hs / std::max(def.speed, 0.1f), 0.f, 1.4f), dt * 6.f);
-    if (!defs[a.kind].flying) a.walkPhase += hs * dt * (a.kind == AK_TROLL ? 2.2f : (a.kind == AK_GOBLIN ? 5.5f : 3.6f));
+    if (!defs[a.kind].flying) a.walkPhase += hs * dt * (def.creature >= 0 ? def.stride : (a.kind == AK_TROLL ? 2.2f : (a.kind == AK_GOBLIN ? 5.5f : 3.6f)));
 }
 
 void Game::updatePlayer(float dt) {
@@ -358,6 +333,8 @@ void Game::updatePlayer(float dt) {
     }
     bool jumpKey = keyPressed(GLFW_KEY_SPACE), fireKey = keyPressed(GLFW_KEY_Q);
     if (opt.bot && !flyMode && !overrideCam) botInput(wish, lmb, rmb, jumpKey, fireKey);
+    if (ail.pullT > 0) { vec3 to = ail.pullTo - p.pos; to.y = 0; if (length(to) > 0.8f) wish = normalize(to); jumpKey = false; }     // drawn by a song
+    if (ail.stunT > 0) { wish = vec3(0); lmb = rmb = jumpKey = fireKey = false; }                                               // cannot move a limb
     if (opt.chop) {      // destruction test: stand in front of the nearest trunk and keep swinging
         if (!chopFound) {
             float best = 1e9f;
@@ -393,7 +370,7 @@ void Game::updatePlayer(float dt) {
     p.block = approach(p.block, blocking ? 1.f : 0.f, dt * 9.f);
     if (hero == HERO_WIZARD && rmb && !prevRmb) fireKey = true;                  // the wizard's right hand throws the great fireball
     bool sprint = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS && !aiming;
-    float speed = def.speed * (aiming || blocking ? 0.5f : (sprint ? 1.5f : 1.f)) * (p.attackT >= 0 ? (hero == HERO_THIEF ? 0.8f : 0.45f) : 1.f);
+    float speed = def.speed * (aiming || blocking ? 0.5f : (sprint ? 1.5f : 1.f)) * (p.attackT >= 0 ? (hero == HERO_THIEF ? 0.8f : 0.45f) : 1.f) * (ail.slowT > 0 ? 0.45f : 1.f);
 
     if (p.rollT >= 0) {
         p.rollT += dt;
@@ -622,7 +599,7 @@ void Game::updateEnemy(Actor& a, float dt) {
         moveActor(a, dt);
         if (a.deathT > 1.6f && !a.removed) {
             a.removed = true;
-            int n = a.kind == AK_TROLL ? 220 : (a.kind == AK_BAT ? 26 : 70);
+            int n = a.kind == AK_TROLL ? 220 : (a.kind == AK_BAT ? 26 : (a.kind >= AK_COUNT ? clamp((int)(def.height * def.radius * 220.f), 16, 160) : 70));
             for (int i = 0; i < n && particles.size() < 4000; ++i) {
                 uint8_t m = def.debrisMats.empty() ? (uint8_t)Mat::Bone : def.debrisMats[(size_t)(frand() * (def.debrisMats.size() - 1))];
                 vec3 pp = a.pos + vec3(frand(-1, 1) * def.height * 0.4f, frand(0.05f, 0.4f), frand(-1, 1) * def.height * 0.4f);
@@ -631,6 +608,11 @@ void Game::updateEnemy(Actor& a, float dt) {
         }
         return;
     }
+    a.trickT = std::max(0.f, a.trickT - dt); a.hideT = std::max(0.f, a.hideT - dt);
+    const rpg::Creature* being = def.creature >= 0 ? &rpg::creature(def.creature) : nullptr;
+    const bool calm = being && (being->traits & rpg::TR_PEACEFUL) && !a.provoked;
+    const bool lurks = being && (being->traits & (rpg::TR_STATUE | rpg::TR_AMBUSH | rpg::TR_ROOTED));
+    if (def.swims) { updateSwimmer(a, dt); return; }
     if (def.flying) { updateBat(a, dt); return; }
     vec3 eye = a.pos + vec3(0, def.height * 0.85f, 0);
     vec3 target = player.pos + vec3(0, 1.2f, 0);
@@ -647,7 +629,10 @@ void Game::updateEnemy(Actor& a, float dt) {
         }
         if (a.aiTimer <= 0) {
             a.aiTimer = 0.25f;
-            if (los && dist < (a.kind == AK_SKELETON ? 22.f : 15.f)) a.aware = true;
+            if (los && !calm && dist < (a.kind == AK_SKELETON ? 22.f : (lurks ? (being->traits & rpg::TR_STATUE ? 4.5f : 8.f) : 15.f))) {
+                if (!a.aware && a.spot >= 0) for (auto& e : enemies) if (e.spot == a.spot && e.alive && !e.aware && distance(e.pos, a.pos) < 12.f) e.aware = true;     // one sees, all know
+                a.aware = true;
+            }
             if (a.aware && dist > 30.f) a.aware = false;
         }
     } else if (!playerOk) a.aware = false;
@@ -657,7 +642,8 @@ void Game::updateEnemy(Actor& a, float dt) {
     if (a.aware && playerOk) {
         float want = std::atan2(to.x, to.z);
         vec3 dir = flat > 1e-3f ? vec3(to.x, 0, to.z) / flat : vec3(0);
-        if (def.ranged) {
+        if (being && creatureThinks(a, dt, los, flat, to, wish, speed)) {
+        } else if (def.ranged) {
             a.yaw = turnToward(a.yaw, want, dt * 6.f);
             if (flat < 5.5f) wish = -dir;
             else if (flat > 15.f || !los) wish = dir;
@@ -691,14 +677,17 @@ void Game::updateEnemy(Actor& a, float dt) {
                 if (!a.attackHitDone && a.attackT >= def.attackHit) {
                     a.attackHitDone = true;
                     vec3 fw = yawDir(a.yaw);
-                    if (flat < def.meleeRange * 1.15f + 0.3f && std::fabs(to.y) < 2.2f && (flat < 0.4f || dot(vec3(to.x, 0, to.z) / flat, fw) > 0.3f))
+                    if (flat < def.meleeRange * 1.15f + 0.3f && std::fabs(to.y) < 2.2f && (flat < 0.4f || dot(vec3(to.x, 0, to.z) / flat, fw) > 0.3f)) {
+                        float before = player.hp;
                         damageActor(player, def.meleeDamage, a.pos, a.kind == AK_TROLL ? 9.f : 3.f, a.kind);
+                        if (being) creatureTouch(a, before);
+                    }
                     if (a.kind == AK_TROLL) {
                         vec3 hitp = a.pos + fw * 2.0f;
                         burst(hitp + vec3(0, 0.1f, 0), 40, vec3(0.3f, 0.28f, 0.25f), 4.f, 0, 0.05f, 1.0f);
                     }
                 }
-                if (a.attackT >= def.attackTime) { a.attackT = -1; a.cooldown = def.attackCooldown * frand(0.8f, 1.3f); }
+                if (a.attackT >= def.attackTime) { a.attackT = -1; a.cooldown = def.attackCooldown * frand(0.8f, 1.3f) * (a.raged ? 0.6f : 1.f); }
             }
         }
         if (a.fleeT > 0) { wish = -dir; a.yaw = turnToward(a.yaw, want + 3.14159f, dt * 7.f); }      // turned: it runs
@@ -716,7 +705,7 @@ void Game::updateEnemy(Actor& a, float dt) {
         if (a.aiTimer <= 0 && frand() < 0.1f) a.wanderYaw = frand(0, 6.28f);
         vec3 hd = a.home - a.pos; hd.y = 0;
         if (length(hd) > 4.f) a.wanderYaw = std::atan2(hd.x, hd.z);
-        if (std::fmod(time + a.home.x, 7.f) < 2.5f) { wish = yawDir(a.wanderYaw); speed *= 0.3f; a.yaw = turnToward(a.yaw, a.wanderYaw, dt * 3.f); }
+        if (std::fmod(time + a.home.x, 7.f) < 2.5f && !lurks) { wish = yawDir(a.wanderYaw); speed *= 0.3f; a.yaw = turnToward(a.yaw, a.wanderYaw, dt * 3.f); }
         a.attackT = -1; a.draw = 0;
     }
     vec3 tv = wish * speed;
@@ -740,7 +729,9 @@ void Game::updateBat(Actor& a, float dt) {
         a.aiTimer = 0.3f;
         bool los = false;
         if (playerOk && dist < 16.f) { RayHit h = world->raycast(a.pos, to, dist, true); los = !h.hit; }
-        if (los && dist < 13.f) a.aware = true;
+        const rpg::Creature* being = def.creature >= 0 ? &rpg::creature(def.creature) : nullptr;
+        if (los && dist < 13.f && !(being && (being->traits & rpg::TR_PEACEFUL) && !a.provoked)) a.aware = true;
+        if (being && a.aware && los) { vec3 w(0); float sp = 0; creatureThinks(a, 0.3f, los, length(vec2(to.x, to.z)), to, w, sp); }
         if (a.aware && (!playerOk || dist > 26.f || distance(a.pos, a.home) > 34.f)) { a.aware = false; a.mode = 0; }
     }
     float t = time + a.home.x * 1.7f + a.home.z * 0.9f;
@@ -759,8 +750,10 @@ void Game::updateBat(Actor& a, float dt) {
             if (a.modeT <= 0 && a.cooldown <= 0) { a.mode = 2; a.modeT = 1.8f; }
         } else if (a.mode == 2) {
             goal = head; speed *= 1.7f;
-            if (dist < 0.7f) {
+            if (dist < 0.7f + (def.creature >= 0 ? def.radius : 0.f)) {
+                float before = player.hp;
                 damageActor(player, def.meleeDamage, a.pos, 1.2f, a.kind);
+                if (def.creature >= 0) creatureTouch(a, before);
                 a.mode = 3; a.modeT = frand(1.2f, 2.2f); a.cooldown = def.attackCooldown;
             } else if (a.modeT <= 0) { a.mode = 3; a.modeT = 1.0f; }
         } else {
@@ -803,6 +796,21 @@ void Game::updateProjectiles(float dt) {
         p.life -= dt;
         if (p.stuck) continue;
         if (p.type == 0) p.vel.y -= 9.8f * dt;
+        if (p.type == 3) {                 // a creature's spittle, web or dark bolt: flies straight, harms only the hero
+            vec3 st = p.vel * dt; float ln = length(st); vec3 dr = st / std::max(ln, 1e-6f);
+            RayHit hh = world->raycast(p.pos, dr, ln, true);
+            vec3 c = player.pos + vec3(0, 1.0f, 0);
+            float al = clamp(dot(c - p.pos, dr), 0.f, hh.hit ? hh.t : ln);
+            vec3 col = p.look == 1 ? vec3(0.4f, 0.8f, 0.1f) : (p.look == 2 ? vec3(0.9f, 0.9f, 0.9f) : vec3(0.5f, 0.1f, 0.8f));
+            if (player.alive && length(c - (p.pos + dr * al)) < 0.55f) {
+                if (p.look == 2) { if (!heroSaves(rpg::STR, 12)) { ail.slowT = std::max(ail.slowT, 4.f); message = "CAUGHT IN A WEB!"; messageT = 1.5f; } }
+                else { foeWhich = 1; damageActor(player, p.damage, p.pos - dr, 2.f, p.kind); foeWhich = -1; }
+                burst(p.pos + dr * al, 14, col, 3.f, p.look == 3 ? 4.f : 0.f, 0.03f, 0.5f);
+                p.life = 0;
+            } else if (hh.hit) { burst(hh.pos, 10, col, 2.f, p.look == 3 ? 4.f : 0.f, 0.03f, 0.5f); p.life = 0; }
+            else { p.pos += st; if (particles.size() < 4000 && frand() < 0.5f) particles.push_back({ p.pos, vec3(0), col, 0.3f, 0.3f, 0.025f, p.look == 3 ? 4.f : 0.f, 2.f }); }
+            continue;
+        }
         vec3 step = p.vel * dt;
         float len = length(step);
         if (len < 1e-6f) continue;
@@ -828,7 +836,7 @@ void Game::updateProjectiles(float dt) {
             if (p.type == 1) explode(hp, p.damage);
             else {
                 if (p.fromPlayer) heroStrikes(*victim, p.type == 2 ? rpg::ACT_BOLT : rpg::ACT_BOW, p.damage, p.pos - dir, p.type == 2 ? 3.5f : 2.5f);
-                else damageActor(*victim, p.damage, p.pos - dir, 2.5f, AK_SKELETON);
+                else { foeWhich = p.kind >= AK_COUNT ? 1 : -1; damageActor(*victim, p.damage, p.pos - dir, 2.5f, p.kind); foeWhich = -1; }
                 if (p.type == 2) { burst(hp, 22, vec3(1.0f, 0.45f, 0.1f), 4.f, 6.f, 0.03f, 0.5f); flashes.push_back({ hp, 6.f, vec3(6, 2.6f, 0.7f) }); }
             }
             p.life = 0;
@@ -987,6 +995,7 @@ void Game::update(float dt) {
         }
     }
 
+    if (!opt.gallery && !choosing && !sheetOpen) { updateEncounters(dt); updateAilments(dt); }
     // fixed-size simulation steps
     float remaining = dt;
     while (remaining > 1e-5f) {
@@ -1064,7 +1073,7 @@ void Game::update(float dt) {
     if (fireHurtT <= 0 && fire.burning()) {
         fireHurtT = 0.5f;
         if (player.alive && fire.burningAt(player.pos + vec3(0, 0.3f, 0), 0.25f)) damageActor(player, 5.f, player.pos, 0.f);
-        for (auto& e : enemies) if (e.alive && !defs[e.kind].flying && fire.burningAt(e.pos + vec3(0, 0.3f, 0), 0.25f)) damageActor(e, 9.f, e.pos, 0.f);
+        for (auto& e : enemies) if (e.alive && !defs[e.kind].flying) { const rpg::Creature* c = rpg::creatureOf(e.kind); if (!(c && (c->traits & rpg::TR_FIREPROOF)) && fire.burningAt(e.pos + vec3(0, 0.3f, 0), 0.25f)) damageActor(e, 9.f, e.pos, 0.f); }
     }
 
     // Falling pieces, and what they do when they land.
@@ -1141,7 +1150,7 @@ FrameParams Game::frameParams(float aspect) {
     p.fogDensity = mix(0.03f, 0.0032f, sky);
     p.damage = player.alive ? clamp(player.hurtT * 4.f + (1.f - player.hp / defs[AK_PLAYER].maxHp) * 0.5f, 0.f, 1.f) : 1.f;
     // dynamic lights: lantern, fireballs, explosion flashes
-    if (lantern && !overrideCam && !flyMode) {
+    if (lantern && ail.darkT <= 0 && !overrideCam && !flyMode) {
         float k = mix(1.0f, 0.25f, sky);
         p.lights.push_back({ player.pos + vec3(0, 1.3f, 0) + yawDir(player.yaw) * 0.3f, 9.f, vec3(2.2f, 1.5f, 0.8f) * k * (0.93f + 0.07f * std::sin(time * 11.f)) });
     }
@@ -1171,6 +1180,7 @@ FrameParams Game::frameParams(float aspect) {
 void Game::drawActor(const Actor& a) { drawActor(a, defs[a.kind]); }
 
 void Game::drawActor(const Actor& a, const ActorDef& d) {
+    if (d.body >= 0) { drawCreature(a, d); return; }
     if (d.flying) { drawBat(a); return; }
     const int H = d.hero;
     float s = std::sin(a.walkPhase), m = std::min(a.moveAmount, 1.2f);
@@ -1335,7 +1345,7 @@ void Game::drawEntities() {
         vec3 u = cross(f, rt);
         mat4 m(vec4(rt, 0), vec4(u, 0), vec4(f, 0), vec4(p.pos, 1));
         if (p.type >= 1) m = m * rotZ(time * 9.f) * rotX(time * 5.f);
-        r->drawMesh(p.type == 0 ? arrowMesh : (p.type == 2 ? boltMesh : fireballMesh), m);
+        r->drawMesh(p.type == 0 ? arrowMesh : (p.type == 3 ? (p.look == 2 ? webMesh : (p.look == 1 ? spitMesh : boltMesh)) : (p.type == 2 ? boltMesh : fireballMesh)), m);
     }
     std::vector<ParticleInst> inst;
     inst.reserve(particles.size());
@@ -1411,7 +1421,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         float w = (e.kind == AK_TROLL ? 90.f : 44.f) * s, h = 4 * s;
         r->hudRect(x - w / 2 - s, y - s, w + 2 * s, h + 2 * s, vec4(0, 0, 0, 0.6f));
         r->hudRect(x - w / 2, y, w * clamp(e.hp / defs[e.kind].maxHp, 0.f, 1.f), h, vec4(0.85f, 0.15f, 0.1f, 0.95f));
-        if (e.kind == AK_TROLL) r->hudText(x - Renderer::textWidth(defs[e.kind].name, s) / 2, y - 10 * s, s, defs[e.kind].name, vec4(1, 0.85f, 0.6f, 1));
+        if (e.kind == AK_TROLL || (e.kind >= AK_COUNT && clip.w < 12.f)) r->hudText(x - Renderer::textWidth(defs[e.kind].name, s) / 2, y - 10 * s, s, defs[e.kind].name, vec4(1, 0.85f, 0.6f, 1));
     }
     // player bars
     float bw = 150 * s, bh = 9 * s, bx = 12 * s, by = fbH - 26 * s;

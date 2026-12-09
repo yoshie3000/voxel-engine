@@ -9,11 +9,28 @@ struct LightSource {
     glm::vec3 color;   // linear HDR intensity
 };
 
+// A place where creatures may be met. The game decides what lives there from the tier: 0 is open land,
+// 1 the first level of a dungeon, the ground floor of a tower or the top level of an underground city,
+// and every level deeper (or floor higher) adds one. Deeper means harder.
+struct EncounterSpot {
+    glm::vec3 pos;      // meters: standing room on a floor, or a point in the air for ES_AIR
+    int16_t tier;
+    uint8_t site;       // ES_LAND ...
+    uint8_t flags;      // ES_WATER ...
+};
+enum : uint8_t { ES_LAND = 0, ES_DUNGEON = 1, ES_CAVE = 2, ES_TOWER = 3, ES_CITY = 4 };
+enum : uint8_t { ES_WATER = 1,       // water within a few meters (swimmers)
+                 ES_HIGH = 2,        // ceiling at least 4 m up (flyers)
+                 ES_LARGE = 4,       // a large room (packs)
+                 ES_FIRE = 8,        // a forge or open fire nearby
+                 ES_AIR = 16 };      // pos is a roost in the air, not a floor
+
 struct WorldInfo {
     glm::vec3 spawn{16, 14, 12};          // meters
     glm::vec3 caveEntrance{54, 12, 40};
     std::vector<LightSource> lights;
     std::vector<glm::vec3> goblinSpawns, archerSpawns, trollSpawns, batSpawns;
+    std::vector<EncounterSpot> encounters;      // where creatures are met, with how deep each place lies
     glm::vec3 castle{118, 12.3f, 38};     // centre of the castle yard
     float spawnYaw = 0.6f;                // the hero looks down the path
     glm::vec3 abbeyDoor{29.2f, 14, 114};  // just outside the abbey's west door

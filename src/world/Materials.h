@@ -40,6 +40,11 @@ enum : uint8_t {
     DungeonStone, DungeonStoneDark, DungeonStoneLight, DungeonMortar, DungeonFloor, DungeonFloorDark, RuneGlow, Slime, Blood,
     Heather, HeatherDark, Peat, MarshGrass, StandingStone, StandingStoneDark,
     Ash, AshDark, Charcoal,
+    // the bestiary: hides, scales, shells and stranger things
+    FurBrown, FurBrownDark, FurGrey, FurGreyDark, FurTan, FurTanDark, FurBlack, FurWhite,
+    ScaleGreen, ScaleGreenDark, ScaleRed, ScaleRedDark, ScaleSea, ScaleSeaDark,
+    SkinGrey, SkinGreyDark, SkinPale, SkinPaleDark, SkinRusset, SkinRussetDark, SkinViolet, SkinVioletDark,
+    Chitin, ChitinDark, ChitinRust, ChitinRustDark, WaspYellow, OozeGrey, OozeGreyDark, ShadowStuff, WispGlow, Feather, FeatherDark,
     Count
 };
 }

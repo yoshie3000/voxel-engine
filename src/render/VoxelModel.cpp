@@ -3,7 +3,7 @@
 
 using namespace glm;
 
-int VoxelModel::buildRes = 1;
+thread_local int VoxelModel::buildRes = 1;
 
 void VoxelModel::emitFaces(MeshData& md, int x, int y, int z, uint8_t m) const {
     static const ivec3 N[6] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
