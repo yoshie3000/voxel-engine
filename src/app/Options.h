@@ -58,7 +58,7 @@ struct Options {
             else if (a == "--ao") { std::string m = next(); aoMode = m == "off" ? 0 : m == "full" ? 2 : 1; }
             else if (a == "--no-enemies") enemies = false;
             else if (a == "--no-hud") hud = false;
-            else if (a == "--bot") { bot = true; if (i + 1 < argc && argv[i + 1][0] != '-') botRoute = std::string(next()) == "dungeon" ? 1 : 0; }
+            else if (a == "--bot") { bot = true; if (i + 1 < argc && argv[i + 1][0] != '-') { std::string r = next(); botRoute = r == "dungeon" ? 1 : r == "city" ? 2 : 0; } }
             else if (a == "--chop") chop = true;
             else if (a == "--gallery") gallery = true;
             else if (a == "--choose") choose = true;

@@ -327,6 +327,12 @@ void VoxelWorld::computeCoarseDistances(int threads) {
 // Brick level, on the global brick grid so leaps may cross page boundaries. The box gets a margin of 16 bricks
 // of context, which is as far as a stored distance can reach.
 void VoxelWorld::computeBrickDistances(glm::ivec3 c0, glm::ivec3 c1) {
+    bool any = false;                 // nothing to do where no cell has a page
+    for (int cz = c0.z; cz < c1.z && !any; ++cz) for (int cy = c0.y; cy < c1.y && !any; ++cy) for (int cx = c0.x; cx < c1.x; ++cx) {
+        uint32_t c = coarse[coarseIndex(cx, cy, cz)];
+        if (!entryEmpty(c) && !(c & SOLID_BIT)) { any = true; break; }
+    }
+    if (!any) return;
     glm::ivec3 bd = dim / 8;
     glm::ivec3 b0 = c0 * 8, b1 = c1 * 8 - 1;
     glm::ivec3 g0 = glm::max(b0 - 16, glm::ivec3(0)), g1 = glm::min(b1 + 16, bd - 1), n = g1 - g0 + 1;

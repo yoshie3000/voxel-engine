@@ -165,6 +165,42 @@ void Game::respawnPlayer() {
         if (groundHeight(*world, player.pos, 0.2f, 1.f, 4.f, g)) player.pos.y = g;
         player.visualY = player.pos.y; player.yaw = camYaw = 1.57f;
     }
+    if (opt.bot && opt.botRoute == 2 && info->botCityRoute.size() > 1) {      // the city run starts in front of the dwarven gate
+        player.pos = info->botCityRoute[0];
+        float g;
+        if (groundHeight(*world, player.pos, 0.2f, 1.f, 4.f, g)) player.pos.y = g;
+        vec3 d = info->botCityRoute[1] - info->botCityRoute[0];
+        player.visualY = player.pos.y; player.yaw = camYaw = std::atan2(d.x, d.z);
+    }
+}
+
+// The camera has moved a long way at once (a respawn, a benchmark route, --cam): bring in the land around the
+// new place before the next frame instead of letting it fade in, and rebuild the light and the shadow map there.
+void Game::jumpTo(vec3 pos) {
+    for (auto& t : sunTiles) t.done.get();
+    sunTiles.clear();
+    WorldStream::Config keep = stream->cfg;
+    stream->cfg.uploadBytes = 96u << 20; stream->cfg.flipPages = 1 << 20;
+    double t0 = glfwGetTime();
+    while (glfwGetTime() - t0 < 20.0) {
+        stream->update(pos);
+        r->syncWorldEdits(*world);
+        if (stream->settled(pos)) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    stream->cfg = keep;
+    stream->changed.clear();
+    light->recenter(pos, true);
+    {
+        std::vector<std::pair<ivec3, ivec3>> boxes;
+        loadLightBlocks(*light, *lightStore, 1 << 30, boxes);
+    }
+    r->uploadLightVolume(*light);
+    sunMap.init(*world, sunDirection());
+    sunMap.center = sunMap.texelOf(pos * VOXELS_PER_METER);
+    sunMap.bakeWindow(*world);
+    r->uploadSunMap(sunMap);
+    if (getenv("VX_STREAM")) printf("[stream] jump to (%.0f %.0f %.0f) took %.2fs: %s\n", pos.x, pos.y, pos.z, glfwGetTime() - t0, stream->status().c_str());
 }
 
 bool Game::keyPressed(int key) {
@@ -397,6 +433,13 @@ void Game::updatePlayer(float dt) {
     bool sprint = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS && !aiming;
     float speed = def.speed * (aiming || blocking ? 0.5f : (sprint ? 1.5f : 1.f)) * (p.attackT >= 0 ? (hero == HERO_THIEF ? 0.8f : 0.45f) : 1.f);
 
+    // lava burns whoever stands on it
+    if (p.alive && p.onGround && !flyMode) {
+        ivec3 lv = ivec3(floor((p.pos - vec3(0, 0.03f, 0)) * VOXELS_PER_METER));
+        uint8_t lm = world->get(lv.x, lv.y, lv.z);
+        lavaT = (lm == Mat::Lava || lm == Mat::LavaCrust) ? lavaT + dt : 0.f;
+        if (lavaT > 0.35f) { lavaT = 0; damageActor(p, 3.f, p.pos - vec3(0, 1, 0), 0.f); }
+    }
     if (p.rollT >= 0) {
         p.rollT += dt;
         p.vel.x = p.rollDir.x * 8.5f; p.vel.z = p.rollDir.z * 8.5f;
@@ -545,7 +588,7 @@ void Game::updatePlayer(float dt) {
 void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
     // The routes follow the land the seed produced: the path into the caves and down to the troll's lair, or with
     // --bot dungeon in at the abbey door, down the stair in the chancel and through all three levels to the deep hall.
-    const std::vector<vec3>& routeV = opt.botRoute == 1 ? info->botDungeonRoute : info->botCaveRoute;
+    const std::vector<vec3>& routeV = opt.botRoute == 2 ? info->botCityRoute : opt.botRoute == 1 ? info->botDungeonRoute : info->botCaveRoute;
     const vec3* route = routeV.data();
     const int nRoute = (int)routeV.size();
     Actor& p = player;
@@ -1024,6 +1067,8 @@ void Game::update(float dt) {
     worldWritable = world->editHeadroom();
 
     // ---- paging: the regions, the light window and the shadow map follow the camera ----
+    if (streamPosValid && length(camPos - streamPos) > 30.f) jumpTo(camPos);
+    streamPos = camPos; streamPosValid = true;
     stream->update(camPos);
     light->recenter(camPos);
     {

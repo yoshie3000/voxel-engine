@@ -23,6 +23,13 @@ struct LineIndex {
 
 struct Tor { glm::vec2 c; float outer, height; };          // a rocky outcrop: outer radius and height in meters
 struct CaveCover { glm::vec2 c; float r, minY; };          // ground over a cave is kept at least this high
+// A tower that can be climbed. kind: 0 round watchtower, 1 square keep, 2 wizard's spire. dir: the side its door is on
+// (0 +x, 1 -x, 2 +z, 3 -z). baseY is filled in by the generator (the ground is levelled around the tower).
+struct TowerSite { glm::vec2 c; int kind = 0, floors = 3, dir = 0; float baseY = 12.f; };
+
+// The dwarven city is authored in its own frame: u runs from the gate into the mountain, v to the side.
+constexpr float kCityLen = 190.f, kCityHalf = 82.f;        // its footprint: u in [0, kCityLen], |v| < kCityHalf
+constexpr float kGateY = 12.5f;                            // the floor of the gate
 
 struct Plan {
     uint32_t seed = 0;
@@ -41,12 +48,18 @@ struct Plan {
     int jettySide = -1;              // the jetty stands on the west (-1) or east (+1) shore
     glm::vec2 paddock{90, 56.5f}, graveyard{143, 49};
     std::vector<Tor> tors;
+    std::vector<TowerSite> towers;
+    // the mountain over the gate of the dwarven city
+    bool city = false;
+    glm::vec2 mountain{-1000, -1000}; float mountainR = 44.f, mountainH = 26.f;
+    glm::vec2 gate{-1000, -1000}; int gateDir = 1;         // the gate looks out along 0 +x, 1 -x, 2 +z, 3 -z
 
     // ---- lines (xz polylines) ----
     std::vector<glm::vec2> pathCave;      // spawn -> cave mouth
     std::vector<glm::vec2> roadCastle;    // fork -> castle bridge
     std::vector<glm::vec2> trackAbbey;    // fork -> abbey door
     std::vector<glm::vec2> trackCircle;   // fork -> stone circle (may be empty)
+    std::vector<std::vector<glm::vec2>> tracks;   // nearest road -> each tower door and the mountain gate
     std::vector<glm::vec2> riverIn, riverMid, riverOut;   // edge -> moat, moat -> lake, lake -> edge (in flow order)
     std::vector<glm::vec2> fords;         // where a road crosses the river
 
@@ -65,6 +78,13 @@ struct Plan {
     glm::vec3 caveToWorld(glm::vec3 local) const { glm::vec2 w = caveToWorld(glm::vec2(local.x, local.z)); return glm::vec3(w.x, local.y, w.y); }
     glm::vec2 caveDir(glm::vec2 localDir) const;           // rotates a direction (no warp)
 
+    static glm::vec2 dirVec(int d) { return d == 0 ? glm::vec2(1, 0) : d == 1 ? glm::vec2(-1, 0) : d == 2 ? glm::vec2(0, 1) : glm::vec2(0, -1); }
+    glm::vec2 cityU() const { return -dirVec(gateDir); }                 // into the mountain
+    glm::vec2 cityV() const { glm::vec2 u = cityU(); return glm::vec2(-u.y, u.x); }
+    glm::vec2 cityToWorld(glm::vec2 uv) const { return gate + cityU() * uv.x + cityV() * uv.y; }
+    glm::vec2 worldToCity(glm::vec2 p) const { return glm::vec2(glm::dot(p - gate, cityU()), glm::dot(p - gate, cityV())); }
+    float mountainAmount(float x, float z) const;          // 0 outside the mountain, 1 on its top
+    float towerDist(glm::vec2 p) const;                    // distance to the nearest tower centre
     float hillAmount(float x, float z) const;              // 0 outside the hill, 1 on its top
     float lakeDist(float x, float z) const;                // signed distance to the lake shore (negative inside)
     float torAmount(float x, float z) const;

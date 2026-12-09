@@ -14,9 +14,10 @@ Three rules drive the design:
 ![Cave mouth](docs/cave_mouth.png)
 ![Crystal grotto](docs/crystal_grotto.png)
 
-The demo is a 154 m x 154 m land (6144 x 1280 x 6144 voxels, about 2.7 million stored bricks), and **every
-seed gives a different one**: `--seed N` decides where everything lies, how the ground rolls and what grows on it.
-Three things are in every land, placed by the generator where they fit:
+The demo is a 307 m x 307 m land, 112 m from its deepest cave to the sky (12288 x 4480 x 12288 voxels, about
+14 million stored bricks, paged from disk around the hero), and **every seed gives a different one**: `--seed N`
+decides where everything lies, how the ground rolls and what grows on it.
+Five things are in every land, placed by the generator where they fit:
 
 * **The castle:** curtain wall, corner towers, gatehouse, a keep with a furnished hall, a yard with a well, market
   stall and stable. It stands in a moat fed by a river whose water visibly flows; a road with lamp posts leads over a
@@ -28,8 +29,17 @@ Three things are in every land, placed by the generator where they fit:
   a crypt and a guard room; a second stair to a landing, a pillared chapel of bones and a prison; a third to a
   vestibule and the deep hall, where a troll sits on a hoard among glowing runes.
 
+* **Towers to climb:** five to seven of them, a track leading to each door. Round watchtowers with a beacon on
+  the battlements, square keeps, and wizards' spires with a crystal in the room under the roof. Every floor is
+  a room; flights of wooden steps change sides from floor to floor up to the roof.
+* **The dwarven city under the mountain.** A gate in a cliff, a pillared gate hall, and a great stair of 150
+  steps down to the Hall of Kings: 80 m long under a barrel vault 22 m high, two rows of colossal columns, a
+  throne at one end. Beyond it a bridge crosses a chasm with lava far below to the forges. Stairs at both ends
+  of the hall go down to a second level (a hall of pillars, a second bridge, a treasury) and a third (the deep
+  road, a bare span over the lava, and natural caves with glowing fungi and crystals).
+
 Around them the generator lays out the river (in at one edge of the land, round the moat, on into a marshy lake with
-reed beds, islands, a jetty and a fisher's hut, and out again), woodland, meadows and heather moor, one to four rocky
+reed beds, islands, a jetty and a fisher's hut, and out again), woodland, meadows and heather moor, three to seven rocky
 tors, a stone circle with a goblin camp beside it, and the roads that join it all up. Where a road has to cross the
 river there is a ford.
 
@@ -69,13 +79,15 @@ cmake --build build -j
 ./build/voxelgame
 ```
 
-The first launch generates the world (roughly 30 to 120 seconds depending on core count) and caches it
-as `world_<seed>_v<n>.vxw` (about 1.4 GB) in the current directory. Later launches load in under a second.
+The first launch generates the world (a few minutes, depending on core count) and keeps it in the directory
+`world_<seed>_v<n>/` (about 8 GB) under the current directory. Later launches open it in a few seconds: only
+the land around the hero is read, and the rest is paged in while walking (`--radius M` sets how far, `--pool N`
+the size of the brick pool in thousands).
 
 ## Checking the 60 fps target
 
 ```sh
-./build/voxelgame --benchmark              # 100 s camera flight: forest, caves, castle, then the river, lake and dungeon
+./build/voxelgame --benchmark              # 100 s camera flight: forest, caves, castle, river, lake, dungeon, dwarven city
 ./build/voxelgame --benchmark --fullscreen
 ./build/voxelgame --benchmark --res 1920x1080
 ```
@@ -120,6 +132,8 @@ Command line options: `--help`.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full description. In short:
 
+* **Paging** (`src/world/WorldStream.*`): the bricks of the land within 66 m of the camera are held in fixed
+  pools; further away each 20 cm brick is drawn as one material. Regions are read on a worker thread.
 * **World storage** (`src/world/VoxelWorld.*`): a three-level sparse grid. Coarse cells of 64^3 voxels point to
   pages of 8^3 brick pointers, which point to bricks of 8^3 one-byte voxels. Uniform regions (open air,
   solid rock) store no voxels at all, and bricks that can never be seen are collapsed. Empty entries carry
@@ -141,6 +155,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full description. In sh
 ```sh
 ./build/voxelgame --bot                    # the hero plays itself: walks the path, fights, enters the cave
 ./build/voxelgame --bot dungeon --hero priest   # in at the abbey door and down through all three dungeon levels
+./build/voxelgame --bot city               # in at the dwarven gate, down the great stair, over the bridge to the forges
 ./build/voxelgame --gallery                # every hero and creature in a row, standing still
 ./build/voxelgame --screenshot out.png --cam 13,13.6,9,40,-12 --no-hud    # positions depend on the seed: see --map
 ```

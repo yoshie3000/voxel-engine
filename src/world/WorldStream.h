@@ -31,12 +31,14 @@ public:
     struct Config {
         float loadRadius = 66.f;         // meters from the camera to the nearest point of a region
         float unloadMargin = 16.f;
-        float verticalWeight = 1.6f;     // a region above or below counts as further away than one beside
+        float belowWeight = 10.f;        // a region below the camera counts as this many times further away than one beside,
+        float aboveWeight = 4.f;         // and one above it as this many
         size_t uploadBytes = 5u << 20;   // brick bytes sent to the GPU per frame
         int flipPages = 192;             // pages switched per frame
     } cfg;
 
     enum State : uint8_t { Unloaded, Loading, Uploading, Flipping, Loaded, Leaving, Unflipping };
+    bool settled(glm::vec3 cam) const;   // nothing in flight and nothing near the camera left to load (or no room for it)
     struct Region {
         glm::ivec3 c0{0}, c1{0};         // coarse cells, c1 exclusive
         uint64_t offset = 0, bytes = 0;  // in regions.bin

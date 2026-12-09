@@ -60,7 +60,9 @@ float WorldStream::distanceTo(const Region& R, vec3 cam) const {
     const float cs = COARSE_VOX * VOXEL_SIZE;
     vec3 a = vec3(R.c0) * cs, b = vec3(R.c1) * cs;
     vec3 d = glm::max(glm::max(a - cam, cam - b), vec3(0));
-    d.y *= cfg.verticalWeight;
+    // Rock hides the other layer: from the surface only what lies right under the camera's feet is wanted
+    // (the head of a stair, a shaft), and from deep down the land overhead only once the way up is near.
+    d.y *= cam.y > b.y ? cfg.belowWeight : cfg.aboveWeight;
     return glm::length(d);
 }
 
@@ -120,7 +122,6 @@ bool WorldStream::readRegion(int r) {
     R.flipPage.clear(); R.flipData.clear(); R.runs.clear();
     R.runAt = R.runDone = R.flipAt = 0; R.failed = false;
     FILE* f;
-    std::unique_lock<std::mutex> fl(fileMutex, std::defer_lock);
     if (R.overlay) f = fopen((dir + "/overlay_" + std::to_string(r) + ".bin").c_str(), "rb");
     else {
         f = fopen((dir + "/regions.bin").c_str(), "rb");
@@ -230,6 +231,8 @@ void WorldStream::finishLoad(int r) {
     R.flipPage.shrink_to_fit(); R.flipData.shrink_to_fit();
     R.state = Loaded;
     changed.push_back(r);
+    static const bool log = getenv("VX_STREAM") != nullptr;
+    if (log && !creating) printf("[stream] + region %d (%u bricks) %s\n", r, R.nNormal + R.nFine, status().c_str());
 }
 
 void WorldStream::finishLeave(int r) {
@@ -246,6 +249,8 @@ void WorldStream::finishLeave(int r) {
     R.flipPage.shrink_to_fit(); R.flipData.shrink_to_fit();
     R.state = Unloaded;
     changed.push_back(r);
+    static const bool log = getenv("VX_STREAM") != nullptr;
+    if (log && !creating) printf("[stream] - region %d %s\n", r, status().c_str());
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -403,6 +408,22 @@ void WorldStream::loadAround(vec3 cam) {
     }
     std::sort(order.begin(), order.end());
     for (auto& o : order) if (!fetch(o.second)) break;
+}
+
+bool WorldStream::settled(vec3 cam) const {
+    float farthest = 0;
+    for (const Region& R : regions) {
+        if (R.state != Loaded && R.state != Unloaded) return false;
+        if (R.state == Loaded) farthest = std::max(farthest, distanceTo(R, cam));
+    }
+    if (farthest > cfg.loadRadius + cfg.unloadMargin) return false;        // something far away is still to be dropped
+    for (const Region& R : regions) {
+        if (R.state != Unloaded || distanceTo(R, cam) >= cfg.loadRadius) continue;
+        if (R.nNormal + R.nFine == 0 && !R.overlay) return false;
+        std::lock_guard<std::mutex> lk(world->allocMutex);
+        if (world->brickFree.freeCount >= (size_t)R.nNormal + 30000 && world->fineFree.freeCount >= R.nFine) return false;
+    }
+    return true;
 }
 
 void WorldStream::update(vec3 cam) {

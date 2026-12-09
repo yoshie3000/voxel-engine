@@ -29,6 +29,10 @@ public:
         // abbey door, down the stair and through all three levels of the dungeon to the deep hall.
         southPts = info.benchSouth;
         dungeonStart = (float)info.benchDungeonStart / (float)(southPts.size() - 1);
+        // in at the dwarven gate, down the great stair, through the Hall of Kings and over the bridge to the forges.
+        cityPts = info.benchCity;
+        split = cityPts.size() > 3 ? 0.32f : 0.40f; split2 = cityPts.size() > 3 ? 0.52f : 0.64f; split3 = cityPts.size() > 3 ? 0.78f : 1.f;
+        cityFrames.clear(); routeNow = 0; skip = 0;
         t = 0; slow.clear(); frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear(); moorFrames.clear(); dungeonFrames.clear();
     }
     // Remembers the slowest moments of the run and what the frame was spent on (timings of the frames just before).
@@ -36,23 +40,28 @@ public:
     std::vector<Slow> slow;
     glm::vec3 lastPos{0};
     void note(float dt, const Renderer& r) {
-        if (t <= warmup) return;
+        if (t <= warmup || skip > 0) return;
         Slow s{ t, dt * 1000.f, (float)r.lastTraceMs, (float)r.lastRestMs, (float)r.lastGameMs, (float)r.lastDrawMs, (float)r.lastTris, lastPos };
         for (Slow& o : slow) if (std::fabs(o.t - t) < 1.5f) { if (s.ms > o.ms) o = s; return; }
         slow.push_back(s);
     }
     bool update(float dt, double gpuMs, CamPose& pose) {
-        if (t > warmup) {
+        // the camera jumps from one route to the next: the frames in which the land there is brought in do not count
+        if (skip > 0) --skip;
+        else if (t > warmup) {
             frames.push_back(dt * 1000.f);
             if (gpuMs > 0) gpu.push_back((float)gpuMs);
             float um = t / duration, ua = um / split;
-            if (um >= split2) ((um - split2) / (1.f - split2) > dungeonStart ? dungeonFrames : moorFrames).push_back(dt * 1000.f);
+            if (um >= split3) cityFrames.push_back(dt * 1000.f);
+            else if (um >= split2) ((um - split2) / (split3 - split2) > dungeonStart ? dungeonFrames : moorFrames).push_back(dt * 1000.f);
             else (ua >= 1.f ? castleFrames : (ua > caveStart ? caveFrames : forestFrames)).push_back(dt * 1000.f);
         }
-        t += dt;
+        t += skip > 0 ? std::min(dt, 0.05f) : dt;
         float u = std::min(t / duration, 1.f);
-        const std::vector<glm::vec3>& route = u < split ? pts : (u < split2 ? castlePts : southPts);
-        float ur = u < split ? u / split : (u < split2 ? (u - split) / (split2 - split) : (u - split2) / (1.f - split2));
+        int ri = u < split ? 0 : (u < split2 ? 1 : (u < split3 ? 2 : 3));
+        if (ri != routeNow) { routeNow = ri; skip = 4; }
+        const std::vector<glm::vec3>& route = ri == 0 ? pts : (ri == 1 ? castlePts : (ri == 2 ? southPts : cityPts));
+        float ur = ri == 0 ? u / split : (ri == 1 ? (u - split) / (split2 - split) : (ri == 2 ? (u - split2) / (split3 - split2) : (u - split3) / (1.f - split3)));
         glm::vec3 p = spline(route, ur), q = spline(route, std::min(ur + 0.035f, 1.0f) + 1e-4f);
         glm::vec3 d = glm::normalize(q - p + glm::vec3(0, 0, 1e-5f));
         lastPos = p;
@@ -73,7 +82,8 @@ public:
             double l = 0; for (size_t i = v.size() - n; i < v.size(); ++i) l += v[i];
             low1 = (float)(l / n); worst = v.back();
         };
-        float avg, low, worst, favg, flow, fw, cavg, clow, cw, gavg = 0, gl, gw, kavg, klow, kw, mavg, mlow, mw, davg, dlow, dw;
+        float avg, low, worst, favg, flow, fw, cavg, clow, cw, gavg = 0, gl, gw, kavg, klow, kw, mavg, mlow, mw, davg, dlow, dw, yavg, ylow, yw;
+        stats(cityFrames, yavg, ylow, yw);
         stats(frames, avg, low, worst); stats(forestFrames, favg, flow, fw); stats(caveFrames, cavg, clow, cw); stats(castleFrames, kavg, klow, kw);
         stats(gpu, gavg, gl, gw); stats(moorFrames, mavg, mlow, mw); stats(dungeonFrames, davg, dlow, dw);
         char buf[2048];
@@ -91,6 +101,7 @@ public:
             "Castle section:      %.1f fps avg, %.1f fps 1%% low\n"
             "Moor and lake:       %.1f fps avg, %.1f fps 1%% low\n"
             "Dungeon section:     %.1f fps avg, %.1f fps 1%% low\n"
+            "Dwarven city:        %.1f fps avg, %.1f fps 1%% low\n"
             "GPU time per frame:  %.2f ms avg\n"
             "  world ray tracing: %.2f ms, creatures and effects: %.2f ms (%.0f triangles per frame)\n"
             "CPU per frame:       game update %.2f ms (worst %.2f), creature drawing %.2f ms (worst %.2f)\n"
@@ -100,6 +111,7 @@ public:
             favg > 0 ? 1000.f / favg : 0, flow > 0 ? 1000.f / flow : 0, cavg > 0 ? 1000.f / cavg : 0, clow > 0 ? 1000.f / clow : 0,
             kavg > 0 ? 1000.f / kavg : 0, klow > 0 ? 1000.f / klow : 0,
             mavg > 0 ? 1000.f / mavg : 0, mlow > 0 ? 1000.f / mlow : 0, davg > 0 ? 1000.f / davg : 0, dlow > 0 ? 1000.f / dlow : 0,
+            yavg > 0 ? 1000.f / yavg : 0, ylow > 0 ? 1000.f / ylow : 0,
             gavg, r.statTraceMs / std::max(r.statFrames, 1), r.statRestMs / std::max(r.statFrames, 1), r.statTris / std::max(r.statFrames, 1),
             r.statGameMs / std::max(r.statCpuFrames, 1), r.statGameWorst, r.statDrawMs / std::max(r.statCpuFrames, 1), r.statDrawWorst,
             (1000.f / low >= 60.f) ? "MET (1% low is at or above 60 fps)" : (1000.f / avg >= 60.f ? "average met, 1% low below 60 fps" : "NOT met"));
@@ -125,8 +137,9 @@ private:
         glm::vec3 p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
         return 0.5f * ((2.f * p1) + (-p0 + p2) * s + (2.f * p0 - 5.f * p1 + 4.f * p2 - p3) * s * s + (-p0 + 3.f * p1 - 3.f * p2 + p3) * s * s * s);
     }
-    std::vector<glm::vec3> pts, castlePts, southPts;
-    std::vector<float> frames, gpu, caveFrames, forestFrames, castleFrames, moorFrames, dungeonFrames;
+    std::vector<glm::vec3> pts, castlePts, southPts, cityPts;
+    int routeNow = 0, skip = 0;
+    std::vector<float> frames, gpu, caveFrames, forestFrames, castleFrames, moorFrames, dungeonFrames, cityFrames;
     float duration = 100, t = 0, warmup = 1.0f, caveStart = 0.5f, dungeonStart = 0.4f;
-    const float split = 0.40f, split2 = 0.64f;    // forest and caves until split, the castle until split2, then the south and the dungeon
+    float split = 0.40f, split2 = 0.64f, split3 = 1.f;    // forest and caves until split, the castle until split2, then the south and the dungeon
 };

@@ -84,6 +84,9 @@ private:
     void buildModels();
     void spawnAll();
     void respawnPlayer();
+    void jumpTo(glm::vec3 pos);
+    glm::vec3 streamPos{0}; bool streamPosValid = false;
+    float lavaT = 0;
     void updatePlayer(float dt);
     void updateEnemy(Actor& a, float dt);
     void updateBat(Actor& a, float dt);
@@ -159,7 +162,6 @@ private:
     Destruction destruction;
     struct SunJob { glm::ivec4 rect; int row; };
     std::vector<SunJob> sunQueue;       // shadow map areas waiting for a refresh
-    std::vector<glm::vec4> sunLater;    // changes made while the whole map was being rebuilt
     bool worldWritable = true;
     float shotT = 0; bool chopFound = false; int chopMiss = 0; float chopYaw = 0, chopLogT = 0; glm::vec3 chopStand{0};
     float sunStill = 0;            // seconds since the sun last moved

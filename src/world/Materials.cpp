@@ -90,6 +90,12 @@ static std::array<Material, 256> build() {
     def(Peat, 0x2e241a, 0.10f); def(MarshGrass, 0x7a8a40, 0.16f, MF_FOLIAGE);
     def(StandingStone, 0x7c8078, 0.10f); def(StandingStoneDark, 0x5c605a, 0.10f);
     def(Ash, 0x8c8a84, 0.14f); def(AshDark, 0x4c4a46, 0.14f); def(Charcoal, 0x1a1816, 0.20f);
+    def(DwarfStone, 0x616a78, 0.06f); def(DwarfStoneDark, 0x424956, 0.06f); def(DwarfStoneLight, 0x8490a0, 0.05f);
+    def(DwarfJoint, 0x262a32, 0.05f); def(Basalt, 0x33312f, 0.10f); def(BasaltDark, 0x211f1e, 0.10f);
+    def(Lava, 0xff8a28, 0.25f, MF_SOLID, glm::vec3(5.5f, 1.7f, 0.25f));
+    def(LavaCrust, 0x5a1c0a, 0.25f, MF_SOLID, glm::vec3(0.9f, 0.16f, 0.02f));
+    def(Snow, 0xeef2f8, 0.04f); def(Copper, 0xb8703e, 0.06f); def(Verdigris, 0x4e9c88, 0.10f);
+    def(MageStone, 0x6c6480, 0.07f); def(MageStoneDark, 0x4a4460, 0.07f);
     return m;
 }
 
