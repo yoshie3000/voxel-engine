@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 #include "app/Options.h"
 #include "game/Destruction.h"
+#include "game/Stats.h"
 #include "game/Fire.h"
 #include "render/Renderer.h"
 #include "world/Lighting.h"
@@ -46,6 +47,7 @@ struct Actor {
     glm::vec3 lastPos{0}, home{0};
     float visualY = 0;
     float seenT = -10.f; int seenK = 0;    // when the camera last had a clear line to it, see Game::inView
+    float fleeT = 0, burnT = 0, regenT = 0;    // rules upkeep (HeroStats.cpp): turned undead run, burns stop a troll's healing
     int mode = 0; float modeT = 0;         // flyers: 0 circling, 1 hovering near the player, 2 swooping, 3 climbing away
 };
 
@@ -87,9 +89,10 @@ private:
     void updateProjectiles(float dt);
     void updateParticles(float dt);
     void updateCamera(float dt);
-    void damageActor(Actor& a, float dmg, glm::vec3 from, float knock);
+    // foeKind: the creature making an attack roll against the hero (dmg is then rolled from its statistics).
+    void damageActor(Actor& a, float dmg, glm::vec3 from, float knock, int foeKind = kNoRoll);
     void fireArrow(glm::vec3 origin, glm::vec3 dir, float speed, float damage, bool fromPlayer);
-    void explode(glm::vec3 pos);
+    void explode(glm::vec3 pos, float damage = 70.f);
     void carve(glm::vec3 pos);
     void burst(glm::vec3 pos, int n, glm::vec3 color, float speed, float emissive, float size = 0.03f, float life = 0.8f);
     void drawActor(const Actor& a);
@@ -110,6 +113,27 @@ private:
     bool choosing = false; float chooseT = 0;   // the hero selection screen
     void setHero(int h);
     void drawActor(const Actor& a, const ActorDef& d);
+    // Character statistics (HeroStats.cpp): one sheet per hero, kept between runs.
+    static constexpr int kNoRoll = -100;         // damageActor: harm that asks no attack roll (falls, blasts, trees)
+    rpg::Party party;
+    rpg::Rng dice;
+    bool sheetOpen = false, keepHeroes = false;
+    rpg::Sheet& sheet() { return party.sheet[hero]; }
+    void initStats();
+    void applySheet();                           // hit points, pace and cooldown of the player from the sheet
+    void saveHeroes();
+    bool heroStrikes(Actor& e, rpg::Action act, float damage, glm::vec3 from, float knock);
+    float defendRoll(int foeKind);               // a foe's attack roll against the hero's armor; 0 = a miss
+    void foeUpkeep(Actor& a, float dt);          // regeneration and fleeing
+    void turnUndead(const rpg::Roll& prayer);
+    struct Loot { glm::vec3 pos; rpg::Treasure what; float born; };
+    std::vector<Loot> loot;
+    int lootMesh = -1;
+    void dropTreasure(const Actor& a);           // a slain creature may leave its treasure behind
+    void drawLoot();
+    void updateSheet();                          // sheet keys and treasure pickup; called once a frame
+    void drawSheet(int fbW, int fbH, float s);
+    void drawHeroLine(int fbW, int fbH, float s);   // the abilities under the selection screen
     int arrowMesh = -1, fireballMesh = -1, boltMesh = -1;
     float fireCooldownMax = 2.5f;
     Actor player;

@@ -35,3 +35,7 @@ endif()
 
 add_custom_command(TARGET voxelgame POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/shaders $<TARGET_FILE_DIR:voxelgame>/shaders)
+
+# The character rules have no dependencies, so their checks build and run without a window.
+add_executable(voxel_stats_test tests/stats_test.cpp src/game/Stats.cpp)
+target_include_directories(voxel_stats_test PRIVATE src)

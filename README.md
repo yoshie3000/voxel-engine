@@ -45,6 +45,10 @@ Goblins, skeleton archers and giant bats guard all of it.
 The game opens on a selection screen (keys 1 to 4 or left / right, Enter or click to begin). `H` changes hero
 later without leaving the spot, and `--hero knight|wizard|thief|priest` skips the screen.
 
+Every hero has a character sheet (`P`): six abilities, hit points, armor class, levels and talents, with
+attack rolls behind every blow. Creatures drop treasure, and treasure is what earns experience. See
+[docs/STATS.md](docs/STATS.md).
+
 | Hero | Left click | Right click | Q |
 |---|---|---|---|
 | Knight | sword | hold to draw the bow | fireball |
