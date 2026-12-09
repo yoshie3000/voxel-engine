@@ -17,39 +17,18 @@ inline std::string fbSizeString(GLFWwindow* w) {
 
 class Benchmark {
 public:
-    void start(float seconds, const VoxelWorld& world) {
+    void start(float seconds, const WorldInfo& info) {
         duration = seconds;
-        // Forest overview, walk along the path, into the cave mouth, down to the halls.
-        pts = {
-            {8, 22, 3}, {14, 16.5f, 9}, {19, 14.2f, 15}, {26, 14.0f, 20.5f}, {34, 14.0f, 24.5f}, {42, 13.8f, 29}, {49, 13.9f, 33},
-            {53.5f, 13.9f, 37}, {54, 13.4f, 42}, {54, 12.9f, 47}, {52, 11.6f, 53}, {47.5f, 9.3f, 57.5f}, {43, 8.6f, 62},
-            {47, 8.3f, 64.3f}, {55, 8.0f, 67}, {60, 7.9f, 66.5f}, {63, 8.0f, 66}
-        };
-        // keep the camera at eye height above whatever ground the generator produced
-        for (size_t i = 2; i < pts.size(); ++i) {
-            float from = i < 8 ? 31.f : pts[i].y + 0.8f;
-            RayHit h = world.raycast(glm::vec3(pts[i].x, from, pts[i].z), glm::vec3(0, -1, 0), 30.f, true);
-            if (h.hit) pts[i].y = h.pos.y + 1.6f;
-        }
-        caveStart = 8.0f / (float)(pts.size() - 1);
-        // Second leg: down the road, over the bridge, through the gate, around the yard, over the wall,
-        // along the moat and the river, past the graveyard and back over the towers.
-        castlePts = {
-            {80, 16.5f, 32}, {90, 14.8f, 37}, {97, 14.0f, 38}, {104, 13.9f, 38}, {109.5f, 13.9f, 38}, {113, 14.0f, 38.5f}, {116, 14.2f, 43},
-            {113, 15.0f, 47}, {108, 19.5f, 48.5f}, {100, 20, 52}, {104, 16, 60}, {112, 14.2f, 60.5f}, {124, 14.5f, 60}, {134, 15, 54},
-            {139.5f, 14.2f, 48}, {138, 16, 36}, {132, 19.5f, 22}, {120, 25, 13}, {106, 27, 18}
-        };
-        // Third leg: over the river and the lake, across the moor past the tor and the stone circle, in at the
+        // The routes follow the land the seed produced (worldgen::fillSpawns):
+        // forest overview, along the path, into the cave mouth and down to the halls;
+        pts = info.benchForest;
+        caveStart = (float)info.benchCaveStart / (float)(pts.size() - 1);
+        // down the road, over the bridge, through the gate, around the yard, over the wall and the towers;
+        castlePts = info.benchCastle;
+        // along the river and over the lake, across the land past a tor and the stone circle, in at the
         // abbey door, down the stair and through all three levels of the dungeon to the deep hall.
-        southPts = {
-            {92, 21, 82}, {101, 17.5f, 96}, {108, 15.5f, 111}, {103, 14.6f, 124}, {90, 16, 132}, {72, 19.5f, 138}, {56, 18, 130},
-            {40, 17, 124}, {27, 16, 104}, {23.5f, 15.2f, 110}, {28.5f, 14.3f, 114}, {37, 14.2f, 116.6f}, {46, 14.2f, 116.9f}, {49.2f, 14.1f, 115},
-            {47, 13.3f, 114}, {44, 11.4f, 114}, {41.3f, 9.7f, 114}, {37, 9.6f, 114.3f}, {36, 9.6f, 119}, {36, 9.6f, 124.5f}, {38, 9.6f, 128},
-            {47, 9.6f, 128}, {54, 9.6f, 128}, {57.5f, 8.2f, 128}, {60.6f, 6.3f, 128}, {63, 6.2f, 126.5f}, {63, 6.2f, 119}, {62.2f, 6.5f, 113},
-            {62, 6.8f, 108}, {66.5f, 6.4f, 109}, {70.4f, 6.2f, 109}, {73, 4.5f, 109}, {75.7f, 2.9f, 109}, {77.5f, 2.8f, 111}, {77.5f, 2.8f, 116.5f},
-            {77.9f, 2.9f, 120.3f}, {79.7f, 3.1f, 123}, {78, 3.4f, 127}, {74, 3.6f, 129.5f}
-        };
-        dungeonStart = 14.0f / (float)(southPts.size() - 1);
+        southPts = info.benchSouth;
+        dungeonStart = (float)info.benchDungeonStart / (float)(southPts.size() - 1);
         t = 0; slow.clear(); frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear(); moorFrames.clear(); dungeonFrames.clear();
     }
     // Remembers the slowest moments of the run and what the frame was spent on (timings of the frames just before).

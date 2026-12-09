@@ -14,18 +14,29 @@ Three rules drive the design:
 ![Cave mouth](docs/cave_mouth.png)
 ![Crystal grotto](docs/crystal_grotto.png)
 
-The demo is a 154 m x 154 m land (6144 x 1280 x 6144 voxels, about 2.7 million stored bricks).
+The demo is a 154 m x 154 m land (6144 x 1280 x 6144 voxels, about 2.7 million stored bricks), and **every
+seed gives a different one**: `--seed N` decides where everything lies, how the ground rolls and what grows on it.
+Three things are in every land, placed by the generator where they fit:
 
-* **North-west:** a forest with a path from the camp to a cave mouth, tunnels, a crystal grotto and a troll's lair.
-* **North-east:** a road with lamp posts leads over a stone bridge to a castle (curtain wall, corner towers, gatehouse,
-  a keep with a furnished hall, a yard with a well, market stall and stable) standing in a moat fed by a river whose
-  water visibly flows. Around it lie meadows, birches, a fenced paddock with hay stacks and a graveyard.
-* **South:** heather moor. The river runs on into a marshy lake with reed beds, islands, a jetty and a fisher's hut.
-  Two rocky tors stand over it, there is a stone circle with a goblin camp beside it, and a track leads round the
-  cave hill to a ruined abbey.
-* **Under the abbey:** a dungeon on three levels. A stair in the chancel goes down to an entry hall, a crypt and a
-  guard room; a second stair to a landing, a pillared chapel of bones and a prison; a third to a vestibule and the
-  deep hall, where a troll sits on a hoard among glowing runes.
+* **The castle:** curtain wall, corner towers, gatehouse, a keep with a furnished hall, a yard with a well, market
+  stall and stable. It stands in a moat fed by a river whose water visibly flows; a road with lamp posts leads over a
+  stone bridge to its gate. A fenced paddock with hay stacks and a graveyard lie outside the walls.
+* **The cave system:** a rocky hill with a cave mouth, tunnels, a hall with a light shaft, a crystal grotto and a
+  troll's lair. Each seed turns, mirrors and bends the tunnels differently. A path leads there from the camp where
+  the hero starts.
+* **The ruined abbey and the dungeon under it**, on three levels. A stair in the chancel goes down to an entry hall,
+  a crypt and a guard room; a second stair to a landing, a pillared chapel of bones and a prison; a third to a
+  vestibule and the deep hall, where a troll sits on a hoard among glowing runes.
+
+Around them the generator lays out the river (in at one edge of the land, round the moat, on into a marshy lake with
+reed beds, islands, a jetty and a fisher's hut, and out again), woodland, meadows and heather moor, one to four rocky
+tors, a stone circle with a goblin camp beside it, and the roads that join it all up. Where a road has to cross the
+river there is a ford.
+
+```sh
+./build/voxelgame --seed 7                 # another land (the default seed is 1337)
+./build/voxelgame --seed 7 --map land.bmp  # a top-down map of that land in a second, without generating it
+```
 
 Goblins, skeleton archers and giant bats guard all of it.
 
@@ -60,7 +71,7 @@ as `world_<seed>_v<n>.vxw` (about 1.4 GB) in the current directory. Later launch
 ## Checking the 60 fps target
 
 ```sh
-./build/voxelgame --benchmark              # 100 s camera flight: forest, caves, castle, then the moor, lake and dungeon
+./build/voxelgame --benchmark              # 100 s camera flight: forest, caves, castle, then the river, lake and dungeon
 ./build/voxelgame --benchmark --fullscreen
 ./build/voxelgame --benchmark --res 1920x1080
 ```
@@ -118,7 +129,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full description. In sh
   light volume and shadow rays, and they cast soft shadows on the world.
 * **Gameplay** (`src/game/Game.*`): character controller with step-up on rough voxel terrain, melee and ranged
   combat for the player and for enemies, projectiles, particles, destructible terrain with background relighting.
-* **World generation** (`src/world/WorldGen.*`): multi-threaded procedural generator for the demo scene.
+* **World generation** (`src/world/WorldPlan.*`, `src/world/WorldGen.*`): a seeded planner lays out the land
+  (sites, water, roads, biomes), then a multi-threaded generator turns the plan into voxels.
 
 ## Testing without a person at the keyboard
 
@@ -126,7 +138,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full description. In sh
 ./build/voxelgame --bot                    # the hero plays itself: walks the path, fights, enters the cave
 ./build/voxelgame --bot dungeon --hero priest   # in at the abbey door and down through all three dungeon levels
 ./build/voxelgame --gallery                # every hero and creature in a row, standing still
-./build/voxelgame --screenshot out.png --cam 13,13.6,9,40,-12 --no-hud
+./build/voxelgame --screenshot out.png --cam 13,13.6,9,40,-12 --no-hud    # positions depend on the seed: see --map
 ```
 
 ## Destruction and physics
