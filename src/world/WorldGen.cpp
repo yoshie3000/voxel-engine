@@ -2333,7 +2333,9 @@ void collapseHidden(VoxelWorld& w) {
         return full[fidx(x, y, z)] != 0;
     };
     std::vector<uint8_t> nb(512, 0);
-    std::vector<uint32_t> nf(1, 0u);
+    std::vector<uint8_t> nbF;
+    std::vector<uint32_t> nfb(VoxelWorld::FINE_WORDS, 0u);
+    std::vector<uint32_t*> fineEntries;
     size_t collapsed = 0;
     forEachBrick([&](uint32_t c, int x, int y, int z, int li) {
         if (!c || (c & SOLID_BIT)) return;
@@ -2344,13 +2346,23 @@ void collapseHidden(VoxelWorld& w) {
             ++collapsed;
         } else {
             uint32_t ni = (uint32_t)(nb.size() / 512);
+            if (w.fineOf[b]) {          // bricks with a fine brick are gathered at the end, see VoxelWorld::fineStart
+                fineEntries.push_back(&b);
+                nbF.insert(nbF.end(), w.bricks.begin() + (size_t)b * 512, w.bricks.begin() + (size_t)b * 512 + 512);
+                const uint32_t* fb = &w.fineBits[(size_t)w.fineOf[b] * VoxelWorld::FINE_WORDS];
+                nfb.insert(nfb.end(), fb, fb + VoxelWorld::FINE_WORDS);
+                return;
+            }
             nb.insert(nb.end(), w.bricks.begin() + (size_t)b * 512, w.bricks.begin() + (size_t)b * 512 + 512);
-            nf.push_back(w.fineOf[b]);
             b = ni;
         }
     });
+    w.fineStart = (uint32_t)(nb.size() / 512);
+    nb.insert(nb.end(), nbF.begin(), nbF.end());
     w.bricks.swap(nb);
-    w.fineOf.swap(nf);
+    w.fineBits.swap(nfb);
+    w.fineOf.assign(w.bricks.size() / 512, 0u);
+    for (size_t i = 0; i < fineEntries.size(); ++i) { *fineEntries[i] = w.fineStart + (uint32_t)i; w.fineOf[w.fineStart + i] = (uint32_t)i + 1; }
     // pages that became uniform
     std::vector<uint32_t> np(512, 0);
     for (auto& c : w.coarse) {

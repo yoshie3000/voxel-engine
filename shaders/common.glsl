@@ -7,7 +7,9 @@ uniform usamplerBuffer uBricks0;
 uniform usamplerBuffer uBricks1;
 uniform usamplerBuffer uBricks2;
 uniform usamplerBuffer uBricks3;
-uniform usamplerBuffer uMasks;    // one texel per brick: rg = 4x4x4 mask of 2-voxel cells, b = fine brick index or 0
+uniform usamplerBuffer uMasks;    // one RG texel per brick: 4x4x4 mask of 2-voxel cells
+uniform uint uFineStart;          // bricks [uFineStart, uFineStart + uFineCount) have a fine brick, in that order
+uniform uint uFineCount;
 uniform usamplerBuffer uFine;     // fine bricks: 16x16x16 occupancy bits of half-size voxels, 32 texels each
 #endif
 uniform int uBrickShift;         // brick index >> shift selects the buffer
@@ -99,8 +101,9 @@ bool solidFine(ivec3 f) {
     uint bv = texelFetch(uPages, int(cv) * 512 + bl.x + bl.y * 8 + bl.z * 64).r;
     if (isEmpty(bv)) return false;
     if ((bv & SOLID_BIT) != 0u) return true;
-    uint fi = texelFetch(uMasks, int(bv)).b;
-    if (fi != 0u) {
+    uint fi = bv - uFineStart;
+    if (fi < uFineCount) {
+        fi += 1u;
         ivec3 l = f & 15;
         int idx = l.x + l.y * 16 + l.z * 256;
         return ((texelFetch(uFine, int(fi) * 32 + (idx >> 7))[(idx >> 5) & 3] >> uint(idx & 31)) & 1u) != 0u;
@@ -185,7 +188,8 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         // Inside the brick: DDA over the 4x4x4 mask of 2-voxel cells, descending to
         // voxels only where the mask is set. Shadow rays (anyHit) stop at the mask level.
         ivec3 bmin = b << 3;
-        uvec3 mk = texelFetch(uMasks, int(bv)).rgb;
+        uvec2 mk = texelFetch(uMasks, int(bv)).rg;
+        uint fineIdx = bv - uFineStart;
         uint mlo = mk.x, mhi = mk.y;
         ivec3 cell = (v - bmin) >> 1;
         vec3 tNextC = (vec3(bmin + cell * 2) + stp * 2.0 - ro) * inv;
@@ -210,7 +214,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                         if (mq != 0u) { h.t = tv; h.n = n; h.mat = mq; h.voxel = vq; return true; }
                     }
                 }
-                if (mk.z != 0u) {
+                if (fineIdx < uFineCount) {
                     // A structure brick: walk the cell's 4x4x4 half-size voxels through its occupancy bits.
                     // The material is that of the 2.5 cm voxel around the one that is hit.
                     ivec3 fmin = cmin * 2, fb = bmin * 2;
@@ -219,7 +223,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                     vec3 tDeltaF = tDelta * 0.5;
                     float tq = tv;
                     vec3 nq = n;
-                    int fbase = int(mk.z) * 32;
+                    int fbase = int(fineIdx + 1u) * 32;
                     for (int j = 0; j < 10; ++j) {
                         ivec3 l = fv - fb;
                         int idx = l.x + l.y * 16 + l.z * 256;

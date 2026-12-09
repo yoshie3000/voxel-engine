@@ -87,6 +87,7 @@ private:
     GLuint sunTex = 0; glm::vec3 sunU{0}, sunV{0}; glm::vec4 sunParams{0};
     GLuint lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     GLuint fineBuf = 0, fineTex = 0;
+    uint32_t fineStart = 0, fineCount = 0;
     bool oneBrickBuffer = false;
     int brickShift = 20;
     size_t bricksPerBuf = 0, pageCapacity = 0, brickCapacity = 0;

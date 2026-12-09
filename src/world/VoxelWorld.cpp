@@ -16,6 +16,7 @@ void VoxelWorld::init(glm::ivec3 d) {
     fineBits.assign(FINE_WORDS, 0u);
     fineOf.assign(1, 0u);
     freeFine.clear();
+    fineStart = 0;
     clearDirty();
 }
 
@@ -70,8 +71,7 @@ void VoxelWorld::releaseEmptyBricks() {
         pages[owner] = EMPTY_BIT | 1u;
         dirtyPages.push_back(owner / 512);
         brickOwner[b] = 0xFFFFFFFFu;
-        freeBricks.push_back(b);
-        if (b < fineOf.size() && fineOf[b]) { freeFine.push_back(fineOf[b]); fineOf[b] = 0; }
+        if (!(b < fineOf.size() && fineOf[b])) freeBricks.push_back(b);   // a fine brick's slot is tied to its index and is not reused
     }
 }
 
@@ -145,7 +145,7 @@ void VoxelWorld::updateBrickMask(uint32_t b) {
         if (bit < 32) lo |= 1u << bit; else hi |= 1u << (bit - 32);
     }
     uint32_t* mk = &masks[(size_t)b * MASK_WORDS];
-    mk[0] = lo; mk[1] = hi; mk[2] = b < fineOf.size() ? fineOf[b] : 0u; mk[3] = 0u;
+    mk[0] = lo; mk[1] = hi;
 }
 
 void VoxelWorld::computeMasks(int threads) {
@@ -416,6 +416,8 @@ bool VoxelWorld::load(const std::string& path, std::vector<uint8_t>& extra) {
             fineBits.resize(nf); fineOf.resize(no);
             ok = fread(fineBits.data(), 4, nf, f) == nf && fread(fineOf.data(), 4, no, f) == no;
         }
+        fineStart = 0;
+        for (size_t i = 0; ok && i < fineOf.size(); ++i) if (fineOf[i]) { fineStart = (uint32_t)i; break; }
         ok = ok && (ex == 0 || fread(extra.data(), 1, ex, f) == ex);
         if (ok) computeMasks();
     }
