@@ -204,6 +204,7 @@ void Renderer::createBrickBuffers(const VoxelWorld& world, size_t capacity) {
 void Renderer::uploadWorld(const VoxelWorld& world) {
     coarseDim = world.cdim;
     worldDim = vec3(world.dim);
+    if (skipWorldUploads) return;
     makeTbo(coarseBuf, coarseTex, world.coarse.size() * 4, world.coarse.data());
     pageCapacity = world.pageCap;
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
@@ -217,6 +218,7 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
 }
 
 void Renderer::syncWorldEdits(VoxelWorld& world) {
+    if (skipWorldUploads) { world.clearDirty(); return; }
     if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.uploadRuns.empty()) return;
     noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };

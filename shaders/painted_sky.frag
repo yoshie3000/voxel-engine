@@ -9,8 +9,8 @@ void main() {
     vec4 b = texture(uBrush, uv * 0.12);
     vec3 c = mix(uSkyLow * 1.45, uSkyTop * vec3(0.75, 0.9, 1.15), pow(clamp(h + (b.g - 0.5) * 0.10, 0.0, 1.0), 0.5));
     // clouds as broad pale strokes
-    c = mix(c, vec3(1.2, 1.17, 1.12), smoothstep(0.50, 0.70, b.a + (b.r - 0.5) * 0.25) * smoothstep(0.03, 0.3, rd.y) * 0.75);
+    c = mix(c, vec3(1.2, 1.17, 1.12), smoothstep(0.56, 0.72, b.a + (b.r - 0.5) * 0.25) * smoothstep(0.03, 0.3, rd.y) * 0.7);
     c += uSunColor * pow(max(dot(rd, uSunDir), 0.0), 24.0) * 0.06;
-    c = mix(c, uHaze, exp(-max(rd.y, 0.0) * 9.0) * 0.8);
+    c = mix(c, uHaze, exp(-max(rd.y, 0.0) * 14.0) * 0.7);
     oColor = vec4(c, 1.0);
 }

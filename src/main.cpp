@@ -104,6 +104,7 @@ int main(int argc, char** argv) {
     }
     if (opt.hasSpawn) { info.spawn.x = opt.spawnX; info.spawn.z = opt.spawnZ; info.spawnYaw = radians(opt.spawnYaw); }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
+    renderer.skipWorldUploads = opt.painted;
     renderer.uploadWorld(world);
     stream.loadAround(start);
     if (opt.hasSpawn) {

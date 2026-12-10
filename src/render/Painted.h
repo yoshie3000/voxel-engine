@@ -59,11 +59,14 @@ private:
     void freeGroup(Group& g);
     GLuint progLand = 0, progCard = 0, progSky = 0, progDepth = 0, progCardDepth = 0, progShaft = 0, progPost = 0;
     GLuint brushTex = 0, atlasTex = 0;
-    GLuint shadowFbo = 0, shadowTex = 0; int shadowSize = 4096;
+    // Two sun shadow maps: one in use, one being redrawn a few groups per frame, then they swap.
+    GLuint shadowFbo[2] = {0, 0}, shadowTex[2] = {0, 0}; int shadowSize = 4096, shadowFront = 0;
+    bool shadowBuilding = false, shadowReady = false; size_t shadowNext = 0; std::vector<glm::ivec2> shadowList;
+    glm::mat4 shadowBuildVP{1}, shadowBuildMat{1}; glm::vec3 shadowBuildSun{0}, shadowBuildCenter{0};
+    void shadowStep(double triBudget);
     GLuint shaftFbo = 0, shaftTex = 0; int shaftW = 0, shaftH = 0;
     glm::mat4 shadowMat{1}; glm::vec3 shadowSun{0}; glm::vec3 center{0}, shadowCenter{0};
     bool shadowStale = true; double shadowTime = -1;
     glm::ivec2 lastG{1 << 30};
-    void renderShadow();
     void setLook(GLuint prog, const FrameParams& p, const glm::mat4& viewProj);
 };

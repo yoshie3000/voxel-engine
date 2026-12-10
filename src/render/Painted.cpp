@@ -14,6 +14,10 @@
 #include <mutex>
 #include <condition_variable>
 #include <GLFW/glfw3.h>
+#ifdef __APPLE__
+#include <pthread.h>
+#include <pthread/qos.h>
+#endif
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
@@ -33,10 +37,6 @@ struct Rng {
     float f() { s = hashU(s + 0x9e3779b9U); return h01(s); }
     float range(float a, float b) { return a + (b - a) * f(); }
 };
-static vec3 srgb(float r, float g, float b) {
-    auto c = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
-    return vec3(c(r), c(g), c(b));
-}
 static uint8_t toSrgb8(float v) { v = clamp(v, 0.f, 1.f); v = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f; return (uint8_t)(v * 255.f + 0.5f); }
 
 // ------------------------------------------------------------------------------------------------
@@ -391,7 +391,7 @@ void meshChunk(const VoxelWorld& w, Scratch& S, int s, ivec3 o, bool nearRing, M
             float a = r.range(0, 6.2831853f), size = r.range(0.09f, 0.14f);
             vec3 ax(std::cos(a), r.range(-0.3f, 0.3f), std::sin(a)), ay(-std::sin(a), r.range(-0.3f, 0.3f), std::cos(a));
             addCard(out, foot + vec3(0, cell * r.range(0.3f, 0.9f), 0), ax * size, ay * size, vec3(0, 1, 0), pm.col * r.range(0.9f, 1.15f), 3, 0.6f, 0.6f);
-        } else if (k < 0.055f) {
+        } else if (k < 0.032f) {
             // a tuft: two crossed cards
             float a = r.range(0, 3.14159f), hgt = std::max(0.16f, tall * cell * r.range(1.1f, 1.6f)), wdt = hgt * r.range(1.0f, 1.5f);
             vec3 col = pm.col * r.range(1.1f, 1.7f);
@@ -562,20 +562,22 @@ bool PaintedWorld::init(const std::string& dir) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    glGenTextures(1, &shadowTex);
-    glBindTexture(GL_TEXTURE_2D, shadowTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadowSize, shadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-    glGenFramebuffers(1, &shadowFbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowTex, 0);
-    glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) fprintf(stderr, "painted: shadow framebuffer incomplete\n");
+    for (int i = 0; i < 2; ++i) {
+        glGenTextures(1, &shadowTex[i]);
+        glBindTexture(GL_TEXTURE_2D, shadowTex[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadowSize, shadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+        glGenFramebuffers(1, &shadowFbo[i]);
+        glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowTex[i], 0);
+        glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) fprintf(stderr, "painted: shadow framebuffer incomplete\n");
+    }
     glGenFramebuffers(1, &shaftFbo);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     return true;
@@ -637,6 +639,9 @@ struct PaintedJobs {
         for (unsigned i = 0; i < n; ++i) threads.emplace_back([this]() { run(); });
     }
     void run() {
+#ifdef __APPLE__
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);     // meshing gives way to the game's own threads
+#endif
         Scratch S;
         for (;;) {
             Job job;
@@ -691,7 +696,7 @@ void PaintedWorld::update(vec3 cam, bool wait) {
     if (!world || !jobs) return;
     center = cam;
     ivec2 camG((int)std::floor(cam.x / GROUP_M), (int)std::floor(cam.z / GROUP_M));
-    int nearG = std::max(1, (int)std::lround(nearRadius / GROUP_M)), farG = std::max(nearG + 1, (int)std::lround(farRadius / GROUP_M));
+    int nearG = std::max(1, (int)std::floor(nearRadius / GROUP_M)), farG = std::max(nearG + 1, (int)std::lround(farRadius / GROUP_M));
     ivec2 maxG((int)(world->dim.x * VOXEL_SIZE / GROUP_M), (int)(world->dim.z * VOXEL_SIZE / GROUP_M));
     std::vector<PaintedJobs::Job> ask;
     auto request = [&](Group& g, int level, bool urgent) { g.asked = level; ++g.serial; ask.push_back({ g.g, level, g.serial, cam.y, urgent }); };
@@ -741,7 +746,11 @@ void PaintedWorld::update(vec3 cam, bool wait) {
         bool idle;
         {
             std::lock_guard<std::mutex> lk(jobs->m);
-            size_t take = wait ? jobs->results.size() : std::min<size_t>(jobs->results.size(), 2);
+            size_t take = jobs->results.size();
+            if (!wait) {       // a frame takes one near group (megabytes of vertices) or up to three far ones
+                take = 0; int cost = 0;
+                while (take < jobs->results.size() && cost < 3) { cost += jobs->results[take].job.level == 0 ? 3 : 1; ++take; }
+            }
             for (size_t i = 0; i < take; ++i) got.push_back(std::move(jobs->results[i]));
             jobs->results.erase(jobs->results.begin(), jobs->results.begin() + take);
             pendingJobs = (int)(jobs->queue.size() + jobs->results.size()) + jobs->inFlight;
@@ -778,7 +787,7 @@ void PaintedWorld::update(vec3 cam, bool wait) {
                 g->ccount = (GLsizei)o.cidx.size(); builtCards += o.cidx.size() / 6;
             }
             ++uploadsThisFrame;
-            shadowStale = true;
+            if (r.job.urgent) shadowStale = true;
         }
         glBindVertexArray(0);
         if (!wait || idle) break;
@@ -786,32 +795,48 @@ void PaintedWorld::update(vec3 cam, bool wait) {
     }
 }
 
-void PaintedWorld::renderShadow() {
-    // one map over the near ring, looking down the sun
-    float R = nearRadius * 1.5f + 8.f;
-    vec3 up = std::abs(look.sunDir.y) > 0.95f ? vec3(1, 0, 0) : vec3(0, 1, 0);
-    shadowCenter = center; shadowStale = false; shadowTime = glfwGetTime();
-    mat4 view = lookAt(center + look.sunDir * 220.f, center, up);
-    mat4 proj = ortho(-R, R, -R, R, 1.f, 440.f);
-    mat4 vp = proj * view;
-    shadowMat = translate(mat4(1), vec3(0.5f)) * scale(mat4(1), vec3(0.5f)) * vp;
-    glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo);
+// Draws the next groups of the shadow map under construction (a new one is begun if none is), up to a
+// budget of triangles, and swaps it in when the last group is done. Spread over frames because drawing
+// the whole near ring at once costs a visible hitch.
+void PaintedWorld::shadowStep(double triBudget) {
+    int back = 1 - shadowFront;
+    bool fresh = !shadowBuilding;
+    if (fresh) {
+        float R = nearRadius * 1.5f + 8.f;
+        vec3 up = std::abs(look.sunDir.y) > 0.95f ? vec3(1, 0, 0) : vec3(0, 1, 0);
+        shadowBuildCenter = center; shadowBuildSun = look.sunDir;
+        shadowBuildVP = ortho(-R, R, -R, R, 1.f, 440.f) * lookAt(center + look.sunDir * 220.f, center, up);
+        shadowBuildMat = translate(mat4(1), vec3(0.5f)) * scale(mat4(1), vec3(0.5f)) * shadowBuildVP;
+        shadowList.clear();
+        for (const Group& g : groups) if (g.level == 0) shadowList.push_back(g.g);
+        shadowNext = 0; shadowBuilding = true; shadowStale = false;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo[back]);
     glViewport(0, 0, shadowSize, shadowSize);
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE);
-    glClear(GL_DEPTH_BUFFER_BIT);
+    if (fresh) { glClearDepth(1.0); glClear(GL_DEPTH_BUFFER_BIT); }
     glDisable(GL_CULL_FACE);
     glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(2.0f, 4.0f);
     glUseProgram(progDepth);
-    glUniformMatrix4fv(U(progDepth, "uViewProj"), 1, GL_FALSE, value_ptr(vp));
-    for (const Group& g : groups) if (g.level == 0 && g.vao) { glBindVertexArray(g.vao); glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_INT, nullptr); }
+    glUniformMatrix4fv(U(progDepth, "uViewProj"), 1, GL_FALSE, value_ptr(shadowBuildVP));
     glUseProgram(progCardDepth);
-    glUniformMatrix4fv(U(progCardDepth, "uViewProj"), 1, GL_FALSE, value_ptr(vp));
+    glUniformMatrix4fv(U(progCardDepth, "uViewProj"), 1, GL_FALSE, value_ptr(shadowBuildVP));
     glUniform1f(U(progCardDepth, "uTime"), 0.f);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, atlasTex);
     glUniform1i(U(progCardDepth, "uAtlas"), 0);
-    for (const Group& g : groups) if (g.level == 0 && g.cvao) { glBindVertexArray(g.cvao); glDrawElements(GL_TRIANGLES, g.ccount, GL_UNSIGNED_INT, nullptr); }
+    double tris = 0;
+    for (; shadowNext < shadowList.size() && tris < triBudget; ++shadowNext) {
+        const Group* g = nullptr;
+        for (const Group& q : groups) if (q.g == shadowList[shadowNext]) { g = &q; break; }
+        if (!g || g->level != 0) continue;
+        if (g->vao) { glUseProgram(progDepth); glBindVertexArray(g->vao); glDrawElements(GL_TRIANGLES, g->count, GL_UNSIGNED_INT, nullptr); tris += g->count / 3; }
+        if (g->cvao) { glUseProgram(progCardDepth); glBindVertexArray(g->cvao); glDrawElements(GL_TRIANGLES, g->ccount, GL_UNSIGNED_INT, nullptr); tris += g->ccount / 3; }
+    }
     glDisable(GL_POLYGON_OFFSET_FILL);
-    shadowSun = look.sunDir;
+    if (shadowNext >= shadowList.size()) {
+        shadowFront = back; shadowBuilding = false; shadowReady = true;
+        shadowMat = shadowBuildMat; shadowSun = shadowBuildSun; shadowCenter = shadowBuildCenter; shadowTime = glfwGetTime();
+    }
 }
 
 void PaintedWorld::setLook(GLuint prog, const FrameParams& p, const mat4& viewProj) {
@@ -846,10 +871,14 @@ void PaintedWorld::drawWorld(const FrameParams& p, const mat4& viewProj, GLuint 
     look.hazeDensity = std::max(p.fogDensity * 2.2f, 0.007f);
     look.skyTop = p.skyColor; look.skyLow = p.horizonColor;
     update(p.camPos);
-    // the shadow map is drawn again when the sun moves, when the camera has left its middle, and (at most
-    // a few times a second) when the land under it changed
-    bool moved = distance(vec2(p.camPos.x, p.camPos.z), vec2(shadowCenter.x, shadowCenter.z)) > nearRadius * 0.2f;
-    if (dot(shadowSun, look.sunDir) < 0.99999f || ((moved || shadowStale) && glfwGetTime() - shadowTime > 0.25)) renderShadow();
+    // A new shadow map is begun when the sun moves, when the camera has left the middle of the current one,
+    // or when an edit changed the land under it; it is drawn over several frames (all at once the first time).
+    if (!shadowReady) shadowStep(1e12);
+    else {
+        bool moved = distance(vec2(p.camPos.x, p.camPos.z), vec2(shadowCenter.x, shadowCenter.z)) > nearRadius * 0.25f;
+        bool want = dot(shadowSun, look.sunDir) < 0.99999f || moved || (shadowStale && glfwGetTime() - shadowTime > 0.3);
+        if (shadowBuilding || want) shadowStep(1.5e6);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, w, h);
     glDisable(GL_BLEND);
@@ -858,7 +887,7 @@ void PaintedWorld::drawWorld(const FrameParams& p, const mat4& viewProj, GLuint 
     glClearDepth(1.0);
     glClear(GL_DEPTH_BUFFER_BIT);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, brushTex);
-    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, shadowTex);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, shadowTex[shadowFront]);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, atlasTex);
     glActiveTexture(GL_TEXTURE0);
 
@@ -915,7 +944,7 @@ void PaintedWorld::post(const FrameParams& p, const mat4& viewProj, GLuint color
     glViewport(0, 0, shaftW, shaftH);
     setLook(progShaft, p, viewProj);
     glUniformMatrix4fv(U(progShaft, "uInvViewProj"), 1, GL_FALSE, value_ptr(inv));
-    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, shadowTex);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, shadowTex[shadowFront]);
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, depthTex);
     glUniform1i(U(progShaft, "uDepth"), 3);
     glBindVertexArray(vaoEmpty);
