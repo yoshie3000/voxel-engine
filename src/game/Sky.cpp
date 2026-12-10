@@ -104,6 +104,7 @@ void Game::resetSunMaps(vec3 around) {
     for (auto& t : sunTiles) t.done.get();
     sunTiles.clear();
     sunQueue.clear();
+    if (sunBack && getenv("VX_SUN")) printf("[sun] far jump: the next shadow map is dropped\n");
     sunBack = false; sunFade = 0;
     SunShadowMap& m = sunMaps[sunFront];
     m.init(*world, lightDirection(dayHours));
@@ -140,6 +141,7 @@ void Game::updateSunMaps(float dt) {
             B.center = B.texelOf(camPos * VOXELS_PER_METER);
             r->setSunMap(back, B);
             sunBack = true; sunBakeStart = time;
+            if (getenv("VX_SUN")) printf("[sun] %02d:%02d next shadow map begun\n", (int)dayHours, (int)(std::fmod(dayHours, 1.f) * 60.f));
         }
     }
     bool changed = false;
@@ -155,7 +157,9 @@ void Game::updateSunMaps(float dt) {
         }
     }
     if (changed) ++sunEpoch;
-    const size_t maxJobs = (size_t)clamp((int)std::thread::hardware_concurrency() / 3, 1, 3);
+    // The map in use is kept fresh first, but it may not take every worker: while new land keeps arriving
+    // (a fast flight) the next map would otherwise never be finished and the shadows would fall behind the sun.
+    const size_t maxJobs = (size_t)clamp((int)std::thread::hardware_concurrency() / 2, 2, 4);
     for (int k = 0; k < 2; ++k) {
         if (k == 1 && !sunBack) break;
         const int which = k == 0 ? sunFront : back;
@@ -172,7 +176,8 @@ void Game::updateSunMaps(float dt) {
             }
             m.complete = true;
         }
-        while (sunTiles.size() < maxJobs && !want.empty()) {
+        const size_t limit = (k == 0 && sunBack) ? maxJobs / 2 : maxJobs;
+        while (sunTiles.size() < limit && !want.empty()) {
             ivec2 t = want.back(); want.pop_back();
             bool flying = false;
             for (auto& j : sunTiles) flying |= j.which == which && j.tile == t;
