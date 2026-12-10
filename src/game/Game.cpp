@@ -38,6 +38,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
         dayRate = minutes > 0 ? 24.f / (minutes * 60.f) : 0.f;
         updateSky(0);
         resetSunMaps(start);
+        if (dayRate > 0) r->setSunMap(sunFront ^ 1, sunMaps[sunFront]);     // the second map's texture, made now and not in the middle of play
         printf("[world] sun shadow map %dx%d around the start in %.1fs\n", sunMaps[sunFront].size, sunMaps[sunFront].size, glfwGetTime() - t0);
     }
     spawnAll();

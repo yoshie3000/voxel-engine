@@ -110,4 +110,6 @@ VX_SUN=1           log every change of shadow map
 VX_START=x,y,z     the hero starts there (meters)
 VX_TORCH=1 / 2     start with a torch / the lantern lit
 VX_PACK=1          start with the backpack open
+VX_SUN_HOLD=1      stop half way through the dissolve between two shadow maps (to look at it)
+VX_SPOTS=1         print the land's encounter spots
 ```
