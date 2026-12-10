@@ -20,7 +20,7 @@ vec3 figure(vec3 n, vec3 p) {
     vec3 vd = normalize(uCamPos - p);
     float ndv = max(dot(vd, n), 0.0);
     float ndl = dot(n, uSunDir);
-    float sh = sunShadow(p + n * 0.05, 2.0);
+    float sh = sunShadow(p + n * 0.14 + uSunDir * 0.06, 2.5);   // pushed off the surface: the land's shadow map is too coarse for a figure to shade itself
     float ao = 0.30 + 0.70 * vAO * vAO;
     float st = b.r - 0.5, pt = B.g - 0.5;
     // form: light, a half tone next to the edge of the shade, and a core shade turned away from the sun
@@ -30,39 +30,41 @@ vec3 figure(vec3 n, vec3 p) {
     float half_ = smoothstep(0.30, 0.42, edge) * sh;
     float core = smoothstep(-0.75, -0.30, ndl);
     vec3 sun = uSunColor * (lit * 0.52 + half_ * 0.20);
-    vec3 amb = mix(uAmbGround * 1.15, uAmbSky, n.y * 0.5 + 0.5) * ao * (0.62 + 0.38 * core);
+    vec3 amb = mix(uAmbGround * 1.15, uAmbSky, n.y * 0.5 + 0.5) * ao * (0.50 + 0.50 * core);
     float v = 1.0; vec3 extra = vec3(0.0); vec3 alb = vCol;
-    if (vKind == 9) {                      // metal: darker body, the world mirrored in it, hard glints
-        v = 0.96 + 0.16 * st;
+    if (vKind == 9) {                      // metal: a dark body with the world mirrored in it and hard glints
+        v = 0.95 + 0.20 * st;
         vec3 r = reflect(-vd, n);
-        float up = r.y + (b.g - 0.5) * 0.18;
-        vec3 env = mix(uAmbGround * 0.55, uSkyTop, smoothstep(-0.10, 0.45, up));
-        env += uSkyLow * 0.9 * (1.0 - smoothstep(0.0, 0.22, abs(up - 0.06)));          // the bright band of the horizon
-        float fres = 0.55 + 0.45 * pow(1.0 - ndv, 3.0);
-        extra = vCol * env * fres * ao * 0.85;
+        float up = r.y + (b.g - 0.5) * 0.22;
+        float lum = dot(uSkyTop, vec3(0.3, 0.5, 0.2));
+        vec3 env = mix(vec3(lum) * 0.06, uSkyTop * 0.55, smoothstep(-0.05, 0.30, up));     // dark ground below, sky above
+        env += uSkyLow * 0.55 * (1.0 - smoothstep(0.0, 0.12, abs(up - 0.05)));             // the bright line of the horizon
+        env *= 0.55 + 0.45 * sh;
+        float fres = 0.6 + 0.4 * pow(1.0 - ndv, 3.0);
+        extra = vCol * env * fres * (0.4 + 0.6 * vAO);
         vec3 h = normalize(vd + uSunDir);
-        float sp = smoothstep(0.93, 0.955, dot(n, h) + (b.g - 0.5) * 0.03);
-        float sp2 = smoothstep(0.75, 0.9, dot(n, h)) * 0.25;
-        extra += uSunColor * (sp + sp2) * sh * 0.34 * (0.25 + vCol);
-        alb *= 0.42; amb *= 0.8;
-    } else if (vKind == 10) {              // skin and hide: soft, mottled, a little sheen where it turns away
-        v = 0.95 + 0.10 * st + 0.34 * pt + 0.16 * (B.a - 0.5);
-        extra = vCol * uAmbSky * pow(1.0 - ndv, 3.0) * 0.45 * ao;
+        float sp = smoothstep(0.955, 0.97, dot(n, h) + (b.g - 0.5) * 0.02);
+        extra += uSunColor * sp * sh * 0.45 * (0.2 + vCol);
+        alb *= 0.30; amb *= 0.6;
+    } else if (vKind == 10) {              // skin and hide: soft, mottled, a moist sheen
+        v = 0.93 + 0.12 * st + 0.42 * pt + 0.22 * (B.a - 0.5);
+        extra = vCol * uAmbSky * pow(1.0 - ndv, 3.0) * 0.55 * ao;
         vec3 h = normalize(vd + uSunDir);
-        extra += vCol * uSunColor * smoothstep(0.80, 0.95, dot(n, h)) * sh * 0.10;
-    } else if (vKind == 11) {              // cloth, hair and fur: the weave in strokes, light caught along the edges
-        v = 0.90 + 0.36 * st + 0.16 * pt;
-        extra = vCol * (uAmbSky + uSunColor * 0.25 * sh) * pow(1.0 - ndv, 2.0) * 0.38 * ao;
-    } else {                               // leather, wood, bone
-        v = 0.93 + 0.26 * st + 0.20 * pt;
+        extra += (0.35 + vCol) * uSunColor * smoothstep(0.86, 0.97, dot(n, h)) * sh * 0.10;
+    } else if (vKind == 11) {              // cloth, hair and fur: matte, the weave in strokes, light caught along the edges
+        v = 0.84 + 0.62 * st + 0.22 * pt;
+        sun *= 0.9;
+        extra = vCol * (uAmbSky + uSunColor * 0.3 * sh) * pow(1.0 - ndv, 1.6) * 0.42 * ao;
+    } else {                               // leather, wood, bone: waxed, a broad soft shine
+        v = 0.90 + 0.34 * st + 0.26 * pt;
         vec3 h = normalize(vd + uSunDir);
-        extra = vCol * uSunColor * smoothstep(0.86, 0.93, dot(n, h)) * sh * 0.12;
+        extra = (0.25 + vCol) * uSunColor * smoothstep(0.80, 0.95, dot(n, h) + (b.g - 0.5) * 0.06) * sh * 0.16;
         extra += vCol * uAmbSky * smoothstep(0.5, 0.7, pow(1.0 - ndv, 3.0)) * 0.3 * ao;
     }
     alb *= max(v, 0.3);
     vec3 col = alb * (amb + sun + pointLights(p, n)) + extra;
     // a darker turn at the outline in the shade, as a painter rounds a form
-    if (vKind != 9) col *= 1.0 - 0.22 * pow(1.0 - ndv, 2.0) * (1.0 - lit);
+    if (vKind != 9) col *= 1.0 - 0.30 * pow(1.0 - ndv, 2.0) * (1.0 - lit);
     return mix(col, uTint.rgb, uTint.a);
 }
 void main() {
