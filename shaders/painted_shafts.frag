@@ -11,8 +11,8 @@ void main() {
     vec3 e = w.xyz / w.w - uCamPos;
     float L = min(length(e), 90.0);
     vec3 rd = normalize(e);
-    const int N = 24;
-    float j = ign(gl_FragCoord.xy), sum = 0.0;
+    const int N = 32;
+    float j = 0.5, sum = 0.0;      // no per-pixel jitter: a pattern fixed to the screen shows when the camera moves
     for (int i = 0; i < N; ++i) {
         float t = (float(i) + j) / float(N) * L;
         sum += sunShadow1(uCamPos + rd * t) * exp(-t * uHazeDensity);

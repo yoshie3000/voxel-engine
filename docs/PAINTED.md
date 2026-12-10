@@ -18,8 +18,8 @@ know which renderer is on. The ray tracer remains the default.
   the colour lighter or darker, a shadow edge that follows the strokes, the game's own sun, sky and fog
   colours, a rasterized 4096 sun shadow map over the near ring.
 * **Air**: dim haze in the surface shaders plus a quarter-resolution march through the shadow map that adds
-  sunlit air, so trunks and crowns cut shafts into it. The final pass wobbles the image by a pixel or two
-  along the brush texture, tone maps and grades.
+  sunlit air, so trunks and crowns cut shafts into it. The final pass only tone maps: nothing in the
+  picture may be fixed to the screen, because it shows as a mask when the camera moves.
 
 ## Following the game (phase 1)
 
