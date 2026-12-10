@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "game/Gear.h"
 
 namespace rpg {
 
@@ -147,8 +148,19 @@ struct Sheet {
     void learnDue();
     // Old save files: turns what earlier versions kept differently into today's choices, then learnDue().
     void migrate();
-    int gold = 0;                       // value of everything found so far, in gold pieces
+    int gold = 0, silver = 0;           // the purse: gold pieces, and silver (ten to a gold piece)
+    Pack pack;                          // everything else that is carried (Gear.h)
+    bool geared = false;                // false for a sheet from before there was gear: it is given the starting gear
+    int coins() const { return gold + silver; }
+    int purseSp() const { return gold * 10 + silver; }
+    bool pay(int sp);                   // false (and nothing taken) if the purse does not hold it
+    void earn(int sp);
+    int slotsUsed() const { return pack.used(coins()); }
+    int slotsMax() const { return Pack::capacity(score[STR]); }
+    void outfit(Rng& rng, bool purse);  // the starting gear of the calling; purse: also the coins a new hero sets out with
     std::vector<std::string> finds;     // the latest treasures, newest last
+    // A treasure worth carrying fills a gear slot until it is sold; a hero with no slot free cannot take it.
+    bool canCarry(const Treasure& t) const;
     int collect(const Treasure& t, Rng& rng);      // adds it and its experience; returns levels gained
     bool sureCast = false;
     std::vector<std::string> talents;   // what was gained, in order, for the sheet

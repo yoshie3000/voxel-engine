@@ -23,7 +23,7 @@ uniform vec3 uSkyColor;
 uniform vec3 uHorizonColor;
 uniform int uNumLights;
 uniform vec4 uLightPos[8];       // xyz voxels, w radius (voxels)
-uniform vec4 uLightCol[8];
+uniform vec4 uLightCol[8];       // rgb, w = 1 / (the square of the distance, in voxels, at which it has thinned to half)
 uniform int uNumOccluders;
 uniform vec4 uOccluders[16];     // xyz voxels, w radius
 uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 sun shadow map, 8 trace rays at shadow edges, 16 AO with corners
@@ -37,11 +37,26 @@ uniform vec3 uSunMapV;
 uniform vec4 uSunMapParams;      // origin u, origin v, top plane, texels per voxel
 uniform int uSunMapOn;           // 0 when the map does not match the current sun direction
 uniform vec3 uSunWindow;         // the map is a window around the camera: centre texel (xy), usable radius in texels (z)
+// While the light moves on to its next direction, a share uSunFade of the pixels (a fixed dither pattern) is
+// already lit from uSunDirB with the second map; the rest still use the first. Outside those seconds uSunFade is 0.
+uniform float uSunFade;
+uniform sampler2D uSunMapB;
+uniform vec3 uSunDirB;
+uniform vec3 uSunMapUB;
+uniform vec3 uSunMapVB;
+uniform vec4 uSunMapParamsB;
+uniform vec3 uSunWindowB;
+uniform vec3 uOrbDir;            // where the disc of the sun or the moon stands (uSunDir never sinks to the horizon)
+uniform vec3 uOrbColor;          // colour of that disc and its glow (uSunColor fades out as it sets)
+uniform vec3 uCloudColor;
+uniform float uStars;
 uniform vec3 uLightMin;          // the light volume is a window too: first and last cell that hold data,
 uniform vec3 uLightMax;
 uniform vec3 uLightDim;          // its size in cells (it is addressed modulo this),
 uniform float uLightDeep;        // and the height (cells) below which land outside the window is dark instead of open to the sky
 int gShadowPath = 0;
+vec3 gSunDir = vec3(0.0, 1.0, 0.0);   // the light direction this pixel is lit from, see pickSun
+bool gSunB = false;
 float gSky = 1.0, gVis = 1.0;    // sky visibility and sun visibility of the last shaded point
 int gMatFlags = 0;               // flags of the material last read by materialAt (8 = water, bits 4-6 flow direction)             // debug: 1 lit from map, 2 shadowed from map, 3 traced
 
@@ -310,17 +325,22 @@ float occluderShadow(vec3 pVox) {
     float s = 1.0;
     for (int i = 0; i < uNumOccluders; ++i) {
         vec3 d = uOccluders[i].xyz - pVox;
-        float along = dot(d, uSunDir);
+        float along = dot(d, gSunDir);
         if (along <= 0.0) continue;
-        float perp = length(d - uSunDir * along);
+        float perp = length(d - gSunDir * along);
         float r = uOccluders[i].w;
         s *= mix(1.0, smoothstep(r * 0.55, r * 1.15, perp), clamp(1.6 - along / (r * 10.0), 0.0, 1.0));
     }
     return s;
 }
 
+void pickSun() {
+    gSunDir = uSunDir; gSunB = false;
+    if (uSunFade > 0.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < uSunFade) { gSunDir = uSunDirB; gSunB = true; }
+}
+
 float sunVisibility(vec3 pVox, vec3 n, float sky) {
-    if (dot(n, uSunDir) <= 0.0 || sky < 0.003) return 0.0;
+    if (dot(n, gSunDir) <= 0.0 || sky < 0.003) return 0.0;
     float vis = occluderShadow(pVox);
     float proxy = smoothstep(0.15, 0.6, sky);
     if ((uFlags & 1) == 0) return vis * proxy;
@@ -331,13 +351,22 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
         // Four map texels around the point. If they agree the answer is known. Shadow edges are either
         // blended between the texels (about one voxel wide) or resolved exactly with a real ray.
         vec3 q = pVox + n * 0.05;
-        float D = uSunMapParams.z - dot(q, uSunDir);
-        vec2 tc = (vec2(dot(q, uSunMapU), dot(q, uSunMapV)) - uSunMapParams.xy) * uSunMapParams.w;
-        // far land lies outside the map's window: no shadows there, only the sky-visibility proxy
-        vec2 off = abs(tc - uSunWindow.xy);
-        if (max(off.x, off.y) > uSunWindow.z) return vis * proxy;
-        vec4 d = textureGather(uSunMap, tc / vec2(textureSize(uSunMap, 0)));
-        float ndl = dot(n, uSunDir);
+        float D; vec2 tc; vec4 d;
+        if (gSunB) {
+            D = uSunMapParamsB.z - dot(q, gSunDir);
+            tc = (vec2(dot(q, uSunMapUB), dot(q, uSunMapVB)) - uSunMapParamsB.xy) * uSunMapParamsB.w;
+            vec2 off = abs(tc - uSunWindowB.xy);
+            if (max(off.x, off.y) > uSunWindowB.z) return vis * proxy;
+            d = textureGather(uSunMapB, tc / vec2(textureSize(uSunMapB, 0)));
+        } else {
+            D = uSunMapParams.z - dot(q, gSunDir);
+            tc = (vec2(dot(q, uSunMapU), dot(q, uSunMapV)) - uSunMapParams.xy) * uSunMapParams.w;
+            // far land lies outside the map's window: no shadows there, only the sky-visibility proxy
+            vec2 off = abs(tc - uSunWindow.xy);
+            if (max(off.x, off.y) > uSunWindow.z) return vis * proxy;
+            d = textureGather(uSunMap, tc / vec2(textureSize(uSunMap, 0)));
+        }
+        float ndl = dot(n, gSunDir);
         float m = min(0.3 + 0.75 * sqrt(max(1.0 - ndl * ndl, 0.0)) / max(ndl, 0.05), 6.0);
         vec4 l4 = step(vec4(D - m), d);
         float sum = l4.x + l4.y + l4.z + l4.w;
@@ -355,15 +384,16 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
 #else
     gShadowPath = 3;
     Hit s;
-    float lit = traceRay(pVox + n * 0.05, uSunDir, 3200.0, (uVariant & 4) != 0 ? 40 : 96, true, s) ? 0.0 : 1.0;
+    float lit = traceRay(pVox + n * 0.05, gSunDir, 3200.0, (uVariant & 4) != 0 ? 40 : 96, true, s) ? 0.0 : 1.0;
     return vis * mix(lit, proxy, far);
 #endif
 }
 
 vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     float sky;
+    pickSun();
     vec3 block = sampleLightVolume(pVox + n * 9.0, sky);
-    float ndl = max(dot(n, uSunDir), 0.0);
+    float ndl = max(dot(n, gSunDir), 0.0);
     float vis = sunVisibility(pVox, n, sky);
     vec3 amb = mix(uHorizonColor, uSkyColor, n.y * 0.5 + 0.5) * sky;
     vec3 bounce = uSunColor * vec3(0.05, 0.06, 0.03) * sky * (0.6 - 0.4 * n.y);
@@ -375,7 +405,7 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
         float r = uLightPos[i].w;
         if (dist > r) continue;
         float att = 1.0 - dist / r;
-        att = att * att / (1.0 + dist * dist / 1600.0);
+        att = att * att / (1.0 + dist * dist * uLightCol[i].w);
         float nl = max(dot(n, d / max(dist, 1e-3)) * 0.8 + 0.2, 0.0);
         light += uLightCol[i].rgb * att * nl * ao;
     }
@@ -394,16 +424,29 @@ float vnoise(vec2 p) {
 vec3 skyColor(vec3 rd) {
     float h = clamp(rd.y, 0.0, 1.0);
     vec3 c = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), pow(h, 0.5));
-    float s = max(dot(rd, uSunDir), 0.0);
-    c += uSunColor * pow(s, 24.0) * 0.06;
+    float s = max(dot(rd, uOrbDir), 0.0);
+    c += uOrbColor * pow(s, 24.0) * 0.06;
+    if (uStars > 0.0 && rd.y > 0.0) {       // stars: one to a cell of a grid laid over the dome, most cells empty
+        vec3 q = rd * 190.0;
+        ivec3 cell = ivec3(floor(q));
+        float r = hash31(cell);
+        if (r > 0.985) {
+            vec3 f = fract(q) - 0.5;
+            float tw = 0.75 + 0.25 * sin(uTime * (1.5 + r * 40.0) + r * 500.0);
+            c += vec3(0.8, 0.85, 1.0) * uStars * tw * smoothstep(0.35, 0.05, length(f)) * (r - 0.985) * 40.0 * smoothstep(0.0, 0.15, rd.y);
+        }
+    }
+    float disc = pow(s, 700.0) * 5.0;
+    if (uStars > 0.5) disc = smoothstep(0.99955, 0.9997, s) * 9.0;      // the moon: a sharp small disc
     if (rd.y > 0.02) {
         vec2 uv = rd.xz / (rd.y + 0.12) * 1.3 + uTime * 0.004;
         float n = vnoise(uv) * 0.55 + vnoise(uv * 2.3 + 3.1) * 0.3 + vnoise(uv * 5.1 + 9.7) * 0.15;
         float cov = smoothstep(0.52, 0.78, n) * smoothstep(0.02, 0.2, rd.y);
-        vec3 cloud = mix(vec3(0.62, 0.68, 0.78), vec3(1.25, 1.2, 1.12), smoothstep(0.5, 0.95, n + s * 0.15));
+        vec3 cloud = mix(vec3(0.62, 0.68, 0.78), vec3(1.25, 1.2, 1.12), smoothstep(0.5, 0.95, n + s * 0.15)) * uCloudColor;
         c = mix(c, cloud, cov * 0.9);
+        disc *= 1.0 - cov * 0.9;
     }
-    c += uSunColor * pow(s, 700.0) * 5.0;
+    c += uOrbColor * disc;
     return c;
 }
 

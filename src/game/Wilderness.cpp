@@ -65,14 +65,15 @@ void Game::updateTravel(float dt) {
     travelHours += hours;
     static const bool force = getenv("VX_TRAVEL_TEST") != nullptr;   // testing: every hex deadly, every check a 1
     const int every = force ? 1 : rpg::checkHours(danger);
-    if (every == 0) { sinceCheck = 0; return; }
+    if (every == 0) { sinceCheck = 0; travelForce = false; return; }
     sinceCheck += hours;
-    if (sinceCheck < (float)every) return;
-    sinceCheck = 0;
+    const bool forced = travelForce;                       // a rest in the open that was broken (Backpack.cpp)
+    if (sinceCheck < (float)every && !forced) return;
+    sinceCheck = 0; travelForce = false;
     // under a roof (a cave between two of its chambers, a tower's stair) the hero is not travelling
     if (world->raycast(focus + vec3(0, 1.6f, 0), UP, 70.f, true).hit) return;
     ++travelChecks;
-    const bool met = rpg::encounterCheck(dice) || force;
+    const bool met = forced || rpg::encounterCheck(dice) || force;
     if (log) printf("[travel] day %d hour %d: encounter check in %s %s country: %s\n", 1 + (int)(travelHours / 24.f), (int)std::fmod(travelHours, 24.f), rpg::dangerName(danger), rpg::terrainName(terrain), met ? "a 1" : "nothing");
     if (!met) return;
     size_t live = 0;
@@ -148,10 +149,10 @@ void Game::updateTravel(float dt) {
 void Game::drawTravelHud(int fbW, int fbH, float s) {
     if (info->hexes.empty() || !opt.enemies) return;
     char b[96];
-    const int day = 1 + (int)(travelHours / 24.f), hour = (int)std::fmod(travelHours, 24.f);
-    if (hudTown) snprintf(b, sizeof(b), "THE TOWN  SAFE   DAY %d  %02d:00", day, hour);
-    else if (!hudAbroad) snprintf(b, sizeof(b), "DAY %d  %02d:00", day, hour);
-    else snprintf(b, sizeof(b), "%s  %s   DAY %d  %02d:00", rpg::terrainName(hudTerrain), rpg::dangerName(hudDanger), day, hour);
+    const int day = dayNumber, hour = (int)dayHours, minute = (int)(std::fmod(dayHours, 1.f) * 6.f) * 10;
+    if (hudTown) snprintf(b, sizeof(b), "THE TOWN  SAFE   DAY %d  %02d:%02d", day, hour, minute);
+    else if (!hudAbroad) snprintf(b, sizeof(b), "DAY %d  %02d:%02d", day, hour, minute);
+    else snprintf(b, sizeof(b), "%s  %s   DAY %d  %02d:%02d", rpg::terrainName(hudTerrain), rpg::dangerName(hudDanger), day, hour, minute);
     static const vec4 col[4] = { vec4(0.55f, 1, 0.55f, 0.9f), vec4(1, 0.95f, 0.45f, 0.9f), vec4(1, 0.65f, 0.3f, 0.9f), vec4(1, 0.4f, 0.35f, 0.95f) };
     r->hudText(fbW - Renderer::textWidth(b, s * 1.2f) - 10 * s, 8 * s, s * 1.2f, b, hudAbroad || hudTown ? col[hudDanger & 3] : vec4(0.85f, 0.85f, 0.85f, 0.8f));
 }

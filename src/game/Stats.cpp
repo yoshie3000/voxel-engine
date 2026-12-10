@@ -82,7 +82,26 @@ void Sheet::create(int heroClass, Rng& rng) {
     maxHp = std::max(1, hitDie() + kStartHp + mod(CON));
     learnDue();
     rollTalent(rng);
+    outfit(rng, true);
 }
+
+// A new hero has 2d6 x 5 gold pieces; the delver's kit takes 7 of them. The arms and armor of the calling come free.
+void Sheet::outfit(Rng& rng, bool purse) {
+    if (purse) { gold = std::max(3, rng.dice(2, 6) * 5 - 7); silver = 0; }
+    startingGear(pack, cls, score[STR], coins());
+    geared = true;
+}
+
+bool Sheet::pay(int sp) {
+    if (sp > purseSp()) return false;
+    int left = purseSp() - sp;
+    gold = left / 10; silver = left % 10;
+    return true;
+}
+void Sheet::earn(int sp) { int total = purseSp() + sp; gold = total / 10; silver = total % 10; }
+
+namespace { const int kPocketGp = 5; }      // finds worth less than this are loose coins: they go into the purse
+bool Sheet::canCarry(const Treasure& t) const { return t.gp < kPocketGp || pack.fits(IT_VALUABLE, 1, coins(), score[STR]); }
 
 void Sheet::apply(const Effect& in, int atLevel) {
     Effect e = in;
@@ -487,7 +506,8 @@ Treasure rollTreasure(int foeLevel, Rng& rng) {
 }
 
 int Sheet::collect(const Treasure& t, Rng& rng) {
-    gold += t.gp;
+    if (t.gp < kPocketGp) gold += t.gp;
+    else pack.addValuable(t.name, t.gp);
     char b[96];
     snprintf(b, sizeof(b), "%s  %d GP  +%d XP", t.name.c_str(), t.gp, t.xp);
     finds.push_back(b);
@@ -508,6 +528,10 @@ bool Party::save(const std::string& path) const {
                 s.score[0], s.score[1], s.score[2], s.score[3], s.score[4], s.score[5],
                 s.attackBonus, s.spellBonus, s.armorBonus, s.mastery, s.backstabDice, s.spellDice, s.quickCast, s.fleet, (int)s.sureCast, s.gold);
         fprintf(f, "spells %d %u %u %d %d %d\n", c, s.known, s.sure, s.extraSpells[0], s.extraSpells[1], s.extraSpells[2]);
+        if (s.geared) {
+            fprintf(f, "purse %d %d\n", c, s.silver);
+            for (auto& st : s.pack.items) fprintf(f, "gear %d %d %d %d %s\n", c, st.item, st.count, st.gp, st.name.c_str());
+        }
         for (auto& t : s.talents) fprintf(f, "talent %d %s\n", c, t.c_str());
         for (auto& t : s.finds) fprintf(f, "find %d %s\n", c, t.c_str());
         for (auto& ch : s.pending) {
@@ -549,6 +573,20 @@ bool Party::load(const std::string& path) {
             for (int i = 0; i < SPELL_COUNT; ++i) if ((k >> i & 1) && (spell(i).classes >> c & 1)) s.known |= 1u << i;
             s.sure = a & s.known;
             for (int i = 0; i < kSpellTiers; ++i) s.extraSpells[i] = std::clamp(x[i], 0, 8);
+        } else if (!strncmp(line, "purse ", 6)) {
+            int sp = 0;
+            if (sscanf(line, "purse %d %d", &c, &sp) != 2 || c < 0 || c >= CLASS_COUNT) continue;
+            p.sheet[c].silver = std::clamp(sp, 0, 9); p.sheet[c].geared = true;
+        } else if (!strncmp(line, "gear ", 5)) {
+            int it = 0, n = 0, gp = 0;
+            if (sscanf(line, "gear %d %d %d %d %n", &c, &it, &n, &gp, &used) != 4 || c < 0 || c >= CLASS_COUNT || it < 0 || it >= ITEM_COUNT || n < 1) continue;
+            Pack& pk = p.sheet[c].pack;
+            if (pk.items.size() >= 64) continue;
+            if (it == IT_VALUABLE) {
+                std::string t = line + used;
+                while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
+                pk.addValuable(t.empty() ? "TREASURE" : t, std::clamp(gp, 0, 100000));
+            } else pk.add(it, std::min(n, 999));
         } else if (sscanf(line, "talent %d %n", &c, &used) == 1 && used > 0 && c >= 0 && c < CLASS_COUNT) {
             std::string t = line + used;
             while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
@@ -573,7 +611,7 @@ bool Party::load(const std::string& path) {
     }
     fclose(f);
     for (bool h : have) if (!h) return false;
-    for (auto& sh : p.sheet) sh.migrate();
+    for (auto& sh : p.sheet) { sh.migrate(); if (!sh.geared) { Rng none; sh.outfit(none, false); } }      // a save from before there was gear
     *this = p;
     return true;
 }
