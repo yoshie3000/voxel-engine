@@ -14,7 +14,9 @@
 #include "world/VoxelWorld.h"
 #include "world/Lighting.h"
 
-struct DynLight { glm::vec3 pos; float radius; glm::vec3 color; };   // meters
+// soft: how far (meters, squared) the light carries before it thins out as the square of the distance; 1 is a spark's
+// tight glow, a torch or lantern that must light a room uses more.
+struct DynLight { glm::vec3 pos; float radius; glm::vec3 color; float soft = 1.f; };   // meters
 struct ParticleInst { glm::vec4 posSize; glm::vec4 color; };
 
 struct FrameParams {
@@ -31,8 +33,16 @@ struct FrameParams {
     float time = 0;
     int aoMode = 1;                    // 0 off, 1 edge neighbours (4 lookups), 2 edges and corners (8 lookups)
     int shadowMode = 1;                // 0 off, 1 sun shadow map, 2 map with traced edges, 3 fully traced
-    bool sunMapValid = false;          // the uploaded sun shadow map matches sunDir
+    bool sunMapValid = false;          // the sun shadow map in use is complete and matches sunDir
     glm::ivec2 sunCenter{0}; float sunReach = 0;       // the shadow map's window: texel under the camera, usable radius in texels
+    int sunWhich = 0;                  // which of the renderer's two shadow maps that is
+    // While the light moves on to its next direction the picture dissolves from one map to the other: a share
+    // `sunFade` of the pixels is already lit from sunDirB with the other map.
+    float sunFade = 0; glm::vec3 sunDirB{0, 1, 0}; glm::ivec2 sunCenterB{0};
+    glm::vec3 orbDir{0, 1, 0};         // where the sun's or the moon's disc stands in the sky (sunDir never sinks to the horizon)
+    glm::vec3 orbColor{2.8f, 2.5f, 2.1f};
+    glm::vec3 cloudColor{1.0f};        // clouds are tinted by the hour
+    float stars = 0;                   // 0 by day, 1 in the dead of night
     glm::ivec3 lightMin{0}, lightMax{0}; float lightDeep = 0;   // cells of the light volume window that hold data; see Lighting.h
     int debugMode = 0;
     int variant = 0;
@@ -49,8 +59,11 @@ public:
     void uploadLightVolume(const LightVolume& lv);
     void updateLightBox(const LightVolume& lv, glm::ivec3 cell0, glm::ivec3 size);
     size_t maxBricks() const;          // how many bricks the brick buffers can address on this GPU
-    void uploadSunMap(const SunShadowMap& m);
-    void updateSunMap(const SunShadowMap& m, glm::ivec4 rect);
+    // Two sun shadow maps live on the GPU: the one in use, and the one being baked for where the sun (or the moon)
+    // will stand next. `which` is 0 or 1; FrameParams says which one the frame is lit by.
+    void setSunMap(int which, const SunShadowMap& m);              // its direction and axes; makes the texture on first use
+    // A rectangle of texels (x0, y0, x1, y1 exclusive, unwrapped) of a toroidal map; `data` holds its rows one after another.
+    void updateSunMap(int which, glm::ivec4 rect, const float* data);
     int addMesh(const MeshData& md);
     int meshCount() const { return (int)meshes.size(); }
     void setLod(int mesh, int coarse) { if (mesh >= 0 && mesh < (int)meshes.size()) meshes[mesh].lod = coarse; }
@@ -92,7 +105,7 @@ private:
     GLuint vaoEmpty = 0;
     GLuint coarseBuf = 0, coarseTex = 0, pageBuf = 0, pageTex = 0;
     GLuint brickBuf[4] = {0, 0, 0, 0}, brickTex[4] = {0, 0, 0, 0};
-    GLuint sunTex = 0; glm::vec3 sunU{0}, sunV{0}; glm::vec4 sunParams{0}; int sunSize = 0;
+    GLuint sunTex[2] = {0, 0}; glm::vec3 sunU[2], sunV[2]; glm::vec4 sunParams[2]; int sunSize = 0;
     glm::ivec3 lightDim{1};
     GLuint lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     GLuint fineBuf = 0, fineTex = 0;

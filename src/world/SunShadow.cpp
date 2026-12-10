@@ -68,15 +68,17 @@ void SunShadowMap::init(const VoxelWorld& world, vec3 sunDir, int sizeTexels) {
         top = std::max(top, glm::dot(c, s));
     }
     top += 4.f;
-    if (depth.size() != (size_t)size * size) depth.assign((size_t)size * size, 1e9f);
+    ++gen;
     slotTile.assign((size_t)tiles() * tiles(), glm::ivec2(0));
     slotState.assign((size_t)tiles() * tiles(), 0);
     complete = false;
 }
 
-void SunShadowMap::bakeTile(const VoxelWorld& world, glm::ivec2 t) {
+void SunShadowMap::bakeTile(const VoxelWorld& world, glm::ivec2 t, std::vector<float>& out) const {
+    out.resize((size_t)TILE * TILE);
+    size_t i = 0;
     for (int y = t.y * TILE; y < (t.y + 1) * TILE; ++y)
-        for (int x = t.x * TILE; x < (t.x + 1) * TILE; ++x) at(x, y) = cast(world, x, y);
+        for (int x = t.x * TILE; x < (t.x + 1) * TILE; ++x) out[i++] = cast(world, x, y);
 }
 
 void SunShadowMap::wanted(std::vector<glm::ivec2>& out) const {
@@ -115,19 +117,6 @@ void SunShadowMap::invalidateBox(vec3 mn, vec3 mx) {
     }
 }
 
-void SunShadowMap::bakeWindow(const VoxelWorld& world, int threads) {
-    if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
-    std::vector<glm::ivec2> list;
-    wanted(list);
-    std::atomic<size_t> next{0};
-    auto work = [&]() { for (size_t i; (i = next.fetch_add(1)) < list.size();) bakeTile(world, list[i]); };
-    std::vector<std::thread> th;
-    for (int i = 0; i < threads; ++i) th.emplace_back(work);
-    for (auto& t : th) t.join();
-    for (auto& t : list) markBaked(t);
-    complete = true;
-}
-
 glm::ivec4 SunShadowMap::rectFor(vec3 c, float radius) const {
     glm::vec2 q(glm::dot(c, u), glm::dot(c, v));
     float r = radius + 2.f * texel;
@@ -137,7 +126,8 @@ glm::ivec4 SunShadowMap::rectFor(vec3 c, float radius) const {
     return glm::ivec4(x0, y0, std::max(x0, x1), std::max(y0, y1));
 }
 
-void SunShadowMap::rebakeRows(const VoxelWorld& world, glm::ivec4 r, int row0, int row1) {
+void SunShadowMap::rebakeRows(const VoxelWorld& world, glm::ivec4 r, int row0, int row1, std::vector<float>& out) const {
+    out.clear();
     for (int y = std::max(row0, r.y); y < std::min(row1, r.w); ++y)
-        for (int x = r.x; x < r.z; ++x) at(x, y) = cast(world, x, y);
+        for (int x = r.x; x < r.z; ++x) out.push_back(cast(world, x, y));
 }

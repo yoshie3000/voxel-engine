@@ -51,7 +51,7 @@ Bent to suit a real-time game where one hero fights alone:
 - **Life drain and strength drain** halve the hero's damage for a while instead of lowering scores for good.
 - **Only harmed by silver or magic** became half damage from plain weapons. The priest's hammer counts as blessed.
 - **Charm songs** pull the hero's feet toward the singer for a few seconds.
-- **Darkness** puts the lantern out for seven seconds.
+- **Darkness** smothers the hero's lights for seven seconds.
 - **Latching on** is bleeding for four seconds.
 - **Swallowing, shape changing, spell lists and speech** are left out. Spell casters throw a bolt.
 - Two attacks a round became a shorter pause between blows.

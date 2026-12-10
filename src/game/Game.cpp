@@ -25,16 +25,21 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     buildActorModels(*r, defs.data(), heroDefs, arrowMesh, fireballMesh, boltMesh);
     initCreatures();
     initStats();
+    initGear();
     setHero(o.hero >= 0 ? o.hero : HERO_KNIGHT);
     choosing = o.choose || (o.hero < 0 && !o.benchmark && o.screenshot.empty() && !o.bot && !o.chop && !o.gallery && !o.fly && !o.hasCam);
     {
         double t0 = glfwGetTime();
         vec3 start = o.hasCam ? o.cam.pos : info->spawn;
-        sunMap.init(*world, sunDirection());
-        sunMap.center = sunMap.texelOf(start * VOXELS_PER_METER);
-        sunMap.bakeWindow(*world);
-        r->uploadSunMap(sunMap);
-        printf("[world] sun shadow map %dx%d around the start in %.1fs\n", sunMap.size, sunMap.size, glfwGetTime() - t0);
+        // Unattended pictures and measurements keep the noon sun of the earlier versions unless told otherwise.
+        const bool still = o.benchmark || !o.screenshot.empty() || o.chop || o.gallery || o.hasCam;
+        dayHours = o.startHour >= 0 ? std::fmod(o.startHour, 24.f) : (still ? 12.f : 8.f);
+        const float minutes = o.dayMinutes >= 0 ? o.dayMinutes : (still ? 0.f : 24.f);
+        dayRate = minutes > 0 ? 24.f / (minutes * 60.f) : 0.f;
+        updateSky(0);
+        resetSunMaps(start);
+        if (dayRate > 0) r->setSunMap(sunFront ^ 1, sunMaps[sunFront]);     // the second map's texture, made now and not in the middle of play
+        printf("[world] sun shadow map %dx%d around the start in %.1fs\n", sunMaps[sunFront].size, sunMaps[sunFront].size, glfwGetTime() - t0);
     }
     spawnAll();
     {
@@ -118,11 +123,13 @@ void Game::setHero(int h) {
     fireCooldown = std::min(fireCooldown, fireCooldownMax);
     endFocus();
     { Magic fresh; fresh.lightT = magic.lightPlaced ? magic.lightT : 0; fresh.lightPlaced = magic.lightPlaced; fresh.lightPos = magic.lightPos; fresh.lightRange = magic.lightRange; magic = fresh; }     // spells end with the change; a light left on a wall stays
+    lights = rpg::Lights(); inDark = false; packOpen = false;
     buildBar();
 }
 
 void Game::respawnPlayer() {
     endFocus(); magic = Magic();
+    lights.torchLit = lights.lanternLit = false; inDark = false; darkRoundT = 0;
     player = Actor();
     player.kind = AK_PLAYER;
     player.pos = info->spawn;
@@ -143,6 +150,17 @@ void Game::respawnPlayer() {
         vec3 d = info->botCityRoute[1] - info->botCityRoute[0];
         player.visualY = player.pos.y; player.yaw = camYaw = std::atan2(d.x, d.z);
     }
+    if (getenv("VX_SPOTS")) for (auto& es : info->encounters) printf("[spot] site %d tier %d at %.1f,%.1f,%.1f\n", es.site, es.tier, es.pos.x, es.pos.y, es.pos.z);
+    if (const char* at = getenv("VX_START")) {    // test hook: the hero starts at "x,y,z" (meters), dropped onto the floor below
+        vec3 q(0); float g;
+        if (sscanf(at, "%f,%f,%f", &q.x, &q.y, &q.z) == 3) {
+            jumpTo(q);
+            if (groundHeight(*world, q, 0.2f, 1.f, 12.f, g)) q.y = g;
+            player.pos = q; player.visualY = q.y;
+            vec4 L = light->sample(q + vec3(0, 1, 0));
+            printf("[start] hero at (%.1f %.1f %.1f): sky %.2f, baked light %.2f %.2f %.2f\n", q.x, q.y, q.z, L.a, L.r, L.g, L.b);
+        }
+    }
 }
 
 // The camera has moved a long way at once (a respawn, a benchmark route, --cam): bring in the land around the
@@ -150,6 +168,7 @@ void Game::respawnPlayer() {
 void Game::jumpTo(vec3 pos) {
     for (auto& t : sunTiles) t.done.get();
     sunTiles.clear();
+    sunBack = false; sunFade = 0;
     WorldStream::Config keep = stream->cfg;
     stream->cfg.uploadBytes = 96u << 20; stream->cfg.flipPages = 1 << 20;
     double t0 = glfwGetTime();
@@ -167,10 +186,7 @@ void Game::jumpTo(vec3 pos) {
         loadLightBlocks(*light, *lightStore, 1 << 30, boxes);
     }
     r->uploadLightVolume(*light);
-    sunMap.init(*world, sunDirection());
-    sunMap.center = sunMap.texelOf(pos * VOXELS_PER_METER);
-    sunMap.bakeWindow(*world);
-    r->uploadSunMap(sunMap);
+    resetSunMaps(pos);
     if (getenv("VX_STREAM")) printf("[stream] jump to (%.0f %.0f %.0f) took %.2fs: %s\n", pos.x, pos.y, pos.z, glfwGetTime() - t0, stream->status().c_str());
 }
 
@@ -537,7 +553,7 @@ void Game::updatePlayer(float dt) {
             vec3 d = target - origin;
             float tt = length(d) / sp;
             d.y += 0.5f * 9.8f * tt * tt;      // compensate for drop
-            fireArrow(origin, d, sp, 0.f, true);       // the dice are rolled when it arrives
+            if (takeArrows(1)) fireArrow(origin, d, sp, 0.f, true);       // the dice are rolled when it arrives
         }
         p.draw = 0;
     }
@@ -997,7 +1013,6 @@ void Game::update(float dt) {
     if (keyPressed(GLFW_KEY_F4)) debugMode = (debugMode + 1) % 4;
     if (keyPressed(GLFW_KEY_F5)) shadowMode = (shadowMode + 1) % 4;
     if (keyPressed(GLFW_KEY_F6)) aoMode = (aoMode + 1) % 3;
-    if (keyPressed(GLFW_KEY_L)) lantern = !lantern;
     if (choosing) {
         chooseT += dt;
         int sel = hero;
@@ -1023,9 +1038,9 @@ void Game::update(float dt) {
         if (keyPressed(GLFW_KEY_F8) && cur < 5) renderScale = scales[cur + 1];
     }
     updateSheet();
+    updateGear(dt);
     if (keyPressed(GLFW_KEY_F9)) { spawnAll(); message = "ENEMIES RESPAWNED"; messageT = 2; trollSlain = false; }
-    if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS) sunAngle -= dt * 0.5f;
-    if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) sunAngle += dt * 0.5f;
+    updateSky(dt);
     helpT -= dt; messageT -= dt;
     if (opt.bot) {
         botLogT -= dt;
@@ -1044,13 +1059,13 @@ void Game::update(float dt) {
         }
     }
 
-    if (!opt.gallery && !choosing && !sheetOpen) { updateEncounters(dt); updateTravel(dt); updateAilments(dt); }
+    if (!opt.gallery && !choosing && !sheetOpen && !packOpen) { updateEncounters(dt); updateTravel(dt); updateAilments(dt); }
     // fixed-size simulation steps
     float remaining = dt;
     while (remaining > 1e-5f) {
         float h = std::min(remaining, 1.f / 90.f);
         remaining -= h;
-        if (opt.gallery || choosing || sheetOpen) break;
+        if (opt.gallery || choosing || sheetOpen || packOpen) break;
         updatePlayer(h);
         for (auto& e : enemies) if (!e.removed) updateEnemy(e, h);
         // keep characters from overlapping
@@ -1112,46 +1127,7 @@ void Game::update(float dt) {
         applyLightPatch(*light, *lightStore, lp);
         r->updateLightBox(*light, lp.c0, lp.c1 - lp.c0);
     }
-    // The sun shadow map follows the sun once it has stopped moving; until then shadows are traced.
-    bool sunMoved = dot(sunDirection(), sunMap.s) < 0.9999999f;
-    sunStill = (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) ? 0.f : sunStill + dt;
-    for (size_t i = 0; i < sunTiles.size();) {
-        SunTile& t = sunTiles[i];
-        if (t.done.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++i; continue; }
-        t.done.get();
-        if (!sunMoved) {
-            sunMap.markBaked(t.tile);
-            if (t.epoch != sunEpoch) sunMap.slotState[sunMap.slot(t.tile)] = 2;       // the land changed while it was baking
-            r->updateSunMap(sunMap, ivec4(t.tile * SunShadowMap::TILE, (t.tile + 1) * SunShadowMap::TILE));
-        }
-        sunTiles.erase(sunTiles.begin() + i);
-    }
-    if (sunMoved && sunStill > 0.4f && sunTiles.empty()) {
-        sunMap.init(*world, sunDirection());
-        sunQueue.clear();
-        sunMoved = false;
-    }
-    if (!sunMoved) {
-        sunMap.center = sunMap.texelOf(camPos * VOXELS_PER_METER);
-        for (int reg : stream->changed) {
-            const WorldStream::Region& R = stream->regions[reg];
-            if (R.state != WorldStream::Loaded) continue;        // land that left keeps its finer shadows until the tile is reused
-            sunMap.invalidateBox(vec3(R.c0) * (float)COARSE_VOX, vec3(R.c1) * (float)COARSE_VOX);
-            ++sunEpoch;
-        }
-        std::vector<ivec2> want;
-        sunMap.wanted(want);
-        if (want.empty() && sunTiles.empty()) sunMap.complete = true;
-        size_t maxJobs = (size_t)clamp((int)std::thread::hardware_concurrency() / 3, 1, 3);
-        while (sunTiles.size() < maxJobs && !want.empty()) {
-            ivec2 t = want.back(); want.pop_back();
-            bool flying = false;
-            for (auto& j : sunTiles) flying |= j.tile == t;
-            if (flying) continue;
-            const VoxelWorld* w = world; SunShadowMap* m = &sunMap;
-            sunTiles.push_back({ t, sunEpoch, std::async(std::launch::async, [w, m, t]() { m->bakeTile(*w, t); return 0; }) });
-        }
-    }
+    updateSunMaps(dt);
     stream->changed.clear();
     const double hT5 = glfwGetTime();
     if (worldWritable) {
@@ -1200,21 +1176,7 @@ void Game::update(float dt) {
     }
     destruction.impacts.clear();
     if (destruction.felled) { message = "TIMBER!"; messageT = 2.5f; destruction.felled = 0; }
-    for (auto& c : destruction.changed) if (!sunMoved) sunQueue.push_back({ sunMap.rectFor(vec3(c), c.w), -1 });
-    destruction.changed.clear();
-    // refresh the shadow map a slice per frame
-    int texels = 24000;
-    while (!sunQueue.empty() && texels > 0 && !sunMoved) {
-        SunJob& j = sunQueue.front();
-        if (j.row < 0) j.row = j.rect.y;
-        int wdt = std::max(1, j.rect.z - j.rect.x);
-        int rows = std::max(1, std::min(j.rect.w - j.row, texels / wdt));
-        sunMap.rebakeRows(*world, j.rect, j.row, j.row + rows);
-        r->updateSunMap(sunMap, ivec4(j.rect.x, j.row, j.rect.z, std::min(j.rect.w, j.row + rows)));
-        texels -= rows * wdt;
-        j.row += rows;
-        if (j.row >= j.rect.w) sunQueue.erase(sunQueue.begin());
-    }
+    refreshSunRects();
 
     if (!pendingLight.valid() && world->editVersion != lightEditVersion && relightTimer <= 0) {
         lightEditVersion = world->editVersion;
@@ -1232,7 +1194,7 @@ void Game::update(float dt) {
 
     // eye adaptation from the sky light at the camera
     vec4 L = light->sample(camPos);
-    float target = mix(2.6f, 1.0f, smoothstep(0.0f, 0.45f, L.a));
+    float target = mix(2.6f, 1.0f, smoothstep(0.0f, 0.45f, L.a) * skyNow.daylight);
     exposure += (target - exposure) * std::min(1.f, dt * 1.6f);
     // VX_HITCH=ms prints where a slow update spent its time
     static const double hitch = getenv("VX_HITCH") ? atof(getenv("VX_HITCH")) * 1e-3 : 0.0;
@@ -1242,35 +1204,35 @@ void Game::update(float dt) {
                (hT1 - hT0) * 1e3, (hT3 - hT2) * 1e3, (hT4 - hT3) * 1e3, (hT5 - hT4) * 1e3, (hT6 - hT5) * 1e3);
 }
 
-vec3 Game::sunDirection() const {
-    float az = -2.45f + sunAngle, el = 0.95f;
-    return normalize(vec3(std::sin(az) * std::cos(el), std::sin(el), std::cos(az) * std::cos(el)));
-}
-
 FrameParams Game::frameParams(float aspect) {
     FrameParams p;
     p.proj = perspective(radians(fov), aspect, 0.05f, 400.f);
     p.view = lookAt(camPos, camPos + camFwd, UP);
     p.camPos = camPos;
     lastViewProj = p.proj * p.view;
-    p.sunDir = sunDirection();
-    p.sunMapValid = sunMap.complete && dot(p.sunDir, sunMap.s) > 0.9999999f;
-    p.sunCenter = sunMap.center; p.sunReach = (float)sunMap.reach();
+    {
+        const SunShadowMap& F = sunMaps[sunFront];
+        const SunShadowMap& B = sunMaps[sunFront ^ 1];
+        p.sunDir = F.s; p.sunWhich = sunFront;
+        p.sunMapValid = F.complete;
+        p.sunCenter = F.center; p.sunReach = (float)F.reach();
+        if (sunBack && sunFade > 0) { p.sunFade = smoothstep(0.f, 1.f, sunFade); p.sunDirB = B.s; p.sunCenterB = B.center; }
+        p.sunColor = skyNow.sunColor; p.skyColor = skyNow.sky; p.horizonColor = skyNow.horizon;
+        p.orbDir = skyNow.orbDir; p.orbColor = skyNow.orbColor; p.cloudColor = skyNow.cloud; p.stars = skyNow.night;
+    }
     p.lightMin = light->validMin; p.lightMax = light->validMax; p.lightDeep = light->deep;
     p.variant = variant; p.time = time; p.shadowMode = shadowMode; p.aoMode = aoMode; p.debugMode = debugMode;
     p.exposure = exposure;
     vec4 L = light->sample(camPos);
     float sky = smoothstep(0.f, 0.4f, L.a);
+    const float daySky = sky * skyNow.daylight;      // how much daylight reaches the camera: none in a cave, none at night
     p.fogColor = mix(vec3(0.004f, 0.005f, 0.007f), p.horizonColor * 1.35f, sky);
     p.fogDensity = mix(0.03f, 0.0032f, sky);
     p.damage = player.alive ? clamp(player.hurtT * 4.f + (1.f - player.hp / defs[AK_PLAYER].maxHp) * 0.5f, 0.f, 1.f) : 1.f;
     // dynamic lights: lantern, fireballs, explosion flashes
-    if (lantern && ail.darkT <= 0 && !overrideCam && !flyMode) {
-        float k = mix(1.0f, 0.25f, sky);
-        p.lights.push_back({ player.pos + vec3(0, 1.3f, 0) + yawDir(player.yaw) * 0.3f, 9.f, vec3(2.2f, 1.5f, 0.8f) * k * (0.93f + 0.07f * std::sin(time * 11.f)) });
-    }
+    heroLights(p, daySky);
     if (magic.lightT > 0 && ail.darkT <= 0 && (magic.lightPlaced ? distance(magic.lightPos, camPos) < 60.f : (!overrideCam && !flyMode)))      // the light spell: brighter and wider than the lantern
-        p.lights.push_back({ magic.lightPlaced ? magic.lightPos : player.pos + vec3(0, 1.9f, 0) + yawDir(player.yaw) * 0.25f, magic.lightRange, vec3(2.6f, 2.7f, 3.0f) * mix(1.0f, 0.3f, sky) });
+        p.lights.push_back({ magic.lightPlaced ? magic.lightPos : player.pos + vec3(0, 1.9f, 0) + yawDir(player.yaw) * 0.25f, magic.lightRange, vec3(2.6f, 2.7f, 3.0f) * mix(1.0f, 0.3f, daySky) });
     if ((overrideCam || flyMode) && sky < 0.5f) p.lights.push_back({ camPos, 10.f, vec3(1.6f, 1.2f, 0.8f) * (1.f - sky) });
     for (auto& pr : projectiles) if (pr.type >= 1 && p.lights.size() < 8) p.lights.push_back({ pr.pos, pr.type == 2 ? 6.f : 9.f, pr.type == 2 ? vec3(4, 1.7f, 0.5f) : vec3(7, 3, 0.8f) });
     for (auto& f : flashes) if (p.lights.size() < 8) p.lights.push_back(f);
@@ -1451,7 +1413,7 @@ void Game::drawEntities() {
             drawActor(a, heroDefs[k]);
         }
     }
-    if (!choosing) { drawActor(player); drawImages(); }
+    if (!choosing) { drawActor(player); drawGear(); drawImages(); }
     { double t0 = glfwGetTime(); int nv = 0; std::vector<Actor*> vis; for (auto& e : enemies) if (!e.removed && !(variant & 1024) && inView(e)) vis.push_back(&e);
       static double acc = 0, worst = 0; static int fr = 0; double dtv = (glfwGetTime() - t0) * 1000; acc += dtv; worst = std::max(worst, dtv); (void)nv;
       if (++fr % 120 == 0 && getenv("VX_UPLOADS")) { printf("[inview] %.3f ms avg, %.3f worst, %zu visible\n", acc / 120, worst, vis.size()); acc = worst = 0; }
@@ -1552,12 +1514,14 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     r->hudText(bx + 3 * s, by + s, s, buf, vec4(1));
     snprintf(buf, sizeof(buf), "AC %d", heroArmor());
     r->hudText(bx + bw + 5 * s, by + s, s, buf, vec4(0.8f, 0.9f, 1, 0.95f));
-    if (!sheetOpen) drawBar(fbW, fbH, s);
+    if (!sheetOpen && !packOpen) drawBar(fbW, fbH, s);
+    drawLightHud(fbW, fbH, s);
     if (sheet().level >= rpg::kMaxLevel) snprintf(buf, sizeof(buf), "%s  LEVEL %d", defs[AK_PLAYER].name, sheet().level);
     else snprintf(buf, sizeof(buf), "%s  LEVEL %d  XP %d/%d", defs[AK_PLAYER].name, sheet().level, sheet().xp, sheet().xpToNext());
     r->hudText(bx, by - 12 * s, s * 1.2f, buf, vec4(1, 0.85f, 0.4f, 0.9f));
     if (!sheet().pending.empty() && !sheetOpen && std::fmod(time, 1.2f) < 0.9f) r->hudText(bx, by - 24 * s, s * 1.2f, (sheet().pending.front().options[0].type == rpg::FX_LEARN_SPELL ? "A SPELL TO LEARN: PRESS P" : "A TALENT TO CHOOSE: PRESS P"), vec4(0.6f, 1, 0.6f, 1));
     drawSheet(fbW, fbH, s);
+    drawPack(fbW, fbH, s);
     snprintf(buf, sizeof(buf), "KILLS %d   ENEMIES LEFT %d", kills, (int)std::count_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.alive; }));
     r->hudText(fbW - Renderer::textWidth(buf, s) - 10 * s, fbH - 16 * s, s, buf, vec4(1, 1, 1, 0.9f));
 
@@ -1565,7 +1529,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         float ms = s * 3;
         r->hudText(cx - Renderer::textWidth(message, ms) / 2, fbH * 0.3f, ms, message, vec4(1, 0.85f, 0.4f, 1));
     }
-    if (helpT > 0) {
+    if (helpT > 0 && !packOpen && !sheetOpen) {
         const char* lines[] = {
             "WASD MOVE   MOUSE LOOK   SHIFT SPRINT   SPACE JUMP   CTRL/C DODGE ROLL",
             hero == HERO_WIZARD ? "HOLD LEFT CLICK MAGIC MISSILE   NUMBER KEYS CAST THE SPELLS BELOW (Q OR RIGHT CLICK = 2)   H CHANGE HERO" :
@@ -1573,7 +1537,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             hero == HERO_PRIEST ? "LEFT CLICK HAMMER   HOLD RIGHT CLICK RAISE SHIELD   NUMBER KEYS PRAY (Q HEALS)   H CHANGE HERO" :
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   1 OR Q OIL FLASK   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
-            "L LANTERN   TAB FREE CAMERA   [ ] MOVE SUN   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
+            "L TORCH OR LANTERN   B BACKPACK   TAB FREE CAMERA   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
             "P CHARACTER SHEET   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
         };

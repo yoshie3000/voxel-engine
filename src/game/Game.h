@@ -244,8 +244,20 @@ private:
     std::future<LightPatch> pendingLight;
     std::future<std::vector<LightRead>> lightReads;      // light blocks being read from disk for the window
     std::deque<LightRead> lightReady;
-    SunShadowMap sunMap;
-    struct SunTile { glm::ivec2 tile; uint32_t epoch; std::future<int> done; };
+    // Day and night (Sky.cpp).
+    float dayHours = 12.f, dayRate = 0;  // the hour of the day, and game hours that pass in a second (0: the clock stands)
+    int dayNumber = 1;
+    struct Sky { glm::vec3 orbDir{0, 1, 0}, sunColor{2.8f, 2.5f, 2.1f}, orbColor{2.8f, 2.5f, 2.1f}, sky{0.30f, 0.50f, 0.95f}, horizon{0.5f, 0.6f, 0.7f}, cloud{1.f}; float daylight = 1, night = 0; } skyNow;
+    glm::vec3 orbDirection(float hours) const;
+    glm::vec3 lightDirection(float hours) const;
+    void updateSky(float dt);
+    SunShadowMap sunMaps[2];            // the shadow map in use and the one being baked for the light's next stand
+    int sunFront = 0; bool sunBack = false; float sunFade = 0, sunBakeStart = 0, sunBakeSeconds = 12.f;
+    void resetSunMaps(glm::vec3 around);
+    void bakeSunWindow(int which);
+    void updateSunMaps(float dt);
+    void refreshSunRects();
+    struct SunTile { int which; uint32_t gen; glm::ivec2 tile; uint32_t epoch; std::future<std::vector<float>> done; };
     std::vector<SunTile> sunTiles;      // shadow map tiles being baked on worker threads
     uint32_t sunEpoch = 0;              // counts changes of the land under the map
     WorldStream* stream = nullptr;
@@ -255,8 +267,29 @@ private:
     std::vector<SunJob> sunQueue;       // shadow map areas waiting for a refresh
     bool worldWritable = true;
     float shotT = 0; bool chopFound = false; int chopMiss = 0; float chopYaw = 0, chopLogT = 0; glm::vec3 chopStand{0};
-    float sunStill = 0;            // seconds since the sun last moved
-    glm::vec3 sunDirection() const;
+    // Gear, light and darkness (Backpack.cpp; the rules are in Gear.h).
+    bool packOpen = false, inDark = false, travelForce = false, overloaded = false;
+    int packSel = 0, packCol = 0;            // the backpack screen: the row chosen, and the side (0 the pack, 1 the market)
+    std::string packNote; float packNoteT = -10.f;
+    rpg::Lights lights;                      // the torch or lantern in the hero's hand
+    float darkRoundT = 0, lightWarned = 0;
+    struct Campfire { glm::vec3 pos{0}; float left = 0; } campfire;     // hours of the game's clock it still burns
+    int torchMesh = -1, lanternMesh = -1;
+    void initGear();
+    void updateGear(float dt);
+    void updatePack();
+    void drawPack(int fbW, int fbH, float s);
+    void drawLightHud(int fbW, int fbH, float s);
+    void drawGear();
+    void pressLight(bool quiet);
+    bool litAt(glm::vec3 p) const;           // is there light to see by at a place
+    void heroLights(FrameParams& p, float daySky);
+    glm::vec3 handPos() const;
+    bool takeArrows(int n);
+    bool takeOil();
+    void makeCampfire();
+    void rest();
+    void darkEncounter();
 
     // camera
     float camYaw = 0.6f, camPitch = -0.15f, camDist = 2.9f, fov = 62.f;
@@ -266,11 +299,11 @@ private:
     double lastMx = 0, lastMy = 0; bool haveMouse = false;
     bool prevKeys[400] = {}; bool prevLmb = false, prevRmb = false;
 
-    float time = 0, exposure = 1, sunAngle = 0, fireCooldown = 0, sinceDamage = 10, messageT = 0, helpT = 14;
+    float time = 0, exposure = 1, fireCooldown = 0, sinceDamage = 10, messageT = 0, helpT = 14;
     std::string message;
     int shadowMode = 1;            // 0 off, 1 sun shadow map, 2 map with traced edges, 3 fully traced
     int aoMode = 1;                // 0 off, 1 fast, 2 full
-    bool lantern = true, showDebug = false, trollSlain = false;
+    bool showDebug = false, trollSlain = false;
     int debugMode = 0, kills = 0;
     glm::mat4 lastViewProj{1};
     uint32_t lightEditVersion = 0; float relightTimer = 0;

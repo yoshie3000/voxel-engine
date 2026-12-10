@@ -116,9 +116,10 @@ the sun shadow ray 96. `--debug 1` (or F4) shows the iteration count per pixel.
   neighbours around the hit face (the classic corner-AO scheme, interpolated across the face).
 * Block light: RGB from the light volume. Static lights are flood-filled on the CPU through open cells, so a
   torch around a corner does not light the next tunnel.
-* Dynamic lights: up to eight unshadowed point lights (lantern, fireballs, explosions).
+* Dynamic lights: up to eight unshadowed point lights (the hero's torch or lantern, a campfire, fireballs, explosions).
 * Character shadows: up to sixteen spheres tested analytically along the sun direction.
-* Distance fog, a procedural sky with clouds, eye adaptation between forest and cave, ACES tone mapping.
+* The sun and the moon move with the clock; the shadow map follows in steps (see `GEAR.md`).
+* Distance fog, a procedural sky with clouds, stars and a moon by night, eye adaptation between forest and cave, ACES tone mapping.
 
 ## Frame
 

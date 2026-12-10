@@ -86,7 +86,7 @@ void main() {
             float fres = 0.03 + 0.62 * pow(1.0 - clamp(dot(-rd, sn), 0.0, 1.0), 4.0);
             vec3 skyRefl = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0)));
             col = mix(col, skyRefl * vec3(0.62, 0.78, 0.85) * (0.25 + 0.75 * gSky), fres * (1.0 - 0.5 * shallow));
-            col += uSunColor * pow(max(dot(rr, uSunDir), 0.0), 180.0) * gVis * 1.6;
+            col += uSunColor * pow(max(dot(rr, gSunDir), 0.0), 180.0) * gVis * 1.6;
         }
         float fog = 1.0 - exp(-h.t * uFogDensity);
         col = mix(col, uFogColor, fog);

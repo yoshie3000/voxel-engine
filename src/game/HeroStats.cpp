@@ -76,6 +76,7 @@ bool Game::heroStrikes(Actor& e, rpg::Action act, bool backstab, vec3 from, floa
     const bool blessed = act == rpg::ACT_MELEE && magic.holyT > 0;
     if (blessed) { boon.attack += magic.holyBonus; boon.damage += magic.holyBonus; }
     if (act == rpg::ACT_MELEE && magic.cleanseT > 0) boon.dieSides = f.undead ? 6 : 4;
+    if (inDark) boon.edge -= 1;                         // a blow struck blind: the worse of two dice
     rpg::Roll roll = sheet().strike(act, backstab, f.armor, dice, boon);
     if (roll.miss && magic.luck > 0) { --magic.luck; roll = sheet().strike(act, backstab, f.armor, dice, boon); rollNote("LUCK: THE ROLL IS MADE AGAIN", vec3(0.75f, 0.7f, 1.0f)); }
     if (magic.hiddenT > 0) magic.hiddenT = 0.01f;       // the blow gives the thief away
@@ -192,6 +193,10 @@ void Game::updateSheet() {
         Loot& l = loot[i];
         float age = time - l.born;
         vec3 d = l.pos - player.pos;
+        if (player.alive && age > 0.6f && length(vec2(d.x, d.z)) < 1.3f && std::fabs(d.y) < 2.2f && !sheet().canCarry(l.what)) {
+            if (messageT <= 0) { message = "NO GEAR SLOT FREE FOR THE " + l.what.name + "  (B: BACKPACK)"; messageT = 2.f; }
+            ++i; continue;
+        }
         if (player.alive && age > 0.6f && length(vec2(d.x, d.z)) < 1.3f && std::fabs(d.y) < 2.2f) {
             int was = sheet().maxHp;
             int gained = sheet().collect(l.what, dice);
@@ -222,7 +227,7 @@ void Game::updateSheet() {
             particles.push_back({ l.pos + vec3(frand(-0.12f, 0.12f), 0.15f, frand(-0.12f, 0.12f)), vec3(0, frand(0.5f, 1.1f), 0), vec3(1.0f, 0.8f, 0.3f), 0.7f, 0.7f, 0.02f, 5.f, 0.f });
         ++i;
     }
-    if (keyPressed(GLFW_KEY_P)) { sheetOpen = !sheetOpen; prevLmb = true; }
+    if (!packOpen && keyPressed(GLFW_KEY_P)) { sheetOpen = !sheetOpen; prevLmb = true; }
     if (!sheetOpen || sheet().pending.empty()) return;
     int n = (int)sheet().pending.front().options.size();
     for (int k = 0; k < n && k < 9; ++k)
@@ -348,7 +353,7 @@ void Game::drawSheet(int fbW, int fbH, float s) {
 
     // treasure
     y = 232;
-    snprintf(buf, sizeof(buf), "TREASURE  %d GP FOUND", c.gold);
+    snprintf(buf, sizeof(buf), "TREASURE  PURSE %d GP, CARRIED TREASURES WORTH %d GP  (B: BACKPACK)", c.gold, c.pack.valuablesGp());
     text(14, y, buf, gold);
     for (int i = 0; i < (int)c.finds.size() && i < 6; ++i) text(14 + (i / 3) * 248, y + 13 + (i % 3) * 11, c.finds[i], white);
     if (c.finds.empty()) text(14, y + 13, "NOTHING YET. SLAIN CREATURES SOMETIMES LEAVE A POUCH: WALK TO IT.", dim);

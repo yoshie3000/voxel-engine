@@ -125,9 +125,10 @@ and `F4` cycles to a traversal-cost heat map.
 | Hold right click, release | Draw the bow and shoot (longer draw = faster arrow) |
 | 1 to 9, 0, Q | The hot bar: class abilities and spells (the fireball spell blasts a crater out of the voxel world) |
 | Left mouse (on the world) | The sword cuts grass, leaves, wood and soil. Stone only sparks. Notch a trunk and the tree falls toward the notch |
-| L | Lantern on/off |
+| L | Light a torch or the lantern, or put it out |
+| B or I | Backpack: gear slots, the town's market, rest, campfire (see docs/GEAR.md) |
 | Tab | Free camera (W A S D, Q/E down/up, Shift fast) |
-| [ and ] | Move the sun |
+| [ and ] | Turn the clock back and forward |
 | F1 / F3 | Help / engine statistics |
 | F4 | Debug view: traversal steps, normals, light volume |
 | F5 / F6 | Sun shadow mode (map, map plus rays, rays, off) / ambient occlusion (fast, full, off) |
