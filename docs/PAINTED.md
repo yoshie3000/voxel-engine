@@ -76,3 +76,16 @@ spread over frames the circle had a 1% low of 20 fps. Felling a tree (`--chop`):
 chopping, 75 to 96 fps average with 90 to 120 ms worst frames while the tree falls; that run also wrote a
 15 MB screenshot every 0.45 s, so the worst frames are not yet attributed. The falling tree is the cube
 body, brighter than the painted crown it replaces, and its shadow disappears at the cut.
+
+## Falling trees (2026-12-10)
+
+A body that breaks loose (a felled tree, a beam) is meshed by the land's own mesher on the body's voxels,
+on the world's 5 cm grid, so it comes out as the same painted bark and leaf cards as the tree it replaces.
+It is drawn with a model matrix (`uModel` in `painted.vert` / `painted_card.vert`) and goes into the sun
+shadow map at the end of every rebuild while it moves. Bodies too thin for 5 cm cells keep the cube mesh.
+
+Mac mini M4, fullscreen, `--chop --renderer painted --spawn 90,222,180 --quit-after 60` (no screenshots):
+125 fps while chopping, 95 to 109 fps while the tree falls and settles, worst frame 10 to 14 ms, except one
+frame of 25 to 28 ms when the tree breaks loose (game update 17 to 20 ms: taking 700k voxels out of the
+world) and one of 22 ms when the landed tree has been stamped back. The 90 to 120 ms frames seen earlier
+came from the test itself: `--chop --screenshot` writes a 15 MB PNG every 0.45 s. Peak footprint 4.6 GB.
