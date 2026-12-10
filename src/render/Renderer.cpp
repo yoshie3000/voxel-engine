@@ -362,6 +362,14 @@ void Renderer::updateSunMap(int w, glm::ivec4 r, const float* data) {
 
 int Renderer::addMesh(const MeshData& md) {
     Mesh m{};
+    if (painted && !md.smoothIdx.empty()) {          // painted renderer: the smooth form of the model, no cubes
+        PaintedBodyData d; d.verts = md.smoothVerts; d.idx = md.smoothIdx;
+        m.lod = -1; m.voxelsPerMeter = md.voxelsPerMeter; m.count = (GLsizei)md.smoothIdx.size();
+        m.paintedBody = painted->addBody(d, true);
+        if (!freeMeshes.empty()) { int id = freeMeshes.back(); freeMeshes.pop_back(); meshes[id] = m; return id; }
+        meshes.push_back(m);
+        return (int)meshes.size() - 1;
+    }
     glGenVertexArrays(1, &m.vao);
     glBindVertexArray(m.vao);
     glGenBuffers(1, &m.vbo);
@@ -533,7 +541,12 @@ void Renderer::beginFrame(const FrameParams& p) {
 }
 
 void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
-    if (painted && mesh >= 0 && mesh < (int)meshes.size() && meshes[mesh].paintedBody >= 0) { painted->drawBody(meshes[mesh].paintedBody, model); frameTris += 0; return; }
+    if (painted && mesh >= 0 && mesh < (int)meshes.size() && meshes[mesh].paintedBody >= 0) {
+        if (drawCoarse && meshes[mesh].lod >= 0 && meshes[meshes[mesh].lod].paintedBody >= 0) mesh = meshes[mesh].lod;
+        painted->drawBody(meshes[mesh].paintedBody, model, tint);
+        statTris += meshes[mesh].count / 3; frameTris += meshes[mesh].count / 3;
+        return;
+    }
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
     if (cur.variant & 2048) { drawMeshDepth(mesh, model); return; }   // cost experiment: geometry only, nothing shaded
     if (drawCoarse && meshes[mesh].lod >= 0) mesh = meshes[mesh].lod;

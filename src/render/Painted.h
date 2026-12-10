@@ -28,7 +28,10 @@ struct PaintedBodyData {
     bool empty() const { return idx.empty() && cidx.empty(); }
 };
 
-struct PaintedJobs;      // worker threads and their queues (Painted.cpp)
+struct PaintedJobs;
+struct VoxelModel; struct MeshData;
+// A hero, creature or item model as one smooth, rounded surface (for VoxelModel's g_smoothMesher).
+void paintedModelMesh(const VoxelModel& m, MeshData& md);      // worker threads and their queues (Painted.cpp)
 
 class PaintedWorld {
 public:
@@ -46,9 +49,9 @@ public:
     void post(const FrameParams& p, const glm::mat4& viewProj, GLuint colorTex, GLuint depthTex, int rw, int rh, int fbW, int fbH, GLuint vaoEmpty);
     // Falling bodies. meshBody runs on any thread; cells are world voxels, positions come out relative to pivot (meters).
     static void meshBody(const glm::ivec3* cells, const uint8_t* mats, size_t n, glm::vec3 pivot, PaintedBodyData& out);
-    int addBody(const PaintedBodyData& d);
+    int addBody(const PaintedBodyData& d, bool figure = false);   // figure: a hero, creature or item (moves every frame)
     void freeBody(int id);
-    void drawBody(int id, const glm::mat4& model);
+    void drawBody(int id, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
     double worstUpdateMs = 0;      // slowest update() since the caller last cleared it
     size_t builtTris = 0, builtCards = 0;
     double drawnTris = 0;
@@ -65,7 +68,11 @@ private:
         int asked = -1;          // level of the newest request
         uint32_t serial = 0;     // newest request; older results are dropped
     };
-    struct Body { GLuint vao = 0, vbo = 0, ibo = 0, cvao = 0, cvbo = 0, cibo = 0; GLsizei count = 0, ccount = 0; glm::mat4 model{1}; long drawnFrame = -10; bool used = false; };
+    struct Body { GLuint vao = 0, vbo = 0, ibo = 0, cvao = 0, cvbo = 0, cibo = 0; GLsizei count = 0, ccount = 0; glm::mat4 model{1}; long drawnFrame = -10; bool used = false, figure = false; };
+    // figures drawn this frame and last: their shadows go into a small map of their own, redrawn every frame
+    std::vector<std::pair<int, glm::mat4>> figNow, figPrev;
+    GLuint figFbo = 0, figTex = 0; glm::mat4 figMat{1};
+    void figureShadows(const FrameParams& p);
     std::vector<Body> bodies; long frame = 0;
     std::vector<Group> groups;
     PaintedJobs* jobs = nullptr;

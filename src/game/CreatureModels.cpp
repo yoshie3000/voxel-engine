@@ -39,6 +39,15 @@ void limb(VoxelModel& m, vec3 a, vec3 b, float ra, float rb, u8 mat) {
     }
 }
 void speckle(VoxelModel& m, u8 a, u8 b, int oneIn, int cell, uint32_t seed) {
+    if (VoxelModel::organic) {             // smooth figures: patches a few centimetres across, not dots
+        const float above = oneIn >= 12 ? 0.34f : oneIn >= 7 ? 0.24f : 0.14f;
+        m.paintAt([=](glm::vec3 q, uint8_t c) -> uint8_t {
+            if (c != a) return c;
+            glm::vec3 w = q * 0.45f + glm::vec3((float)(seed % 97));
+            return noise::fbm3(w.x, w.y, w.z, 2) > above ? b : c;
+        });
+        return;
+    }
     m.paint([=](int x, int y, int z, u8 c) -> u8 { return c == a && (noise::hash3i(x / cell, y / cell, z / cell, seed) % (uint32_t)oneIn) == 0 ? b : c; });
 }
 // Paint the first filled voxel met looking from the front (+z) at column x, y. Returns its z, or -1.

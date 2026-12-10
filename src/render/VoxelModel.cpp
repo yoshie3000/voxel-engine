@@ -4,6 +4,8 @@
 using namespace glm;
 
 thread_local int VoxelModel::buildRes = 1;
+bool VoxelModel::organic = false;
+void (*g_smoothMesher)(const VoxelModel&, MeshData&) = nullptr;
 
 void VoxelModel::emitFaces(MeshData& md, int x, int y, int z, uint8_t m) const {
     static const ivec3 N[6] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
@@ -57,6 +59,7 @@ void VoxelModel::bevel() {
 }
 
 MeshData VoxelModel::mesh() const {
+    if (g_smoothMesher) { MeshData md; md.voxelsPerMeter = (float)res / VOXEL_SIZE; g_smoothMesher(*this, md); if (!md.smoothIdx.empty()) return md; }
     if (res > 1) { VoxelModel soft = *this; soft.bevel(); return soft.meshFine(); }
     return meshFine();
 }

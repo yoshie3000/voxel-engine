@@ -67,6 +67,7 @@ void Game::spawnAll() {
         struct Back { WorldInfo* i; vec3 s; ~Back() { i->spawn = s; } } back{ info, spawn0 };
         if (info->townHalf > 0) info->spawn = info->camp;
         float gx = info->spawn.x - 2.6f;
+        printf("[gallery] row starts at (%.1f %.1f %.1f) and runs toward +x\n", gx, info->spawn.y, info->spawn.z + 2.f);
         for (int k = 0; k < AK_COUNT; ++k) {
             Actor a; a.kind = (ActorKind)k; a.hp = defs[k].maxHp; a.yaw = 3.14159f;
             a.pos = vec3(gx, info->spawn.y, info->spawn.z + 2.f);

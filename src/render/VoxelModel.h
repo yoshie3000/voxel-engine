@@ -1,6 +1,7 @@
 #pragma once
 // Small dense voxel models (characters, weapons, projectiles) at the same
 // 2.5 cm resolution as the world, meshed into face quads for rasterization.
+#include <cmath>
 #include <cstdint>
 #include <vector>
 #include <glm/glm.hpp>
@@ -13,7 +14,13 @@ struct MeshData {
     float voxelsPerMeter = 40.f;   // size of the voxels the mesh was cut from
     std::vector<MeshVertex> verts;
     std::vector<uint32_t> indices;
+    // Painted renderer: the same model as one smooth surface (vertex bytes as its land shader takes them).
+    std::vector<uint8_t> smoothVerts;
+    std::vector<uint32_t> smoothIdx;
 };
+struct VoxelModel;
+// Set by the painted renderer: fills MeshData::smoothVerts / smoothIdx for a model. Null = cubes only.
+extern void (*g_smoothMesher)(const VoxelModel&, MeshData&);
 
 struct ModelCell { int16_t x, y, z; uint8_t mat, pad; };
 
@@ -47,9 +54,20 @@ struct VoxelModel {
         for (int k = 0; k < res; ++k) for (int j = 0; j < res; ++j) for (int i = 0; i < res; ++i)
             v[x * res + i + fdim.x * (y * res + j + fdim.y * (z * res + k))] = m;
     }
-    // inclusive box
+    // inclusive box. With `organic` set (the painted renderer), a box at least three cells thick is filled as a
+    // rounded form instead: a long box becomes a limb, a wide one a cushion. Thin plates and details stay as they are.
+    static bool organic;
     void box(int x0, int y0, int z0, int x1, int y1, int z1, uint8_t m) {
-        for (int z = z0; z <= z1; ++z) for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) set(x, y, z, m);
+        glm::vec3 h = glm::vec3(x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1) * 0.5f;
+        float mn = std::min(h.x, std::min(h.y, h.z));
+        if (!organic || !m || mn < 1.5f) { for (int z = z0; z <= z1; ++z) for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) set(x, y, z, m); return; }
+        const float r = mn * 0.9f;
+        glm::vec3 c = glm::vec3(x0, y0, z0) + h;
+        for (int z = z0 * res; z < (z1 + 1) * res; ++z) for (int y = y0 * res; y < (y1 + 1) * res; ++y) for (int x = x0 * res; x < (x1 + 1) * res; ++x) {
+            glm::vec3 q = glm::abs(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f) / (float)res - c) - (h - r);
+            glm::vec3 o = glm::max(q, glm::vec3(0));
+            if (glm::dot(o, o) <= r * r) setFine(x, y, z, m);
+        }
     }
     void ellipsoid(glm::vec3 c, glm::vec3 r, uint8_t m) {
         glm::vec3 fc = c * (float)res, fr = r * (float)res;
@@ -59,6 +77,26 @@ struct VoxelModel {
                     glm::vec3 d = (glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f) - fc) / fr;
                     if (glm::dot(d, d) <= 1.f) setFine(x, y, z, m);
                 }
+    }
+    // A rounded limb from a to b (cells) whose radius goes from ra to rb; squash flattens its section per axis.
+    void limb(glm::vec3 a, glm::vec3 b, float ra, float rb, uint8_t m, glm::vec3 squash = glm::vec3(1)) {
+        float rm = std::max(ra, rb) * std::max(squash.x, std::max(squash.y, squash.z)) + 1.f;
+        glm::ivec3 lo = glm::ivec3(glm::floor((glm::min(a, b) - rm) * (float)res)), hi = glm::ivec3(glm::ceil((glm::max(a, b) + rm) * (float)res));
+        glm::vec3 ab = b - a; float l2 = std::max(glm::dot(ab, ab), 1e-6f);
+        for (int z = lo.z; z <= hi.z; ++z) for (int y = lo.y; y <= hi.y; ++y) for (int x = lo.x; x <= hi.x; ++x) {
+            glm::vec3 p = glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f) / (float)res;
+            float t = glm::clamp(glm::dot(p - a, ab) / l2, 0.f, 1.f);
+            glm::vec3 dd = (p - (a + ab * t)) / squash;
+            float r = ra + (rb - ra) * t;
+            if (glm::dot(dd, dd) <= r * r) setFine(x, y, z, m);
+        }
+    }
+    // Replace each voxel's material with f(position in cells, material); returning 0 carves it away.
+    template <class F> void paintAt(F f) {
+        for (int z = 0; z < fdim.z; ++z) for (int y = 0; y < fdim.y; ++y) for (int x = 0; x < fdim.x; ++x) {
+            uint8_t& m = v[x + fdim.x * (y + fdim.y * z)];
+            if (m) m = f(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f) / (float)res, m);
+        }
     }
     // Replace each voxel's material with f(cell x, y, z, material).
     template <class F> void paint(F f) {

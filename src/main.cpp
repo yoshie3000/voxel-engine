@@ -123,16 +123,18 @@ int main(int argc, char** argv) {
     }
     renderer.uploadLightVolume(lightVol);
 
-    Game game;
-    game.init(window, &world, &info, &lightVol, &renderer, opt, &stream, &lightStore);
-
+    // The painted renderer comes first: the game's models are meshed smooth for it as they are made.
     PaintedWorld paintedWorld;
     if (opt.painted) {
         if (!paintedWorld.init(findShaderDir(argv[0]))) { fprintf(stderr, "Painted renderer init failed\n"); return 1; }
         paintedWorld.nearRadius = opt.paintNear; paintedWorld.farRadius = opt.paintFar;
-        paintedWorld.build(world, start);
         renderer.painted = &paintedWorld;
+        g_smoothMesher = paintedModelMesh;
+        VoxelModel::organic = true;
     }
+    Game game;
+    game.init(window, &world, &info, &lightVol, &renderer, opt, &stream, &lightStore);
+    if (opt.painted) paintedWorld.build(world, start);
 
     Benchmark bench;
     if (opt.benchmark) bench.start(opt.benchSeconds, info);

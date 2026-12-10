@@ -2,6 +2,7 @@
 #include "render/Renderer.h"
 #include "world/Materials.h"
 #include "world/VoxelWorld.h"
+#include "render/VoxelModel.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -42,7 +43,7 @@ static uint8_t toSrgb8(float v) { v = clamp(v, 0.f, 1.f); v = v <= 0.0031308f ? 
 // ------------------------------------------------------------------------------------------------
 // how each material is painted
 // ------------------------------------------------------------------------------------------------
-enum { K_PLAIN = 0, K_FLOOR = 1, K_BARK = 2, K_ROCK = 3, K_WATER = 4, K_PATH = 5, K_CROWN = 6, K_GRASS = 7 };
+enum { K_PLAIN = 0, K_FLOOR = 1, K_BARK = 2, K_ROCK = 3, K_WATER = 4, K_PATH = 5, K_CROWN = 6, K_GRASS = 7, K_FIGURE = 8, K_METAL = 9, K_SKIN = 10, K_CLOTH = 11 };
 enum { C_SOLID = 0, C_COVER = 1, C_CANOPY = 2, C_SKIP = 3 };
 struct Paint { vec3 col; uint8_t kind, cls; bool wood, flower; };
 
@@ -753,8 +754,151 @@ void PaintedWorld::meshBody(const ivec3* cells, const uint8_t* mats, size_t n, v
     out.idx = std::move(mo.idx); out.cidx = std::move(mo.cidx);
 }
 
-int PaintedWorld::addBody(const PaintedBodyData& d) {
-    Body b;
+// ------------------------------------------------------------------------------------------------
+// heroes, creatures, items: the voxel model as one smooth surface
+// ------------------------------------------------------------------------------------------------
+// Every exposed voxel face becomes a quad between shared corner vertices; the corners are then pulled toward
+// their neighbours (never further than 0.4 voxel from where they began, so thin parts keep their thickness).
+// Steps and box edges turn into rounded, sculpted forms. Colour is the materials' own, blended at each corner.
+void paintedModelMesh(const VoxelModel& m, MeshData& md) {
+    const ivec3 d = m.fdim, L = d + 1;
+    if ((size_t)L.x * L.y * L.z > (size_t)64 << 20) return;
+    const float vs = VOXEL_SIZE / (float)m.res;
+    const vec3 fp = m.pivot * (float)m.res;
+    const Paint* P = paintTable();
+    static const ivec3 N[6] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
+    static const ivec3 Uv[6] = { {0,1,0},{0,0,1},{0,0,1},{1,0,0},{1,0,0},{0,1,0} };
+    static const ivec3 Wv[6] = { {0,0,1},{0,1,0},{1,0,0},{0,0,1},{0,1,0},{1,0,0} };
+    std::vector<int32_t> vid((size_t)L.x * L.y * L.z, -1);
+    std::vector<ivec3> corner; std::vector<uint32_t> quads;
+    auto vert = [&](ivec3 c) { size_t at = (size_t)c.x + (size_t)L.x * ((size_t)c.y + (size_t)L.y * c.z); if (vid[at] < 0) { vid[at] = (int32_t)corner.size(); corner.push_back(c); } return (uint32_t)vid[at]; };
+    for (int z = 0; z < d.z; ++z) for (int y = 0; y < d.y; ++y) for (int x = 0; x < d.x; ++x) {
+        if (!m.getFine(x, y, z)) continue;
+        ivec3 p(x, y, z);
+        for (int f = 0; f < 6; ++f) {
+            ivec3 o = p + N[f];
+            if (m.getFine(o.x, o.y, o.z)) continue;
+            ivec3 base = p + max(N[f], ivec3(0));
+            ivec3 c[4] = { base, base + Uv[f], base + Uv[f] + Wv[f], base + Wv[f] };
+            bool flip = dot(cross(vec3(c[1] - c[0]), vec3(c[2] - c[0])), vec3(N[f])) < 0;
+            if (flip) std::swap(c[1], c[3]);
+            for (int k = 0; k < 4; ++k) quads.push_back(vert(c[k]));
+        }
+    }
+    size_t nv = corner.size();
+    if (!nv) return;
+    std::vector<vec3> pos(nv), acc(nv); std::vector<float> cnt(nv), lim(nv);
+    for (size_t i = 0; i < nv; ++i) pos[i] = vec3(corner[i]);
+    // How far a corner may move depends on how thick the model is behind it: a torso rounds off by a couple
+    // of voxels, a blade or a strap keeps its section.
+    {
+        std::vector<vec3> n0(nv, vec3(0));
+        for (size_t q = 0; q < quads.size(); q += 4) {
+            vec3 n = cross(pos[quads[q + 2]] - pos[quads[q]], pos[quads[q + 3]] - pos[quads[q + 1]]);
+            for (int k = 0; k < 4; ++k) n0[quads[q + k]] += n;
+        }
+        for (size_t i = 0; i < nv; ++i) {
+            vec3 n = dot(n0[i], n0[i]) > 0 ? normalize(n0[i]) : vec3(0, 1, 0);
+            int t = 0;
+            for (; t < 12; ++t) { ivec3 c = ivec3(floor(pos[i] - n * (0.6f + (float)t))); if (!m.getFine(c.x, c.y, c.z)) break; }
+            lim[i] = t <= 2 ? 0.2f : clamp(0.22f * (float)t, 0.35f, 2.2f);     // sheets and rods one or two voxels thick barely move, or their edges fray
+        }
+    }
+    for (int it = 0; it < 14; ++it) {
+        std::fill(acc.begin(), acc.end(), vec3(0)); std::fill(cnt.begin(), cnt.end(), 0.f);
+        for (size_t q = 0; q < quads.size(); q += 4) for (int k = 0; k < 4; ++k) {
+            uint32_t a = quads[q + k], b = quads[q + ((k + 1) & 3)];
+            acc[a] += pos[b]; cnt[a] += 1; acc[b] += pos[a]; cnt[b] += 1;
+        }
+        for (size_t i = 0; i < nv; ++i) {
+            vec3 t = mix(pos[i], acc[i] / std::max(cnt[i], 1.f), 0.7f), c0 = vec3(corner[i]);
+            pos[i] = clamp(t, c0 - lim[i], c0 + lim[i]);
+        }
+    }
+    std::vector<vec3> nrm(nv, vec3(0));
+    for (size_t q = 0; q < quads.size(); q += 4) {
+        const vec3 &a = pos[quads[q]], &b = pos[quads[q + 1]], &c = pos[quads[q + 2]], &e = pos[quads[q + 3]];
+        vec3 n = cross(c - a, e - b);            // quad normal, weighted by its area
+        for (int k = 0; k < 4; ++k) nrm[quads[q + k]] += n;
+    }
+    std::vector<PVert> out(nv);
+    for (size_t i = 0; i < nv; ++i) {
+        ivec3 c = corner[i];
+        vec3 n = dot(nrm[i], nrm[i]) > 1e-12f ? normalize(nrm[i]) : vec3(0, 1, 0);
+        vec3 col(0); int k = 0, metal = 0, skin = 0, cloth = 0;
+        for (int dz = -1; dz <= 0; ++dz) for (int dy = -1; dy <= 0; ++dy) for (int dx = -1; dx <= 0; ++dx) {
+            uint8_t v = m.getFine(c.x + dx, c.y + dy, c.z + dz);
+            if (!v) continue;
+            col += P[v].col; ++k;
+            using namespace Mat;
+            metal += (v == Steel || v == SteelDark || v == SteelLight || v == Chain || v == Gold || v == GoldDark || v == Iron || v == Gem || v == Brass || v == Rust);
+            skin += (v == Skin || v == SkinDark || v == GoblinSkin || v == GoblinDark || v == TrollSkin || v == TrollDark || v == Tongue || v == BatWing || v == BatWingDark);
+            cloth += (v == ClothRed || v == ClothRedDark || v == ClothBlue || v == ClothBlueDark || v == ClothPurple || v == ClothPurpleDark || v == ClothGreen || v == ClothGreenDark
+                      || v == Linen || v == LinenDark || v == Hair || v == HairRed || v == HairRedDark || v == BatFur || v == BatFurDark || v == ArrowFletch);
+        }
+        col /= (float)std::max(k, 1);
+        // shade of the hollows: how much of the model sits in front of this point
+        ivec3 s = ivec3(floor(pos[i] + n * 2.5f));
+        int solid = 0, all = 0;
+        for (int dz = -2; dz <= 2; ++dz) for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) { if (dx * dx + dy * dy + dz * dz > 6) continue; ++all; solid += m.getFine(s.x + dx, s.y + dy, s.z + dz) != 0; }
+        float ao = clamp(1.15f - 1.5f * (float)solid / (float)all, 0.f, 1.f);
+        PVert& pv = out[i];
+        vec3 w = (pos[i] - fp) * vs;
+        pv.x = w.x; pv.y = w.y; pv.z = w.z;
+        pv.nx = (int8_t)(n.x * 127.f); pv.ny = (int8_t)(n.y * 127.f); pv.nz = (int8_t)(n.z * 127.f); pv.ao = (int8_t)(ao * 127.f);
+        pv.r = toSrgb8(col.r); pv.g = toSrgb8(col.g); pv.b = toSrgb8(col.b);
+        pv.kind = (uint8_t)(metal * 2 > k ? K_METAL : skin * 2 > k ? K_SKIN : cloth * 2 > k ? K_CLOTH : K_FIGURE);
+    }
+    md.smoothVerts.resize(nv * sizeof(PVert)); memcpy(md.smoothVerts.data(), out.data(), md.smoothVerts.size());
+    md.smoothIdx.reserve(quads.size() / 4 * 6);
+    for (size_t q = 0; q < quads.size(); q += 4) {
+        // split along the shorter diagonal, so curved quads do not fold
+        const vec3 &a = pos[quads[q]], &b = pos[quads[q + 1]], &c = pos[quads[q + 2]], &e = pos[quads[q + 3]];
+        vec3 d0 = c - a, d1 = e - b;
+        if (dot(d0, d0) <= dot(d1, d1)) for (int k : { 0, 1, 2, 0, 2, 3 }) md.smoothIdx.push_back(quads[q + k]);
+        else for (int k : { 1, 2, 3, 1, 3, 0 }) md.smoothIdx.push_back(quads[q + k]);
+    }
+}
+
+// Figures move every frame, so their shadows get a small map of their own around the camera, drawn each frame
+// from where they stood in the last one. The land multiplies it into the sun shadow.
+void PaintedWorld::figureShadows(const FrameParams& p) {
+    const int size = 2048;
+    if (!figFbo) {
+        glGenTextures(1, &figTex); glBindTexture(GL_TEXTURE_2D, figTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, size, size, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+        glGenFramebuffers(1, &figFbo); glBindFramebuffer(GL_FRAMEBUFFER, figFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, figTex, 0);
+        glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE);
+    }
+    figPrev.swap(figNow); figNow.clear();
+    const float R = 22.f;
+    vec3 sun = look.sunDir;
+    vec3 up = std::abs(sun.y) > 0.95f ? vec3(1, 0, 0) : vec3(0, 1, 0);
+    mat4 vp = ortho(-R, R, -R, R, 1.f, 160.f) * lookAt(p.camPos + sun * 80.f, p.camPos, up);
+    figMat = translate(mat4(1), vec3(0.5f)) * scale(mat4(1), vec3(0.5f)) * vp;
+    glBindFramebuffer(GL_FRAMEBUFFER, figFbo);
+    glViewport(0, 0, size, size);
+    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthMask(GL_TRUE);
+    glClearDepth(1.0); glClear(GL_DEPTH_BUFFER_BIT);
+    if (sun.y < 0.03f) return;                   // sun down: nothing to cast
+    glDisable(GL_CULL_FACE);
+    glUseProgram(progDepth);
+    glUniformMatrix4fv(U(progDepth, "uViewProj"), 1, GL_FALSE, value_ptr(vp));
+    for (auto& f : figPrev) {
+        if (f.first < 0 || f.first >= (int)bodies.size() || !bodies[f.first].used || !bodies[f.first].vao) continue;
+        glUniformMatrix4fv(U(progDepth, "uModel"), 1, GL_FALSE, value_ptr(f.second));
+        glBindVertexArray(bodies[f.first].vao); glDrawElements(GL_TRIANGLES, bodies[f.first].count, GL_UNSIGNED_INT, nullptr);
+    }
+    const mat4 one(1);
+    glUniformMatrix4fv(U(progDepth, "uModel"), 1, GL_FALSE, value_ptr(one));
+}
+
+int PaintedWorld::addBody(const PaintedBodyData& d, bool figure) {
+    Body b; b.figure = figure;
     if (!d.idx.empty()) { uploadLand(b.vao, b.vbo, b.ibo, d.verts.data(), d.verts.size(), d.idx.data(), d.idx.size()); b.count = (GLsizei)d.idx.size(); }
     if (!d.cidx.empty()) { uploadCards(b.cvao, b.cvbo, b.cibo, d.cards.data(), d.cards.size(), d.cidx.data(), d.cidx.size()); b.ccount = (GLsizei)d.cidx.size(); }
     glBindVertexArray(0);
@@ -771,10 +915,13 @@ void PaintedWorld::freeBody(int id) {
     b = Body();
     shadowStale = true;
 }
-void PaintedWorld::drawBody(int id, const mat4& model) {
+void PaintedWorld::drawBody(int id, const mat4& model, vec4 tint) {
     if (id < 0 || id >= (int)bodies.size() || !bodies[id].used) return;
     Body& b = bodies[id];
     b.model = model; b.drawnFrame = frame;
+    if (b.figure) figNow.push_back({ id, model });
+    glEnable(GL_CULL_FACE);
+    glActiveTexture(GL_TEXTURE5); glBindTexture(GL_TEXTURE_2D, figTex);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, brushTex);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, shadowTex[shadowFront]);
     glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, atlasTex);
@@ -783,8 +930,10 @@ void PaintedWorld::drawBody(int id, const mat4& model) {
     if (b.vao) {
         glUseProgram(progLand);
         glUniformMatrix4fv(U(progLand, "uModel"), 1, GL_FALSE, value_ptr(model));
+        glUniform4fv(U(progLand, "uTint"), 1, value_ptr(tint));
         glBindVertexArray(b.vao); glDrawElements(GL_TRIANGLES, b.count, GL_UNSIGNED_INT, nullptr);
         glUniformMatrix4fv(U(progLand, "uModel"), 1, GL_FALSE, value_ptr(one));
+        glUniform4f(U(progLand, "uTint"), 0, 0, 0, 0);
         drawnTris += b.count / 3;
     }
     if (b.cvao) {
@@ -942,7 +1091,7 @@ void PaintedWorld::shadowStep(double triBudget) {
     if (shadowNext >= shadowList.size()) {
         // falling bodies go in last, where they are now, so their shadow is at most one rebuild behind
         for (const Body& b : bodies) {
-            if (!b.used || b.drawnFrame + 2 < frame) continue;
+            if (!b.used || b.figure || b.drawnFrame + 2 < frame) continue;
             if (b.vao) { glUseProgram(progDepth); glUniformMatrix4fv(U(progDepth, "uModel"), 1, GL_FALSE, value_ptr(b.model)); glBindVertexArray(b.vao); glDrawElements(GL_TRIANGLES, b.count, GL_UNSIGNED_INT, nullptr); }
             if (b.cvao) { glUseProgram(progCardDepth); glUniformMatrix4fv(U(progCardDepth, "uModel"), 1, GL_FALSE, value_ptr(b.model)); glBindVertexArray(b.cvao); glDrawElements(GL_TRIANGLES, b.ccount, GL_UNSIGNED_INT, nullptr); }
         }
@@ -971,6 +1120,9 @@ void PaintedWorld::setLook(GLuint prog, const FrameParams& p, const mat4& viewPr
     glUniform1i(U(prog, "uBrush"), 0);
     glUniform1i(U(prog, "uShadow"), 1);
     glUniform1i(U(prog, "uAtlas"), 2);
+    glUniform1i(U(prog, "uFigShadow"), 5);
+    glUniformMatrix4fv(U(prog, "uFigShadowMat"), 1, GL_FALSE, value_ptr(figMat));
+    glUniform4f(U(prog, "uTint"), 0, 0, 0, 0);
     { const mat4 one(1); glUniformMatrix4fv(U(prog, "uModel"), 1, GL_FALSE, value_ptr(one)); }
     vec4 lp[8], lc[8];
     int nl = std::min((int)p.lights.size(), 8);
@@ -994,13 +1146,15 @@ void PaintedWorld::drawWorld(const FrameParams& p, const mat4& viewProj, GLuint 
     else {
         bool moved = distance(vec2(p.camPos.x, p.camPos.z), vec2(shadowCenter.x, shadowCenter.z)) > nearRadius * 0.25f;
         bool falling = false;
-        for (const Body& b : bodies) falling |= b.used && b.drawnFrame + 2 >= frame;
+        for (const Body& b : bodies) falling |= b.used && !b.figure && b.drawnFrame + 2 >= frame;
         bool want = dot(shadowSun, look.sunDir) < 0.9999f || moved || (shadowStale && glfwGetTime() - shadowTime > 0.3) || falling;
         if (shadowBuilding || want) shadowStep(1.5e6);
     }
+    figureShadows(p);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, w, h);
     glDisable(GL_BLEND);
+    glActiveTexture(GL_TEXTURE5); glBindTexture(GL_TEXTURE_2D, figTex);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glClearDepth(1.0);

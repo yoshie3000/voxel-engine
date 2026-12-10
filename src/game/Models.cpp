@@ -23,6 +23,15 @@ uint8_t chain(int x, int y, int z) { return ((x + z) & 1) == (y & 1) ? Chain : S
 VoxelModel pad(const VoxelModel& m, ivec3 lo, ivec3 hi) { return m.padded(lo, hi); }
 // Sprinkle material b over material a (surface texture such as warts, cracks, stains).
 void speckle(VoxelModel& m, uint8_t a, uint8_t b, int oneIn, int cell, uint32_t seed) {
+    if (VoxelModel::organic) {             // smooth figures: patches a few centimetres across, not dots
+        const float above = oneIn >= 12 ? 0.34f : oneIn >= 7 ? 0.24f : 0.14f;
+        m.paintAt([=](glm::vec3 q, uint8_t c) -> uint8_t {
+            if (c != a) return c;
+            glm::vec3 w = q * 0.45f + glm::vec3((float)(seed % 97));
+            return noise::fbm3(w.x, w.y, w.z, 2) > above ? b : c;
+        });
+        return;
+    }
     m.paint([=](int x, int y, int z, uint8_t c) -> uint8_t { return c == a && (noise::hash3i(x / cell, y / cell, z / cell, seed) % (uint32_t)oneIn) == 0 ? b : c; });
 }
 // Is this voxel on the outside of the model?
@@ -40,6 +49,42 @@ void quiver(VoxelModel& m, int x0, int y0, int z0, int len) {
         m.box(ax, y0 + len + 1, az, ax, y0 + len + 2, az, BowWood);
         m.box(ax, y0 + len + 3, az, ax, y0 + len + 5, az, ArrowFletch);
     }
+}
+
+VoxelModel makeSwordSculpt() {
+    const int keep = VoxelModel::buildRes; VoxelModel::buildRes = 4;
+    VoxelModel m(15, 62, 5, vec3(7.5f, 6, 2.5f));
+    const vec3 flat(1, 1, 0.26f);
+    m.limb(vec3(7.5f, 12, 2.5f), vec3(7.5f, 50, 2.5f), 2.5f, 2.1f, Steel, flat);          // blade, a flattened diamond
+    m.limb(vec3(7.5f, 50, 2.5f), vec3(7.5f, 60.5f, 2.5f), 2.1f, 0.3f, Steel, flat);       // point
+    m.paintAt([](vec3 p, uint8_t c) -> uint8_t {
+        float ax = std::abs(p.x - 7.5f);
+        if (ax < 0.55f && p.y > 14 && p.y < 47) return SteelDark;                         // fuller
+        if (ax > 1.7f - std::max(0.f, p.y - 50) * 0.17f) return SteelLight;               // honed edges
+        return c;
+    });
+    m.limb(vec3(1.2f, 11.2f, 2.5f), vec3(13.8f, 11.2f, 2.5f), 0.95f, 0.95f, Gold);        // guard
+    m.ellipsoid(vec3(1.0f, 10.6f, 2.5f), vec3(1.1f), GoldDark); m.ellipsoid(vec3(14.0f, 10.6f, 2.5f), vec3(1.1f), GoldDark);
+    m.ellipsoid(vec3(7.5f, 11.2f, 2.5f), vec3(1.7f, 1.5f, 1.5f), Gold);
+    m.limb(vec3(7.5f, 10, 2.5f), vec3(7.5f, 3, 2.5f), 1.05f, 1.0f, Leather);              // grip
+    m.paintAt([](vec3 p, uint8_t c) -> uint8_t { return c == Leather && std::fmod(p.y + p.x * 0.5f, 1.6f) < 0.55f ? (uint8_t)LeatherDark : c; });
+    m.ellipsoid(vec3(7.5f, 1.6f, 2.5f), vec3(1.6f, 1.6f, 1.5f), Gold);                    // pommel
+    m.ellipsoid(vec3(7.5f, 1.6f, 3.8f), vec3(0.6f), Gem); m.ellipsoid(vec3(7.5f, 1.6f, 1.2f), vec3(0.6f), Gem);
+    VoxelModel::buildRes = keep;
+    return m;
+}
+
+VoxelModel makeBowSculpt() {
+    const int keep = VoxelModel::buildRes; VoxelModel::buildRes = 4;
+    VoxelModel m(3, 60, 14, vec3(1.5f, 30, 11.5f));
+    auto at = [](float y) { float t = (y - 30.f) / 29.5f; return vec3(1.5f, y, 1.5f + 10.f * (1.f - t * t)); };
+    for (float y = 0.6f; y < 59.f; y += 0.5f) {
+        float k = std::abs(y - 30.f) / 30.f;
+        m.limb(at(y), at(y + 0.5f), 0.95f - 0.5f * k, 0.95f - 0.5f * k, std::abs(y - 30.f) < 5 ? Leather : (k > 0.93f ? Bone : BowWood), vec3(1.25f, 1, 1));
+    }
+    m.limb(at(0.8f), at(59.2f), 0.2f, 0.2f, String);
+    VoxelModel::buildRes = keep;
+    return m;
 }
 
 VoxelModel makeSword() {
@@ -94,6 +139,360 @@ VoxelModel makeFireball() {
     m.paint([](int x, int y, int z, uint8_t c) { return (noise::hash3i(x, y, z, 3) & 3) == 0 ? (uint8_t)0 : c; });
     m.ellipsoid(vec3(6.5f), vec3(3.6f), FireCore);
     return m;
+}
+
+
+// ---- shared pieces of the sculpted figures ----
+// A human face on an egg-shaped skull of radius r around c: jaw, nose, eyes with irises, brows, mouth, ears.
+void humanFace(VoxelModel& m, vec3 c, float r, uint8_t skin, uint8_t skinDark, uint8_t iris, uint8_t brow) {
+    m.ellipsoid(c, vec3(0.92f, 1.f, 0.96f) * r, skin);
+    m.ellipsoid(c + vec3(0, -0.45f, 0.12f) * r, vec3(0.70f, 0.62f, 0.76f) * r, skin);
+    m.ellipsoid(c + vec3(0, -0.20f, 0.55f) * r, vec3(0.62f, 0.34f, 0.42f) * r, skin);                 // cheeks
+    m.limb(c + vec3(0, 0.10f, 0.92f) * r, c + vec3(0, -0.24f, 1.14f) * r, 0.13f * r, 0.19f * r, skin);
+    for (float sx : { -1.f, 1.f }) {
+        m.ellipsoid(c + vec3(sx * 0.36f, 0.13f, 0.84f) * r, vec3(0.21f, 0.14f, 0.12f) * r, White);
+        m.ellipsoid(c + vec3(sx * 0.36f, 0.13f, 0.92f) * r, vec3(0.105f, 0.115f, 0.07f) * r, iris);
+        m.limb(c + vec3(sx * 0.16f, 0.33f, 0.90f) * r, c + vec3(sx * 0.58f, 0.36f, 0.74f) * r, 0.075f * r, 0.06f * r, brow);
+        m.ellipsoid(c + vec3(sx * 0.93f, 0.0f, 0.0f) * r, vec3(0.13f, 0.26f, 0.20f) * r, skinDark);
+    }
+    m.limb(c + vec3(-0.24f, -0.52f, 0.92f) * r, c + vec3(0.24f, -0.52f, 0.92f) * r, 0.06f * r, 0.06f * r, skinDark);   // mouth
+}
+// A hand at the end of an arm that hangs down -y: palm, four fingers curled forward, a thumb.
+void hand(VoxelModel& m, vec3 wrist, float r, uint8_t mat, uint8_t nail) {
+    m.limb(wrist, wrist + vec3(0, -1.9f, 0.3f) * r, 0.9f * r, 1.0f * r, mat, vec3(1, 1, 0.75f));
+    for (int i = 0; i < 4; ++i) {
+        float x = (i - 1.5f) * 0.52f * r;
+        vec3 k = wrist + vec3(x, -2.5f * r, 0.5f * r);
+        m.limb(k, k + vec3(0, -0.9f, 0.5f) * r, 0.26f * r, 0.24f * r, mat);
+        m.limb(k + vec3(0, -0.9f, 0.5f) * r, k + vec3(0, -1.3f, -0.1f) * r, 0.24f * r, 0.2f * r, nail);
+    }
+    m.limb(wrist + vec3(0.9f, -1.0f, 0.4f) * r, wrist + vec3(1.2f, -2.0f, 1.0f) * r, 0.3f * r, 0.24f * r, mat);
+}
+// Broad darker patches in a hide or cloth, from smooth noise (not per-voxel speckle).
+void mottle(VoxelModel& m, uint8_t a, uint8_t b, float scale, float above, float salt) {
+    m.paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+        if (c != a) return c;
+        vec3 q = p * scale + vec3(salt * 17.3f, salt * 5.1f, salt * 9.7f);
+        return noise::fbm3(q.x, q.y, q.z, 3) > above ? b : c;
+    });
+}
+struct ResGuard { int keep; ResGuard(int r) : keep(VoxelModel::buildRes) { VoxelModel::buildRes = r; } ~ResGuard() { VoxelModel::buildRes = keep; } };
+
+// The wizard: long robe with gold trim and stars, wide sleeves, a white beard, a tall bent hat.
+void wizardSculpt(Renderer& r, ActorDef& d) {
+    ResGuard guard(4);
+    auto stars = [](VoxelModel& m, uint8_t on, uint32_t seed) {
+        m.paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+            if (c != on) return c;
+            ivec3 cell = ivec3(floor(p / 4.5f)); vec3 f = p - (vec3(cell) + 0.5f) * 4.5f;
+            return (noise::hash3i(cell.x, cell.y, cell.z, seed) % 4) == 0 && dot(f, f) < 0.9f ? (uint8_t)Gold : c;
+        });
+    };
+    VoxelModel leg(11, 35, 13, vec3(5.5f, 35, 5.5f));
+    leg.limb(vec3(5.5f, 33, 5.5f), vec3(5.5f, 7, 5.5f), 3.6f, 3.0f, ClothPurpleDark);
+    leg.limb(vec3(5.5f, 8, 5.5f), vec3(5.5f, 3, 5.3f), 2.9f, 2.7f, Leather);
+    leg.limb(vec3(5.5f, 2.3f, 5.0f), vec3(5.5f, 1.8f, 10.8f), 2.7f, 1.9f, Leather, vec3(1, 0.8f, 1));
+    leg.ellipsoid(vec3(5.5f, 2.6f, 11.6f), vec3(1.2f, 1.5f, 1.2f), LeatherDark);          // turned-up toe
+    leg.paintAt([](vec3 p, uint8_t c) -> uint8_t { return p.y < 0.5f ? (uint8_t)LeatherDark : (c == Leather && p.y > 7.0f ? (uint8_t)Gold : c); });
+
+    const float P = 12;
+    VoxelModel torso(28, 44, 24, vec3(14, P, 12));
+    const vec3 flat(1, 1, 0.8f);
+    torso.limb(vec3(14, P - 9.5f, 12), vec3(14, P + 7, 12), 10.2f, 7.0f, ClothPurple, flat);            // skirt of the robe
+    torso.limb(vec3(14, P + 6, 12), vec3(14, P + 14, 12), 7.0f, 7.6f, ClothPurple, vec3(1, 1, 0.72f));
+    torso.ellipsoid(vec3(14, P + 18, 12), vec3(9.0f, 7.0f, 5.9f), ClothPurple);
+    torso.limb(vec3(6.6f, P + 22.2f, 12), vec3(21.4f, P + 22.2f, 12), 3.5f, 3.5f, ClothPurple);
+    torso.limb(vec3(14, P + 23, 12), vec3(14, P + 27, 12.3f), 3.4f, 2.6f, Skin);                        // neck
+    torso.paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+        if (c != ClothPurple) return c;
+        const float ax = std::abs(p.x - 14), e = length(vec2(p.x - 14, (p.z - 12) / 0.8f));
+        if (p.y < P + 2 && e < 9.0f - (p.y - (P - 9.5f)) * 0.17f) return 0;                             // open below
+        if (p.y < P - 8.6f) return Gold;                                                               // hem
+        if (p.z > 12 && ax < 1.0f) return Gold;                                                        // trim down the front
+        if (p.y > P + 4.6f && p.y < P + 7.2f) return Leather;                                          // belt
+        if (p.y > P + 22.6f && e < 5.0f) return Gold;                                                  // collar
+        float fold = std::sin(std::atan2(p.z - 12, p.x - 14) * 9.f + p.y * 0.12f);
+        return p.y < P + 4 && fold > 0.55f ? (uint8_t)ClothPurpleDark : c;                             // folds of the skirt
+    });
+    stars(torso, ClothPurple, 11);
+    torso.ellipsoid(vec3(14, P + 6, 12 + 6.0f), vec3(1.6f, 1.5f, 0.9f), Gold);
+    torso.limb(vec3(19.5f, P + 5.5f, 16.5f), vec3(20.5f, P + 0.5f, 16.8f), 1.7f, 2.0f, LeatherDark);    // pouch
+    torso.limb(vec3(8.6f, P + 5, 17.0f), vec3(8.2f, P + 1, 17.4f), 0.9f, 0.9f, Linen);                  // scroll
+    torso.ellipsoid(vec3(8.6f, P + 5.2f, 17.0f), vec3(1.1f, 0.5f, 1.1f), ClothRed);
+
+    VoxelModel head(18, 42, 20, vec3(9, 9, 9));
+    const vec3 hc(9, 15.6f, 9.4f);
+    head.ellipsoid(hc + vec3(0, 0.4f, -1.6f), vec3(5.9f, 5.8f, 5.4f), White);                           // hair
+    humanFace(head, hc, 5.4f, Skin, SkinDark, ClothBlue, White);
+    head.limb(hc + vec3(0, -3.6f, 4.4f), vec3(9, 3.5f, 13.4f), 3.3f, 0.7f, White, vec3(1, 1, 0.62f));   // beard
+    head.limb(hc + vec3(-2.6f, -3.4f, 3.4f), hc + vec3(-3.4f, -7.0f, 3.2f), 1.5f, 0.5f, White); head.limb(hc + vec3(2.6f, -3.4f, 3.4f), hc + vec3(3.4f, -7.0f, 3.2f), 1.5f, 0.5f, White);
+    head.limb(hc + vec3(-0.4f, -1.9f, 5.6f), hc + vec3(-3.0f, -3.0f, 5.0f), 0.8f, 0.4f, White); head.limb(hc + vec3(0.4f, -1.9f, 5.6f), hc + vec3(3.0f, -3.0f, 5.0f), 0.8f, 0.4f, White);   // moustache
+    head.paintAt([](vec3 p, uint8_t c) -> uint8_t { return c == White && p.y < 14 && std::sin(p.x * 3.3f + p.y * 0.4f) > 0.72f ? (uint8_t)Linen : c; });
+    head.ellipsoid(vec3(9, 21.4f, 9), vec3(8.7f, 1.1f, 8.7f), ClothPurpleDark);                         // brim
+    head.limb(vec3(9, 21.6f, 9), vec3(9.6f, 30, 8.0f), 5.4f, 2.6f, ClothPurple);
+    head.limb(vec3(9.6f, 30, 8.0f), vec3(11.6f, 37.5f, 5.0f), 2.6f, 0.5f, ClothPurple);                 // the bent tip
+    head.paintAt([](vec3 p, uint8_t c) -> uint8_t { return c == ClothPurple && p.y > 22.0f && p.y < 23.8f ? (uint8_t)Gold : c; });
+    stars(head, ClothPurple, 23);
+
+    VoxelModel arm(11, 35, 11, vec3(5.5f, 29, 5.5f));
+    arm.ellipsoid(vec3(5.5f, 28.6f, 5.5f), vec3(3.8f, 3.6f, 3.8f), ClothPurple);
+    arm.limb(vec3(5.5f, 27, 5.5f), vec3(5.5f, 7.5f, 5.5f), 3.0f, 4.2f, ClothPurple);                    // the sleeve widens to the cuff
+    arm.paintAt([](vec3 p, uint8_t c) -> uint8_t {
+        if (c != ClothPurple) return c;
+        if (p.y < 5.2f) return length(vec2(p.x - 5.5f, p.z - 5.5f)) < 3.0f ? (uint8_t)0 : (uint8_t)ClothPurpleDark;   // hollow cuff
+        if (p.y < 6.6f) return Gold;
+        return std::sin(p.y * 0.9f + p.x) > 0.8f ? (uint8_t)ClothPurpleDark : c;
+    });
+    stars(arm, ClothPurple, 31);
+    arm.limb(vec3(5.5f, 9, 5.5f), vec3(5.5f, 4.4f, 5.5f), 2.0f, 1.8f, Skin);
+    hand(arm, vec3(5.5f, 5.2f, 5.5f), 1.7f, Skin, SkinDark);
+    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
+}
+
+// The thief: slight, in a leather jerkin over green, high boots, red hair tied back under a headband.
+void thiefSculpt(Renderer& r, ActorDef& d) {
+    ResGuard guard(4);
+    VoxelModel leg(9, 35, 12, vec3(4.5f, 34, 4.5f));
+    leg.limb(vec3(4.5f, 32.2f, 4.5f), vec3(4.5f, 18, 4.7f), 3.3f, 2.5f, ClothGreen);
+    leg.limb(vec3(4.5f, 18.5f, 4.7f), vec3(4.5f, 4, 4.3f), 2.7f, 2.0f, Leather);                       // high boot
+    leg.ellipsoid(vec3(4.5f, 13, 3.6f), vec3(2.2f, 3.6f, 2.2f), Leather);
+    leg.limb(vec3(4.5f, 2.0f, 4.0f), vec3(4.5f, 1.5f, 9.4f), 2.2f, 1.6f, Leather, vec3(1, 0.8f, 1));
+    leg.paintAt([](vec3 p, uint8_t c) -> uint8_t {
+        if (p.y < 0.5f) return LeatherDark;
+        if (c == Leather && p.y > 17.2f) return LeatherDark;                                           // cuff
+        if (c == Leather && p.z > 5.2f && std::abs(p.x - 4.5f) < 0.5f && p.y > 5) return LeatherDark;   // lacing
+        return c;
+    });
+    mottle(leg, ClothGreen, ClothGreenDark, 0.5f, 0.15f, 1);
+
+    const float P = 6;
+    VoxelModel torso(22, 36, 16, vec3(11, P, 8));
+    torso.ellipsoid(vec3(11, P + 1.5f, 8), vec3(6.4f, 4.6f, 4.9f), ClothGreen);                         // hips
+    torso.limb(vec3(11, P + 3, 8), vec3(11, P + 11, 8), 5.2f, 4.7f, Leather, vec3(1, 1, 0.78f));        // waist
+    torso.ellipsoid(vec3(11, P + 15.5f, 8.5f), vec3(6.6f, 5.6f, 4.9f), Leather);                        // chest
+    torso.limb(vec3(4.6f, P + 19.4f, 8), vec3(17.4f, P + 19.4f, 8), 2.8f, 2.8f, Leather);
+    torso.limb(vec3(11, P + 20, 8), vec3(11, P + 24.6f, 8.3f), 2.5f, 2.1f, Skin);
+    torso.limb(vec3(11, P + 20.6f, 8), vec3(11, P + 22.4f, 8.2f), 3.6f, 3.2f, ClothGreen);              // scarf
+    torso.paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+        if (c != Leather) return c;
+        const float ax = std::abs(p.x - 11);
+        if (p.y > P + 3.0f && p.y < P + 5.0f) return LeatherDark;                                      // belt
+        if (p.z > 8 && ax < 0.5f) return LeatherDark;                                                  // front seam
+        if (p.z > 8 && ax < 2.2f && std::fmod(p.y, 2.4f) < 0.5f && p.y > P + 6) return LeatherDark;     // lacing
+        return c;
+    });
+    torso.ellipsoid(vec3(11, P + 4, 12.3f), vec3(1.3f, 1.2f, 0.7f), Brass);
+    torso.limb(vec3(5.2f, P + 19, 12.4f), vec3(16.4f, P + 5, 12.6f), 0.7f, 0.7f, LeatherDark);          // baldric
+    torso.limb(vec3(5.2f, P + 19, 3.4f), vec3(16.4f, P + 5, 3.6f), 0.7f, 0.7f, LeatherDark);
+    torso.limb(vec3(13.5f, P + 21, 2.2f), vec3(8.5f, P + 5, 2.6f), 1.7f, 1.6f, Leather);                // quiver on the back
+    for (float x : { 12.8f, 13.6f, 14.4f }) torso.limb(vec3(x, P + 21, 2.2f), vec3(x + 0.6f, P + 25, 2.0f), 0.3f, 0.6f, ArrowFletch);
+    torso.limb(vec3(16.2f, P + 3.5f, 9.5f), vec3(17.6f, P - 2.5f, 9.0f), 1.5f, 1.7f, LeatherDark);      // pouch
+
+    VoxelModel head(14, 20, 22, vec3(7, 0, 13));
+    const vec3 hc(7, 8.2f, 13);
+    head.ellipsoid(hc + vec3(0, 0.7f, -1.2f), vec3(5.5f, 5.4f, 5.6f), HairRed);                         // hair
+    head.limb(vec3(7, -0.5f, 13), vec3(7, 5, 13.2f), 2.4f, 2.3f, Skin);                                 // neck, down into the scarf
+    humanFace(head, hc, 4.9f, Skin, SkinDark, ClothGreen, HairRedDark);
+    head.limb(hc + vec3(-3.9f, 2.6f, 2.6f), hc + vec3(-4.6f, -2.5f, 1.4f), 1.3f, 0.8f, HairRed); head.limb(hc + vec3(3.9f, 2.6f, 2.6f), hc + vec3(4.6f, -2.5f, 1.4f), 1.3f, 0.8f, HairRed);   // locks by the cheeks
+    head.limb(hc + vec3(0, 2.0f, -5.0f), hc + vec3(0, -1.0f, -8.6f), 2.0f, 1.5f, HairRed);              // ponytail
+    head.limb(hc + vec3(0, -1.0f, -8.6f), hc + vec3(0, -6.6f, -9.2f), 1.5f, 0.5f, HairRedDark);
+    head.paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+        if (c == HairRed && p.y > hc.y + 2.4f && p.y < hc.y + 3.6f && p.z > hc.z - 5.2f) return ClothGreen;   // headband
+        return c == HairRed && std::sin(p.x * 2.6f + p.z * 0.9f) > 0.7f ? (uint8_t)HairRedDark : c;
+    });
+    head.ellipsoid(hc + vec3(0, 2.2f, -5.4f), vec3(1.0f, 1.0f, 1.0f), ClothGreenDark);                  // tie
+
+    VoxelModel arm(9, 33, 9, vec3(4.5f, 28, 4.5f));
+    arm.ellipsoid(vec3(4.5f, 27.8f, 4.5f), vec3(2.9f, 2.8f, 2.9f), Leather);                            // shoulder cap
+    arm.limb(vec3(4.5f, 26.5f, 4.5f), vec3(4.5f, 15, 4.4f), 2.2f, 1.8f, ClothGreen);
+    arm.limb(vec3(4.5f, 14.5f, 4.4f), vec3(4.5f, 5, 4.7f), 1.9f, 1.5f, ClothGreen);
+    arm.limb(vec3(4.5f, 11.5f, 4.5f), vec3(4.5f, 5.4f, 4.7f), 2.1f, 1.8f, Leather);                     // bracer
+    arm.paintAt([](vec3 p, uint8_t c) -> uint8_t { return c == Leather && p.y < 12 && std::fmod(p.y, 1.7f) < 0.45f ? (uint8_t)LeatherDark : c; });
+    mottle(arm, ClothGreen, ClothGreenDark, 0.5f, 0.15f, 2);
+    hand(arm, vec3(4.5f, 5.2f, 4.7f), 1.4f, Skin, SkinDark);
+    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
+}
+
+// The troll: a hunched hill of mossy hide, arms to its knees, small red eyes under a brow, tusks.
+void trollSculpt(Renderer& r, ActorDef& d) {
+    ResGuard guard(2);                                     // big enough that 1.25 cm is fine
+    VoxelModel leg(18, 45, 24, vec3(9, 43, 9));
+    leg.limb(vec3(9, 40, 9), vec3(9.5f, 23, 10.5f), 7.4f, 5.8f, TrollSkin);
+    leg.ellipsoid(vec3(9.5f, 22, 11.2f), vec3(5.6f, 4.6f, 5.6f), TrollDark);
+    leg.limb(vec3(9.5f, 21, 10.5f), vec3(9, 6, 8.6f), 5.6f, 4.8f, TrollSkin);
+    leg.limb(vec3(9, 3.2f, 8), vec3(9, 2.6f, 18.5f), 5.4f, 4.6f, TrollSkin, vec3(1.15f, 0.7f, 1));      // foot
+    for (float x : { 5.0f, 9.0f, 13.0f }) leg.limb(vec3(x, 2.0f, 21.2f), vec3(x, 0.8f, 23.4f), 1.5f, 0.5f, White);
+    const float P = 6;
+    VoxelModel torso(48, 58, 34, vec3(24, P, 16));
+    torso.ellipsoid(vec3(24, P + 13, 18.5f), vec3(16.5f, 14.5f, 13.0f), TrollSkin);                    // belly
+    torso.ellipsoid(vec3(24, P + 30, 15.0f), vec3(19.5f, 12.5f, 12.5f), TrollSkin);                    // chest
+    torso.ellipsoid(vec3(24, P + 36, 9.5f), vec3(15.0f, 9.5f, 8.5f), TrollDark);                       // hump
+    torso.limb(vec3(24, P + 41, 14), vec3(5.5f, P + 36.5f, 14), 8.0f, 6.6f, TrollSkin); torso.limb(vec3(24, P + 41, 14), vec3(42.5f, P + 36.5f, 14), 8.0f, 6.6f, TrollSkin);
+    torso.limb(vec3(24, P + 40, 16), vec3(24, P + 49, 19), 7.4f, 6.2f, TrollSkin);
+    torso.limb(vec3(24, P - 5, 16.5f), vec3(24, P + 4, 17), 15.0f, 14.6f, Leather, vec3(1, 1, 0.82f));  // hide kilt
+    torso.paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+        if (c != Leather) return c;
+        if (length(vec2(p.x - 24, (p.z - 16.8f) / 0.82f)) < 13.4f && p.y < P + 2.5f) return 0;
+        if (p.y < P - 3.6f + 1.4f * std::sin(std::atan2(p.z - 16.8f, p.x - 24) * 8.f)) return 0;
+        return p.y > P + 2.6f ? (uint8_t)LeatherDark : (std::fmod(p.x + p.z * 0.6f, 4.f) < 0.6f ? (uint8_t)LeatherDark : c);
+    });
+    for (float a = -2.2f; a <= 2.21f; a += 0.55f) torso.ellipsoid(vec3(24 + 15.2f * std::sin(a), P + 3.5f, 16.8f + 12.4f * std::cos(a)), vec3(1.4f), Iron);
+    torso.ellipsoid(vec3(24, P + 13, 31.0f), vec3(1.6f, 1.2f, 0.8f), TrollDark);                       // navel
+    VoxelModel head(26, 24, 26, vec3(13, 0, 12));
+    head.ellipsoid(vec3(13, 10.5f, 11.5f), vec3(9.6f, 9.0f, 9.6f), TrollSkin);
+    head.ellipsoid(vec3(13, 6.0f, 15.5f), vec3(8.6f, 5.4f, 7.6f), TrollSkin);                          // jaw
+    head.ellipsoid(vec3(13, 13.6f, 18.6f), vec3(8.0f, 2.3f, 3.2f), TrollDark);                         // brow
+    head.limb(vec3(13, 11.5f, 20.2f), vec3(13, 7.8f, 23.6f), 2.6f, 2.9f, TrollDark);                   // nose
+    for (float sx : { -1.f, 1.f }) {
+        head.ellipsoid(vec3(13 + sx * 4.2f, 11.3f, 19.9f), vec3(1.6f, 1.1f, 1.0f), EyeRed);
+        head.ellipsoid(vec3(13 + sx * 4.2f, 11.3f, 20.7f), vec3(0.6f, 0.7f, 0.4f), Black);
+        head.limb(vec3(13 + sx * 5.4f, 4.6f, 20.6f), vec3(13 + sx * 6.2f, 10.2f, 22.0f), 1.3f, 0.4f, White);          // tusks
+        head.limb(vec3(13 + sx * 9.0f, 11, 10), vec3(13 + sx * 12.2f, 13.5f, 8.5f), 2.2f, 0.8f, TrollDark);           // ears
+        head.limb(vec3(13 + sx * 6.0f, 17.5f, 11), vec3(13 + sx * 8.4f, 23, 12.5f), 1.9f, 0.5f, Bone);                // horns
+    }
+    head.paintAt([](vec3 p, uint8_t c) -> uint8_t {
+        const float ax = std::abs(p.x - 13);
+        if (c == TrollSkin && p.z > 19.0f && p.y > 4.2f && p.y < 5.8f + ax * 0.12f && ax < 6.2f) return Black;         // mouth
+        return c;
+    });
+    for (float x = 8.4f; x <= 17.61f; x += 1.84f) head.ellipsoid(vec3(x, 5.8f, 22.6f - std::abs(x - 13) * 0.25f), vec3(0.75f, 1.0f, 0.6f), White);
+    VoxelModel arm(16, 63, 16, vec3(8, 56, 8));
+    arm.ellipsoid(vec3(8, 55.5f, 8), vec3(7.2f, 6.8f, 7.2f), TrollSkin);
+    arm.limb(vec3(8, 53, 8), vec3(8, 32, 7.6f), 5.8f, 4.6f, TrollSkin);
+    arm.ellipsoid(vec3(8, 31, 7.0f), vec3(4.8f, 4.4f, 5.0f), TrollDark);
+    arm.limb(vec3(8, 30, 7.6f), vec3(8, 11, 8.4f), 4.8f, 5.8f, TrollSkin);                             // forearm, thicker at the wrist
+    arm.limb(vec3(8, 17, 8.2f), vec3(8, 12, 8.4f), 6.1f, 6.3f, Leather);
+    for (float a = 0; a < 6.28f; a += 0.785f) arm.ellipsoid(vec3(8 + 6.3f * std::sin(a), 14.5f, 8.3f + 6.3f * std::cos(a)), vec3(1.1f), Iron);
+    hand(arm, vec3(8, 10.5f, 8.4f), 3.6f, TrollSkin, TrollDark);
+    int salt = 0;
+    for (VoxelModel* m : { &leg, &torso, &head, &arm }) { ++salt; mottle(*m, TrollSkin, TrollDark, 0.12f, 0.22f, (float)salt); mottle(*m, TrollSkin, Lichen, 0.3f, 0.42f, salt + 9.f); }
+    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
+}
+
+// ---- sculpted figures (painted renderer) ----------------------------------------------------------------
+// The painted renderer draws models as smooth surfaces, so these are built from rounded limbs and ellipsoids
+// at 0.625 cm instead of boxes: tapered arms and legs, plates that curve, joints whose ball ends sit inside
+// the neighbouring part so no gap opens when they turn. Sizes, pivots and colours are the box models' own.
+void knightSculpt(Renderer& r, ActorDef& d, bool priest = false) {
+    const int keep = VoxelModel::buildRes; VoxelModel::buildRes = 4;
+    auto band = [](VoxelModel& m, float y0, float y1, uint8_t from, uint8_t to) { m.paintAt([=](vec3 p, uint8_t c) -> uint8_t { return c == from && p.y >= y0 && p.y < y1 ? to : c; }); };
+
+    // leg: hip ball at the pivot, mail thigh under a curved cuisse, knee cop, greave, sabaton
+    VoxelModel leg(11, 37, 15, vec3(5.5f, 35, 5.5f));
+    leg.limb(vec3(5.5f, 32.6f, 5.5f), vec3(5.5f, 19, 5.5f), 4.3f, 3.5f, Chain);
+    leg.ellipsoid(vec3(5.5f, 26.5f, 6.4f), vec3(3.9f, 6.6f, 3.6f), Steel);
+    leg.ellipsoid(vec3(5.5f, 26.5f, 8.2f), vec3(0.7f, 6.0f, 2.0f), SteelLight);          // ridge down the cuisse
+    leg.limb(vec3(5.5f, 15.5f, 5.5f), vec3(5.5f, 5.2f, 5.5f), 3.7f, 2.9f, Steel);
+    leg.ellipsoid(vec3(5.5f, 12.f, 4.3f), vec3(3.1f, 4.6f, 3.0f), SteelDark);            // calf
+    band(leg, 14.6f, 15.5f, Steel, Gold); band(leg, 5.0f, 5.9f, Steel, Gold);
+    leg.ellipsoid(vec3(5.5f, 17.6f, 6.3f), vec3(3.8f, 3.0f, 3.9f), Steel);               // knee cop
+    leg.ellipsoid(vec3(5.5f, 17.6f, 10.0f), vec3(1.0f, 1.0f, 0.8f), Gold);
+    leg.ellipsoid(vec3(1.9f, 17.6f, 5.6f), vec3(1.0f, 2.0f, 2.4f), SteelLight); leg.ellipsoid(vec3(9.1f, 17.6f, 5.6f), vec3(1.0f, 2.0f, 2.4f), SteelLight);   // wings
+    leg.limb(vec3(5.5f, 3.6f, 4.8f), vec3(5.5f, 2.2f, 5.2f), 3.0f, 3.1f, Steel);         // ankle and heel
+    leg.limb(vec3(5.5f, 2.3f, 5.5f), vec3(5.5f, 1.7f, 11.6f), 3.0f, 2.0f, Steel, vec3(1, 0.8f, 1));   // sabaton
+    leg.paintAt([](vec3 p, uint8_t c) -> uint8_t {
+        if (p.y < 0.5f) return LeatherDark;                                               // sole
+        if (c == Steel && p.y < 3.6f && p.z > 7.f && std::fmod(p.z, 1.5f) < 0.35f) return SteelDark;   // lames across the foot
+        if (c == Steel && p.y > 20.5f && p.y < 32.f && std::fmod(p.y, 3.4f) < 0.4f) return SteelDark;  // lames of the cuisse
+        return c;
+    });
+
+    // torso: mail skirt over the hips, fauld, a breastplate that swells at the chest, yoke, gorget
+    const float P = 12;                                    // the pivot (hip line) in this grid
+    VoxelModel torso(26, 44, 22, vec3(13, P, 11));
+    const vec3 flat(1, 1, 0.7f);
+    torso.limb(vec3(13, P - 6.5f, 11), vec3(13, P + 5, 11), 8.6f, 7.2f, Chain, flat);
+    torso.paintAt([=](vec3 p, uint8_t c) -> uint8_t {                                     // the skirt is open below, with a scalloped hem
+        float e = length(vec2(p.x - 13, (p.z - 11) / 0.7f));
+        if (p.y < P + 1.5f && e < 7.6f - (P + 1.5f - p.y) * 0.05f) return 0;
+        if (p.y < P - 6.0f + 0.35f * std::cos(std::atan2(p.z - 11, p.x - 13) * 12.f)) return 0;
+        return c;
+    });
+    torso.limb(vec3(13, P + 3.5f, 11), vec3(13, P + 12, 11), 7.3f, 7.9f, Steel, flat);
+    torso.ellipsoid(vec3(13, P + 17.5f, 11.4f), vec3(9.9f, 8.2f, 6.9f), Steel);
+    torso.limb(vec3(7.0f, P + 21.6f, 11), vec3(19.0f, P + 21.6f, 11), 4.2f, 4.2f, Steel, vec3(1, 0.9f, 1.15f));
+    torso.limb(vec3(13, P + 23.5f, 11), vec3(13, P + 27.2f, 11), 4.2f, 3.4f, Steel);
+    torso.paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+        const float ax = std::abs(p.x - 13);
+        if (c == Steel && p.y > P + 26.2f) return Gold;                                   // gorget rim
+        if (c == Steel && p.y > P + 4.5f && p.y < P + 7.5f) return Leather;               // belt
+        if (c == Steel && p.z > 11 && ax < 4.3f && p.y > P + 2.5f && p.y < P + 22.5f) {  // tabard on the breastplate
+            if (ax > 3.5f) return Gold;
+            if ((ax < 0.8f && p.y > P + 11 && p.y < P + 20.5f) || (std::abs(p.y - (P + 17)) < 0.8f && ax < 2.7f)) return Gold;
+            return ClothRed;
+        }
+        if (c == Chain && p.z > 11 && ax < 4.3f && p.y > P - 4.5f) return ax > 3.5f || p.y < P - 3.7f ? Gold : ClothRed;   // and hanging below the belt
+        if (c == Steel && p.y > P + 8 && p.y < P + 12 && std::fmod(p.y, 1.7f) < 0.35f) return SteelDark;   // fauld lames
+        if (c == Steel && p.z > 11 && ax > 5.5f && ax < 7.6f && p.y > P + 14 && p.y < P + 21 && std::abs(ax - 6.5f) < 0.45f) return SteelLight;   // flutes
+        return c;
+    });
+    torso.ellipsoid(vec3(13, P + 6, 11 + 5.6f), vec3(1.7f, 1.5f, 0.9f), Gold); torso.ellipsoid(vec3(13, P + 6, 11 + 6.2f), vec3(0.8f, 0.7f, 0.5f), Steel);   // buckle
+    for (float sx : { -1.f, 1.f }) { torso.ellipsoid(vec3(13 + sx * 5.2f, P + 23.4f, 15.2f), vec3(1.0f), Gold); }     // cape clasps
+    for (float a = -2.4f; a <= 2.41f; a += 0.8f) torso.ellipsoid(vec3(13 + 7.4f * std::sin(a), P + 6, 11 + 5.2f * std::cos(a)), vec3(0.55f), SteelLight);   // belt studs
+    // the cape: a sheet from the shoulders to the knee that swells in folds
+    for (int fy = 0; fy < torso.fdim.y; ++fy) for (int fx = 0; fx < torso.fdim.x; ++fx) {
+        vec2 q = vec2(fx + 0.5f, fy + 0.5f) / 4.f;
+        float down = (P + 24.f) - q.y;                                                    // cells below the shoulders
+        if (down < 0 || q.y < 1.2f) continue;
+        float half = 9.4f + down * 0.05f, ax = q.x - 13;
+        if (std::abs(ax) > half) continue;
+        if (q.y < 2.2f + 0.5f * std::sin(q.x * 2.3f)) continue;                           // uneven hem
+        float fold = std::sin(ax * 1.15f + down * 0.05f) * std::min(down * 0.09f, 1.1f);
+        float zc = 11 - 5.6f - std::min(down, 6.f) * 0.22f - down * 0.04f + fold * 0.8f + (1 - std::cos(ax / half * 1.5708f)) * (3.4f * std::max(0.f, 1 - down * 0.07f) + 1.0f);
+        uint8_t c = q.y < 3.1f + 0.5f * std::sin(q.x * 2.3f) ? Gold : (fold < -0.25f ? ClothBlueDark : ClothBlue);
+        for (int k = -3; k <= 2; ++k) torso.setFine(fx, fy, (int)std::floor(zc * 4.f) + k, c);
+    }
+    torso.limb(vec3(22.0f, P + 6.5f, 12), vec3(23.2f, P - 9, 7.5f), 1.25f, 1.0f, LeatherDark);        // scabbard
+    torso.ellipsoid(vec3(22.0f, P + 6.3f, 12), vec3(1.5f), Gold); torso.ellipsoid(vec3(23.2f, P - 9, 7.5f), vec3(1.2f), Gold);
+
+    // head: a great helm with a pointed crown, eye slit, breaths, mail aventail and a plume
+    VoxelModel head(14, 26, 16, vec3(7, 0, 7.5f));
+    head.limb(vec3(7, 0.2f, 7.5f), vec3(7, 3.4f, 7.5f), 5.6f, 4.7f, Chain);
+    head.ellipsoid(vec3(7, 8.2f, 7.5f), vec3(5.9f, 6.3f, 6.3f), Steel);
+    head.ellipsoid(vec3(7, 11.6f, 7.2f), vec3(4.7f, 4.9f, 5.1f), Steel);
+    head.limb(vec3(7, 5.f, 13.4f), vec3(7, 10.4f, 13.2f), 0.7f, 0.6f, SteelLight);                    // nasal
+    head.paintAt([](vec3 p, uint8_t c) -> uint8_t {
+        const float ax = std::abs(p.x - 7);
+        if (c != Steel) return c;
+        if (p.z > 10.2f && p.y > 7.7f && p.y < 8.9f && ax > 0.7f && ax < 4.6f) return p.z > 12.6f - ax * ax * 0.07f - 0.6f ? (uint8_t)0 : (uint8_t)Black;   // eye slit, cut in
+        if (p.z > 10.5f && p.y > 3.6f && p.y < 6.6f && ax > 1.2f && std::fmod(ax, 1.3f) < 0.5f && std::fmod(p.y, 1.4f) < 0.6f) return Black;                // breaths
+        if (p.y > 10.0f && p.y < 10.9f) return Gold;                                                  // brow band
+        if (p.y < 3.6f) return SteelDark;
+        return c;
+    });
+    for (float t = 0; t <= 1.001f; t += 0.06f) {                                                      // plume: over the crown and down the back
+        float a = t * 2.6f - 0.35f;
+        vec3 c(7, 14.2f + 4.2f * std::sin(a) - (t > 0.6f ? (t - 0.6f) * 16.f : 0.f), 9.5f - 8.6f * t - (t > 0.6f ? (t - 0.6f) * 2.f : 0.f));
+        head.ellipsoid(c, vec3(1.0f, 2.3f - t, 1.6f), (int)(t * 16.f) % 3 == 0 ? ClothRedDark : ClothRed);
+    }
+    head.ellipsoid(vec3(7, 15.4f, 8.6f), vec3(1.2f, 1.4f, 1.2f), Gold);                               // crest holder
+
+    // arm: pauldron over the shoulder ball, mail sleeve, elbow cop, vambrace, gauntlet
+    VoxelModel arm(11, 35, 11, vec3(5.5f, 29, 5.5f));
+    arm.limb(vec3(5.5f, 28, 5.5f), vec3(5.5f, 16.5f, 5.5f), 3.3f, 2.8f, Chain);
+    arm.ellipsoid(vec3(5.5f, 29.4f, 5.5f), vec3(5.3f, 4.6f, 5.3f), Steel);
+    arm.paintAt([](vec3 p, uint8_t c) -> uint8_t {
+        if (c != Steel) return c;
+        if (p.y < 26.2f) return Gold;                                                                 // pauldron rim
+        return std::fmod(p.y, 1.8f) < 0.4f && p.y < 31.5f ? (uint8_t)SteelDark : c;
+    });
+    arm.ellipsoid(vec3(5.5f, 33.3f, 5.5f), vec3(1.0f, 1.2f, 1.0f), SteelLight);
+    arm.limb(vec3(5.5f, 13.6f, 5.5f), vec3(5.5f, 5.2f, 5.5f), 3.1f, 2.4f, Steel);
+    band(arm, 4.8f, 5.8f, Steel, Gold); band(arm, 12.6f, 13.4f, Steel, SteelDark);
+    arm.ellipsoid(vec3(5.5f, 15.2f, 5.0f), vec3(3.4f, 2.7f, 3.6f), Steel);                           // elbow cop
+    arm.ellipsoid(vec3(5.5f, 15.2f, 1.6f), vec3(1.2f, 1.2f, 0.8f), Gold);
+    hand(arm, vec3(5.5f, 5.6f, 5.5f), 1.75f, LeatherDark, Steel);          // gauntlet: leather palm, plated fingers
+    arm.ellipsoid(vec3(5.5f, 3.4f, 6.9f), vec3(2.1f, 1.7f, 1.0f), Steel);   // knuckle plate
+
+    if (priest) {                                          // white and gold, a halo in place of the plume
+        head.paintAt([](vec3, uint8_t c) -> uint8_t { return c == ClothRed || c == ClothRedDark ? (uint8_t)0 : c; });
+        for (VoxelModel* m : { &leg, &torso, &head, &arm }) m->paintAt([](vec3, uint8_t c) -> uint8_t {
+            return c == ClothRed || c == ClothBlue ? (uint8_t)Linen : c == ClothBlueDark ? (uint8_t)LinenDark : c;
+        });
+        for (float a = 0; a < 6.283f; a += 0.16f) head.ellipsoid(vec3(7 + 5.6f * std::cos(a), 21.6f, 7.5f + 5.6f * std::sin(a)), vec3(0.75f, 0.6f, 0.75f), HolyGlow);
+    }
+    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
+    VoxelModel::buildRes = keep;
 }
 
 void knight(Renderer& r, ActorDef& d) {
@@ -229,13 +628,96 @@ void knight(Renderer& r, ActorDef& d) {
     arm.box(1, 18, 0, 7, 18, 0, Leather); arm.set(4, 18, 0, Gold);                        // rerebrace strap
     for (int x = 2; x <= 6; x += 2) { arm.set(x, 2, 7, SteelDark); arm.set(x, 1, 7, Steel); }   // finger plates
 
-    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
-    d.weapon = r.addMesh(makeSword().mesh()); d.offhand = r.addMesh(makeBow().mesh());
+    if (g_smoothMesher) knightSculpt(r, d);
+    else { d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh()); }
+    d.weapon = r.addMesh((g_smoothMesher ? makeSwordSculpt() : makeSword()).mesh()); d.offhand = r.addMesh((g_smoothMesher ? makeBowSculpt() : makeBow()).mesh());
     d.hipX = 5 * V; d.legLen = 35 * V; d.shoulderX = 14.5f * V; d.shoulderY = 58 * V; d.neckY = 62 * V; d.armLen = 29 * V;
     d.radius = 0.3f; d.height = 1.85f; d.speed = 4.4f; d.maxHp = 100;
     d.meleeRange = 2.2f; d.meleeDamage = 34; d.attackTime = 0.42f; d.attackHit = 0.2f; d.attackCooldown = 0.05f;
     d.name = "KNIGHT";
     collectDebris(torso, d.debrisMats);
+}
+
+
+// The goblin: hunched, pot-bellied, long arms, a big head with wide ears, a hooked nose and a toothy grin.
+void goblinSculpt(Renderer& r, ActorDef& d) {
+    const int keep = VoxelModel::buildRes; VoxelModel::buildRes = 4;
+    VoxelModel leg(9, 22, 12, vec3(4.5f, 20, 4.5f));
+    leg.limb(vec3(4.5f, 18.6f, 4.5f), vec3(4.7f, 11, 5.4f), 2.9f, 2.2f, GoblinSkin);     // thigh, knee forward
+    leg.ellipsoid(vec3(4.7f, 10.6f, 5.6f), vec3(2.2f, 2.0f, 2.3f), GoblinDark);          // knobbly knee
+    leg.limb(vec3(4.7f, 10.4f, 5.4f), vec3(4.5f, 3.2f, 4.2f), 2.1f, 1.5f, GoblinSkin);
+    leg.limb(vec3(4.5f, 4.6f, 4.2f), vec3(4.5f, 3.0f, 4.2f), 2.3f, 2.2f, Leather);       // wrapped ankle
+    leg.limb(vec3(4.5f, 1.6f, 3.8f), vec3(4.5f, 1.3f, 9.2f), 2.1f, 1.8f, GoblinSkin, vec3(1.1f, 0.75f, 1));   // big flat foot
+    for (float x : { 3.2f, 4.5f, 5.8f }) leg.ellipsoid(vec3(x, 0.9f, 10.6f), vec3(0.6f, 0.6f, 0.9f), Bone);  // claws
+    leg.paintAt([](vec3 p, uint8_t c) -> uint8_t { return c == Leather && std::fmod(p.y * 2.f + p.x * 0.6f, 1.4f) < 0.5f ? (uint8_t)LeatherDark : c; });
+
+    const float P = 6;
+    VoxelModel torso(22, 28, 18, vec3(11, P, 8));
+    torso.ellipsoid(vec3(11, P + 4.5f, 8.8f), vec3(6.6f, 6.2f, 6.0f), GoblinSkin);       // pot belly
+    torso.ellipsoid(vec3(11, P + 11.5f, 7.4f), vec3(7.4f, 5.6f, 5.2f), GoblinSkin);      // chest and hunched shoulders
+    torso.limb(vec3(4.2f, P + 14, 7.2f), vec3(17.8f, P + 14, 7.2f), 2.6f, 2.6f, GoblinSkin);
+    torso.limb(vec3(11, P + 15, 8), vec3(11, P + 18, 9), 2.6f, 2.3f, GoblinDark);        // neck, forward
+    torso.ellipsoid(vec3(11, P + 10, 2.6f), vec3(3.0f, 5.0f, 1.6f), GoblinDark);         // spine ridge
+    torso.limb(vec3(11, P - 3.5f, 8.2f), vec3(11, P + 2.5f, 8.6f), 6.9f, 6.5f, Leather, vec3(1, 1, 0.88f));   // loincloth and hide skirt
+    torso.paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+        if (c == Leather) {
+            if (p.y < P - 2.6f + 0.9f * std::sin(std::atan2(p.z - 8, p.x - 11) * 7.f)) return 0;       // ragged hem
+            if (length(vec2(p.x - 11, (p.z - 8.4f) / 0.88f)) < 5.9f && p.y < P + 1.0f) return 0;        // open below
+            if (p.y > P + 1.3f) return LeatherDark;                                                    // belt
+            return std::fmod(p.x * 1.3f + p.z, 2.6f) < 0.5f ? (uint8_t)LeatherDark : c;
+        }
+        if (c == GoblinSkin && p.z > 8 && p.y < P + 8 && length(vec2(p.x - 11, p.y - (P + 4.5f))) < 3.6f) return GoblinSkin;
+        if (c == GoblinSkin && noise::hash3i((int)(p.x * 0.9f), (int)(p.y * 0.9f), (int)(p.z * 0.9f), 44) % 11 == 0) return GoblinDark;   // warts
+        return c;
+    });
+    torso.ellipsoid(vec3(11, P + 2.0f, 15.0f), vec3(1.3f, 1.2f, 0.7f), Iron);            // buckle
+    torso.limb(vec3(5.0f, P + 15.5f, 11.6f), vec3(16.6f, P + 2.5f, 13.6f), 0.8f, 0.8f, LeatherDark);   // strap across the chest
+    torso.limb(vec3(5.0f, P + 15.5f, 3.2f), vec3(16.6f, P + 2.5f, 2.6f), 0.8f, 0.8f, LeatherDark);
+    for (float t = 0.25f; t < 0.9f; t += 0.3f) torso.ellipsoid(mix(vec3(5.0f, P + 15.5f, 12.0f), vec3(16.6f, P + 2.5f, 14.0f), t), vec3(0.8f), Bone);   // trophies
+
+    VoxelModel head(30, 18, 20, vec3(15, 0, 8));
+    head.ellipsoid(vec3(15, 7.4f, 8), vec3(6.6f, 6.8f, 6.6f), GoblinSkin);
+    head.ellipsoid(vec3(15, 4.4f, 10.4f), vec3(5.2f, 3.6f, 5.0f), GoblinSkin);           // heavy jaw
+    head.ellipsoid(vec3(15, 10.6f, 11.6f), vec3(5.0f, 1.5f, 2.6f), GoblinDark);          // brow
+    for (float sx : { -1.f, 1.f }) {
+        for (float t = 0; t <= 1.001f; t += 0.08f)                                        // ears: long leaves swept back and up
+            head.ellipsoid(vec3(15 + sx * (6.0f + 7.6f * t), 8.0f + 3.6f * t * t + 1.2f * t, 7.0f - 2.2f * t), vec3(1.5f, 2.7f * (1 - t * 0.8f) + 0.3f, 0.9f), t > 0.75f ? GoblinDark : GoblinSkin);
+        head.ellipsoid(vec3(15 + sx * 8.6f, 8.6f, 7.5f), vec3(1.8f, 1.4f, 0.5f), GoblinDark);   // inner ear
+        head.ellipsoid(vec3(15 + sx * 2.7f, 8.6f, 13.3f), vec3(1.6f, 1.25f, 1.1f), EyeGlow);    // eyes
+        head.ellipsoid(vec3(15 + sx * 2.5f, 8.6f, 14.2f), vec3(0.55f, 0.75f, 0.45f), Black);
+        head.limb(vec3(15 + sx * 3.4f, 3.4f, 14.2f), vec3(15 + sx * 3.5f, 5.4f, 14.6f), 0.55f, 0.2f, White);   // tusks
+    }
+    head.limb(vec3(15, 8.4f, 13.6f), vec3(15, 5.8f, 17.6f), 1.5f, 1.1f, GoblinDark);     // hooked nose
+    head.ellipsoid(vec3(15, 5.2f, 17.4f), vec3(1.3f, 1.2f, 1.2f), GoblinDark);
+    head.paintAt([](vec3 p, uint8_t c) -> uint8_t {
+        const float ax = std::abs(p.x - 15);
+        if (c == GoblinSkin && p.z > 12.4f && p.y > 2.6f && p.y < 3.9f + ax * 0.22f && ax < 4.2f) return p.z > 14.2f ? (uint8_t)0 : (uint8_t)Black;   // grin, cut in
+        return c;
+    });
+    for (float x = 12.0f; x <= 18.01f; x += 1.2f) head.ellipsoid(vec3(x, 3.9f + std::abs(x - 15) * 0.2f, 14.3f), vec3(0.45f, 0.7f, 0.4f), std::abs(x - 15) < 0.3f ? Bone : White);   // teeth
+    for (float t = 0; t <= 1.001f; t += 0.1f) head.ellipsoid(vec3(15, 13.6f + 2.2f * std::sin(t * 3.14f), 11.5f - 10.f * t), vec3(0.9f, 2.0f, 1.4f), Hair);   // crest of hair
+    head.limb(vec3(27.6f, 9.0f, 5.4f), vec3(27.6f, 7.2f, 5.4f), 0.7f, 0.7f, Gold);       // earring
+
+    VoxelModel arm(9, 27, 9, vec3(4.5f, 23, 4.5f));
+    arm.ellipsoid(vec3(4.5f, 23, 4.5f), vec3(2.9f, 2.8f, 2.9f), GoblinSkin);             // shoulder ball
+    arm.limb(vec3(4.5f, 22, 4.5f), vec3(4.5f, 13, 4.2f), 2.2f, 1.7f, GoblinSkin);
+    arm.ellipsoid(vec3(4.5f, 12.6f, 3.9f), vec3(1.9f, 1.8f, 2.0f), GoblinDark);          // elbow
+    arm.limb(vec3(4.5f, 12.4f, 4.2f), vec3(4.5f, 4.6f, 4.8f), 1.8f, 1.5f, GoblinSkin);
+    arm.limb(vec3(4.5f, 8.6f, 4.5f), vec3(4.5f, 5.4f, 4.8f), 2.1f, 1.9f, Leather);       // bracer
+    arm.paintAt([](vec3 p, uint8_t c) -> uint8_t { return c == Leather && std::fmod(p.y, 1.3f) < 0.4f ? (uint8_t)LeatherDark : c; });
+    hand(arm, vec3(4.5f, 5.0f, 4.8f), 1.45f, GoblinSkin, GoblinDark);   // big hand
+    int salt = 0;
+    for (VoxelModel* m : { &leg, &torso, &head, &arm }) {                                // darker patches and paler undersides in the hide
+        ++salt;
+        m->paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+            if (c != GoblinSkin) return c;
+            vec3 q = p * 0.33f + vec3(salt * 17.f);
+            float nz = noise::fbm3(q.x, q.y, q.z, 3);
+            return nz > 0.2f ? (uint8_t)GoblinDark : c;
+        });
+    }
+    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
+    VoxelModel::buildRes = keep;
 }
 
 void goblin(Renderer& r, ActorDef& d) {
@@ -340,7 +822,8 @@ void goblin(Renderer& r, ActorDef& d) {
     sc.set(4, 14, 0, 0); sc.set(6, 22, 0, 0); sc.set(5, 18, 0, Rust);                     // notched edge
     sc.box(1, 2, 0, 2, 2, 1, ClothRed); sc.box(1, 5, 0, 2, 5, 1, ClothRed); sc.box(0, 0, 0, 3, 0, 1, Iron);   // grip wrap, pommel
 
-    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
+    if (g_smoothMesher) goblinSculpt(r, d);
+    else { d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh()); }
     d.weapon = r.addMesh(sc.mesh());
     d.hipX = 4 * V; d.legLen = 20 * V; d.shoulderX = 10 * V; d.shoulderY = 35 * V; d.neckY = 37 * V; d.armLen = 23 * V;
     d.radius = 0.28f; d.height = 1.3f; d.speed = 3.3f; d.maxHp = 60;
@@ -572,7 +1055,8 @@ void troll(Renderer& r, ActorDef& d) {
     club.paint([](int x, int y, int z, uint8_t c) -> uint8_t { return c != 0 && (y == 46 || y == 47 || y == 68 || y == 69) && c != Iron ? (uint8_t)Rope : c; });   // rope bindings
     club.box(8, 82, 8, 9, 83, 9, Bone);
 
-    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
+    if (g_smoothMesher) trollSculpt(r, d);
+    else { d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh()); }
     d.weapon = r.addMesh(club.mesh());
     d.hipX = 10 * V; d.legLen = 43 * V; d.shoulderX = 26 * V; d.shoulderY = 82 * V; d.neckY = 87 * V; d.armLen = 54 * V;
     d.radius = 0.6f; d.height = 2.7f; d.speed = 2.3f; d.maxHp = 320;
@@ -812,7 +1296,8 @@ void wizard(Renderer& r, ActorDef& d) {
     arm.box(1, 26, 1, 7, 26, 7, Gold);
     arm.set(4, 1, 6, Gold);                                                                                   // a ring
 
-    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
+    if (g_smoothMesher) wizardSculpt(r, d);
+    else { d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh()); }
     d.weapon = r.addMesh(makeStaff().mesh());
     d.hipX = 5.5f * V; d.legLen = 35 * V; d.shoulderX = 14.5f * V; d.shoulderY = 58 * V; d.neckY = 62 * V; d.armLen = 29 * V;
     d.radius = 0.3f; d.height = 1.85f; d.speed = 4.2f; d.maxHp = 80;
@@ -881,7 +1366,8 @@ void thief(Renderer& r, ActorDef& d) {
     arm.box(2, 0, 2, 4, 3, 4, LeatherDark); arm.set(2, 0, 5, LeatherDark); arm.set(4, 0, 5, LeatherDark);
     arm.box(0, 24, 0, 6, 24, 6, LeatherDark); arm.set(3, 26, 6, Gold);
 
-    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
+    if (g_smoothMesher) thiefSculpt(r, d);
+    else { d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh()); }
     int dagger = r.addMesh(makeDagger().mesh());
     d.weapon = dagger; d.offItem = dagger; d.offhand = r.addMesh(makeBow().mesh());
     d.hipX = 3.5f * V; d.legLen = 34 * V; d.shoulderX = 10.5f * V; d.shoulderY = 55 * V; d.neckY = 59 * V; d.armLen = 28 * V;
@@ -961,7 +1447,8 @@ void priest(Renderer& r, ActorDef& d) {
     arm.box(5, 5, 1, 5, 10, 1, Gold);
     arm.box(4, 18, 9, 6, 23, 9, Linen); arm.box(5, 19, 10, 5, 22, 10, Gold); arm.box(4, 21, 10, 6, 21, 10, Gold);   // white badge with a cross
 
-    d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
+    if (g_smoothMesher) knightSculpt(r, d, true);
+    else { d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh()); }
     d.weapon = r.addMesh(makeHammer().mesh()); d.offItem = r.addMesh(makeShield().mesh());
     d.hipX = 5 * V; d.legLen = 35 * V; d.shoulderX = 15.5f * V; d.shoulderY = 58 * V; d.neckY = 62 * V; d.armLen = 29 * V;
     d.radius = 0.32f; d.height = 1.88f; d.speed = 3.9f; d.maxHp = 140;
