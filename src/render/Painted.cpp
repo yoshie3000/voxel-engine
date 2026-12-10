@@ -11,6 +11,9 @@
 #include <fstream>
 #include <sstream>
 #include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
@@ -578,117 +581,216 @@ bool PaintedWorld::init(const std::string& dir) {
     return true;
 }
 
-void PaintedWorld::build(const VoxelWorld& world, vec3 c) {
-    auto t0 = std::chrono::steady_clock::now();
-    center = c;
-    // The near ring is a square of far chunks (6.4 m), so the two rings meet on chunk faces.
-    const int FARC = 4;                                       // coarse cells per far chunk side
-    ivec3 cc = ivec3(floor(c / (COARSE_VOX * VOXEL_SIZE)));   // coarse cell of the centre
-    ivec2 fc(cc.x >> 2, cc.z >> 2);                           // far chunk column of the centre
-    int nearN = std::max(1, (int)std::lround(nearRadius / 6.4f)), farN = std::max(nearN, (int)std::lround(farRadius / 6.4f));
-    const int GROUP = 2;                                      // near groups: 2 x 2 far chunk columns (12.8 m)
-    struct Job { bool nearRing; ivec2 col; int span; };       // col in far chunk columns
-    std::vector<Job> jobs;
-    for (int z = -nearN; z < nearN; z += GROUP) for (int x = -nearN; x < nearN; x += GROUP) jobs.push_back({ true, fc + ivec2(x, z), GROUP });
-    const int FG = 8;                                         // far groups: 8 x 8 far chunk columns (51 m)
-    for (int z = -farN; z < farN; z += FG) for (int x = -farN; x < farN; x += FG) jobs.push_back({ false, fc + ivec2(x, z), FG });
-    std::vector<MeshOut> outs(jobs.size());
-    std::atomic<size_t> next{0}, done{0};
-    auto uniform27 = [&](ivec3 a, ivec3 b) {      // every coarse cell in [a-1, b+1) open, or every one solid
-        bool anyOpen = false, anySolid = false;
-        for (int z = a.z - 1; z <= b.z; ++z) for (int y = a.y - 1; y <= b.y; ++y) for (int x = a.x - 1; x <= b.x; ++x) {
-            if (y < 0) { anySolid = true; if (anyOpen) return false; continue; }
-            if (x < 0 || y < 0 || z < 0 || x >= world.cdim.x || y >= world.cdim.y || z >= world.cdim.z) { anyOpen = true; continue; }
-            uint32_t e = world.coarse[world.coarseIndex(x, y, z)];
-            if (entryEmpty(e)) anyOpen = true; else if (e & SOLID_BIT) anySolid = true; else return false;
-            if (anyOpen && anySolid) return false;
+// ------------------------------------------------------------------------------------------------
+// groups: meshed on worker threads, swapped in on the main thread
+// ------------------------------------------------------------------------------------------------
+namespace {
+constexpr int FARC = 4;          // coarse cells per far chunk side (6.4 m)
+constexpr int GROUPC = 2;        // far chunks per group side (12.8 m)
+constexpr float GROUP_M = GROUPC * FARC * COARSE_VOX * VOXEL_SIZE;
+
+bool uniformCells(const VoxelWorld& world, ivec3 a, ivec3 b) {      // every coarse cell in [a-1, b+1) open, or every one solid
+    bool anyOpen = false, anySolid = false;
+    for (int z = a.z - 1; z <= b.z; ++z) for (int y = a.y - 1; y <= b.y; ++y) for (int x = a.x - 1; x <= b.x; ++x) {
+        if (y < 0) { anySolid = true; if (anyOpen) return false; continue; }
+        if (x < 0 || z < 0 || x >= world.cdim.x || y >= world.cdim.y || z >= world.cdim.z) { anyOpen = true; if (anySolid) return false; continue; }
+        uint32_t e = world.coarse[world.coarseIndex(x, y, z)];
+        if (entryEmpty(e)) anyOpen = true; else if (e & SOLID_BIT) anySolid = true; else return false;
+        if (anyOpen && anySolid) return false;
+    }
+    return true;
+}
+void meshGroup(const VoxelWorld& world, Scratch& S, ivec2 g, int level, float eyeY, MeshOut& out) {
+    for (int fz = 0; fz < GROUPC; ++fz) for (int fx = 0; fx < GROUPC; ++fx) {
+        ivec2 col(g.x * GROUPC + fx, g.y * GROUPC + fz);
+        if (level == 0) {
+            // one chunk per coarse cell, 5 cm cells
+            for (int cz = 0; cz < FARC; ++cz) for (int cx = 0; cx < FARC; ++cx) for (int cy = 0; cy < world.cdim.y; ++cy) {
+                ivec3 q(col.x * FARC + cx, cy, col.y * FARC + cz);
+                if (uniformCells(world, q, q + 1)) continue;
+                meshChunk(world, S, 2, q * NCORE, true, out);
+            }
+        } else {
+            // one chunk per 4 x 4 x 4 coarse cells, 20 cm cells
+            for (int cy = 0; cy < world.cdim.y; cy += FARC) {
+                ivec3 q(col.x * FARC, cy, col.y * FARC);
+                if ((cy + FARC) * COARSE_VOX * VOXEL_SIZE < eyeY - 12.f) continue;     // far land deep underground is never seen from here
+                if (uniformCells(world, q, q + FARC)) continue;
+                meshChunk(world, S, 8, q * 8, false, out);
+            }
         }
-        return true;
-    };
-    auto work = [&]() {
+    }
+}
+}  // namespace
+
+struct PaintedJobs {
+    struct Job { ivec2 g; int level; uint32_t serial; float eyeY; bool urgent; };
+    struct Result { Job job; MeshOut mesh; };
+    std::mutex m; std::condition_variable cv;
+    std::vector<Job> queue; std::vector<Result> results;
+    ivec2 camG{0}; int inFlight = 0; bool stop = false;
+    std::vector<std::thread> threads;
+    const VoxelWorld* world = nullptr;
+    void start(const VoxelWorld* w) {
+        world = w;
+        unsigned n = std::max(1u, std::thread::hardware_concurrency() > 3 ? std::thread::hardware_concurrency() - 2 : 1u);
+        for (unsigned i = 0; i < n; ++i) threads.emplace_back([this]() { run(); });
+    }
+    void run() {
         Scratch S;
         for (;;) {
-            size_t j = next.fetch_add(1);
-            if (j >= jobs.size()) break;
-            const Job& job = jobs[j];
-            MeshOut& out = outs[j];
-            for (int fz = 0; fz < job.span; ++fz) for (int fx = 0; fx < job.span; ++fx) {
-                ivec2 col = job.col + ivec2(fx, fz);
-                bool inNear = col.x >= fc.x - nearN && col.x < fc.x + nearN && col.y >= fc.y - nearN && col.y < fc.y + nearN;
-                if (job.nearRing) {
-                    // one chunk per coarse cell, 5 cm cells
-                    for (int cz = 0; cz < FARC; ++cz) for (int cx = 0; cx < FARC; ++cx) for (int cy = 0; cy < world.cdim.y; ++cy) {
-                        ivec3 q(col.x * FARC + cx, cy, col.y * FARC + cz);
-                        if (uniform27(q, q + 1)) continue;
-                        meshChunk(world, S, 2, q * NCORE, true, out);
-                    }
-                } else if (!inNear) {
-                    // one chunk per 4 x 4 x 4 coarse cells, 20 cm cells
-                    for (int cy = 0; cy < world.cdim.y; cy += FARC) {
-                        ivec3 q(col.x * FARC, cy, col.y * FARC);
-                        if ((cy + FARC) * COARSE_VOX * VOXEL_SIZE < center.y - 12.f) continue;     // far land deep underground is never seen from here
-                        if (uniform27(q, q + FARC)) continue;
-                        meshChunk(world, S, 8, q * 8, false, out);
-                    }
+            Job job;
+            {
+                std::unique_lock<std::mutex> lk(m);
+                cv.wait(lk, [&]() { return stop || !queue.empty(); });
+                if (stop) return;
+                // edits first, then whatever is closest to the camera
+                size_t best = 0; int bestScore = 1 << 30;
+                for (size_t i = 0; i < queue.size(); ++i) {
+                    ivec2 d = abs(queue[i].g - camG);
+                    int score = std::max(d.x, d.y) - (queue[i].urgent ? 1000 : 0);
+                    if (score < bestScore) { bestScore = score; best = i; }
                 }
+                job = queue[best]; queue[best] = queue.back(); queue.pop_back();
+                ++inFlight;
             }
-            done.fetch_add(1);
+            Result r; r.job = job;
+            meshGroup(*world, S, job.g, job.level, job.eyeY, r.mesh);
+            { std::lock_guard<std::mutex> lk(m); results.push_back(std::move(r)); --inFlight; }
         }
-    };
-    unsigned nt = std::max(1u, std::thread::hardware_concurrency());
-    std::vector<std::thread> pool;
-    for (unsigned i = 0; i < nt; ++i) pool.emplace_back(work);
-    for (auto& t : pool) t.join();
+    }
+    ~PaintedJobs() {
+        { std::lock_guard<std::mutex> lk(m); stop = true; }
+        cv.notify_all();
+        for (auto& t : threads) t.join();
+    }
+};
 
-    builtTris = 0; builtCards = 0;
-    if (getenv("VX_PAINT_STATS")) {
-        std::vector<size_t> band(64, 0), kinds(8, 0);
-        for (size_t j = 0; j < jobs.size(); ++j) { if (jobs[j].nearRing) continue; const MeshOut& o = outs[j]; for (size_t i = 0; i + 2 < o.idx.size(); i += 3) { const PVert& v = o.v[o.idx[i]]; band[std::min(63, std::max(0, (int)(v.y / 4)))]++; kinds[v.kind & 7]++; } }
-        for (int i = 0; i < 64; ++i) if (band[i]) printf("  y %3d-%3d m: %.2f M\n", i * 4, i * 4 + 4, band[i] / 1e6);
-        for (int i = 0; i < 8; ++i) printf("  kind %d: %.2f M\n", i, kinds[i] / 1e6);
-    }
-    for (size_t j = 0; j < jobs.size(); ++j) {
-        MeshOut& o = outs[j];
-        if (o.idx.empty() && o.cidx.empty()) continue;
-        Group g; g.mn = o.mn; g.mx = o.mx; g.nearRing = jobs[j].nearRing;
-        if (!o.idx.empty()) {
-            glGenVertexArrays(1, &g.vao); glBindVertexArray(g.vao);
-            glGenBuffers(1, &g.vbo); glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
-            glBufferData(GL_ARRAY_BUFFER, o.v.size() * sizeof(PVert), o.v.data(), GL_STATIC_DRAW);
-            glGenBuffers(1, &g.ibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.ibo);
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, o.idx.size() * 4, o.idx.data(), GL_STATIC_DRAW);
-            glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(PVert), (void*)0);
-            glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(PVert), (void*)12);
-            glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(PVert), (void*)16);
-            g.count = (GLsizei)o.idx.size(); builtTris += o.idx.size() / 3;
-        }
-        if (!o.cidx.empty()) {
-            glGenVertexArrays(1, &g.cvao); glBindVertexArray(g.cvao);
-            glGenBuffers(1, &g.cvbo); glBindBuffer(GL_ARRAY_BUFFER, g.cvbo);
-            glBufferData(GL_ARRAY_BUFFER, o.cv.size() * sizeof(CVert), o.cv.data(), GL_STATIC_DRAW);
-            glGenBuffers(1, &g.cibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.cibo);
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, o.cidx.size() * 4, o.cidx.data(), GL_STATIC_DRAW);
-            glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(CVert), (void*)0);
-            glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(CVert), (void*)12);
-            glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(CVert), (void*)16);
-            glEnableVertexAttribArray(3); glVertexAttribPointer(3, 2, GL_UNSIGNED_SHORT, GL_TRUE, sizeof(CVert), (void*)20);
-            g.ccount = (GLsizei)o.cidx.size(); builtCards += o.cidx.size() / 6;
-        }
-        groups.push_back(g);
-        o = MeshOut();
-    }
-    glBindVertexArray(0);
-    shadowSun = vec3(0);
+PaintedWorld::~PaintedWorld() { delete jobs; }
+
+void PaintedWorld::freeGroup(Group& g) {
+    if (g.vao) { glDeleteVertexArrays(1, &g.vao); glDeleteBuffers(1, &g.vbo); glDeleteBuffers(1, &g.ibo); }
+    if (g.cvao) { glDeleteVertexArrays(1, &g.cvao); glDeleteBuffers(1, &g.cvbo); glDeleteBuffers(1, &g.cibo); }
+    builtTris -= g.count / 3; builtCards -= g.ccount / 6;
+    g.vao = g.vbo = g.ibo = g.cvao = g.cvbo = g.cibo = 0; g.count = g.ccount = 0;
+}
+
+void PaintedWorld::build(VoxelWorld& w, vec3 c) {
+    auto t0 = std::chrono::steady_clock::now();
+    world = &w;
+    if (!jobs) { jobs = new PaintedJobs; jobs->start(world); }
+    world->paintMin = ivec3(1 << 30); world->paintMax = ivec3(-(1 << 30));
+    update(c, true);
     double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    printf("[painted] meshed %.0f m near (5 cm) and %.0f m far (20 cm) around (%.0f %.0f %.0f) in %.1fs: %.2f M triangles, %.0f k cards, %zu groups\n",
-           nearN * 6.4f, farN * 6.4f, c.x, c.y, c.z, sec, builtTris / 1e6, builtCards / 1e3, groups.size());
+    printf("[painted] meshed %.0f m near (5 cm) and %.0f m far (20 cm) around (%.0f %.0f %.0f) in %.1fs on %zu threads: %.2f M triangles, %.0f k cards, %zu groups\n",
+           nearRadius, farRadius, c.x, c.y, c.z, sec, jobs->threads.size(), builtTris / 1e6, builtCards / 1e3, groups.size());
     fflush(stdout);
+}
+
+void PaintedWorld::update(vec3 cam, bool wait) {
+    if (!world || !jobs) return;
+    center = cam;
+    ivec2 camG((int)std::floor(cam.x / GROUP_M), (int)std::floor(cam.z / GROUP_M));
+    int nearG = std::max(1, (int)std::lround(nearRadius / GROUP_M)), farG = std::max(nearG + 1, (int)std::lround(farRadius / GROUP_M));
+    ivec2 maxG((int)(world->dim.x * VOXEL_SIZE / GROUP_M), (int)(world->dim.z * VOXEL_SIZE / GROUP_M));
+    std::vector<PaintedJobs::Job> ask;
+    auto request = [&](Group& g, int level, bool urgent) { g.asked = level; ++g.serial; ask.push_back({ g.g, level, g.serial, cam.y, urgent }); };
+
+    // edits: the near groups the changed box touches are meshed again, ahead of everything else
+    if (world->paintMax.x >= world->paintMin.x) {
+        vec3 mn = vec3(world->paintMin) * VOXEL_SIZE - 0.45f, mx = vec3(world->paintMax + 1) * VOXEL_SIZE + 0.45f;
+        world->paintMin = ivec3(1 << 30); world->paintMax = ivec3(-(1 << 30));
+        for (Group& g : groups) {
+            vec2 lo = vec2(g.g) * GROUP_M, hi = lo + GROUP_M;
+            if (mx.x < lo.x || mn.x > hi.x || mx.z < lo.y || mn.z > hi.y) continue;
+            if (g.asked == 0) { request(g, 0, true); ++remeshed; }
+        }
+    }
+    // which groups should exist, and at which level (only when the camera enters another group)
+    bool entered = camG != lastG; lastG = camG;
+    for (size_t i = 0; entered && i < groups.size();) {
+        ivec2 d = abs(groups[i].g - camG);
+        if (std::max(d.x, d.y) > farG + 1) { freeGroup(groups[i]); groups[i] = groups.back(); groups.pop_back(); } else ++i;
+    }
+    for (int z = camG.y - farG; entered && z <= camG.y + farG; ++z) for (int x = camG.x - farG; x <= camG.x + farG; ++x) {
+        if (x < 0 || z < 0 || x > maxG.x || z > maxG.y) continue;
+        int d = std::max(std::abs(x - camG.x), std::abs(z - camG.y));
+        Group* g = nullptr;
+        for (Group& q : groups) if (q.g.x == x && q.g.y == z) { g = &q; break; }
+        if (!g) { groups.emplace_back(); g = &groups.back(); g->g = ivec2(x, z); }
+        // a group turns near at the near radius and stays near one group further out, so walking back and forth does not thrash
+        int want = d <= nearG ? 0 : (g->asked == 0 && d <= nearG + 1) ? 0 : 1;
+        if (g->asked != want) request(*g, want, false);
+    }
+    {
+        std::lock_guard<std::mutex> lk(jobs->m);
+        jobs->camG = camG;
+        for (const auto& a : ask) {
+            // a newer request for the same group replaces one still waiting
+            bool replaced = false;
+            for (auto& q : jobs->queue) if (q.g == a.g) { q = a; replaced = true; break; }
+            if (!replaced) jobs->queue.push_back(a);
+        }
+    }
+    if (!ask.empty()) jobs->cv.notify_all();
+
+    // take what is finished
+    uploadsThisFrame = 0;
+    for (;;) {
+        std::vector<PaintedJobs::Result> got;
+        bool idle;
+        {
+            std::lock_guard<std::mutex> lk(jobs->m);
+            size_t take = wait ? jobs->results.size() : std::min<size_t>(jobs->results.size(), 2);
+            for (size_t i = 0; i < take; ++i) got.push_back(std::move(jobs->results[i]));
+            jobs->results.erase(jobs->results.begin(), jobs->results.begin() + take);
+            pendingJobs = (int)(jobs->queue.size() + jobs->results.size()) + jobs->inFlight;
+            idle = pendingJobs == 0;
+        }
+        for (auto& r : got) {
+            Group* g = nullptr;
+            for (Group& q : groups) if (q.g == r.job.g) { g = &q; break; }
+            if (!g || g->serial != r.job.serial) continue;       // gone, or asked again since
+            MeshOut& o = r.mesh;
+            freeGroup(*g);
+            g->mn = o.mn; g->mx = o.mx; g->level = r.job.level;
+            if (!o.idx.empty()) {
+                glGenVertexArrays(1, &g->vao); glBindVertexArray(g->vao);
+                glGenBuffers(1, &g->vbo); glBindBuffer(GL_ARRAY_BUFFER, g->vbo);
+                glBufferData(GL_ARRAY_BUFFER, o.v.size() * sizeof(PVert), o.v.data(), GL_STATIC_DRAW);
+                glGenBuffers(1, &g->ibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g->ibo);
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, o.idx.size() * 4, o.idx.data(), GL_STATIC_DRAW);
+                glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(PVert), (void*)0);
+                glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(PVert), (void*)12);
+                glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(PVert), (void*)16);
+                g->count = (GLsizei)o.idx.size(); builtTris += o.idx.size() / 3;
+            }
+            if (!o.cidx.empty()) {
+                glGenVertexArrays(1, &g->cvao); glBindVertexArray(g->cvao);
+                glGenBuffers(1, &g->cvbo); glBindBuffer(GL_ARRAY_BUFFER, g->cvbo);
+                glBufferData(GL_ARRAY_BUFFER, o.cv.size() * sizeof(CVert), o.cv.data(), GL_STATIC_DRAW);
+                glGenBuffers(1, &g->cibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g->cibo);
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, o.cidx.size() * 4, o.cidx.data(), GL_STATIC_DRAW);
+                glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(CVert), (void*)0);
+                glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(CVert), (void*)12);
+                glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(CVert), (void*)16);
+                glEnableVertexAttribArray(3); glVertexAttribPointer(3, 2, GL_UNSIGNED_SHORT, GL_TRUE, sizeof(CVert), (void*)20);
+                g->ccount = (GLsizei)o.cidx.size(); builtCards += o.cidx.size() / 6;
+            }
+            ++uploadsThisFrame;
+            shadowStale = true;
+        }
+        glBindVertexArray(0);
+        if (!wait || idle) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
 }
 
 void PaintedWorld::renderShadow() {
     // one map over the near ring, looking down the sun
-    float R = nearRadius * 1.45f;
+    float R = nearRadius * 1.5f + 8.f;
     vec3 up = std::abs(look.sunDir.y) > 0.95f ? vec3(1, 0, 0) : vec3(0, 1, 0);
+    shadowCenter = center; shadowStale = false; shadowTime = glfwGetTime();
     mat4 view = lookAt(center + look.sunDir * 220.f, center, up);
     mat4 proj = ortho(-R, R, -R, R, 1.f, 440.f);
     mat4 vp = proj * view;
@@ -701,13 +803,13 @@ void PaintedWorld::renderShadow() {
     glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(2.0f, 4.0f);
     glUseProgram(progDepth);
     glUniformMatrix4fv(U(progDepth, "uViewProj"), 1, GL_FALSE, value_ptr(vp));
-    for (const Group& g : groups) if (g.nearRing && g.vao) { glBindVertexArray(g.vao); glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_INT, nullptr); }
+    for (const Group& g : groups) if (g.level == 0 && g.vao) { glBindVertexArray(g.vao); glDrawElements(GL_TRIANGLES, g.count, GL_UNSIGNED_INT, nullptr); }
     glUseProgram(progCardDepth);
     glUniformMatrix4fv(U(progCardDepth, "uViewProj"), 1, GL_FALSE, value_ptr(vp));
     glUniform1f(U(progCardDepth, "uTime"), 0.f);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, atlasTex);
     glUniform1i(U(progCardDepth, "uAtlas"), 0);
-    for (const Group& g : groups) if (g.nearRing && g.cvao) { glBindVertexArray(g.cvao); glDrawElements(GL_TRIANGLES, g.ccount, GL_UNSIGNED_INT, nullptr); }
+    for (const Group& g : groups) if (g.level == 0 && g.cvao) { glBindVertexArray(g.cvao); glDrawElements(GL_TRIANGLES, g.ccount, GL_UNSIGNED_INT, nullptr); }
     glDisable(GL_POLYGON_OFFSET_FILL);
     shadowSun = look.sunDir;
 }
@@ -743,7 +845,11 @@ void PaintedWorld::drawWorld(const FrameParams& p, const mat4& viewProj, GLuint 
     look.haze = p.fogColor; look.scatter = p.sunColor * 0.16f;
     look.hazeDensity = std::max(p.fogDensity * 2.2f, 0.007f);
     look.skyTop = p.skyColor; look.skyLow = p.horizonColor;
-    if (dot(shadowSun, look.sunDir) < 0.99999f) renderShadow();
+    update(p.camPos);
+    // the shadow map is drawn again when the sun moves, when the camera has left its middle, and (at most
+    // a few times a second) when the land under it changed
+    bool moved = distance(vec2(p.camPos.x, p.camPos.z), vec2(shadowCenter.x, shadowCenter.z)) > nearRadius * 0.2f;
+    if (dot(shadowSun, look.sunDir) < 0.99999f || ((moved || shadowStale) && glfwGetTime() - shadowTime > 0.25)) renderShadow();
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, w, h);
     glDisable(GL_BLEND);

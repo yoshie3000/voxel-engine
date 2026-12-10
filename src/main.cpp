@@ -173,20 +173,32 @@ int main(int argc, char** argv) {
             game.setCameraOverride(pose);
         }
         if (opt.paintBench > 0) {
-            // two slow turns on the spot at eye height; the first second is warm-up
-            static double tStart = t; static std::vector<float> ms; static double tris = 0, gpu = 0;
-            double e = t - tStart;
-            CamPose pose; pose.pos = start + vec3(0, opt.hasCam ? 0.f : 1.7f, 0); pose.yaw = (float)(e / opt.paintBench * 12.566); pose.pitch = -0.1f;
+            // first half: two slow turns on the spot at eye height; second half: a circle of 60 m flown at 9 m/s, 7 m up,
+            // which makes the meshes follow. The first second is warm-up.
+            static double tStart = t; static std::vector<float> ms[2]; static double tris = 0, gpu = 0; static int maxPending = 0; static size_t frames = 0;
+            double e = t - tStart, half = opt.paintBench * 0.5;
+            int phase = e < 1.0 + half ? 0 : 1;
+            CamPose pose;
+            vec3 eye = start + vec3(0, opt.hasCam ? 0.f : 1.7f, 0);
+            if (phase == 0) { pose.pos = eye; pose.yaw = (float)(e / half * 12.566); pose.pitch = -0.1f; }
+            else {
+                float a = (float)((e - 1.0 - half) * 9.0 / 30.0);
+                pose.pos = eye + vec3(30.f * std::sin(a), 7.f * std::min(1.f, a * 2.f), 30.f - 30.f * std::cos(a));
+                pose.yaw = a + 1.5708f; pose.pitch = -0.22f;
+            }
             game.setCameraOverride(pose);
-            if (e > 1.0) { ms.push_back(dt * 1000.f); tris += paintedWorld.drawnTris; gpu += renderer.gpuMs; }
-            if (e > 1.0 + opt.paintBench && !ms.empty()) {
-                std::vector<float> s2 = ms; std::sort(s2.begin(), s2.end());
-                double sum = 0; for (float m : ms) sum += m;
-                size_t n = ms.size(), worst1 = std::max<size_t>(1, n / 100);
-                double low = 0; for (size_t i = n - worst1; i < n; ++i) low += s2[i];
-                printf("[paint-bench] %s, %dx%d internal, %s\n  %zu frames: %.1f fps average, 1%% low %.1f fps, slowest frame %.1f ms, GPU %.2f ms average\n  %.2f M triangles drawn per frame (%.2f M built, %.0f k cards)\n",
-                       renderer.gpuName.c_str(), renderer.renderW, renderer.renderH, fbSizeString(window).c_str(), n, 1000.0 * n / sum, 1000.0 / (low / worst1), s2[n - 1], gpu / n,
-                       tris / n / 1e6, paintedWorld.builtTris / 1e6, paintedWorld.builtCards / 1e3);
+            if (e > 1.0) { ms[phase].push_back(dt * 1000.f); tris += paintedWorld.drawnTris; gpu += renderer.gpuMs; maxPending = std::max(maxPending, paintedWorld.pendingJobs); ++frames; }
+            if (e > 1.0 + opt.paintBench && !ms[0].empty() && !ms[1].empty()) {
+                printf("[paint-bench] %s, %dx%d internal, %s\n", renderer.gpuName.c_str(), renderer.renderW, renderer.renderH, fbSizeString(window).c_str());
+                for (int ph = 0; ph < 2; ++ph) {
+                    std::vector<float> s2 = ms[ph]; std::sort(s2.begin(), s2.end());
+                    double sum = 0; for (float m : s2) sum += m;
+                    size_t n = s2.size(), worst1 = std::max<size_t>(1, n / 100);
+                    double low = 0; for (size_t i = n - worst1; i < n; ++i) low += s2[i];
+                    printf("  %s: %zu frames, %.1f fps average, 1%% low %.1f fps, slowest frame %.1f ms\n", ph == 0 ? "turning on the spot" : "flying a circle   ", n, 1000.0 * n / sum, 1000.0 / (low / worst1), s2[n - 1]);
+                }
+                printf("  GPU %.2f ms average, %.2f M triangles drawn per frame (%.2f M built, %.0f k cards), most groups waiting at once %d, groups meshed again after edits %zu\n",
+                       gpu / frames, tris / frames / 1e6, paintedWorld.builtTris / 1e6, paintedWorld.builtCards / 1e3, maxPending, paintedWorld.remeshed);
                 fflush(stdout);
                 break;
             }

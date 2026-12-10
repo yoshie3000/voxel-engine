@@ -21,11 +21,22 @@ know which renderer is on. The ray tracer remains the default.
   sunlit air, so trunks and crowns cut shafts into it. The final pass wobbles the image by a pixel or two
   along the brush texture, tone maps and grades.
 
+## Following the game (phase 1)
+
+The land is cut into squares of 12.8 m. Each is meshed whole on worker threads, near (5 cm cells with cards)
+within the near radius or far (20 cm cells) out to the far radius, and swapped in when ready (two uploads a
+frame), so the old mesh stays until its replacement arrives. Squares are re-requested when the camera enters
+another square, with one square of hysteresis between near and far. `VoxelWorld::set` keeps a second edit
+box (`paintMin/paintMax`); near squares it touches are meshed again ahead of everything else, which is how
+cut grass, felled trees, fire and hammer blows show up. The shadow map is redrawn when the camera leaves its
+middle or the land under it changed, at most four times a second.
+
 ## What it does not do yet
 
-* The meshes are built once around the start. They do not follow the camera, paging, tree felling or fire.
 * Caves and interiors are not lit from the light volume, so underground is wrong.
-* Heroes, creatures and particles are still the cube meshes, lit by the old entity shader.
+* Heroes, creatures, particles and falling bodies (a felled tree while it falls) are still the cube meshes.
+* An edit shows after its 12.8 m square is meshed again (a fraction of a second), not in the same frame.
+* Region paging does not trigger a re-mesh; far squares meshed before their region loaded keep the coarse form.
 * No level of detail between the two rings; the seam at the edge of the near ring is hidden only by haze.
 
 ## Flags
@@ -34,8 +45,7 @@ know which renderer is on. The ray tracer remains the default.
     --paint-radius N,F         meters meshed at 5 cm and at 20 cm (default 48,150)
     --sun AZ,EL                sun position in degrees
     --spawn X,Z,YAW            test hook: hero starts on the ground at X,Z
-    --paint-bench SEC          camera turns on the spot for SEC seconds, then prints frame rates
-    VX_PAINT_STATS=1           far-ring triangle counts by height and kind
+    --paint-bench SEC          camera turns on the spot, then flies a 60 m circle; prints frame rates for both
 
 A forest path on seed 1337: `--renderer painted --spawn 90,222,180 --hero wizard`.
 

@@ -22,27 +22,48 @@ struct PaintedLook {
     float hazeDensity = 0.007f;      // per meter
 };
 
+struct PaintedJobs;      // worker threads and their queues (Painted.cpp)
+
 class PaintedWorld {
 public:
     PaintedLook look;
     float nearRadius = 48.f, farRadius = 150.f;
+    ~PaintedWorld();
     bool init(const std::string& shaderDir);
-    void build(const VoxelWorld& world, glm::vec3 center);     // blocking, uses all cores
+    void build(VoxelWorld& world, glm::vec3 center);     // blocking: everything around the centre; later frames follow the camera
+    // Brings the meshes up to date with where the camera is and what was edited. Meshing runs on worker
+    // threads; this only hands out work and uploads what is finished (a few groups a frame).
+    void update(glm::vec3 camPos, bool wait = false);
     // Sky, land and cards into the bound framebuffer (colour + depth).
     void drawWorld(const FrameParams& p, const glm::mat4& viewProj, GLuint fbo, int w, int h, GLuint vaoEmpty);
     // Light shafts, paint wobble, tone mapping: scene texture to the window.
     void post(const FrameParams& p, const glm::mat4& viewProj, GLuint colorTex, GLuint depthTex, int rw, int rh, int fbW, int fbH, GLuint vaoEmpty);
     size_t builtTris = 0, builtCards = 0;
     double drawnTris = 0;
+    int pendingJobs = 0, uploadsThisFrame = 0; size_t remeshed = 0;
 
 private:
-    struct Group { GLuint vao = 0, vbo = 0, ibo = 0, cvao = 0, cvbo = 0, cibo = 0; GLsizei count = 0, ccount = 0; glm::vec3 mn{0}, mx{0}; bool nearRing = false; };
+    // The land is cut into squares of 12.8 m (2 x 2 far chunks). Each is meshed whole, near (5 cm cells with
+    // cards) or far (20 cm cells), and swapped when its replacement arrives, so nothing is ever missing.
+    struct Group {
+        GLuint vao = 0, vbo = 0, ibo = 0, cvao = 0, cvbo = 0, cibo = 0; GLsizei count = 0, ccount = 0;
+        glm::vec3 mn{0}, mx{0};
+        glm::ivec2 g{0};
+        int level = -1;          // what is on the GPU: -1 nothing, 0 near, 1 far
+        int asked = -1;          // level of the newest request
+        uint32_t serial = 0;     // newest request; older results are dropped
+    };
     std::vector<Group> groups;
+    PaintedJobs* jobs = nullptr;
+    VoxelWorld* world = nullptr;
+    void freeGroup(Group& g);
     GLuint progLand = 0, progCard = 0, progSky = 0, progDepth = 0, progCardDepth = 0, progShaft = 0, progPost = 0;
     GLuint brushTex = 0, atlasTex = 0;
     GLuint shadowFbo = 0, shadowTex = 0; int shadowSize = 4096;
     GLuint shaftFbo = 0, shaftTex = 0; int shaftW = 0, shaftH = 0;
-    glm::mat4 shadowMat{1}; glm::vec3 shadowSun{0}; glm::vec3 center{0};
+    glm::mat4 shadowMat{1}; glm::vec3 shadowSun{0}; glm::vec3 center{0}, shadowCenter{0};
+    bool shadowStale = true; double shadowTime = -1;
+    glm::ivec2 lastG{1 << 30};
     void renderShadow();
     void setLook(GLuint prog, const FrameParams& p, const glm::mat4& viewProj);
 };
