@@ -801,7 +801,7 @@ void paintedModelMesh(const VoxelModel& m, MeshData& md) {
             vec3 n = dot(n0[i], n0[i]) > 0 ? normalize(n0[i]) : vec3(0, 1, 0);
             int t = 0;
             for (; t < 12; ++t) { ivec3 c = ivec3(floor(pos[i] - n * (0.6f + (float)t))); if (!m.getFine(c.x, c.y, c.z)) break; }
-            lim[i] = clamp(0.22f * (float)t, 0.35f, 2.2f);
+            lim[i] = t <= 2 ? 0.2f : clamp(0.22f * (float)t, 0.35f, 2.2f);     // sheets and rods one or two voxels thick barely move, or their edges fray
         }
     }
     for (int it = 0; it < 14; ++it) {
@@ -838,7 +838,7 @@ void paintedModelMesh(const VoxelModel& m, MeshData& md) {
         ivec3 s = ivec3(floor(pos[i] + n * 2.5f));
         int solid = 0, all = 0;
         for (int dz = -2; dz <= 2; ++dz) for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) { if (dx * dx + dy * dy + dz * dz > 6) continue; ++all; solid += m.getFine(s.x + dx, s.y + dy, s.z + dz) != 0; }
-        float ao = clamp(1.f - 2.2f * (float)solid / (float)all, 0.f, 1.f);
+        float ao = clamp(1.15f - 1.5f * (float)solid / (float)all, 0.f, 1.f);
         PVert& pv = out[i];
         vec3 w = (pos[i] - fp) * vs;
         pv.x = w.x; pv.y = w.y; pv.z = w.z;

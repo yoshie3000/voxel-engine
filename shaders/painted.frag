@@ -19,7 +19,7 @@ vec3 figure(vec3 n, vec3 p) {
     vec3 alb = vCol * v;
     float ndl = dot(n, uSunDir);
     float sh = sunShadow(p + n * 0.05, 2.0);
-    float edge = ndl + (b.b - 0.5) * 0.10 + (vAO - 0.7) * 0.25;
+    float edge = ndl + (b.b - 0.5) * 0.05;
     float lit = smoothstep(0.02, 0.12, edge) * sh;
     float hi = smoothstep(0.62, 0.70, edge) * sh;
     float ao = 0.45 + 0.55 * vAO;
