@@ -165,6 +165,7 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
         dirtyBricks.push_back(b);
         ++editVersion;
         editMin = glm::min(editMin, glm::ivec3(x, y, z)); editMax = glm::max(editMax, glm::ivec3(x, y, z));
+        paintMin = glm::min(paintMin, glm::ivec3(x, y, z)); paintMax = glm::max(paintMax, glm::ivec3(x, y, z));
     }
 }
 

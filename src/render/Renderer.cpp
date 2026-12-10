@@ -204,6 +204,7 @@ void Renderer::createBrickBuffers(const VoxelWorld& world, size_t capacity) {
 void Renderer::uploadWorld(const VoxelWorld& world) {
     coarseDim = world.cdim;
     worldDim = vec3(world.dim);
+    if (skipWorldUploads) return;
     makeTbo(coarseBuf, coarseTex, world.coarse.size() * 4, world.coarse.data());
     pageCapacity = world.pageCap;
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
@@ -217,6 +218,7 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
 }
 
 void Renderer::syncWorldEdits(VoxelWorld& world) {
+    if (skipWorldUploads) { world.clearDirty(); return; }
     if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.uploadRuns.empty()) return;
     noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
@@ -378,7 +380,22 @@ int Renderer::addMesh(const MeshData& md) {
     return (int)meshes.size() - 1;
 }
 
+int Renderer::addPaintedBody(const PaintedBodyData& d) {
+    Mesh m{};
+    m.lod = -1; m.voxelsPerMeter = 40.f;
+    m.paintedBody = painted ? painted->addBody(d) : -1;
+    if (!freeMeshes.empty()) { int id = freeMeshes.back(); freeMeshes.pop_back(); meshes[id] = m; return id; }
+    meshes.push_back(m);
+    return (int)meshes.size() - 1;
+}
+
 void Renderer::freeMesh(int id) {
+    if (id >= 0 && id < (int)meshes.size() && meshes[id].paintedBody >= 0) {
+        if (painted) painted->freeBody(meshes[id].paintedBody);
+        meshes[id] = Mesh{};
+        freeMeshes.push_back(id);
+        return;
+    }
     if (id < 0 || id >= (int)meshes.size() || !meshes[id].vao) return;
     glDeleteVertexArrays(1, &meshes[id].vao);
     glDeleteBuffers(1, &meshes[id].vbo);
@@ -501,7 +518,8 @@ void Renderer::beginFrame(const FrameParams& p) {
     glUniformMatrix4fv(U(progTrace, "uInvViewProj"), 1, GL_FALSE, value_ptr(inv));
     glUniform1i(U(progTrace, "uDebug"), p.debugMode);
     glBindVertexArray(vaoEmpty);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (painted) painted->drawWorld(p, viewProj, fbo, renderW, renderH, vaoEmpty);
+    else glDrawArrays(GL_TRIANGLES, 0, 3);
     glEndQuery(GL_TIME_ELAPSED);
     glBeginQuery(GL_TIME_ELAPSED, queries2[qi]);
 
@@ -515,6 +533,7 @@ void Renderer::beginFrame(const FrameParams& p) {
 }
 
 void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
+    if (painted && mesh >= 0 && mesh < (int)meshes.size() && meshes[mesh].paintedBody >= 0) { painted->drawBody(meshes[mesh].paintedBody, model); frameTris += 0; return; }
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
     if (cur.variant & 2048) { drawMeshDepth(mesh, model); return; }   // cost experiment: geometry only, nothing shaded
     if (drawCoarse && meshes[mesh].lod >= 0) mesh = meshes[mesh].lod;
@@ -562,14 +581,17 @@ void Renderer::endFrame(int fbW, int fbH) {
     glViewport(0, 0, fbW, fbH);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
-    glUseProgram(progPost);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, colorTex);
-    glUniform1i(U(progPost, "uScene"), 0);
-    glUniform1f(U(progPost, "uExposure"), cur.exposure);
-    glUniform1f(U(progPost, "uDamage"), cur.damage);
-    glBindVertexArray(vaoEmpty);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (painted) painted->post(cur, viewProj, colorTex, depthTex, renderW, renderH, fbW, fbH, vaoEmpty);
+    else {
+        glUseProgram(progPost);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, colorTex);
+        glUniform1i(U(progPost, "uScene"), 0);
+        glUniform1f(U(progPost, "uExposure"), cur.exposure);
+        glUniform1f(U(progPost, "uDamage"), cur.damage);
+        glBindVertexArray(vaoEmpty);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
     glEndQuery(GL_TIME_ELAPSED);
     ++queryFrame;
     lastTris = frameTris; frameTris = 0;

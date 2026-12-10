@@ -154,6 +154,7 @@ public:
     bool structureGrew = false; // pages/bricks were appended
     uint32_t editVersion = 0;
     glm::ivec3 editMin{1 << 30}, editMax{-(1 << 30)};   // voxels changed since resetEditBox (for relighting)
+    glm::ivec3 paintMin{1 << 30}, paintMax{-(1 << 30)}; // the same box, kept for the painted renderer (it resets its own)
     void resetEditBox() { editMin = glm::ivec3(1 << 30); editMax = glm::ivec3(-(1 << 30)); }
     void clearDirty() { dirtyFine.clear(); dirtyBricks.clear(); dirtyPages.clear(); uploadRuns.clear(); coarseDirty = false; structureGrew = false; }
 
