@@ -62,3 +62,17 @@ Camera turning on the spot at `--spawn 90,222,180`, 20 s:
 7.9 M triangles are drawn per frame of 21.1 M built (493 k cards); meshing takes 2.8 s on the M4. There is
 no level of detail yet, so the triangle count is the first thing to cut. These numbers are from the first
 look test (autumn palette, thicker haze); the geometry is the same with the original colours.
+
+### Phase 1 (commit 4838f21, same Mac, `--paint-bench 40`, original colours, meshes following the camera)
+
+| | average | 1% low | slowest frame |
+| --- | --- | --- | --- |
+| turning on the spot | 112 fps | 87 to 93 fps | 11 to 18 ms |
+| flying a 60 m circle at 9 m/s | 92 fps | 59 to 66 fps | 16 to 35 ms |
+
+GPU 8.7 ms, 7.1 M triangles drawn per frame, 22 M built, up to 43 squares waiting to be meshed, peak
+footprint 5.5 GB (9.7 GB before the ray tracer's buffers were left off the GPU). Before the shadow map was
+spread over frames the circle had a 1% low of 20 fps. Felling a tree (`--chop`): 125 to 140 fps while
+chopping, 75 to 96 fps average with 90 to 120 ms worst frames while the tree falls; that run also wrote a
+15 MB screenshot every 0.45 s, so the worst frames are not yet attributed. The falling tree is the cube
+body, brighter than the painted crown it replaces, and its shadow disappears at the cut.
