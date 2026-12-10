@@ -43,7 +43,7 @@ static uint8_t toSrgb8(float v) { v = clamp(v, 0.f, 1.f); v = v <= 0.0031308f ? 
 // ------------------------------------------------------------------------------------------------
 // how each material is painted
 // ------------------------------------------------------------------------------------------------
-enum { K_PLAIN = 0, K_FLOOR = 1, K_BARK = 2, K_ROCK = 3, K_WATER = 4, K_PATH = 5, K_CROWN = 6, K_GRASS = 7, K_FIGURE = 8, K_METAL = 9 };
+enum { K_PLAIN = 0, K_FLOOR = 1, K_BARK = 2, K_ROCK = 3, K_WATER = 4, K_PATH = 5, K_CROWN = 6, K_GRASS = 7, K_FIGURE = 8, K_METAL = 9, K_SKIN = 10, K_CLOTH = 11 };
 enum { C_SOLID = 0, C_COVER = 1, C_CANOPY = 2, C_SKIP = 3 };
 struct Paint { vec3 col; uint8_t kind, cls; bool wood, flower; };
 
@@ -825,13 +825,16 @@ void paintedModelMesh(const VoxelModel& m, MeshData& md) {
     for (size_t i = 0; i < nv; ++i) {
         ivec3 c = corner[i];
         vec3 n = dot(nrm[i], nrm[i]) > 1e-12f ? normalize(nrm[i]) : vec3(0, 1, 0);
-        vec3 col(0); int k = 0, metal = 0;
+        vec3 col(0); int k = 0, metal = 0, skin = 0, cloth = 0;
         for (int dz = -1; dz <= 0; ++dz) for (int dy = -1; dy <= 0; ++dy) for (int dx = -1; dx <= 0; ++dx) {
             uint8_t v = m.getFine(c.x + dx, c.y + dy, c.z + dz);
             if (!v) continue;
             col += P[v].col; ++k;
             using namespace Mat;
-            metal += (v == Steel || v == SteelDark || v == SteelLight || v == Chain || v == Gold || v == GoldDark || v == Iron || v == Gem);
+            metal += (v == Steel || v == SteelDark || v == SteelLight || v == Chain || v == Gold || v == GoldDark || v == Iron || v == Gem || v == Brass || v == Rust);
+            skin += (v == Skin || v == SkinDark || v == GoblinSkin || v == GoblinDark || v == TrollSkin || v == TrollDark || v == Tongue || v == BatWing || v == BatWingDark);
+            cloth += (v == ClothRed || v == ClothRedDark || v == ClothBlue || v == ClothBlueDark || v == ClothPurple || v == ClothPurpleDark || v == ClothGreen || v == ClothGreenDark
+                      || v == Linen || v == LinenDark || v == Hair || v == HairRed || v == HairRedDark || v == BatFur || v == BatFurDark || v == ArrowFletch);
         }
         col /= (float)std::max(k, 1);
         // shade of the hollows: how much of the model sits in front of this point
@@ -844,7 +847,7 @@ void paintedModelMesh(const VoxelModel& m, MeshData& md) {
         pv.x = w.x; pv.y = w.y; pv.z = w.z;
         pv.nx = (int8_t)(n.x * 127.f); pv.ny = (int8_t)(n.y * 127.f); pv.nz = (int8_t)(n.z * 127.f); pv.ao = (int8_t)(ao * 127.f);
         pv.r = toSrgb8(col.r); pv.g = toSrgb8(col.g); pv.b = toSrgb8(col.b);
-        pv.kind = (uint8_t)(metal * 2 > k ? K_METAL : K_FIGURE);
+        pv.kind = (uint8_t)(metal * 2 > k ? K_METAL : skin * 2 > k ? K_SKIN : cloth * 2 > k ? K_CLOTH : K_FIGURE);
     }
     md.smoothVerts.resize(nv * sizeof(PVert)); memcpy(md.smoothVerts.data(), out.data(), md.smoothVerts.size());
     md.smoothIdx.reserve(quads.size() / 4 * 6);

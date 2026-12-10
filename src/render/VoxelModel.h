@@ -54,9 +54,20 @@ struct VoxelModel {
         for (int k = 0; k < res; ++k) for (int j = 0; j < res; ++j) for (int i = 0; i < res; ++i)
             v[x * res + i + fdim.x * (y * res + j + fdim.y * (z * res + k))] = m;
     }
-    // inclusive box
+    // inclusive box. With `organic` set (the painted renderer), a box at least three cells thick is filled as a
+    // rounded form instead: a long box becomes a limb, a wide one a cushion. Thin plates and details stay as they are.
+    static bool organic;
     void box(int x0, int y0, int z0, int x1, int y1, int z1, uint8_t m) {
-        for (int z = z0; z <= z1; ++z) for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) set(x, y, z, m);
+        glm::vec3 h = glm::vec3(x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1) * 0.5f;
+        float mn = std::min(h.x, std::min(h.y, h.z));
+        if (!organic || !m || mn < 1.5f) { for (int z = z0; z <= z1; ++z) for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) set(x, y, z, m); return; }
+        const float r = mn * 0.9f;
+        glm::vec3 c = glm::vec3(x0, y0, z0) + h;
+        for (int z = z0 * res; z < (z1 + 1) * res; ++z) for (int y = y0 * res; y < (y1 + 1) * res; ++y) for (int x = x0 * res; x < (x1 + 1) * res; ++x) {
+            glm::vec3 q = glm::abs(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f) / (float)res - c) - (h - r);
+            glm::vec3 o = glm::max(q, glm::vec3(0));
+            if (glm::dot(o, o) <= r * r) setFine(x, y, z, m);
+        }
     }
     void ellipsoid(glm::vec3 c, glm::vec3 r, uint8_t m) {
         glm::vec3 fc = c * (float)res, fr = r * (float)res;

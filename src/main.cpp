@@ -130,6 +130,7 @@ int main(int argc, char** argv) {
         paintedWorld.nearRadius = opt.paintNear; paintedWorld.farRadius = opt.paintFar;
         renderer.painted = &paintedWorld;
         g_smoothMesher = paintedModelMesh;
+        VoxelModel::organic = true;
     }
     Game game;
     game.init(window, &world, &info, &lightVol, &renderer, opt, &stream, &lightStore);

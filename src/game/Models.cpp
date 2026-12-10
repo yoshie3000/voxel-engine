@@ -42,6 +42,42 @@ void quiver(VoxelModel& m, int x0, int y0, int z0, int len) {
     }
 }
 
+VoxelModel makeSwordSculpt() {
+    const int keep = VoxelModel::buildRes; VoxelModel::buildRes = 4;
+    VoxelModel m(15, 62, 5, vec3(7.5f, 6, 2.5f));
+    const vec3 flat(1, 1, 0.26f);
+    m.limb(vec3(7.5f, 12, 2.5f), vec3(7.5f, 50, 2.5f), 2.5f, 2.1f, Steel, flat);          // blade, a flattened diamond
+    m.limb(vec3(7.5f, 50, 2.5f), vec3(7.5f, 60.5f, 2.5f), 2.1f, 0.3f, Steel, flat);       // point
+    m.paintAt([](vec3 p, uint8_t c) -> uint8_t {
+        float ax = std::abs(p.x - 7.5f);
+        if (ax < 0.55f && p.y > 14 && p.y < 47) return SteelDark;                         // fuller
+        if (ax > 1.7f - std::max(0.f, p.y - 50) * 0.17f) return SteelLight;               // honed edges
+        return c;
+    });
+    m.limb(vec3(1.2f, 11.2f, 2.5f), vec3(13.8f, 11.2f, 2.5f), 0.95f, 0.95f, Gold);        // guard
+    m.ellipsoid(vec3(1.0f, 10.6f, 2.5f), vec3(1.1f), GoldDark); m.ellipsoid(vec3(14.0f, 10.6f, 2.5f), vec3(1.1f), GoldDark);
+    m.ellipsoid(vec3(7.5f, 11.2f, 2.5f), vec3(1.7f, 1.5f, 1.5f), Gold);
+    m.limb(vec3(7.5f, 10, 2.5f), vec3(7.5f, 3, 2.5f), 1.05f, 1.0f, Leather);              // grip
+    m.paintAt([](vec3 p, uint8_t c) -> uint8_t { return c == Leather && std::fmod(p.y + p.x * 0.5f, 1.6f) < 0.55f ? (uint8_t)LeatherDark : c; });
+    m.ellipsoid(vec3(7.5f, 1.6f, 2.5f), vec3(1.6f, 1.6f, 1.5f), Gold);                    // pommel
+    m.ellipsoid(vec3(7.5f, 1.6f, 3.8f), vec3(0.6f), Gem); m.ellipsoid(vec3(7.5f, 1.6f, 1.2f), vec3(0.6f), Gem);
+    VoxelModel::buildRes = keep;
+    return m;
+}
+
+VoxelModel makeBowSculpt() {
+    const int keep = VoxelModel::buildRes; VoxelModel::buildRes = 4;
+    VoxelModel m(3, 60, 14, vec3(1.5f, 30, 11.5f));
+    auto at = [](float y) { float t = (y - 30.f) / 29.5f; return vec3(1.5f, y, 1.5f + 10.f * (1.f - t * t)); };
+    for (float y = 0.6f; y < 59.f; y += 0.5f) {
+        float k = std::abs(y - 30.f) / 30.f;
+        m.limb(at(y), at(y + 0.5f), 0.95f - 0.5f * k, 0.95f - 0.5f * k, std::abs(y - 30.f) < 5 ? Leather : (k > 0.93f ? Bone : BowWood), vec3(1.25f, 1, 1));
+    }
+    m.limb(at(0.8f), at(59.2f), 0.2f, 0.2f, String);
+    VoxelModel::buildRes = keep;
+    return m;
+}
+
 VoxelModel makeSword() {
     VoxelModel m(15, 62, 3, vec3(7.5f, 6, 1.5f));
     m.box(6, 0, 0, 8, 2, 2, Gold);
@@ -144,8 +180,8 @@ void knightSculpt(Renderer& r, ActorDef& d) {
         const float ax = std::abs(p.x - 13);
         if (c == Steel && p.y > P + 26.2f) return Gold;                                   // gorget rim
         if (c == Steel && p.y > P + 4.5f && p.y < P + 7.5f) return Leather;               // belt
-        if (c == Steel && p.z > 11 && ax < 4.3f && p.y > P + 7.5f && p.y < P + 22.5f) {  // tabard on the breastplate
-            if (ax > 3.5f || p.y < P + 8.3f) return Gold;
+        if (c == Steel && p.z > 11 && ax < 4.3f && p.y > P + 2.5f && p.y < P + 22.5f) {  // tabard on the breastplate
+            if (ax > 3.5f) return Gold;
             if ((ax < 0.8f && p.y > P + 11 && p.y < P + 20.5f) || (std::abs(p.y - (P + 17)) < 0.8f && ax < 2.7f)) return Gold;
             return ClothRed;
         }
@@ -162,11 +198,11 @@ void knightSculpt(Renderer& r, ActorDef& d) {
         vec2 q = vec2(fx + 0.5f, fy + 0.5f) / 4.f;
         float down = (P + 24.f) - q.y;                                                    // cells below the shoulders
         if (down < 0 || q.y < 1.2f) continue;
-        float half = 7.6f + down * 0.07f, ax = q.x - 13;
+        float half = 9.4f + down * 0.05f, ax = q.x - 13;
         if (std::abs(ax) > half) continue;
         if (q.y < 2.2f + 0.5f * std::sin(q.x * 2.3f)) continue;                           // uneven hem
         float fold = std::sin(ax * 1.15f + down * 0.05f) * std::min(down * 0.09f, 1.1f);
-        float zc = 11 - 5.6f - std::min(down, 6.f) * 0.22f - down * 0.04f + fold * 0.8f + (1 - std::cos(ax / half * 1.5708f)) * 2.2f * std::max(0.f, 1 - down * 0.08f);
+        float zc = 11 - 5.6f - std::min(down, 6.f) * 0.22f - down * 0.04f + fold * 0.8f + (1 - std::cos(ax / half * 1.5708f)) * (3.4f * std::max(0.f, 1 - down * 0.07f) + 1.0f);
         uint8_t c = q.y < 3.1f + 0.5f * std::sin(q.x * 2.3f) ? Gold : (fold < -0.25f ? ClothBlueDark : ClothBlue);
         for (int k = -3; k <= 2; ++k) torso.setFine(fx, fy, (int)std::floor(zc * 4.f) + k, c);
     }
@@ -352,7 +388,7 @@ void knight(Renderer& r, ActorDef& d) {
 
     if (g_smoothMesher) knightSculpt(r, d);
     else { d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh()); }
-    d.weapon = r.addMesh(makeSword().mesh()); d.offhand = r.addMesh(makeBow().mesh());
+    d.weapon = r.addMesh((g_smoothMesher ? makeSwordSculpt() : makeSword()).mesh()); d.offhand = r.addMesh((g_smoothMesher ? makeBowSculpt() : makeBow()).mesh());
     d.hipX = 5 * V; d.legLen = 35 * V; d.shoulderX = 14.5f * V; d.shoulderY = 58 * V; d.neckY = 62 * V; d.armLen = 29 * V;
     d.radius = 0.3f; d.height = 1.85f; d.speed = 4.4f; d.maxHp = 100;
     d.meleeRange = 2.2f; d.meleeDamage = 34; d.attackTime = 0.42f; d.attackHit = 0.2f; d.attackCooldown = 0.05f;
@@ -429,6 +465,16 @@ void goblinSculpt(Renderer& r, ActorDef& d) {
     arm.paintAt([](vec3 p, uint8_t c) -> uint8_t { return c == Leather && std::fmod(p.y, 1.3f) < 0.4f ? (uint8_t)LeatherDark : c; });
     arm.limb(vec3(4.5f, 4.2f, 4.8f), vec3(4.5f, 1.8f, 5.2f), 1.8f, 2.1f, GoblinSkin, vec3(1, 1, 0.8f));   // big hand
     for (float x : { 3.0f, 4.5f, 6.0f }) { arm.limb(vec3(x, 1.6f, 5.6f), vec3(x, 0.4f, 6.6f), 0.6f, 0.4f, GoblinDark); }
+    int salt = 0;
+    for (VoxelModel* m : { &leg, &torso, &head, &arm }) {                                // darker patches and paler undersides in the hide
+        ++salt;
+        m->paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+            if (c != GoblinSkin) return c;
+            vec3 q = p * 0.33f + vec3(salt * 17.f);
+            float nz = noise::fbm3(q.x, q.y, q.z, 3);
+            return nz > 0.2f ? (uint8_t)GoblinDark : c;
+        });
+    }
     d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
     VoxelModel::buildRes = keep;
 }
