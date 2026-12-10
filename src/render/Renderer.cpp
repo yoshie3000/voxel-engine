@@ -325,33 +325,32 @@ void Renderer::updateLightBox(const LightVolume& lv, ivec3 c0, ivec3 size) {
     glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0);
 }
 
-void Renderer::uploadSunMap(const SunShadowMap& m) {
-    if (!sunTex) glGenTextures(1, &sunTex);
-    glBindTexture(GL_TEXTURE_2D, sunTex);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    sunSize = m.size;
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, m.size, m.size, 0, GL_RED, GL_FLOAT, m.depth.data());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    sunU = m.u; sunV = m.v; sunParams = glm::vec4(0, 0, m.top, 1.f / m.texel);
+void Renderer::setSunMap(int w, const SunShadowMap& m) {
+    if (!sunTex[w]) {
+        glGenTextures(1, &sunTex[w]);
+        glBindTexture(GL_TEXTURE_2D, sunTex[w]);
+        sunSize = m.size;
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, m.size, m.size, 0, GL_RED, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    }
+    sunU[w] = m.u; sunV[w] = m.v; sunParams[w] = glm::vec4(0, 0, m.top, 1.f / m.texel);
 }
 
-// A rectangle of texels (x0, y0, x1, y1 exclusive, unwrapped) of the toroidal shadow map.
-void Renderer::updateSunMap(const SunShadowMap& m, glm::ivec4 r) {
-    if (!sunTex || r.z <= r.x || r.w <= r.y) return;
+void Renderer::updateSunMap(int w, glm::ivec4 r, const float* data) {
+    if (!sunTex[w] || r.z <= r.x || r.w <= r.y) return;
     noteUpload("sunrows", (size_t)(r.z - r.x) * (r.w - r.y) * 4);
-    sunU = m.u; sunV = m.v; sunParams = glm::vec4(0, 0, m.top, 1.f / m.texel);
-    glBindTexture(GL_TEXTURE_2D, sunTex);
+    glBindTexture(GL_TEXTURE_2D, sunTex[w]);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, m.size);
-    int mask = m.size - 1;
+    const int width = r.z - r.x, mask = sunSize - 1;
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, width);
     for (int y = r.y; y < r.w;) {
-        int wy = y & mask, ny = std::min(r.w - y, m.size - wy);
+        int wy = y & mask, ny = std::min(r.w - y, sunSize - wy);
         for (int x = r.x; x < r.z;) {
-            int wx = x & mask, nx = std::min(r.z - x, m.size - wx);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, wx, wy, nx, ny, GL_RED, GL_FLOAT, m.depth.data() + (size_t)wy * m.size + wx);
+            int wx = x & mask, nx = std::min(r.z - x, sunSize - wx);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, wx, wy, nx, ny, GL_RED, GL_FLOAT, data + (size_t)(y - r.y) * width + (x - r.x));
             x += nx;
         }
         y += ny;
@@ -395,7 +394,8 @@ void Renderer::bindWorldTextures() {
     glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_3D, lightTex);
     glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, matTex);
     glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_BUFFER, maskTex);
-    glActiveTexture(GL_TEXTURE9); glBindTexture(GL_TEXTURE_2D, sunTex);
+    glActiveTexture(GL_TEXTURE9); glBindTexture(GL_TEXTURE_2D, sunTex[cur.sunWhich & 1]);
+    glActiveTexture(GL_TEXTURE11); glBindTexture(GL_TEXTURE_2D, sunTex[(cur.sunWhich & 1) ^ (cur.sunFade > 0 ? 1 : 0)]);
     glActiveTexture(GL_TEXTURE10); glBindTexture(GL_TEXTURE_BUFFER, fineTex);
     glActiveTexture(GL_TEXTURE0);
 }
@@ -413,11 +413,25 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1ui(U(prog, "uFineStart"), fineStart);
     glUniform1ui(U(prog, "uFineCount"), (p.variant & 4096) ? 0u : fineCount);
     glUniform1i(U(prog, "uSunMap"), 9);
-    glUniform1i(U(prog, "uSunMapOn"), (sunTex && p.sunMapValid) ? 1 : 0);
-    glUniform3fv(U(prog, "uSunMapU"), 1, value_ptr(sunU));
-    glUniform3fv(U(prog, "uSunMapV"), 1, value_ptr(sunV));
-    glUniform4fv(U(prog, "uSunMapParams"), 1, value_ptr(sunParams));
+    const int sw = p.sunWhich & 1, so = sw ^ 1;
+    glUniform1i(U(prog, "uSunMapOn"), (sunTex[sw] && p.sunMapValid) ? 1 : 0);
+    glUniform3fv(U(prog, "uSunMapU"), 1, value_ptr(sunU[sw]));
+    glUniform3fv(U(prog, "uSunMapV"), 1, value_ptr(sunV[sw]));
+    glUniform4fv(U(prog, "uSunMapParams"), 1, value_ptr(sunParams[sw]));
     glUniform3f(U(prog, "uSunWindow"), (float)p.sunCenter.x, (float)p.sunCenter.y, p.sunReach);
+    glUniform1i(U(prog, "uSunMapB"), 11);
+    glUniform1f(U(prog, "uSunFade"), sunTex[so] ? p.sunFade : 0.f);
+    if (p.sunFade > 0) {
+        glUniform3fv(U(prog, "uSunDirB"), 1, value_ptr(p.sunDirB));
+        glUniform3fv(U(prog, "uSunMapUB"), 1, value_ptr(sunU[so]));
+        glUniform3fv(U(prog, "uSunMapVB"), 1, value_ptr(sunV[so]));
+        glUniform4fv(U(prog, "uSunMapParamsB"), 1, value_ptr(sunParams[so]));
+        glUniform3f(U(prog, "uSunWindowB"), (float)p.sunCenterB.x, (float)p.sunCenterB.y, p.sunReach);
+    }
+    glUniform3fv(U(prog, "uOrbDir"), 1, value_ptr(p.orbDir));
+    glUniform3fv(U(prog, "uCloudColor"), 1, value_ptr(p.cloudColor));
+    glUniform3fv(U(prog, "uOrbColor"), 1, value_ptr(p.orbColor));
+    glUniform1f(U(prog, "uStars"), p.stars);
     glUniform3f(U(prog, "uLightMin"), (float)p.lightMin.x, (float)p.lightMin.y, (float)p.lightMin.z);
     glUniform3f(U(prog, "uLightMax"), (float)p.lightMax.x, (float)p.lightMax.y, (float)p.lightMax.z);
     glUniform3f(U(prog, "uLightDim"), (float)lightDim.x, (float)lightDim.y, (float)lightDim.z);
@@ -433,7 +447,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     int nl = std::min((int)p.lights.size(), 8);
     for (int i = 0; i < nl; ++i) {
         lp[i] = vec4(p.lights[i].pos * VOXELS_PER_METER, p.lights[i].radius * VOXELS_PER_METER);
-        lc[i] = vec4(p.lights[i].color, 1);
+        lc[i] = vec4(p.lights[i].color, 1.f / (1600.f * std::max(p.lights[i].soft, 0.01f)));
     }
     glUniform1i(U(prog, "uNumLights"), nl);
     if (nl) { glUniform4fv(U(prog, "uLightPos"), nl, value_ptr(lp[0])); glUniform4fv(U(prog, "uLightCol"), nl, value_ptr(lc[0])); }

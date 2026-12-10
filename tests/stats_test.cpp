@@ -78,9 +78,89 @@ int main() {
         int hi = 0; for (int i = 0; i < N; ++i) hi += rollTreasure(5, rng).gp;
         CHECK(hi / N > 50);
         Sheet s; s.create(FIGHTER, rng);
+        s.pack.items.clear();
+        const int purse = s.gold;
         Treasure t{ "TEST", 30, 3 };
         int gained = 0; for (int i = 0; i < 4; ++i) gained += s.collect(t, rng);
-        CHECK(gained == 1 && s.level == 2 && s.xp == 2 && s.gold == 120 && s.finds.size() == 4);
+        // a treasure is carried, a slot each, until it is sold; only loose coins go straight into the purse
+        CHECK(gained == 1 && s.level == 2 && s.xp == 2 && s.gold == purse && s.pack.valuablesGp() == 120 && s.finds.size() == 4);
+        CHECK(s.slotsUsed() == 4);
+        Treasure coppers{ "LOOSE COPPERS", 2, 0 };
+        s.collect(coppers, rng);
+        CHECK(s.gold == purse + 2 && s.slotsUsed() == 4);
+    }
+    // gear slots: as many as the Strength score or ten, whichever is more; small things share a slot
+    {
+        CHECK(Pack::capacity(8) == 10 && Pack::capacity(10) == 10 && Pack::capacity(16) == 16);
+        CHECK(Pack::coinSlots(0) == 0 && Pack::coinSlots(100) == 0 && Pack::coinSlots(101) == 1 && Pack::coinSlots(200) == 1 && Pack::coinSlots(201) == 2);
+        Pack p;
+        p.add(IT_TORCH, 2); CHECK(p.used(0) == 2);
+        p.add(IT_ARROWS, 20); CHECK(p.used(0) == 3);
+        CHECK(p.extraSlots(IT_ARROWS, 1) == 1 && p.extraSlots(IT_TORCH, 1) == 1);
+        p.remove(IT_ARROWS, 5); CHECK(p.count(IT_ARROWS) == 15 && p.used(0) == 3 && p.extraSlots(IT_ARROWS, 5) == 0);
+        p.add(IT_RATIONS, 3); CHECK(p.used(0) == 4);
+        p.add(IT_RATIONS, 1); CHECK(p.used(0) == 5);
+        p.add(IT_PLATE, 1); CHECK(p.used(0) == 8);
+        p.add(IT_MAIL, 1); CHECK(p.used(0) == 10);
+        CHECK(!p.fits(IT_TORCH, 1, 0, 10) && p.fits(IT_TORCH, 1, 0, 11) && !p.fits(IT_TORCH, 1, 150, 11));
+        CHECK(p.fits(IT_RATIONS, 2, 0, 10) && !p.fits(IT_RATIONS, 3, 0, 10));
+        CHECK(!p.remove(IT_TORCH, 3) && p.count(IT_TORCH) == 2 && p.remove(IT_TORCH, 2) && p.count(IT_TORCH) == 0 && p.used(0) == 8);
+        p.addValuable("GOLD NECKLACE", 10); CHECK(p.used(0) == 9 && p.valuablesGp() == 10);
+        // every calling's starting gear fits whatever the Strength, and always holds fire and two torches
+        for (int c = 0; c < CLASS_COUNT; ++c) for (int str = 3; str <= 18; ++str) {
+            Pack q; startingGear(q, c, str, 53);
+            CHECK(q.used(53) <= Pack::capacity(str) && q.count(IT_FLINT) == 1 && q.count(IT_TORCH) == 2 && q.count(IT_RATIONS) == 3);
+        }
+        for (int i = 0; i < 200; ++i) {
+            Sheet s; s.create(i % CLASS_COUNT, rng);
+            CHECK(s.geared && s.gold >= 3 && s.gold <= 53 && s.slotsUsed() <= s.slotsMax());
+            Treasure t{ "IDOL", 40, 1 };
+            int taken = 0;
+            while (s.canCarry(t) && taken < 30) { s.collect(t, rng); ++taken; }
+            CHECK(taken == s.slotsMax() - (s.slotsUsed() - taken) && s.slotsUsed() == s.slotsMax());
+        }
+        // the purse
+        Sheet s; s.gold = 2; s.silver = 3;
+        CHECK(s.purseSp() == 23 && !s.pay(24) && s.pay(5) && s.gold == 1 && s.silver == 8);
+        s.earn(15); CHECK(s.gold == 3 && s.silver == 3);
+    }
+    // light: a torch burns an hour and is gone, a lantern drinks a flask an hour, fire needs flint and steel
+    {
+        Pack p; Lights l;
+        CHECK(toggleLight(p, l) == LE_NOTHING);
+        p.add(IT_TORCH, 2);
+        CHECK(toggleLight(p, l) == LE_NO_FLINT && p.count(IT_TORCH) == 2);
+        p.add(IT_FLINT, 1);
+        CHECK(toggleLight(p, l) == LE_TORCH_LIT && l.torchLit && p.count(IT_TORCH) == 1 && lightReach(l) == kNear);
+        CHECK(burnLights(p, l, 1800.f) == LE_NONE && l.torchLit);
+        CHECK(toggleLight(p, l) == LE_PUT_OUT && !l.any() && lightReach(l) == 0);
+        CHECK(burnLights(p, l, 5000.f) == LE_NONE && l.torchT == 1800.f);          // a torch put out keeps what is left of it
+        CHECK(toggleLight(p, l) == LE_TORCH_LIT && p.count(IT_TORCH) == 1);        // and is the one lit next
+        CHECK(burnLights(p, l, 1801.f) == LE_TORCH_SPENT && !l.any());
+        CHECK(toggleLight(p, l) == LE_TORCH_LIT && p.count(IT_TORCH) == 0 && l.torchT == kLightSeconds);
+        toggleLight(p, l);
+        p.add(IT_LANTERN, 1);
+        CHECK(toggleLight(p, l) == LE_TORCH_LIT);                                  // a lantern without oil is no use
+        toggleLight(p, l);
+        p.add(IT_OIL, 2);
+        CHECK(toggleLight(p, l) == LE_LANTERN_LIT && p.count(IT_OIL) == 1 && lightReach(l) == 2 * kNear);
+        CHECK(burnLights(p, l, 3601.f) == LE_REFILLED && l.lanternLit && p.count(IT_OIL) == 0);
+        CHECK(burnLights(p, l, 3601.f) == LE_OIL_SPENT && !l.lanternLit);
+    }
+    // the save file keeps the purse and the pack
+    {
+        Party a; a.create(rng);
+        a.sheet[2].silver = 7; a.sheet[2].pack.addValuable("EMERALD RING", 40); a.sheet[2].pack.remove(IT_TORCH, 1);
+        CHECK(a.save("gear_test.sav"));
+        Party b; CHECK(b.load("gear_test.sav"));
+        for (int c = 0; c < CLASS_COUNT; ++c) {
+            CHECK(a.sheet[c].gold == b.sheet[c].gold && a.sheet[c].silver == b.sheet[c].silver && a.sheet[c].pack.items.size() == b.sheet[c].pack.items.size());
+            for (size_t i = 0; i < a.sheet[c].pack.items.size() && i < b.sheet[c].pack.items.size(); ++i) {
+                const Stack& x = a.sheet[c].pack.items[i]; const Stack& y = b.sheet[c].pack.items[i];
+                CHECK(x.item == y.item && x.count == y.count && x.gp == y.gp && x.name == y.name);
+            }
+        }
+        remove("gear_test.sav");
     }
     // the bestiary: every creature is usable, and deeper places hold higher levels
     {

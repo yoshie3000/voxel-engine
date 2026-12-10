@@ -33,6 +33,7 @@ struct Options {
     bool newHeroes = false, sheet = false; int level = 0;    // character statistics: see the help text
     int poolBricks = 3400, poolFine = 520;     // thousands of bricks held in memory (and on the GPU); poolFine of them for 1.25 cm structures
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
+    float startHour = -1, dayMinutes = -1;     // --time, --day-minutes (below zero: the default for the kind of run)
 
     bool parse(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
@@ -72,6 +73,8 @@ struct Options {
             else if (a == "--variant") variant = atoi(next());
             else if (a == "--pool") { poolBricks = atoi(next()); poolFine = std::min(poolFine, poolBricks / 4); }
             else if (a == "--radius") loadRadius = (float)atof(next());
+            else if (a == "--time") startHour = (float)atof(next());
+            else if (a == "--day-minutes") dayMinutes = (float)atof(next());
             else {
                 printf("Voxel engine demo\n"
                        "  --res WxH          internal ray tracing resolution (default 2560x1440)\n"
@@ -90,6 +93,9 @@ struct Options {
                        "                     traced (one shadow ray per pixel)\n"
                        "  --ao MODE          off, fast (default: 4 neighbours per pixel), full (8 neighbours, darker inner corners)\n"
                        "  --no-shadows / --no-ao   disable sun shadows / voxel ambient occlusion\n"
+                       "  --time H           the hour of the day the run starts at, 0 to 24 (default 8; benchmarks and screenshots: 12)\n"
+                       "  --day-minutes M    minutes of real time a day and its night last (default 24; 0 stops the clock, as benchmarks\n"
+                       "                     and screenshots do unless told otherwise)\n"
                        "  --fly              start in free camera mode\n"
                        "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"
                        "  --screenshot f.png [--frame N]   render N frames, save a PNG and exit\n"

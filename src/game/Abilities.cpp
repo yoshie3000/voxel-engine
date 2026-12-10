@@ -126,7 +126,7 @@ void Game::updateAbilities(float dt, bool canAct, bool quickKey) {
         burst(e.pos + vec3(0, defs[e.kind].height * 0.6f, 0), 12, acid ? vec3(0.45f, 0.9f, 0.15f) : vec3(1.0f, 0.5f, 0.1f), 2.f, acid ? 2.f : 5.f, 0.03f, 0.6f);
         damageActor(e, hp * rpg::kHpScale, e.pos, 0.f);
     }
-    if (!p.alive || !canAct || ail.stunT > 0 || sheetOpen || choosing) return;
+    if (!p.alive || !canAct || ail.stunT > 0 || sheetOpen || packOpen || choosing) return;
 
     int want = -1;
     if (!opt.bot) {
@@ -184,11 +184,13 @@ bool Game::useSkill(int sk) {
     vec3 target = aimPoint(60.f);
     char b[128];
     if (sk == SK_FLASK) {            // a flask of oil, lit and thrown: it covers the ground where it breaks and burns four rounds
+        if (!takeOil()) return false;
         Projectile pr{ origin, normalize(target - origin) * 20.f, 1, true, false, 4.f, dice.die(4) * rpg::kHpScale };
         pr.spell = kOilFlask;
         projectiles.push_back(pr);
         p.yaw = camYaw;
     } else if (sk == SK_VOLLEY) {    // three arrows loosed as one; each rolls to hit when it arrives
+        if (!takeArrows(3)) return false;
         vec3 d = normalize(target - origin), side = normalize(cross(d, UP));
         for (int k = -1; k <= 1; ++k) fireArrow(origin, d + side * (0.07f * k) + vec3(0, 0.02f, 0), 42.f, 0.f, true);
         p.yaw = camYaw;
@@ -242,6 +244,7 @@ bool Game::castSpell(int sp) {
     }
 
     int edge = magic.conduitT > 0 && magic.conduitTier == in.tier ? -1 : 0;
+    if (inDark) edge = -1;                               // a spell cast blind: the worse of two dice
     rpg::Cast roll = c.castRoll(sp, dice, edge);
     if (!roll.ok && magic.luck > 0) { --magic.luck; roll = c.castRoll(sp, dice, edge); rollNote("LUCK: THE ROLL IS MADE AGAIN", kMagic); }
     readyT[sp] = in.recast * c.cooldownScale();
