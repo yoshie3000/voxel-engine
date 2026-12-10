@@ -5,3 +5,4 @@ benchmark_results.txt
 !docs/*.png
 .DS_Store
 heroes.sav
+world_*/

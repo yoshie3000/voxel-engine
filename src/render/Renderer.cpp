@@ -487,7 +487,8 @@ void Renderer::beginFrame(const FrameParams& p) {
     glUniformMatrix4fv(U(progTrace, "uInvViewProj"), 1, GL_FALSE, value_ptr(inv));
     glUniform1i(U(progTrace, "uDebug"), p.debugMode);
     glBindVertexArray(vaoEmpty);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (painted) painted->drawWorld(p, viewProj, fbo, renderW, renderH, vaoEmpty);
+    else glDrawArrays(GL_TRIANGLES, 0, 3);
     glEndQuery(GL_TIME_ELAPSED);
     glBeginQuery(GL_TIME_ELAPSED, queries2[qi]);
 
@@ -548,14 +549,17 @@ void Renderer::endFrame(int fbW, int fbH) {
     glViewport(0, 0, fbW, fbH);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
-    glUseProgram(progPost);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, colorTex);
-    glUniform1i(U(progPost, "uScene"), 0);
-    glUniform1f(U(progPost, "uExposure"), cur.exposure);
-    glUniform1f(U(progPost, "uDamage"), cur.damage);
-    glBindVertexArray(vaoEmpty);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (painted) painted->post(cur, viewProj, colorTex, depthTex, renderW, renderH, fbW, fbH, vaoEmpty);
+    else {
+        glUseProgram(progPost);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, colorTex);
+        glUniform1i(U(progPost, "uScene"), 0);
+        glUniform1f(U(progPost, "uExposure"), cur.exposure);
+        glUniform1f(U(progPost, "uDamage"), cur.damage);
+        glBindVertexArray(vaoEmpty);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
     glEndQuery(GL_TIME_ELAPSED);
     ++queryFrame;
     lastTris = frameTris; frameTris = 0;

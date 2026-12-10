@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
     if (!window) { fprintf(stderr, "Could not create an OpenGL 4.1 core window\n"); glfwTerminate(); return 1; }
     glfwMakeContextCurrent(window);
     if (!gladLoadGL(glfwGetProcAddress)) { fprintf(stderr, "Failed to load OpenGL\n"); return 1; }
-    bool uncapped = opt.benchmark || opt.noVsync || !opt.screenshot.empty();
+    bool uncapped = opt.paintBench > 0 || opt.benchmark || opt.noVsync || !opt.screenshot.empty();
     glfwSwapInterval(uncapped ? 0 : 1);
     printf("OpenGL %s on %s\n", glGetString(GL_VERSION), glGetString(GL_RENDERER));
 
@@ -102,9 +102,15 @@ int main(int argc, char** argv) {
         std::filesystem::remove_all(old, ec);
         std::remove((old + ".vxw").c_str());
     }
+    if (opt.hasSpawn) { info.spawn.x = opt.spawnX; info.spawn.z = opt.spawnZ; info.spawnYaw = radians(opt.spawnYaw); }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.uploadWorld(world);
     stream.loadAround(start);
+    if (opt.hasSpawn) {
+        RayHit h = world.raycast(vec3(info.spawn.x, info.spawn.y + 40.f, info.spawn.z), vec3(0, -1, 0), 120.f);
+        if (h.hit) info.spawn.y = h.pos.y + 0.05f;
+        if (!opt.hasCam) start = info.spawn;
+    }
     renderer.syncWorldEdits(world);
     printf("[world] opened %s in %.1fs: %s\n", cache.c_str(), now() - t0, stream.status().c_str());
     LightVolume lightVol;
@@ -118,6 +124,18 @@ int main(int argc, char** argv) {
 
     Game game;
     game.init(window, &world, &info, &lightVol, &renderer, opt, &stream, &lightStore);
+
+    PaintedWorld paintedWorld;
+    if (opt.painted) {
+        if (!paintedWorld.init(findShaderDir(argv[0]))) { fprintf(stderr, "Painted renderer init failed\n"); return 1; }
+        paintedWorld.nearRadius = opt.paintNear; paintedWorld.farRadius = opt.paintFar;
+        if (opt.hasSun) {
+            float az = radians(opt.sunAz), el = radians(opt.sunEl);
+            paintedWorld.look.sunDir = vec3(std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az));
+        }
+        paintedWorld.build(world, start);
+        renderer.painted = &paintedWorld;
+    }
 
     Benchmark bench;
     if (opt.benchmark) bench.start(opt.benchSeconds, info);
@@ -158,6 +176,25 @@ int main(int argc, char** argv) {
             }
             game.setCameraOverride(pose);
         }
+        if (opt.paintBench > 0) {
+            // two slow turns on the spot at eye height; the first second is warm-up
+            static double tStart = t; static std::vector<float> ms; static double tris = 0, gpu = 0;
+            double e = t - tStart;
+            CamPose pose; pose.pos = start + vec3(0, opt.hasCam ? 0.f : 1.7f, 0); pose.yaw = (float)(e / opt.paintBench * 12.566); pose.pitch = -0.1f;
+            game.setCameraOverride(pose);
+            if (e > 1.0) { ms.push_back(dt * 1000.f); tris += paintedWorld.drawnTris; gpu += renderer.gpuMs; }
+            if (e > 1.0 + opt.paintBench && !ms.empty()) {
+                std::vector<float> s2 = ms; std::sort(s2.begin(), s2.end());
+                double sum = 0; for (float m : ms) sum += m;
+                size_t n = ms.size(), worst1 = std::max<size_t>(1, n / 100);
+                double low = 0; for (size_t i = n - worst1; i < n; ++i) low += s2[i];
+                printf("[paint-bench] %s, %dx%d internal, %s\n  %zu frames: %.1f fps average, 1%% low %.1f fps, slowest frame %.1f ms, GPU %.2f ms average\n  %.2f M triangles drawn per frame (%.2f M built, %.0f k cards)\n",
+                       renderer.gpuName.c_str(), renderer.renderW, renderer.renderH, fbSizeString(window).c_str(), n, 1000.0 * n / sum, 1000.0 / (low / worst1), s2[n - 1], gpu / n,
+                       tris / n / 1e6, paintedWorld.builtTris / 1e6, paintedWorld.builtCards / 1e3);
+                fflush(stdout);
+                break;
+            }
+        }
         double tg0 = now();
         game.update(dt);
         double tg1 = now();
@@ -168,6 +205,11 @@ int main(int argc, char** argv) {
         renderer.syncWorldEdits(world);
 
         FrameParams fp = game.frameParams((float)renderer.renderW / (float)renderer.renderH);
+        if (opt.painted) {       // creatures and effects are lit by the painted look's sun and fade into its haze
+            const PaintedLook& L = paintedWorld.look;
+            fp.sunDir = L.sunDir; fp.sunColor = L.sunColor; fp.skyColor = L.ambSky; fp.horizonColor = L.ambGround * 1.5f;
+            fp.fogColor = L.haze; fp.fogDensity = L.hazeDensity; fp.sunMapValid = false;
+        }
         renderer.beginFrame(fp);
         double td0 = now();
         game.drawEntities();

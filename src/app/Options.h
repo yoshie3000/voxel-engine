@@ -32,6 +32,9 @@ struct Options {
     int hero = -1; bool choose = false;    // --hero picks one and skips the selection screen
     bool newHeroes = false, sheet = false; int level = 0;    // character statistics: see the help text
     int poolBricks = 3400, poolFine = 520;     // thousands of bricks held in memory (and on the GPU); poolFine of them for 1.25 cm structures
+    bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
+    float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
+    bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
 
     bool parse(int argc, char** argv) {
@@ -72,6 +75,11 @@ struct Options {
             else if (a == "--variant") variant = atoi(next());
             else if (a == "--pool") { poolBricks = atoi(next()); poolFine = std::min(poolFine, poolBricks / 4); }
             else if (a == "--radius") loadRadius = (float)atof(next());
+            else if (a == "--spawn") { hasSpawn = true; sscanf(next(), "%f,%f,%f", &spawnX, &spawnZ, &spawnYaw); }
+            else if (a == "--paint-bench") { paintBench = (float)atof(next()); }
+            else if (a == "--renderer") { std::string r = next(); painted = r == "painted"; }
+            else if (a == "--paint-radius") { sscanf(next(), "%f,%f", &paintNear, &paintFar); }
+            else if (a == "--sun") { hasSun = true; sscanf(next(), "%f,%f", &sunAz, &sunEl); }
             else {
                 printf("Voxel engine demo\n"
                        "  --res WxH          internal ray tracing resolution (default 2560x1440)\n"
@@ -86,6 +94,12 @@ struct Options {
                        "  --regen            regenerate the world even if a cached one exists\n"
                        "  --radius M         meters around the camera kept at full detail (default 66); further land is drawn in 20 cm blocks\n"
                        "  --pool N           room for N thousand bricks in memory and on the GPU (default 3400, about 1.8 GB each)\n"
+                       "  --paint-bench SEC  painted renderer: the camera turns on the spot at the start for SEC seconds, then frame rates are printed\n"
+                       "  --spawn X,Z,YAW    test hook: the hero starts on the ground at X,Z (meters) facing YAW degrees\n"
+                       "  --renderer NAME    voxel (default: ray traced cubes) or painted (look test: smooth meshes, brush strokes,\n"
+                       "                     leaf cards, light shafts; built once around the start, does not follow edits yet)\n"
+                       "  --paint-radius N,F painted renderer: meters meshed at 5 cm and at 20 cm around the start (default 48,150)\n"
+                       "  --sun AZ,EL        painted renderer: where the sun stands, degrees (default: low autumn sun)\n"
                        "  --shadows MODE     off, map (default: baked sun shadow map), edges (map plus exact rays at shadow edges),\n"
                        "                     traced (one shadow ray per pixel)\n"
                        "  --ao MODE          off, fast (default: 4 neighbours per pixel), full (8 neighbours, darker inner corners)\n"

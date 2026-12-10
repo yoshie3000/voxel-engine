@@ -9,6 +9,7 @@
 #include <vector>
 #include <glm/glm.hpp>
 #include "render/VoxelModel.h"
+#include "render/Painted.h"
 #include "world/SunShadow.h"
 #include "world/VoxelWorld.h"
 #include "world/Lighting.h"
@@ -54,6 +55,7 @@ public:
     int meshCount() const { return (int)meshes.size(); }
     void setLod(int mesh, int coarse) { if (mesh >= 0 && mesh < (int)meshes.size()) meshes[mesh].lod = coarse; }
     void warmMesh(int mesh);       // draws it as a point: makes the driver ready its buffers before the first real draw
+    PaintedWorld* painted = nullptr;   // set: the land is drawn as painted meshes instead of traced (see Painted.h)
     bool drawCoarse = false;       // draw meshes that have a coarse version with it (set per creature, by distance)
 
     void beginFrame(const FrameParams& p);                         // world pass
