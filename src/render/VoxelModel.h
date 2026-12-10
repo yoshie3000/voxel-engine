@@ -13,7 +13,13 @@ struct MeshData {
     float voxelsPerMeter = 40.f;   // size of the voxels the mesh was cut from
     std::vector<MeshVertex> verts;
     std::vector<uint32_t> indices;
+    // Painted renderer: the same model as one smooth surface (vertex bytes as its land shader takes them).
+    std::vector<uint8_t> smoothVerts;
+    std::vector<uint32_t> smoothIdx;
 };
+struct VoxelModel;
+// Set by the painted renderer: fills MeshData::smoothVerts / smoothIdx for a model. Null = cubes only.
+extern void (*g_smoothMesher)(const VoxelModel&, MeshData&);
 
 struct ModelCell { int16_t x, y, z; uint8_t mat, pad; };
 

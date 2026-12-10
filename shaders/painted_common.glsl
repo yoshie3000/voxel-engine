@@ -2,6 +2,8 @@
 uniform sampler2D uBrush;            // r: strokes, g: broad patches, b: bristles, a: second broad layer
 uniform sampler2DShadow uShadow;
 uniform mat4 uShadowMat;
+uniform sampler2DShadow uFigShadow;   // heroes and creatures, redrawn every frame
+uniform mat4 uFigShadowMat;
 uniform vec3 uSunDir, uSunColor, uAmbSky, uAmbGround, uHaze, uScatter, uCamPos, uSkyTop, uSkyLow;
 uniform float uHazeDensity, uTime;
 uniform int uNumLights;
@@ -12,6 +14,14 @@ float sunShadow1(vec3 p) {
     vec4 s = uShadowMat * vec4(p, 1.0);
     if (s.x < 0.002 || s.y < 0.002 || s.x > 0.998 || s.y > 0.998 || s.z > 1.0) return 1.0;
     return texture(uShadow, vec3(s.xy, s.z - 0.0006));
+}
+float figShadow(vec3 p) {
+    vec4 s = uFigShadowMat * vec4(p, 1.0);
+    if (s.x < 0.002 || s.y < 0.002 || s.x > 0.998 || s.y > 0.998 || s.z > 1.0) return 1.0;
+    float t = 1.3 / 2048.0, z = s.z - 0.0012;
+    float a = texture(uFigShadow, vec3(s.xy + vec2(t, t), z)) + texture(uFigShadow, vec3(s.xy + vec2(-t, t), z))
+            + texture(uFigShadow, vec3(s.xy + vec2(t, -t), z)) + texture(uFigShadow, vec3(s.xy + vec2(-t, -t), z));
+    return a * 0.25;
 }
 float sunShadow(vec3 p, float spread) {
     vec4 s = uShadowMat * vec4(p, 1.0);
