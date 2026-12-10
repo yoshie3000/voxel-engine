@@ -75,6 +75,7 @@ private:
         std::vector<glm::ivec3> splinters;
         bool hinge = false; glm::vec3 pivot{0}, fallDir{1, 0, 0}, push{0};
         RigidBody body; MeshData mesh; glm::ivec3 origin{0};
+        PaintedBodyData paint;      // painted renderer: the body as smooth mesh and cards, in place of the cube mesh
         bool debrisOnly = false;
     };
     struct JobResult { std::vector<Build> builds; float ms = 0; };

@@ -33,6 +33,7 @@ struct Options {
     bool newHeroes = false, sheet = false; int level = 0;    // character statistics: see the help text
     int poolBricks = 3400, poolFine = 520;     // thousands of bricks held in memory (and on the GPU); poolFine of them for 1.25 cm structures
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
+    float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
@@ -77,6 +78,7 @@ struct Options {
             else if (a == "--pool") { poolBricks = atoi(next()); poolFine = std::min(poolFine, poolBricks / 4); }
             else if (a == "--radius") loadRadius = (float)atof(next());
             else if (a == "--spawn") { hasSpawn = true; sscanf(next(), "%f,%f,%f", &spawnX, &spawnZ, &spawnYaw); }
+            else if (a == "--quit-after") { quitAfter = (float)atof(next()); }
             else if (a == "--paint-bench") { paintBench = (float)atof(next()); }
             else if (a == "--renderer") { std::string r = next(); painted = r == "painted"; }
             else if (a == "--paint-radius") { sscanf(next(), "%f,%f", &paintNear, &paintFar); }

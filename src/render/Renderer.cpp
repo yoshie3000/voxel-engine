@@ -380,7 +380,22 @@ int Renderer::addMesh(const MeshData& md) {
     return (int)meshes.size() - 1;
 }
 
+int Renderer::addPaintedBody(const PaintedBodyData& d) {
+    Mesh m{};
+    m.lod = -1; m.voxelsPerMeter = 40.f;
+    m.paintedBody = painted ? painted->addBody(d) : -1;
+    if (!freeMeshes.empty()) { int id = freeMeshes.back(); freeMeshes.pop_back(); meshes[id] = m; return id; }
+    meshes.push_back(m);
+    return (int)meshes.size() - 1;
+}
+
 void Renderer::freeMesh(int id) {
+    if (id >= 0 && id < (int)meshes.size() && meshes[id].paintedBody >= 0) {
+        if (painted) painted->freeBody(meshes[id].paintedBody);
+        meshes[id] = Mesh{};
+        freeMeshes.push_back(id);
+        return;
+    }
     if (id < 0 || id >= (int)meshes.size() || !meshes[id].vao) return;
     glDeleteVertexArrays(1, &meshes[id].vao);
     glDeleteBuffers(1, &meshes[id].vbo);
@@ -518,6 +533,7 @@ void Renderer::beginFrame(const FrameParams& p) {
 }
 
 void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
+    if (painted && mesh >= 0 && mesh < (int)meshes.size() && meshes[mesh].paintedBody >= 0) { painted->drawBody(meshes[mesh].paintedBody, model); frameTris += 0; return; }
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
     if (cur.variant & 2048) { drawMeshDepth(mesh, model); return; }   // cost experiment: geometry only, nothing shaded
     if (drawCoarse && meshes[mesh].lod >= 0) mesh = meshes[mesh].lod;

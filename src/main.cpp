@@ -137,6 +137,7 @@ int main(int argc, char** argv) {
     Benchmark bench;
     if (opt.benchmark) bench.start(opt.benchSeconds, info);
 
+    const double tProgramStart = now();
     double last = now(), fpsTimer = last;
     int fpsFrames = 0, frameIndex = 0, benchPass = 0;
     float fps = 0, cpuMs = 0;
@@ -242,6 +243,7 @@ int main(int argc, char** argv) {
             if (renderer.screenshot(opt.screenshot, fbW, fbH)) printf("wrote %s (%dx%d window, %dx%d internal)\n", opt.screenshot.c_str(), fbW, fbH, renderer.renderW, renderer.renderH);
             break;
         }
+        if (opt.quitAfter > 0 && t - tProgramStart > opt.quitAfter) break;
         glfwSwapBuffers(window);
 
         ++fpsFrames;
@@ -249,7 +251,12 @@ int main(int argc, char** argv) {
             fps = (float)(fpsFrames / (t - fpsTimer));
             cpuMs = (float)((t - fpsTimer) * 1000.0 / fpsFrames);
             fpsFrames = 0; fpsTimer = t;
-            if (opt.chop) printf("[perf] %.0f fps, frame %.1f ms, worst %.1f ms, GPU %.1f ms\n", fps, cpuMs, worstFrame * 1000.0, renderer.gpuMs);
+            if (opt.chop) {
+                printf("[perf] %.0f fps, frame %.1f ms, worst %.1f ms, GPU %.1f ms; worst game update %.1f ms, entity drawing %.1f ms", fps, cpuMs, worstFrame * 1000.0, renderer.gpuMs, renderer.statGameWorst, renderer.statDrawWorst);
+                if (opt.painted) printf(", painted update %.1f ms (%d groups waiting)", paintedWorld.worstUpdateMs, paintedWorld.pendingJobs);
+                printf("\n"); fflush(stdout);
+                renderer.statGameWorst = renderer.statDrawWorst = 0; paintedWorld.worstUpdateMs = 0;
+            }
             worstFrame = 0;
         }
     }

@@ -226,11 +226,12 @@ vec3 leafTint(vec3 base, Rng& r) {
     return base * r.range(0.72f, 1.3f);
 }
 
-void meshChunk(const VoxelWorld& w, Scratch& S, int s, ivec3 o, bool nearRing, MeshOut& out) {
-    if (!sampleChunk(w, S, s, o, !nearRing)) return;
+// Meshes what the scratch grids hold. s = voxels per cell, o = first core cell (world cells); positions come out
+// in meters relative to `shift` (zero for land, the pivot for a falling body).
+void meshSampled(Scratch& S, int s, ivec3 o, bool nearRing, vec3 shift, MeshOut& out) {
     const Paint* P = paintTable();
     const float cell = s * VOXEL_SIZE;
-    const vec3 origin = vec3(o - ivec3(PAD)) * cell;       // meters of grid corner (0,0,0)
+    const vec3 origin = vec3(o - ivec3(PAD)) * cell - shift;       // meters of grid corner (0,0,0)
 
     // ---- surface nets on the solid cells ----
     std::fill(S.vid.begin(), S.vid.end(), -1);
@@ -587,6 +588,10 @@ bool PaintedWorld::init(const std::string& dir) {
 // groups: meshed on worker threads, swapped in on the main thread
 // ------------------------------------------------------------------------------------------------
 namespace {
+void meshChunk(const VoxelWorld& w, Scratch& S, int s, ivec3 o, bool nearRing, MeshOut& out) {
+    if (!sampleChunk(w, S, s, o, !nearRing)) return;
+    meshSampled(S, s, o, nearRing, vec3(0), out);
+}
 constexpr int FARC = 4;          // coarse cells per far chunk side (6.4 m)
 constexpr int GROUPC = 2;        // far chunks per group side (12.8 m)
 constexpr float GROUP_M = GROUPC * FARC * COARSE_VOX * VOXEL_SIZE;
@@ -672,6 +677,126 @@ struct PaintedJobs {
 };
 
 PaintedWorld::~PaintedWorld() { delete jobs; }
+
+static void uploadLand(GLuint& vao, GLuint& vbo, GLuint& ibo, const void* v, size_t vbytes, const uint32_t* idx, size_t n) {
+    glGenVertexArrays(1, &vao); glBindVertexArray(vao);
+    glGenBuffers(1, &vbo); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, vbytes, v, GL_STATIC_DRAW);
+    glGenBuffers(1, &ibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, n * 4, idx, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(PVert), (void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(PVert), (void*)12);
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(PVert), (void*)16);
+}
+static void uploadCards(GLuint& vao, GLuint& vbo, GLuint& ibo, const void* v, size_t vbytes, const uint32_t* idx, size_t n) {
+    glGenVertexArrays(1, &vao); glBindVertexArray(vao);
+    glGenBuffers(1, &vbo); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, vbytes, v, GL_STATIC_DRAW);
+    glGenBuffers(1, &ibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, n * 4, idx, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(CVert), (void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(CVert), (void*)12);
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(CVert), (void*)16);
+    glEnableVertexAttribArray(3); glVertexAttribPointer(3, 2, GL_UNSIGNED_SHORT, GL_TRUE, sizeof(CVert), (void*)20);
+}
+
+// ------------------------------------------------------------------------------------------------
+// falling bodies (a felled tree, a beam): the same mesher on the body's own voxels
+// ------------------------------------------------------------------------------------------------
+// The cells are world voxels at the moment the body breaks loose, so the grid, the chunks and the card
+// seeds are the land's own: the painted body is the painted tree it replaces, minus its surroundings.
+void PaintedWorld::meshBody(const ivec3* cells, const uint8_t* mats, size_t n, vec3 pivot, PaintedBodyData& out) {
+    if (!n) return;
+    ivec3 mn(1 << 30), mx(-(1 << 30));
+    for (size_t i = 0; i < n; ++i) { ivec3 c = cells[i] >> 1; mn = min(mn, c); mx = max(mx, c); }
+    ivec3 dim = mx - mn + 1;
+    size_t total = (size_t)dim.x * dim.y * dim.z;
+    if (total > (size_t)400 << 20) return;                       // absurdly large: the caller falls back to cubes
+    // up to eight voxels per 5 cm cell
+    std::vector<uint8_t> cnt(total, 0), vm(total * 8);
+    for (size_t i = 0; i < n; ++i) {
+        ivec3 c = (cells[i] >> 1) - mn;
+        size_t at = (size_t)c.x + (size_t)dim.x * ((size_t)c.y + (size_t)dim.y * c.z);
+        if (cnt[at] < 8) vm[at * 8 + cnt[at]++] = mats[i];
+    }
+    auto floorDiv = [](int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
+    ivec3 q0(floorDiv(mn.x - 1, NCORE), floorDiv(mn.y - 1, NCORE), floorDiv(mn.z - 1, NCORE)), q1(floorDiv(mx.x + 1, NCORE), floorDiv(mx.y + 1, NCORE), floorDiv(mx.z + 1, NCORE));
+    const Paint* P = paintTable();
+    static thread_local Scratch* scratch = nullptr;
+    if (!scratch) scratch = new Scratch;
+    Scratch& S = *scratch;
+    MeshOut mo;
+    for (int qz = q0.z; qz <= q1.z; ++qz) for (int qy = q0.y; qy <= q1.y; ++qy) for (int qx = q0.x; qx <= q1.x; ++qx) {
+        ivec3 o = ivec3(qx, qy, qz) * NCORE, c0 = o - ivec3(PAD);
+        std::fill(S.occ.begin(), S.occ.end(), 0); std::fill(S.fol.begin(), S.fol.end(), 0); std::fill(S.folMat.begin(), S.folMat.end(), 0);
+        std::fill(S.dens.begin(), S.dens.end(), 0.f); std::fill(S.can.begin(), S.can.end(), 0.f);
+        bool any = false;
+        ivec3 lo = max(c0, mn), hi = min(c0 + G - 1, mx);
+        for (int z = lo.z; z <= hi.z; ++z) for (int y = lo.y; y <= hi.y; ++y) for (int x = lo.x; x <= hi.x; ++x) {
+            size_t at = (size_t)(x - mn.x) + (size_t)dim.x * ((size_t)(y - mn.y) + (size_t)dim.y * (z - mn.z));
+            int k = cnt[at];
+            if (!k) continue;
+            uint8_t ms[8]; int tl[8]; int nt = 0;
+            for (int i = 0; i < k; ++i) {
+                uint8_t v = vm[at * 8 + i];
+                int j = 0; for (; j < nt; ++j) if (ms[j] == v) break;
+                if (j == nt) { ms[nt] = v; tl[nt] = 0; ++nt; }
+                tl[j]++;
+            }
+            putCell(S, ci(x - c0.x, y - c0.y, z - c0.z), P, tl, nt, ms, 8, false);
+            any = true;
+        }
+        if (any) meshSampled(S, 2, o, true, pivot, mo);
+    }
+    out.verts.resize(mo.v.size() * sizeof(PVert)); if (!mo.v.empty()) memcpy(out.verts.data(), mo.v.data(), out.verts.size());
+    out.cards.resize(mo.cv.size() * sizeof(CVert)); if (!mo.cv.empty()) memcpy(out.cards.data(), mo.cv.data(), out.cards.size());
+    out.idx = std::move(mo.idx); out.cidx = std::move(mo.cidx);
+}
+
+int PaintedWorld::addBody(const PaintedBodyData& d) {
+    Body b;
+    if (!d.idx.empty()) { uploadLand(b.vao, b.vbo, b.ibo, d.verts.data(), d.verts.size(), d.idx.data(), d.idx.size()); b.count = (GLsizei)d.idx.size(); }
+    if (!d.cidx.empty()) { uploadCards(b.cvao, b.cvbo, b.cibo, d.cards.data(), d.cards.size(), d.cidx.data(), d.cidx.size()); b.ccount = (GLsizei)d.cidx.size(); }
+    glBindVertexArray(0);
+    b.used = true;
+    for (size_t i = 0; i < bodies.size(); ++i) if (!bodies[i].used) { bodies[i] = b; return (int)i; }
+    bodies.push_back(b);
+    return (int)bodies.size() - 1;
+}
+void PaintedWorld::freeBody(int id) {
+    if (id < 0 || id >= (int)bodies.size() || !bodies[id].used) return;
+    Body& b = bodies[id];
+    if (b.vao) { glDeleteVertexArrays(1, &b.vao); glDeleteBuffers(1, &b.vbo); glDeleteBuffers(1, &b.ibo); }
+    if (b.cvao) { glDeleteVertexArrays(1, &b.cvao); glDeleteBuffers(1, &b.cvbo); glDeleteBuffers(1, &b.cibo); }
+    b = Body();
+    shadowStale = true;
+}
+void PaintedWorld::drawBody(int id, const mat4& model) {
+    if (id < 0 || id >= (int)bodies.size() || !bodies[id].used) return;
+    Body& b = bodies[id];
+    b.model = model; b.drawnFrame = frame;
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, brushTex);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, shadowTex[shadowFront]);
+    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, atlasTex);
+    glActiveTexture(GL_TEXTURE0);
+    const mat4 one(1);
+    if (b.vao) {
+        glUseProgram(progLand);
+        glUniformMatrix4fv(U(progLand, "uModel"), 1, GL_FALSE, value_ptr(model));
+        glBindVertexArray(b.vao); glDrawElements(GL_TRIANGLES, b.count, GL_UNSIGNED_INT, nullptr);
+        glUniformMatrix4fv(U(progLand, "uModel"), 1, GL_FALSE, value_ptr(one));
+        drawnTris += b.count / 3;
+    }
+    if (b.cvao) {
+        glDisable(GL_CULL_FACE);
+        glUseProgram(progCard);
+        glUniformMatrix4fv(U(progCard, "uModel"), 1, GL_FALSE, value_ptr(model));
+        glBindVertexArray(b.cvao); glDrawElements(GL_TRIANGLES, b.ccount, GL_UNSIGNED_INT, nullptr);
+        glUniformMatrix4fv(U(progCard, "uModel"), 1, GL_FALSE, value_ptr(one));
+        glEnable(GL_CULL_FACE);
+        drawnTris += b.ccount / 3;
+    }
+}
 
 void PaintedWorld::freeGroup(Group& g) {
     if (g.vao) { glDeleteVertexArrays(1, &g.vao); glDeleteBuffers(1, &g.vbo); glDeleteBuffers(1, &g.ibo); }
@@ -763,29 +888,8 @@ void PaintedWorld::update(vec3 cam, bool wait) {
             MeshOut& o = r.mesh;
             freeGroup(*g);
             g->mn = o.mn; g->mx = o.mx; g->level = r.job.level;
-            if (!o.idx.empty()) {
-                glGenVertexArrays(1, &g->vao); glBindVertexArray(g->vao);
-                glGenBuffers(1, &g->vbo); glBindBuffer(GL_ARRAY_BUFFER, g->vbo);
-                glBufferData(GL_ARRAY_BUFFER, o.v.size() * sizeof(PVert), o.v.data(), GL_STATIC_DRAW);
-                glGenBuffers(1, &g->ibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g->ibo);
-                glBufferData(GL_ELEMENT_ARRAY_BUFFER, o.idx.size() * 4, o.idx.data(), GL_STATIC_DRAW);
-                glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(PVert), (void*)0);
-                glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(PVert), (void*)12);
-                glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(PVert), (void*)16);
-                g->count = (GLsizei)o.idx.size(); builtTris += o.idx.size() / 3;
-            }
-            if (!o.cidx.empty()) {
-                glGenVertexArrays(1, &g->cvao); glBindVertexArray(g->cvao);
-                glGenBuffers(1, &g->cvbo); glBindBuffer(GL_ARRAY_BUFFER, g->cvbo);
-                glBufferData(GL_ARRAY_BUFFER, o.cv.size() * sizeof(CVert), o.cv.data(), GL_STATIC_DRAW);
-                glGenBuffers(1, &g->cibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g->cibo);
-                glBufferData(GL_ELEMENT_ARRAY_BUFFER, o.cidx.size() * 4, o.cidx.data(), GL_STATIC_DRAW);
-                glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(CVert), (void*)0);
-                glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(CVert), (void*)12);
-                glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(CVert), (void*)16);
-                glEnableVertexAttribArray(3); glVertexAttribPointer(3, 2, GL_UNSIGNED_SHORT, GL_TRUE, sizeof(CVert), (void*)20);
-                g->ccount = (GLsizei)o.cidx.size(); builtCards += o.cidx.size() / 6;
-            }
+            if (!o.idx.empty()) { uploadLand(g->vao, g->vbo, g->ibo, o.v.data(), o.v.size() * sizeof(PVert), o.idx.data(), o.idx.size()); g->count = (GLsizei)o.idx.size(); builtTris += o.idx.size() / 3; }
+            if (!o.cidx.empty()) { uploadCards(g->cvao, g->cvbo, g->cibo, o.cv.data(), o.cv.size() * sizeof(CVert), o.cidx.data(), o.cidx.size()); g->ccount = (GLsizei)o.cidx.size(); builtCards += o.cidx.size() / 6; }
             ++uploadsThisFrame;
             if (r.job.urgent) shadowStale = true;
         }
@@ -817,10 +921,13 @@ void PaintedWorld::shadowStep(double triBudget) {
     if (fresh) { glClearDepth(1.0); glClear(GL_DEPTH_BUFFER_BIT); }
     glDisable(GL_CULL_FACE);
     glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(2.0f, 4.0f);
+    const mat4 one(1);
     glUseProgram(progDepth);
     glUniformMatrix4fv(U(progDepth, "uViewProj"), 1, GL_FALSE, value_ptr(shadowBuildVP));
+    glUniformMatrix4fv(U(progDepth, "uModel"), 1, GL_FALSE, value_ptr(one));
     glUseProgram(progCardDepth);
     glUniformMatrix4fv(U(progCardDepth, "uViewProj"), 1, GL_FALSE, value_ptr(shadowBuildVP));
+    glUniformMatrix4fv(U(progCardDepth, "uModel"), 1, GL_FALSE, value_ptr(one));
     glUniform1f(U(progCardDepth, "uTime"), 0.f);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, atlasTex);
     glUniform1i(U(progCardDepth, "uAtlas"), 0);
@@ -831,6 +938,14 @@ void PaintedWorld::shadowStep(double triBudget) {
         if (!g || g->level != 0) continue;
         if (g->vao) { glUseProgram(progDepth); glBindVertexArray(g->vao); glDrawElements(GL_TRIANGLES, g->count, GL_UNSIGNED_INT, nullptr); tris += g->count / 3; }
         if (g->cvao) { glUseProgram(progCardDepth); glBindVertexArray(g->cvao); glDrawElements(GL_TRIANGLES, g->ccount, GL_UNSIGNED_INT, nullptr); tris += g->ccount / 3; }
+    }
+    if (shadowNext >= shadowList.size()) {
+        // falling bodies go in last, where they are now, so their shadow is at most one rebuild behind
+        for (const Body& b : bodies) {
+            if (!b.used || b.drawnFrame + 2 < frame) continue;
+            if (b.vao) { glUseProgram(progDepth); glUniformMatrix4fv(U(progDepth, "uModel"), 1, GL_FALSE, value_ptr(b.model)); glBindVertexArray(b.vao); glDrawElements(GL_TRIANGLES, b.count, GL_UNSIGNED_INT, nullptr); }
+            if (b.cvao) { glUseProgram(progCardDepth); glUniformMatrix4fv(U(progCardDepth, "uModel"), 1, GL_FALSE, value_ptr(b.model)); glBindVertexArray(b.cvao); glDrawElements(GL_TRIANGLES, b.ccount, GL_UNSIGNED_INT, nullptr); }
+        }
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
     if (shadowNext >= shadowList.size()) {
@@ -856,6 +971,7 @@ void PaintedWorld::setLook(GLuint prog, const FrameParams& p, const mat4& viewPr
     glUniform1i(U(prog, "uBrush"), 0);
     glUniform1i(U(prog, "uShadow"), 1);
     glUniform1i(U(prog, "uAtlas"), 2);
+    { const mat4 one(1); glUniformMatrix4fv(U(prog, "uModel"), 1, GL_FALSE, value_ptr(one)); }
     vec4 lp[8], lc[8];
     int nl = std::min((int)p.lights.size(), 8);
     for (int i = 0; i < nl; ++i) { lp[i] = vec4(p.lights[i].pos, p.lights[i].radius); lc[i] = vec4(p.lights[i].color, 1); }
@@ -870,13 +986,16 @@ void PaintedWorld::drawWorld(const FrameParams& p, const mat4& viewProj, GLuint 
     look.haze = p.fogColor; look.scatter = p.sunColor * 0.16f;
     look.hazeDensity = std::max(p.fogDensity * 2.2f, 0.007f);
     look.skyTop = p.skyColor; look.skyLow = p.horizonColor;
-    update(p.camPos);
+    ++frame;
+    { double t0 = glfwGetTime(); update(p.camPos); double ms = (glfwGetTime() - t0) * 1000.0; worstUpdateMs = std::max(worstUpdateMs, ms); }
     // A new shadow map is begun when the sun moves, when the camera has left the middle of the current one,
     // or when an edit changed the land under it; it is drawn over several frames (all at once the first time).
     if (!shadowReady) shadowStep(1e12);
     else {
         bool moved = distance(vec2(p.camPos.x, p.camPos.z), vec2(shadowCenter.x, shadowCenter.z)) > nearRadius * 0.25f;
-        bool want = dot(shadowSun, look.sunDir) < 0.99999f || moved || (shadowStale && glfwGetTime() - shadowTime > 0.3);
+        bool falling = false;
+        for (const Body& b : bodies) falling |= b.used && b.drawnFrame + 2 >= frame;
+        bool want = dot(shadowSun, look.sunDir) < 0.9999f || moved || (shadowStale && glfwGetTime() - shadowTime > 0.3) || falling;
         if (shadowBuilding || want) shadowStep(1.5e6);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);

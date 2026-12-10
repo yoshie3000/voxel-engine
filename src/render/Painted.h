@@ -22,6 +22,12 @@ struct PaintedLook {
     float hazeDensity = 0.007f;      // per meter
 };
 
+// CPU side of a falling body's painted mesh (vertex bytes as the land and card shaders take them).
+struct PaintedBodyData {
+    std::vector<uint8_t> verts, cards; std::vector<uint32_t> idx, cidx;
+    bool empty() const { return idx.empty() && cidx.empty(); }
+};
+
 struct PaintedJobs;      // worker threads and their queues (Painted.cpp)
 
 class PaintedWorld {
@@ -38,6 +44,12 @@ public:
     void drawWorld(const FrameParams& p, const glm::mat4& viewProj, GLuint fbo, int w, int h, GLuint vaoEmpty);
     // Light shafts, paint wobble, tone mapping: scene texture to the window.
     void post(const FrameParams& p, const glm::mat4& viewProj, GLuint colorTex, GLuint depthTex, int rw, int rh, int fbW, int fbH, GLuint vaoEmpty);
+    // Falling bodies. meshBody runs on any thread; cells are world voxels, positions come out relative to pivot (meters).
+    static void meshBody(const glm::ivec3* cells, const uint8_t* mats, size_t n, glm::vec3 pivot, PaintedBodyData& out);
+    int addBody(const PaintedBodyData& d);
+    void freeBody(int id);
+    void drawBody(int id, const glm::mat4& model);
+    double worstUpdateMs = 0;      // slowest update() since the caller last cleared it
     size_t builtTris = 0, builtCards = 0;
     double drawnTris = 0;
     int pendingJobs = 0, uploadsThisFrame = 0; size_t remeshed = 0;
@@ -53,6 +65,8 @@ private:
         int asked = -1;          // level of the newest request
         uint32_t serial = 0;     // newest request; older results are dropped
     };
+    struct Body { GLuint vao = 0, vbo = 0, ibo = 0, cvao = 0, cvbo = 0, cibo = 0; GLsizei count = 0, ccount = 0; glm::mat4 model{1}; long drawnFrame = -10; bool used = false; };
+    std::vector<Body> bodies; long frame = 0;
     std::vector<Group> groups;
     PaintedJobs* jobs = nullptr;
     VoxelWorld* world = nullptr;

@@ -410,7 +410,10 @@ void Destruction::finishBuild(Build& b) const {
 
     VoxelModel model(dim.x, dim.y, dim.z, body.com);
     for (auto& v : body.vox) model.set(v.x, v.y, v.z, v.mat);
-    b.mesh = model.meshCells(body.vox.data(), body.vox.size());
+    // The painted renderer draws the body with the land's own mesher, so a tree looks the same the moment it
+    // breaks loose. Bodies too thin for it (it works on 5 cm cells) keep the cube mesh.
+    if (r && r->painted) PaintedWorld::meshBody(b.cells.data(), b.mats.data(), b.cells.size(), (vec3(b.origin) + body.com) * VOXEL_SIZE, b.paint);
+    if (b.paint.empty()) b.mesh = model.meshCells(body.vox.data(), body.vox.size());
 
     // contact samples: exposed wood (or anything, for bodies without wood)
     std::vector<vec3> all;
@@ -446,7 +449,7 @@ void Destruction::applyBuild(Build& b) {
         w->compactRegion(mn, mx);
     }
     RigidBody body = std::move(b.body);
-    body.mesh = r->addMesh(b.mesh);
+    body.mesh = b.paint.empty() ? r->addMesh(b.mesh) : r->addPaintedBody(b.paint);
     changed.push_back(vec4(body.pos * VOXELS_PER_METER, body.radius * VOXELS_PER_METER + 2.f));
     if (b.hinge) {
         body.hinge = true;
