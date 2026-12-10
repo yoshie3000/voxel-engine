@@ -18,13 +18,10 @@ void main() {
     c *= uExposure;
     c = aces(c);
     c = pow(c, vec3(1.0 / 2.2));
-    float l = dot(c, vec3(0.3, 0.6, 0.1));
-    c = mix(vec3(l), c, 1.10);
-    c += vec3(0.020, 0.004, 0.030) * (1.0 - l);          // shadows lean violet
     c *= 0.965 + 0.07 * bn.g;                              // canvas
     vec2 q = vUV - 0.5;
     float v = dot(q, q);
-    c *= 1.0 - 0.30 * v;
+    c *= 1.0 - 0.35 * v;
     c = mix(c, vec3(0.6, 0.02, 0.02), clamp(uDamage * v * 3.0, 0.0, 0.8));
     oColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }

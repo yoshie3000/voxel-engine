@@ -9,14 +9,14 @@ know which renderer is on. The ray tracer remains the default.
 * **Meshing** (`src/render/Painted.cpp`): surface nets over cells of 5 cm (2 voxels) within `--paint-radius`
   (48 m) and of 20 cm (one brick) out to 150 m. Vertices are relaxed toward their neighbours but stay near
   their own corner, which rounds trunks and turns voxel steps into slopes while thin wood survives. Normals
-  and ambient occlusion come from a blurred copy of the solid fraction. Colour is per vertex, from a paint
-  table that maps every material to an autumn palette and a surface kind (forest floor, bark, rock, path,
-  water, far crown).
+  and ambient occlusion come from a blurred copy of the solid fraction. Colour is per vertex and is the
+  material's own colour (Josh, 2026-12-10: the style changes, the colours do not); a paint table only adds a
+  surface kind (ground, meadow, bark, rock, path, water, far crown). Ground under grass takes the grass colour.
 * **Cards**: leaf sprays on the outside of crowns (one or two per 40 cm of crown surface), grass tufts and
-  fallen leaves on the forest floor. The atlas and the brush-stroke texture are made in code at start-up.
-* **Shading** (`shaders/painted*.glsl`): strokes projected from three sides (running up trunks), a leaf carpet
-  painted in patches on the forest floor, a shadow edge that follows the strokes, violet ambient, a
-  rasterized 4096 sun shadow map over the near ring.
+  flower blooms in their materials' colours. The atlas and the brush-stroke texture are made in code at start-up.
+* **Shading** (`shaders/painted*.glsl`): strokes projected from three sides (running up trunks) that only make
+  the colour lighter or darker, a shadow edge that follows the strokes, the game's own sun, sky and fog
+  colours, a rasterized 4096 sun shadow map over the near ring.
 * **Air**: dim haze in the surface shaders plus a quarter-resolution march through the shadow map that adds
   sunlit air, so trunks and crowns cut shafts into it. The final pass wobbles the image by a pixel or two
   along the brush texture, tone maps and grades.
@@ -50,4 +50,5 @@ Camera turning on the spot at `--spawn 90,222,180`, 20 s:
 | ray tracer, same spot | 68 fps | 58 fps | 14.0 ms | 3.1 GB |
 
 7.9 M triangles are drawn per frame of 21.1 M built (493 k cards); meshing takes 2.8 s on the M4. There is
-no level of detail yet, so the triangle count is the first thing to cut.
+no level of detail yet, so the triangle count is the first thing to cut. These numbers are from the first
+look test (autumn palette, thicker haze); the geometry is the same with the original colours.

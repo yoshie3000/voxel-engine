@@ -39,7 +39,7 @@ static uint8_t toSrgb8(float v) { v = clamp(v, 0.f, 1.f); v = v <= 0.0031308f ? 
 // ------------------------------------------------------------------------------------------------
 // how each material is painted
 // ------------------------------------------------------------------------------------------------
-enum { K_PLAIN = 0, K_FLOOR = 1, K_BARK = 2, K_ROCK = 3, K_WATER = 4, K_PATH = 5, K_CROWN = 6 };
+enum { K_PLAIN = 0, K_FLOOR = 1, K_BARK = 2, K_ROCK = 3, K_WATER = 4, K_PATH = 5, K_CROWN = 6, K_GRASS = 7 };
 enum { C_SOLID = 0, C_COVER = 1, C_CANOPY = 2, C_SKIP = 3 };
 struct Paint { vec3 col; uint8_t kind, cls; bool wood, flower; };
 
@@ -49,34 +49,22 @@ static const Paint* paintTable() {
     if (done) return t;
     const auto& mats = materials();
     for (int i = 0; i < 256; ++i) {
-        // everything not named below: its own colour, a little greyer and warmer, so the land shares one palette
-        vec3 a = mats[i].albedo;
-        float l = dot(a, vec3(0.3f, 0.6f, 0.1f));
-        a = mix(vec3(l), a, 0.8f) * vec3(1.06f, 0.98f, 0.9f) + mats[i].emissive * 0.25f;
+        vec3 a = mats[i].albedo + mats[i].emissive * 0.25f;       // every material keeps its own colour
         t[i] = { a, K_PLAIN, (uint8_t)((mats[i].flags & MF_FOLIAGE) ? C_SKIP : C_SOLID), false, false };
     }
     auto set = [&](std::initializer_list<int> ids, int kind, int cls) { for (int i : ids) { t[i].kind = (uint8_t)kind; t[i].cls = (uint8_t)cls; } };
     using namespace Mat;
     set({ Dirt, DirtDark, Soil, Litter, Moss, LeafLitter, Mud, Peat }, K_FLOOR, C_SOLID);
-    for (int i : { Dirt, DirtDark, Soil, Litter, Moss, LeafLitter, Mud, Peat }) t[i].col = mix(t[i].col, srgb(0.36f, 0.25f, 0.24f), 0.7f);
     set({ Path, Gravel, Sand, Pebble, Clay, Cobble, CobbleDark }, K_PATH, C_SOLID);
-    t[Path].col = srgb(0.50f, 0.37f, 0.30f);
     set({ Bark, BarkDark, Birch, BirchMark }, K_BARK, C_SOLID);
-    t[Bark].col = srgb(0.36f, 0.26f, 0.25f); t[BarkDark].col = srgb(0.27f, 0.19f, 0.21f);
-    t[Birch].col = srgb(0.80f, 0.74f, 0.64f); t[BirchMark].col = srgb(0.25f, 0.2f, 0.2f);
     for (int i : { Bark, BarkDark, Birch, BirchMark, Wood, WoodRing, Plank, PlankDark, TorchWood }) t[i].wood = true;
     set({ Stone, StoneDark, StoneLight, CaveRock, CaveRockDark, CaveWet, Limestone, LimestoneDark, StandingStone, StandingStoneDark, Basalt, BasaltDark }, K_ROCK, C_SOLID);
-    for (int i : { Stone, StoneDark, StoneLight, StandingStone, StandingStoneDark }) t[i].col = mix(t[i].col, srgb(0.50f, 0.45f, 0.50f), 0.5f);
-    for (int i = Water0; i <= Water7; ++i) { t[i].kind = K_WATER; t[i].cls = C_SOLID; t[i].col = srgb(0.20f, 0.30f, 0.36f); }
+    for (int i = Water0; i <= Water7; ++i) { t[i].kind = K_WATER; t[i].cls = C_SOLID; }
     set({ Grass0, Grass1, Grass2, Grass3, GrassDry, FlowerRed, FlowerYellow, FlowerBlue, FlowerWhite, Fern, FernLight, Reed, ReedHead,
           LilyPad, LilyFlower, Heather, HeatherDark, MarshGrass }, K_PLAIN, C_COVER);
     for (int i : { FlowerRed, FlowerYellow, FlowerBlue, FlowerWhite, LilyFlower, Heather }) t[i].flower = true;
     set({ MushCap, MushStem, MushSpot, GlowShroom, Hay, HayDark }, K_PLAIN, C_SOLID);
-    // crowns in autumn
     set({ Leaf0, Leaf1, Leaf2, LeafAutumn, Needle0, Needle1, Blossom, Ivy, Fruit }, K_CROWN, C_CANOPY);
-    t[Leaf0].col = srgb(0.93f, 0.66f, 0.16f); t[Leaf1].col = srgb(0.90f, 0.50f, 0.13f); t[Leaf2].col = srgb(0.97f, 0.80f, 0.26f);
-    t[LeafAutumn].col = srgb(0.78f, 0.33f, 0.12f); t[Needle0].col = srgb(0.42f, 0.40f, 0.16f); t[Needle1].col = srgb(0.55f, 0.50f, 0.18f);
-    t[Blossom].col = srgb(0.95f, 0.72f, 0.4f); t[Ivy].col = srgb(0.60f, 0.42f, 0.14f); t[Fruit].col = srgb(0.8f, 0.2f, 0.1f);
     done = true;
     return t;
 }
@@ -231,10 +219,8 @@ vec3 randUnit(Rng& r) {
     return vec3(q * std::cos(a), z, q * std::sin(a));
 }
 vec3 leafTint(vec3 base, Rng& r) {
-    // each card leans to yellow, orange or rust around its tree's colour
-    float k = r.f();
-    vec3 c = k < 0.3f ? mix(base, srgb(0.98f, 0.82f, 0.25f), 0.55f) : k < 0.55f ? mix(base, srgb(0.86f, 0.38f, 0.1f), 0.5f) : k < 0.62f ? mix(base, srgb(0.55f, 0.55f, 0.2f), 0.5f) : base;
-    return c * r.range(0.8f, 1.15f);
+    // each spray a little lighter or darker than its tree's own colour, as the voxels vary
+    return base * r.range(0.72f, 1.3f);
 }
 
 void meshChunk(const VoxelWorld& w, Scratch& S, int s, ivec3 o, bool nearRing, MeshOut& out) {
@@ -306,7 +292,7 @@ void meshChunk(const VoxelWorld& w, Scratch& S, int s, ivec3 o, bool nearRing, M
             float near1 = triSample(S.blur, p + n * 1.7f), near2 = triSample(S.blur, p + n * 3.2f);
             float ao = 1.f - smoothstep(0.04f, 0.5f, near1 * 0.6f + near2 * 0.6f);
             // colour: the solid cells that meet at this corner
-            vec3 col(0); float wsum = 0; int kind = -1; static const int prio[7] = { 2, 3, 6, 5, 0, 4, 1 };   // by kind: bark wins, then rock...
+            vec3 col(0); float wsum = 0; int kind = -1; static const int prio[8] = { 2, 3, 6, 5, 0, 4, 1, 0 };   // by kind: bark wins, then rock...
             for (int k = 0; k < 8; ++k) {
                 uint8_t m = S.occ[ci(c.x - 1 + (k & 1), c.y - 1 + ((k >> 1) & 1), c.z - 1 + (k >> 2))];
                 if (!m) continue;
@@ -315,6 +301,15 @@ void meshChunk(const VoxelWorld& w, Scratch& S, int s, ivec3 o, bool nearRing, M
             }
             col = wsum > 0 ? col / wsum : vec3(0.5f);
             if (kind < 0) kind = 0;
+            if (kind == K_FLOOR || kind == K_PLAIN || kind == K_PATH) {
+                // where grass or flowers stand on it, the ground is painted in the grass's colour
+                vec3 g(0); float gn = 0;
+                for (int k = 0; k < 8; ++k) {
+                    int idx = ci(c.x - 1 + (k & 1), c.y - 1 + ((k >> 1) & 1), c.z - 1 + (k >> 2));
+                    if (S.fol[idx] == C_COVER && !P[S.folMat[idx]].flower) { g += P[S.folMat[idx]].col; gn += 1; }
+                }
+                if (gn > 0) { col = g / gn; kind = K_GRASS; }
+            }
             vec3 wp = origin + p * cell;
             PVert pv;
             pv.x = wp.x; pv.y = wp.y; pv.z = wp.z;
@@ -374,34 +369,33 @@ void meshChunk(const VoxelWorld& w, Scratch& S, int s, ivec3 o, bool nearRing, M
             addCard(out, c, ax, ay, puff, leafTint(base, r), (int)(r.f() * 2.f) & 1, 0.7f, 0.7f);
         }
     }
-    // ---- the forest floor: fallen leaves and tufts where grass stands on solid ground ----
+    // ---- grass tufts and flowers where they stand on solid ground ----
     for (int z = PAD; z < PAD + NCORE; ++z) for (int y = PAD; y < PAD + NCORE; ++y) for (int x = PAD; x < PAD + NCORE; ++x) {
         int idx = ci(x, y, z);
-        if (S.occ[idx]) continue;
-        uint8_t below = S.occ[ci(x, y - 1, z)];
-        if (!below) continue;
-        bool cover = S.fol[idx] == C_COVER;
-        int bk = P[below].kind;
-        if (!cover && bk != K_FLOOR) continue;
+        if (S.occ[idx] || S.fol[idx] != C_COVER) continue;
+        bool isFlower = paintTable()[S.folMat[idx]].flower;
+        if (isFlower ? (S.fol[ci(x, y + 1, z)] == C_COVER && paintTable()[S.folMat[ci(x, y + 1, z)]].flower) : !S.occ[ci(x, y - 1, z)]) continue;
         ivec3 wc = o + ivec3(x - PAD, y - PAD, z - PAD);
         Rng r(hash3(wc.x, wc.y, wc.z, 5));
         float k = r.f();
         vec3 foot = origin + vec3(x + r.f(), (float)y, z + r.f()) * cell;
-        bool flower = cover && P[S.folMat[idx]].flower;
-        if (cover && k < (flower ? 0.05f : 0.011f)) {
+        const Paint& pm = P[S.folMat[idx]];
+        // how tall the plant stands here, in cells
+        int tall = 1; while (tall < 8 && y + tall < G && S.fol[ci(x, y + tall, z)] == C_COVER) ++tall;
+        if (pm.flower) {
+            if (k > 0.6f) continue;
+            // a bloom: a small tilted card where the flower's voxels are
+            float a = r.range(0, 6.2831853f), size = r.range(0.09f, 0.14f);
+            vec3 ax(std::cos(a), r.range(-0.3f, 0.3f), std::sin(a)), ay(-std::sin(a), r.range(-0.3f, 0.3f), std::cos(a));
+            addCard(out, foot + vec3(0, cell * r.range(0.3f, 0.9f), 0), ax * size, ay * size, vec3(0, 1, 0), pm.col * r.range(0.9f, 1.15f), 3, 0.6f, 0.6f);
+        } else if (k < 0.055f) {
             // a tuft: two crossed cards
-            float a = r.range(0, 3.14159f), wdt = r.range(0.34f, 0.55f), hgt = r.range(0.28f, 0.5f);
-            vec3 col = flower ? mix(P[S.folMat[idx]].col, srgb(0.9f, 0.8f, 0.5f), 0.35f) : mix(srgb(0.80f, 0.72f, 0.38f), srgb(0.62f, 0.62f, 0.28f), r.f()) * r.range(0.85f, 1.1f);
+            float a = r.range(0, 3.14159f), hgt = std::max(0.16f, tall * cell * r.range(1.1f, 1.6f)), wdt = hgt * r.range(1.0f, 1.5f);
+            vec3 col = pm.col * r.range(1.1f, 1.7f);
             for (int c = 0; c < 2; ++c) {
                 vec3 dir(std::cos(a + c * 1.5708f), 0, std::sin(a + c * 1.5708f));
                 addCard(out, foot + vec3(0, hgt * 0.5f - 0.02f, 0), dir * wdt, vec3(0, hgt, 0), vec3(0, 1, 0), col, 2, 0.f, 1.f);
             }
-        } else if (k < 0.075f) {
-            float a = r.range(0, 6.2831853f), size = r.range(0.13f, 0.24f);
-            vec3 ax(std::cos(a), r.range(-0.12f, 0.12f), std::sin(a)), ay(-std::sin(a), r.range(-0.12f, 0.12f), std::cos(a));
-            float pick = r.f();
-            vec3 col = pick < 0.45f ? srgb(0.97f, 0.76f, 0.2f) : pick < 0.8f ? srgb(0.92f, 0.5f, 0.12f) : srgb(0.72f, 0.26f, 0.1f);
-            addCard(out, foot + vec3(0, 0.03f + r.f() * 0.02f, 0), ax * size, ay * size, vec3(0, 1, 0), col * r.range(0.8f, 1.1f), 3, 0.f, 0.f);
         }
     }
 }
@@ -727,6 +721,7 @@ void PaintedWorld::setLook(GLuint prog, const FrameParams& p, const mat4& viewPr
     glUniform3fv(U(prog, "uAmbSky"), 1, value_ptr(look.ambSky));
     glUniform3fv(U(prog, "uAmbGround"), 1, value_ptr(look.ambGround));
     glUniform3fv(U(prog, "uHaze"), 1, value_ptr(look.haze));
+    glUniform3fv(U(prog, "uSkyTop"), 1, value_ptr(look.skyTop)); glUniform3fv(U(prog, "uSkyLow"), 1, value_ptr(look.skyLow));
     glUniform3fv(U(prog, "uScatter"), 1, value_ptr(look.scatter));
     glUniform1f(U(prog, "uHazeDensity"), look.hazeDensity);
     glUniform3fv(U(prog, "uCamPos"), 1, value_ptr(p.camPos));
@@ -742,6 +737,12 @@ void PaintedWorld::setLook(GLuint prog, const FrameParams& p, const mat4& viewPr
 }
 
 void PaintedWorld::drawWorld(const FrameParams& p, const mat4& viewProj, GLuint fbo, int w, int h, GLuint vaoEmpty) {
+    // the game's own sun, sky and fog: only the way they are painted differs
+    look.sunDir = p.sunDir; look.sunColor = p.sunColor;
+    look.ambSky = p.skyColor * 0.85f; look.ambGround = p.horizonColor * 0.45f;
+    look.haze = p.fogColor; look.scatter = p.sunColor * 0.16f;
+    look.hazeDensity = std::max(p.fogDensity * 2.2f, 0.007f);
+    look.skyTop = p.skyColor; look.skyLow = p.horizonColor;
     if (dot(shadowSun, look.sunDir) < 0.99999f) renderShadow();
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, w, h);

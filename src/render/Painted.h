@@ -16,14 +16,10 @@
 class VoxelWorld;
 struct FrameParams;
 
+// Filled every frame from the game's FrameParams: the painted renderer keeps the game's colours.
 struct PaintedLook {
-    glm::vec3 sunDir = glm::normalize(glm::vec3(-0.55f, 0.42f, -0.72f));
-    glm::vec3 sunColor{2.7f, 1.85f, 0.95f};
-    glm::vec3 ambSky{0.26f, 0.25f, 0.38f};       // light from above, in shadow
-    glm::vec3 ambGround{0.16f, 0.10f, 0.14f};    // light from below
-    glm::vec3 haze{0.42f, 0.34f, 0.32f};         // air that the sun does not reach
-    glm::vec3 scatter{0.85f, 0.58f, 0.30f};      // what sunlit air adds
-    float hazeDensity = 0.016f;                  // per meter
+    glm::vec3 sunDir{0, 1, 0}, sunColor{1}, ambSky{0.3f}, ambGround{0.2f}, haze{0.5f}, scatter{0.3f}, skyTop{0.3f, 0.5f, 0.95f}, skyLow{0.5f, 0.6f, 0.7f};
+    float hazeDensity = 0.007f;      // per meter
 };
 
 class PaintedWorld {

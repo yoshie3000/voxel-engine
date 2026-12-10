@@ -129,10 +129,6 @@ int main(int argc, char** argv) {
     if (opt.painted) {
         if (!paintedWorld.init(findShaderDir(argv[0]))) { fprintf(stderr, "Painted renderer init failed\n"); return 1; }
         paintedWorld.nearRadius = opt.paintNear; paintedWorld.farRadius = opt.paintFar;
-        if (opt.hasSun) {
-            float az = radians(opt.sunAz), el = radians(opt.sunEl);
-            paintedWorld.look.sunDir = vec3(std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az));
-        }
         paintedWorld.build(world, start);
         renderer.painted = &paintedWorld;
     }
@@ -205,10 +201,9 @@ int main(int argc, char** argv) {
         renderer.syncWorldEdits(world);
 
         FrameParams fp = game.frameParams((float)renderer.renderW / (float)renderer.renderH);
-        if (opt.painted) {       // creatures and effects are lit by the painted look's sun and fade into its haze
-            const PaintedLook& L = paintedWorld.look;
-            fp.sunDir = L.sunDir; fp.sunColor = L.sunColor; fp.skyColor = L.ambSky; fp.horizonColor = L.ambGround * 1.5f;
-            fp.fogColor = L.haze; fp.fogDensity = L.hazeDensity; fp.sunMapValid = false;
+        if (opt.painted && opt.hasSun) {
+            float az = radians(opt.sunAz), el = radians(opt.sunEl);
+            fp.sunDir = vec3(std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az)); fp.sunMapValid = false;
         }
         renderer.beginFrame(fp);
         double td0 = now();

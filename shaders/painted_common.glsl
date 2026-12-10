@@ -2,7 +2,7 @@
 uniform sampler2D uBrush;            // r: strokes, g: broad patches, b: bristles, a: second broad layer
 uniform sampler2DShadow uShadow;
 uniform mat4 uShadowMat;
-uniform vec3 uSunDir, uSunColor, uAmbSky, uAmbGround, uHaze, uScatter, uCamPos;
+uniform vec3 uSunDir, uSunColor, uAmbSky, uAmbGround, uHaze, uScatter, uCamPos, uSkyTop, uSkyLow;
 uniform float uHazeDensity, uTime;
 uniform int uNumLights;
 uniform vec4 uLightPos[8];           // meters, w = radius
