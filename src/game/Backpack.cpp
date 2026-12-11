@@ -148,6 +148,7 @@ void Game::makeCampfire() {
     if (!groundHeight(*world, at + vec3(0, 0.6f, 0), 0.2f, 0.8f, 3.f, g)) { message = "NO PLACE FOR A FIRE HERE"; messageT = 2.f; return; }
     c.pack.remove(rpg::IT_TORCH, rpg::kCampfireTorches);
     campfire.pos = vec3(at.x, g, at.z); campfire.left = rpg::kCampfireHours; camp.fireAwayT = 0;
+    if (worldWritable) destruction.cut(campfire.pos + vec3(0, 0.3f, 0), 20.f, CUT_PLANT);      // cleared ground for the fire
     message = "THE CAMPFIRE BURNS: EIGHT HOURS OF LIGHT"; messageT = 3.f;
     saveHeroes();
 }

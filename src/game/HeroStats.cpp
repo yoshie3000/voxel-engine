@@ -30,6 +30,7 @@ void Game::initStats() {
     if (!loaded) party.create(dice);
     if (opt.level > 1)
         for (auto& s : party.sheet) {
+            s.create(s.cls, dice, std::min(opt.level, rpg::kMaxStart));
             while (s.level < std::min(opt.level, rpg::kMaxLevel)) s.addXp(s.xpToNext() - s.xp, dice);
             if (opt.bot || opt.benchmark) s.chooseForMe();
         }

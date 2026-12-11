@@ -72,6 +72,10 @@ void Game::rest() {
         c.eat();
         camp.rest.begin((float)rpg::kRestHours);
         camp.bed = player.pos; camp.bedYaw = player.yaw; camp.bedOut = true;
+        if (!safe && worldWritable) {          // the grass is trodden flat where the bedroll goes
+            const vec3 f = yawDir(camp.bedYaw);
+            for (int k = 0; k < 6; ++k) destruction.cut(camp.bed - f * (0.82f + (k - 2.5f) * 0.36f) + vec3(0, 0.3f, 0), 19.f, CUT_PLANT);
+        }
         snprintf(b, sizeof(b), safe ? "YOU EAT, AND SLEEP SAFE WITHIN THE WALLS" : "YOU EAT, SPREAD YOUR BEDROLL AND LIE DOWN");
     }
     message = b; messageT = 3.f;
@@ -172,7 +176,7 @@ void Game::updateCamp(float dt) {
         if (getenv("VX_CAMP") && !camp.asleep && (camp.rest.under() || autoT > 0)) {
             bool fight = false;
             for (auto& e : enemies) if (e.alive && e.aware && distance(e.pos, player.pos) < 32.f) fight = true;
-            if (autoT > 0) { autoT -= dt; if (autoT <= 0) { if (getenv("VX_CAMP")[0] == '2') makeCampfire(); key = true; } }
+            if (autoT > 0) { autoT -= dt; if (autoT <= 0) { if (getenv("VX_CAMP")[0] == '2') { c.pack.remove(rpg::IT_ROPE, 1); c.pack.add(rpg::IT_TORCH, 3); makeCampfire(); } key = true; } }
             else if (!fight && player.onGround && camp.lie <= 0) key = true;
         }
         if (key) { if (camp.asleep) wake(false); else rest(); }
@@ -213,7 +217,10 @@ void Game::updateCamp(float dt) {
         if (met) {
             if (log) printf("[camp] day %d %02d:00: the check brings an encounter (%s)\n", dayNumber, (int)dayHours, under ? "below ground" : rpg::dangerName(hudDanger));
             wake(true);
-            if (under) darkEncounter(); else travelForce = true;
+            // On the open land the table of the country says what comes; below ground, and in the places that have
+            // their own creatures (where travel is not checked), it is one of them.
+            if (under || !hudAbroad) { const std::string said = message; darkEncounter(); if (!under && message != said) { message = "SOMETHING HAS FOUND YOUR CAMP"; messageT = 3.f; } }
+            else travelForce = true;
         } else if (found || hurt) wake(true);
         else if (!camp.rest.under()) finishRest();
     } else if (camp.rest.under() && distance(player.pos, camp.bed) > kCampReach) {

@@ -988,12 +988,13 @@ void Game::updateCamera(float dt) {
     }
     // over-the-shoulder follow camera
     bool aiming = player.draw > 0;
-    float wantDist = aiming ? 1.6f : 2.9f, wantFov = aiming ? 46.f : 62.f;
+    const float lieK = ease(camp.lie);        // over a sleeper the camera draws back and looks down at the camp
+    float wantDist = (aiming ? 1.6f : 2.9f) + 1.8f * lieK, wantFov = aiming ? 46.f : 62.f;
     fov += (wantFov - fov) * std::min(1.f, dt * 9.f);
-    vec3 f = dirFrom(camYaw, camPitch);
+    vec3 f = dirFrom(camYaw, mix(camPitch, std::min(camPitch, -0.55f), lieK));
     vec3 rt = normalize(cross(f, UP));
-    vec3 pivot = vec3(player.pos.x, player.visualY, player.pos.z) + vec3(0, 1.55f, 0);
-    vec3 shoulder = pivot + rt * (aiming ? 0.62f : 0.5f);
+    vec3 pivot = vec3(player.pos.x, player.visualY, player.pos.z) + vec3(0, mix(1.55f, 0.8f, lieK), 0) - yawDir(player.yaw) * (0.8f * lieK);
+    vec3 shoulder = pivot + rt * ((aiming ? 0.62f : 0.5f) * (1.f - lieK));
     // keep the shoulder offset out of walls
     RayHit hs = world->raycast(pivot, shoulder - pivot, distance(pivot, shoulder) + 0.2f, true);
     if (hs.hit) shoulder = pivot + normalize(shoulder - pivot) * std::max(0.f, hs.t - 0.2f);
