@@ -284,12 +284,12 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         glBindBuffer(GL_TEXTURE_BUFFER, coarseBuf);
         glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.coarse.size() * 4), world.coarse.data());
     } else if (!world.dirtyCoarse.empty()) {
-        // Single cells, sent in runs: cells of one region lie a row of the grid apart, so gaps of up to a row and a
-        // bit are sent along with them instead of making a call per cell.
+        // Single cells, sent in runs along x. Rows are not joined: on the island a row of the grid is 4 KB, and
+        // joining them made megabytes of upload out of one region giving up its pages.
         uniq(world.dirtyCoarse);
         glBindBuffer(GL_TEXTURE_BUFFER, coarseBuf);
         const std::vector<uint32_t>& dc = world.dirtyCoarse;
-        const uint32_t gap = (uint32_t)world.cdim.x + 32u;
+        const uint32_t gap = 256u;
         for (size_t i = 0; i < dc.size();) {
             size_t j = i;
             while (j + 1 < dc.size() && dc[j + 1] - dc[j] <= gap) ++j;

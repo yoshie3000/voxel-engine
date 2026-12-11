@@ -43,7 +43,7 @@ public:
         int flipPages = 192;             // pages switched per frame
         float farRadius = 260.f;         // meters (measured level) within which a region keeps its pages
         float farMargin = 40.f;
-        int farPages = 256;              // pages brought in per frame
+        int farPages = 128;              // pages brought in per frame
     } cfg;
 
     // Distant: no pages. FarLoading / FarPlacing: its pages are being read / put in place. Unloaded: far form.

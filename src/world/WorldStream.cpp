@@ -670,7 +670,7 @@ void WorldStream::update(vec3 cam) {
 
     // What costs nothing is done at once: land far behind gives up its pages, and regions that have none
     // (open sea, solid rock) count as far the moment they come within reach.
-    int want = -1, farthest = -1, wantFar = -1;
+    int want = -1, farthest = -1, wantFar = -1, demotes = 0;
     for (size_t r = 0; r < regions.size(); ++r) {
         Region& R = regions[r];
         if (R.state == Loaded) {
@@ -680,7 +680,7 @@ void WorldStream::update(vec3 cam) {
         }
         if (R.state != Distant && R.state != Unloaded) continue;
         R.farDist = farDistanceTo(R, cam);
-        if (R.state == Unloaded && R.farDist > cfg.farRadius + cfg.farMargin && !R.overlay) { demote((int)r); continue; }
+        if (R.state == Unloaded && R.farDist > cfg.farRadius + cfg.farMargin && !R.overlay && (R.nPages == 0 || demotes < 2)) { demotes += R.nPages != 0; demote((int)r); continue; }
         if (R.state == Distant) {
             if (R.farDist >= cfg.farRadius) continue;
             if (R.nPages == 0) R.state = Unloaded;
