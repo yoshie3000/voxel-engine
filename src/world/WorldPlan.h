@@ -33,6 +33,9 @@ constexpr float kCityLen = 190.f, kCityHalf = 82.f;        // its footprint: u i
 constexpr float kGateY = 12.5f;                            // the floor of the gate
 constexpr float kTownHalf = 24.f;                          // the walled town is a square of this half size
 
+// A mountain range: a ridge line with the half width of its foot and the height of its crest.
+struct Range { std::vector<glm::vec2> ridge; float width = 60.f, height = 28.f; };
+
 struct Plan {
     uint32_t seed = 0;
     int attempt = 0;                 // -1 = the hand-made fallback layout
@@ -84,6 +87,12 @@ struct Plan {
     // ---- derived ----
     LineIndex paths, rivers;
     std::vector<uint8_t> waterMask; int wmx = 0, wmz = 0;   // coarse cells near water or the castle
+    // mountain ranges. The first one starts at the mountain over the dwarven gate and runs on over the city.
+    std::vector<Range> ranges;
+    std::vector<float> rangeAmt, rangeHgt; int rgx = 0, rgz = 0;   // 4 m cells: how far up the flank (0 foot, 1 crest), crest height
+    void buildRangeGrid();
+    float rangeDist(glm::vec2 q) const;                    // meters outside the foot of the nearest range (negative inside)
+    float rangeAmount(float x, float z, float* height = nullptr) const;
     std::vector<float> hillMask; int hmx = 0, hmz = 0;      // 8 m cells: 0 where the ground must stay level (sites, water, shore), 1 in open country
     std::vector<CaveCover> covers;
 

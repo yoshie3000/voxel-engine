@@ -90,6 +90,58 @@ float Plan::mountainAmount(float x, float z) const {
     float r = r0 + 6.f * fbm2(x * 0.045f + 17.f, z * 0.045f, 3);
     return 1.f - smoothstep(mountainR * 0.16f, mountainR, r);
 }
+static float segDistSq(vec2 p, vec2 a, vec2 b);
+float Plan::rangeDist(vec2 q) const {
+    float best = 1e9f;
+    for (const Range& r : ranges) {
+        float d2 = 1e18f;
+        for (size_t i = 0; i + 1 < r.ridge.size(); ++i) d2 = std::min(d2, segDistSq(q, r.ridge[i], r.ridge[i + 1]));
+        best = std::min(best, std::sqrt(d2) - r.width);
+    }
+    return best;
+}
+// The flanks are kept on a grid (the ridge lines are long, and the ground asks millions of times).
+void Plan::buildRangeGrid() {
+    rangeAmt.clear(); rangeHgt.clear(); rgx = rgz = 0;
+    if (ranges.empty()) return;
+    rgx = (int)std::ceil(sizeX / 4.f) + 1; rgz = (int)std::ceil(sizeZ / 4.f) + 1;
+    rangeAmt.assign((size_t)rgx * rgz, 0.f); rangeHgt.assign((size_t)rgx * rgz, 0.f);
+    for (const Range& r : ranges) {
+        float total = 0;
+        for (size_t i = 0; i + 1 < r.ridge.size(); ++i) total += length(r.ridge[i + 1] - r.ridge[i]);
+        float run = 0;
+        for (size_t i = 0; i + 1 < r.ridge.size(); ++i) {
+            vec2 a = r.ridge[i], b = r.ridge[i + 1];
+            float len = length(b - a);
+            vec2 lo = min(a, b) - vec2(r.width + 4.f), hi = max(a, b) + vec2(r.width + 4.f);
+            for (int z = std::max(0, (int)(lo.y / 4.f)); z <= std::min(rgz - 1, (int)(hi.y / 4.f) + 1); ++z)
+                for (int x = std::max(0, (int)(lo.x / 4.f)); x <= std::min(rgx - 1, (int)(hi.x / 4.f) + 1); ++x) {
+                    vec2 q(x * 4.f, z * 4.f), ab = b - a;
+                    float t = clamp(dot(q - a, ab) / std::max(dot(ab, ab), 1e-6f), 0.f, 1.f);
+                    float d = length(q - (a + ab * t));
+                    // the range is lower and narrower toward its two ends
+                    float s = (run + t * len) / std::max(total, 1.f);
+                    float taper = 0.62f + 0.38f * smoothstep(0.f, 0.22f, std::min(s, 1.f - s));
+                    float amt = 1.f - smoothstep(r.width * 0.1f * taper, r.width * taper, d);
+                    size_t k = (size_t)z * rgx + x;
+                    if (amt > rangeAmt[k]) { rangeAmt[k] = amt; rangeHgt[k] = r.height * taper; }
+                }
+            run += len;
+        }
+    }
+}
+float Plan::rangeAmount(float x, float z, float* height) const {
+    if (rangeAmt.empty()) return 0.f;
+    // the foot of the range wanders in and out
+    float wx = x + 9.f * fbm2(x * 0.02f + 71.f, z * 0.02f, 2), wz = z + 9.f * fbm2(x * 0.02f, z * 0.02f + 133.f, 2);
+    float fx = clamp(wx / 4.f, 0.f, (float)rgx - 1.001f), fz = clamp(wz / 4.f, 0.f, (float)rgz - 1.001f);
+    int ix = (int)fx, iz = (int)fz;
+    const float* a = &rangeAmt[(size_t)iz * rgx + ix];
+    if (a[0] + a[1] + a[rgx] + a[rgx + 1] <= 0.f) return 0.f;
+    float tx = fx - ix, tz = fz - iz;
+    if (height) { const float* h = &rangeHgt[(size_t)iz * rgx + ix]; *height = std::max(std::max(h[0], h[1]), std::max(h[rgx], h[rgx + 1])); }
+    return mix(mix(a[0], a[1], tx), mix(a[rgx], a[rgx + 1], tx), tz);
+}
 float Plan::towerDist(vec2 p) const {
     float best = 1e9f;
     for (const TowerSite& t : towers) best = std::min(best, length(p - t.c));
@@ -266,6 +318,7 @@ void Plan::buildHillMask() {
             m *= smoothstep(mountainR + 6.f, mountainR + 70.f, length(q - mountain));
             m *= smoothstep(8.f, 60.f, rect(worldToCity(q), vec2(-40.f, -46.f), vec2(124.f, 46.f)));
         }
+        if (m > 0 && !ranges.empty()) m *= smoothstep(4.f, 70.f, rangeDist(q));
         hillMask[(size_t)z * hmx + x] = m;
     }
     // the cave system reaches out from under its hill; the mask must be level over all of it (58 m covers the lot)
@@ -439,11 +492,50 @@ struct Planner {
                 for (float u : { 0.f, 95.f, kCityLen }) for (float v : { -kCityHalf, 0.f, kCityHalf }) { vec2 q = p.cityToWorld(vec2(u, v)); dry = dry && p.coast(q.x, q.y) > 12.f; }
                 if (!dry) { p.city = false; continue; }
             }
+            if (p.island > 0 && !placeRanges()) { p.city = false; p.ranges.clear(); continue; }
             return true;
         }
         return false;
     }
-    float mountainDist(vec2 q) const { return p.city ? length(q - p.mountain) - p.mountainR : 1e9f; }
+    // A ridge line that wanders on from `from`, as long as it stays on the land.
+    bool ridge(Range& r, vec2 from, float heading, int steps, int least) {
+        r.ridge = { from };
+        vec2 q = from;
+        for (int i = 0; i < steps; ++i) {
+            heading += rng.range(-0.42f, 0.42f);
+            vec2 n = q + vec2(std::cos(heading), std::sin(heading)) * 56.f;
+            if (!inside(n, r.width + 26.f)) break;
+            r.ridge.push_back(n); q = n;
+        }
+        if ((int)r.ridge.size() <= least) return false;
+        r.ridge = chaikin(r.ridge);
+        return true;
+    }
+    // The mountain ranges of the island. The great range begins at the mountain over the dwarven gate and runs
+    // inland over the city, so the gate is the mouth of the range; lesser ranges rise elsewhere.
+    bool placeRanges() {
+        p.ranges.clear();
+        Range main; main.width = rng.range(sp(46.f, 62.f), sp(52.f, 78.f)); main.height = rng.range(27.f, 31.f);
+        vec2 u = p.cityU();
+        // it starts far enough in that its foot ends where the mountain's own does: the forecourt stays open
+        if (!ridge(main, p.mountain + u * (std::max(0.f, main.width - p.mountainR) + 3.f), std::atan2(u.y, u.x), (int)sp(3.f, 11.f), (int)sp(2.f, 5.f))) return false;
+        p.ranges.push_back(main);
+        int more = p.spread > 0.5f ? rng.irange(1, 2) : 0;
+        for (int k = 0; k < 60 && more > 0; ++k) {
+            Range r; r.width = rng.range(44.f, 64.f); r.height = rng.range(20.f, 29.f);
+            vec2 from = rnd2(80.f, p.sizeX - 80.f, 80.f, p.sizeZ - 80.f);
+            float heading = rng.range(0.f, 6.2832f);
+            if (!inside(from, r.width + 26.f) || p.rangeDist(from) < 260.f || length(from - p.gate) < 330.f) continue;
+            if (!ridge(r, from, heading, rng.irange(5, 9), 4)) continue;
+            bool ok = true;
+            for (vec2 q : r.ridge) if (p.rangeDist(q) < r.width + 170.f || length(q - (p.gate - p.cityU() * 30.f)) < r.width + 200.f) ok = false;
+            if (!ok) continue;
+            p.ranges.push_back(r);
+            --more;
+        }
+        return true;
+    }
+    float mountainDist(vec2 q) const { return p.city ? std::min(length(q - p.mountain) - p.mountainR, p.rangeDist(q)) : 1e9f; }
     float courtDist(vec2 q) const { return p.city ? length(q - (p.gate - p.cityU() * 10.f)) : 1e9f; }   // the forecourt of the gate
     // the halls that reach up toward the surface (gate hall, great stair, the Hall of Kings)
     float upperCityDist(vec2 q) const {
@@ -950,15 +1042,18 @@ struct Planner {
         p.relief = rng.range(1.2f, 2.0f);
         p.hillHeight = rng.range(10.5f, 12.5f);
         if (p.island > 0) p.rollHeight = rng.range(9.f, 13.f);
-        if (!placeMountain() && p.island > 0) return false;
-        if (!placeCastleAndWater()) return false;
-        if (!placeHill()) return false;
-        if (!placeAbbey()) return false;
-        if (!placeTown()) return false;
-        if (!placeLandmarks()) return false;
-        if (!placeTowers()) return false;
+        static const bool dbg = getenv("VX_PLAN_DEBUG") != nullptr;
+        auto fail = [&](const char* what) { if (dbg) printf("[plan] try %d: no %s\n", p.attempt, what); return false; };
+        if (!placeMountain() && p.island > 0) return fail("mountain");
+        if (!placeCastleAndWater()) return fail("castle and water");
+        if (!placeHill()) return fail("cave hill");
+        if (!placeAbbey()) return fail("abbey");
+        if (!placeTown()) return fail("town");
+        if (!placeLandmarks()) return fail("landmarks");
+        if (!placeTowers()) return fail("towers");
+        p.buildRangeGrid();
         p.buildHillMask();
-        if (!placeRoads()) return false;
+        if (!placeRoads()) return fail("roads");
         // the jetty goes on the shore that the river does not use
         float west = std::min(polyDist(p.riverMid, p.lake + vec2(-14.f * p.lakeScale, -2.f)), polyDist(p.riverOut, p.lake + vec2(-14.f * p.lakeScale, -2.f)));
         float east = std::min(polyDist(p.riverMid, p.lake + vec2(14.f * p.lakeScale, -2.f)), polyDist(p.riverOut, p.lake + vec2(14.f * p.lakeScale, -2.f)));

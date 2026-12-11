@@ -144,6 +144,22 @@ float terrainHeight(float x, float z, float* hillOut = nullptr) {
         h += std::max(mh, 0.f);
         hill = std::max(hill, mt);
     }
+    // the mountain ranges: long terraced ridges with peaks and saddles along the crest
+    float crest = 0;
+    float ra = gPlan.rangeAmount(x, z, &crest);
+    if (ra > 0.f) {
+        float peaks = 0.66f + 0.34f * smoothstep(-0.35f, 0.4f, fbm2(x * 0.011f + 40.f, z * 0.011f + 9.f, 2));
+        float rh = std::pow(ra, 1.15f) * (crest * peaks + 6.f * ra * noise::ridged2(x * 0.03f + 5.f, z * 0.03f, 4) + 2.5f * fbm2(x * 0.13f, z * 0.13f, 4));
+        float step = 2.6f, q = rh / step + 1.0f * perlin2(x * 0.06f + 9.f, z * 0.06f) + 0.3f * perlin2(x * 0.27f, z * 0.27f);
+        float fl = std::floor(q), fr = q - fl;
+        rh = mix(rh, (fl + smoothstep(0.7f, 0.98f, fr)) * step, 0.8f * smoothstep(0.05f, 0.3f, ra));
+        rh += ra * 0.2f * perlin2(x * 1.7f, z * 1.7f);
+        rh = std::min(std::max(rh, 0.f), 34.5f);
+        // where the range meets the mountain over the gate the higher of the two stands
+        float mhAdded = h - (base + std::max(hh, 0.f));
+        if (rh > mhAdded) h += rh - mhAdded;
+        hill = std::max(hill, ra);
+    }
     if (gPlan.city) {
         vec2 uv = gPlan.worldToCity(vec2(x, z));
         if (uv.x > -34.f && uv.x < 36.f && std::fabs(uv.y) < 20.f) {
@@ -3188,7 +3204,7 @@ static void fillHexes(WorldInfo& info, const Plan& P, uint32_t seed) {
             vec2 q = ctr + vec2(std::cos(an), std::sin(an)) * rad;
             if (q.x < 1 || q.y < 1 || q.x > P.sizeX - 1 || q.y > P.sizeZ - 1 || P.coast(q.x, q.y) < 0.f) continue;
             ++all;
-            if (P.mountainAmount(q.x, q.y) > 0.12f || hillAmount(q.x, q.y) > 0.2f || torAmount(q.x, q.y) > 0.2f) ++n[HT_MOUNTAIN];
+            if (P.mountainAmount(q.x, q.y) > 0.12f || P.rangeAmount(q.x, q.y) > 0.12f || hillAmount(q.x, q.y) > 0.2f || torAmount(q.x, q.y) > 0.2f) ++n[HT_MOUNTAIN];
             else if (lakeDist(q.x, q.y) < 5.f || P.riverDist(q) < 7.f) ++n[HT_RIVER];
             else { Biome b = biomeAt(q.x, q.y); ++n[b == B_FOREST ? HT_FOREST : (b == B_MOOR ? HT_SWAMP : HT_GRASSLAND)]; }
         }

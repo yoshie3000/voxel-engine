@@ -70,7 +70,7 @@ enum : uint8_t { HT_GRASSLAND = 0, HT_FOREST, HT_SWAMP, HT_RIVER, HT_MOUNTAIN, H
 enum : uint8_t { HD_SAFE = 0, HD_UNSAFE, HD_RISKY, HD_DEADLY };
 
 namespace worldgen {
-constexpr int kVersion = 18;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 19;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 int landRegions();                 // regions along one side of the grid (58 unless VX_REGIONS says otherwise)
