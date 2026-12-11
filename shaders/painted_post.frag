@@ -13,9 +13,9 @@ void main() {
     vec2 uv = vUV;
     vec3 c = texture(uScene, uv).rgb;
     vec2 sp = px * 4.0;
-    float air = texture(uShafts, uv).r * 0.36;
-    air += (texture(uShafts, uv + vec2(sp.x, sp.y)).r + texture(uShafts, uv + vec2(-sp.x, sp.y)).r + texture(uShafts, uv + vec2(sp.x, -sp.y)).r + texture(uShafts, uv + vec2(-sp.x, -sp.y)).r) * 0.16;
-    c += uScatter * air;
+    vec3 air = texture(uShafts, uv).rgb * 0.36;
+    air += (texture(uShafts, uv + vec2(sp.x, sp.y)).rgb + texture(uShafts, uv + vec2(-sp.x, sp.y)).rgb + texture(uShafts, uv + vec2(sp.x, -sp.y)).rgb + texture(uShafts, uv + vec2(-sp.x, -sp.y)).rgb) * 0.16;
+    c += air;
     c *= uExposure;
     c = aces(c);
     c = pow(c, vec3(1.0 / 2.2));
