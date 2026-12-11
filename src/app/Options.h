@@ -38,7 +38,7 @@ struct Options {
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
     float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze
-    float farRadius = 260.f;                   // meters around the camera drawn in 20 cm blocks; beyond, in 1.6 m blocks
+    float farRadius = 170.f;                   // meters around the camera drawn in 20 cm blocks; beyond, in 1.6 m blocks
     int poolPages = 420;                       // thousands of pages held in memory (and on the GPU)
     float startHour = -1, dayMinutes = -1;     // --time, --day-minutes (below zero: the default for the kind of run)
 
@@ -105,7 +105,7 @@ struct Options {
                        "  --regen            regenerate the world even if a cached one exists\n"
                        "  --radius M         meters around the camera kept at full detail (default 66); further land is drawn in 20 cm blocks\n"
                        "  --view M           meters a ray travels before the land is lost in the haze (default 640)\n"
-                       "  --far M            meters around the camera drawn in 20 cm blocks (default 260); beyond that the land is drawn\n"
+                       "  --far M            meters around the camera drawn in 20 cm blocks (default 170); beyond that the land is drawn\n"
                        "                     in 1.6 m blocks and costs no memory\n"
                        "  --pages N          room for N thousand pages, the 20 cm form of the land (default 420, about 1.7 GB with the GPU's copy)\n"
                        "  --pool N           room for N thousand bricks in memory and on the GPU (default 3400, about 1.8 GB each)\n"

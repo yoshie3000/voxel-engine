@@ -35,7 +35,7 @@ held in full, in three tiers: full detail near the camera, 20 cm blocks further 
 
 * The land is cut into **regions**: columns of 16 x 16 coarse cells (25.6 m), each in two layers (what lies deep
   under the land, and the rest). A region's bricks are stored together in `regions.bin`.
-* Within `--far` (260 m) of the camera a region that is not loaded holds its pages in **far form**:
+* Within `--far` (170 m) of the camera a region that is not loaded holds its pages in **far form**:
   each brick is one solid material (the commonest in it) or empty. Hills, walls and tree crowns are
   therefore still there, at 20 cm instead of 2.5 cm, and cost nothing but their pages (`far.bin`, read in the
   background; the page pool is `--pages`, in thousands).

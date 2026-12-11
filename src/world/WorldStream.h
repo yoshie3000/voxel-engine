@@ -41,7 +41,7 @@ public:
         float aboveWeight = 4.f;         // and one above it as this many
         size_t uploadBytes = 5u << 20;   // brick bytes sent to the GPU per frame
         int flipPages = 192;             // pages switched per frame
-        float farRadius = 260.f;         // meters (measured level) within which a region keeps its pages
+        float farRadius = 170.f;         // meters (measured level) within which a region keeps its pages
         float farMargin = 40.f;
         int farPages = 128;              // pages brought in per frame
     } cfg;
