@@ -76,7 +76,8 @@ public:
     std::vector<uint32_t> coarse;
     PoolBuf<uint32_t> pages;            // pageCap * 512, the first pagesUsed pages in use
     PoolBuf<uint8_t>  bricks;           // brickCap * 512
-    size_t brickCap = 0, pageCap = 0, pagesUsed = 1;
+    size_t brickCap = 0, pageCap = 0, pagesUsed = 1;   // pagesUsed: one past the highest page slot ever handed out
+    std::vector<uint32_t> pageHoles;    // slots below pagesUsed that are free again (guarded by allocMutex)
     RangeAlloc brickFree, fineFree;     // free slots below fineStart / from fineStart up (guarded by allocMutex)
     // Per coarse cell: 1 = its region is loaded at full detail and may be edited, 2 = edited since it was loaded.
     std::vector<uint8_t> coarseLive;
@@ -101,7 +102,7 @@ public:
     // Worker threads (lighting, shadows, support analysis) read the arrays while the game edits voxels.
     // The pools never move; edits only need free slots.
     void reserveForEdits() {}
-    bool editHeadroom() const { return brickFree.freeCount >= 6000 && pageCap - pagesUsed >= 64; }
+    bool editHeadroom() const { return brickFree.freeCount >= 6000 && pageCap - pagesUsed + pageHoles.size() >= 64; }
     // Bricks emptied by edits go back to open space (and to a free list), so rays skip them again.
     void releaseEmptyBricks();
     // After a large removal (a tree leaving the grid): free its emptied bricks and restore the
@@ -133,12 +134,13 @@ public:
     // Fills the empty-space distances described above for the coarse level, and for the bricks of a box of
     // coarse cells (b0 inclusive, b1 exclusive). Occupancy outside the box is read, not written.
     void computeCoarseDistances(int threads = 0);
-    void computeBrickDistances(glm::ivec3 c0, glm::ivec3 c1);
+    void computeBrickDistances(glm::ivec3 c0, glm::ivec3 c1, int threads = 1);
     void computeDistanceField(int threads = 0);   // both, for the whole world
     static bool entryOccupied(uint32_t e) { return !entryEmpty(e) || (e != 0 && (e & SPARSE_BIT)); }
 
     // Parallel generation support: append a page / brick (thread-safe).
     uint32_t addPage(const uint32_t* entries, uint32_t cell);
+    void freePage(uint32_t page);       // the caller has already taken it out of coarse[]
     uint32_t addBrick(const uint8_t* data, bool fine = false);   // 0 when the pool is full
     void freeBrick(uint32_t b);
     std::mutex allocMutex;
@@ -150,17 +152,18 @@ public:
     std::vector<uint32_t> dirtyBricks, dirtyPages;
     // Whole runs of bricks placed by the region loader, to be sent to the GPU with their masks and fine bits.
     std::vector<std::pair<uint32_t, uint32_t>> uploadRuns;
-    bool coarseDirty = false;
+    bool coarseDirty = false;           // all of coarse[] is to be sent again
+    std::vector<uint32_t> dirtyCoarse;  // single coarse cells that changed
     bool structureGrew = false; // pages/bricks were appended
     uint32_t editVersion = 0;
     glm::ivec3 editMin{1 << 30}, editMax{-(1 << 30)};   // voxels changed since resetEditBox (for relighting)
     glm::ivec3 paintMin{1 << 30}, paintMax{-(1 << 30)}; // the same box, kept for the painted renderer (it resets its own)
     void resetEditBox() { editMin = glm::ivec3(1 << 30); editMax = glm::ivec3(-(1 << 30)); }
-    void clearDirty() { dirtyFine.clear(); dirtyBricks.clear(); dirtyPages.clear(); uploadRuns.clear(); coarseDirty = false; structureGrew = false; }
+    void clearDirty() { dirtyFine.clear(); dirtyBricks.clear(); dirtyPages.clear(); uploadRuns.clear(); dirtyCoarse.clear(); coarseDirty = false; structureGrew = false; }
 
-    size_t pageCount() const { return pagesUsed; }
+    size_t pageCount() const { return pagesUsed - 1 - pageHoles.size(); }   // pages in use
     size_t brickCount() const { return brickCap - 1 - brickFree.freeCount - fineFree.freeCount; }   // bricks in use
-    size_t memoryBytes() const { return coarse.size() * 4 + pagesUsed * 2048 + brickCount() * (512 + 8) + (fineCount() - 1 - fineFree.freeCount) * FINE_WORDS * 4; }
+    size_t memoryBytes() const { return coarse.size() * 4 + pageCount() * 2048 + brickCount() * (512 + 8) + (fineCount() - 1 - fineFree.freeCount) * FINE_WORDS * 4; }
 
     // Count of solid voxels inside a brick-grid cell (for lighting).
     int brickSolidCount(int bx, int by, int bz) const;

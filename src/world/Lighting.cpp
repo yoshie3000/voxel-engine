@@ -5,6 +5,7 @@
 #include <cstring>
 #include <deque>
 #include <thread>
+#include <zstd.h>
 
 using namespace glm;
 
@@ -73,17 +74,25 @@ bool LightStore::create(const std::string& path, ivec3 worldCells) {
     if (f) fclose(f);
     f = fopen(path.c_str(), "wb");
     if (!f) return false;
-    uint64_t hdr[4] = { 0x544C5856u, (uint64_t)bdim.x, (uint64_t)bdim.y, (uint64_t)bdim.z };
+    uint64_t hdr[4] = { 0x324C5856u, (uint64_t)bdim.x, (uint64_t)bdim.y, (uint64_t)bdim.z };
     fwrite(hdr, 8, 4, f);
     fwrite(table.data(), 8, table.size(), f);
     return true;
 }
 void LightStore::put(int block, int kind, const uint8_t* texels) {
-    std::lock_guard<std::mutex> lk(mutex);
+    std::unique_lock<std::mutex> lk(mutex);
     if (kind < 2) { table[block] = (uint64_t)kind; return; }
+    const size_t n = (size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4;
+    lk.unlock();
+    std::vector<uint8_t> packed(ZSTD_compressBound(n));
+    size_t k = ZSTD_compress(packed.data(), packed.size(), texels, n, 3);
+    if (ZSTD_isError(k)) return;
+    uint32_t len = (uint32_t)k;
+    lk.lock();
     fseeko(f, 0, SEEK_END);
     table[block] = (uint64_t)ftello(f);
-    fwrite(texels, 1, (size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4, f);
+    fwrite(&len, 4, 1, f);
+    fwrite(packed.data(), 1, k, f);
 }
 bool LightStore::finish() {
     if (!f) return false;
@@ -100,19 +109,27 @@ bool LightStore::open(const std::string& path, ivec3 worldCells) {
     f = fopen(path.c_str(), "rb");
     if (!f) return false;
     uint64_t hdr[4];
-    bool ok = fread(hdr, 8, 4, f) == 4 && hdr[0] == 0x544C5856u && (int)hdr[1] == bdim.x && (int)hdr[2] == bdim.y && (int)hdr[3] == bdim.z;
+    bool ok = fread(hdr, 8, 4, f) == 4 && hdr[0] == 0x324C5856u && (int)hdr[1] == bdim.x && (int)hdr[2] == bdim.y && (int)hdr[3] == bdim.z;
     ok = ok && fread(table.data(), 8, table.size(), f) == table.size();
     return ok;
 }
 void LightStore::read(int block, uint8_t* out) {
     const size_t n = (size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4;
-    std::lock_guard<std::mutex> lk(mutex);
+    std::unique_lock<std::mutex> lk(mutex);
     auto it = edited.find(block);
     if (it != edited.end()) { memcpy(out, it->second.data(), n); return; }
     uint64_t t = block >= 0 && block < (int)table.size() ? table[block] : 1;
     if (t >= 2 && f) {
+        static thread_local std::vector<uint8_t> packed;
+        uint32_t len = 0;
         fseeko(f, (off_t)t, SEEK_SET);
-        if (fread(out, 1, n, f) == n) return;
+        if (fread(&len, 4, 1, f) == 1 && len <= ZSTD_compressBound(n)) {
+            packed.resize(len);
+            if (fread(packed.data(), 1, len, f) == len) {
+                lk.unlock();
+                if (ZSTD_decompress(out, n, packed.data(), len) == n) return;
+            }
+        }
         t = 0;
     }
     if (t == 0) memset(out, 0, n);
@@ -229,20 +246,28 @@ inline float cellT(const VoxelWorld& w, int x, int y, int z) {
 }
 }
 
-void fillTransmittance(const VoxelWorld& w, ivec3 c0, ivec3 c1, std::vector<uint8_t>& T, ivec3 wc, int threads) {
+void fillTransmittance(const VoxelWorld& w, ivec3 c0, ivec3 c1, TransField& T, int threads) {
     if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
+    for (int bz = c0.z / LIGHT_BLOCK; bz <= (c1.z - 1) / LIGHT_BLOCK; ++bz) for (int bx = c0.x / LIGHT_BLOCK; bx <= (c1.x - 1) / LIGHT_BLOCK; ++bx) T.column(bx, bz);
     std::atomic<int> zi{c0.z};
     auto work = [&]() {
         for (int z; (z = zi++) < c1.z;)
-            for (int y = c0.y; y < c1.y; ++y) for (int x = c0.x; x < c1.x; ++x)
-                T[(size_t)x + (size_t)wc.x * ((size_t)y + (size_t)wc.y * z)] = (uint8_t)(255.f * cellT(w, x, y, z) + 0.5f);
+            for (int y = c0.y; y < c1.y; ++y) for (int x = c0.x; x < c1.x; ++x) {
+                // most of the land is solid rock or open air through and through: no need to count voxels there
+                uint32_t c = w.coarse[w.coarseIndex(x >> 2, y >> 2, z >> 2)];
+                uint8_t t;
+                if (entryEmpty(c)) t = 255;
+                else t = (uint8_t)(255.f * cellT(w, x, y, z) + 0.5f);
+                T.col[(size_t)(z / LIGHT_BLOCK) * T.bx + x / LIGHT_BLOCK][TransField::at(x, y, z, T.wc.y)] = t;
+            }
     };
     std::vector<std::thread> th;
     for (int i = 0; i < threads; ++i) th.emplace_back(work);
     for (auto& t : th) t.join();
 }
 
-int bakeLightBlock(const std::vector<uint8_t>& Tg, ivec3 wc, const std::vector<LightSource>& lights, ivec3 block, std::vector<uint8_t>& out) {
+int bakeLightBlock(const TransField& Tg, const std::vector<LightSource>& lights, ivec3 block, std::vector<uint8_t>& out) {
+    const ivec3 wc = Tg.wc;
     const int M = 26;     // margin of context: light does not reach further in amounts that matter
     ivec3 i0 = block * LIGHT_BLOCK, i1 = min(i0 + LIGHT_BLOCK, wc);
     ivec3 d0 = max(i0 - M, ivec3(0)), d1 = min(i1 + M, wc);
@@ -251,7 +276,7 @@ int bakeLightBlock(const std::vector<uint8_t>& Tg, ivec3 wc, const std::vector<L
     static std::once_flag once;
     std::call_once(once, []() { for (int i = 0; i < 256; ++i) pw[i] = std::pow(i / 255.f, 0.7f); });
     F.init(d0, d1);
-    auto tg = [&](int x, int y, int z) { return Tg[(size_t)x + (size_t)wc.x * ((size_t)y + (size_t)wc.y * z)]; };
+    auto tg = [&](int x, int y, int z) { return Tg.get(x, y, z); };
     bool allSolid = true, allOpen = true;
     for (int z = d0.z; z < d1.z; ++z) for (int y = d0.y; y < d1.y; ++y) for (int x = d0.x; x < d1.x; ++x) {
         uint8_t t = tg(x, y, z);

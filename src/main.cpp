@@ -82,10 +82,12 @@ int main(int argc, char** argv) {
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
     stream.cfg.loadRadius = opt.loadRadius;
+    stream.cfg.farRadius = std::max(opt.farRadius, opt.loadRadius + 32.f);
+    size_t pageCap = (size_t)opt.poolPages * 1000;
     double t0 = now();
     auto openWorld = [&]() {
         std::vector<uint8_t> extra;
-        return WorldStream::exists(cache) && stream.open(cache, world, extra, brickCap, fineCap) && world.dim == worldgen::demoWorldSize() &&
+        return WorldStream::exists(cache) && stream.open(cache, world, extra, brickCap, fineCap, pageCap) && world.dim == worldgen::demoWorldSize() &&
                worldgen::deserializeInfo(extra, info) && lightStore.open(cache + "/light.bin", world.dim / LIGHT_CELL);
     };
     if (opt.regen || !openWorld()) {

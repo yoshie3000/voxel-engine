@@ -208,7 +208,7 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     makeTbo(coarseBuf, coarseTex, world.coarse.size() * 4, world.coarse.data());
     pageCapacity = world.pageCap;
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
-    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pagesUsed * 512 * 4), world.pages.data());
+    if (world.pagesUsed > 1) glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pagesUsed * 512 * 4), world.pages.data());
     createBrickBuffers(world, world.brickCap);
     makeTbo(maskBuf, maskTex, brickCapacity * 8, nullptr, GL_RG32UI);
     fineStart = world.fineStart; fineCount = (uint32_t)world.fineCount() - 1;
@@ -219,8 +219,8 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
 
 void Renderer::syncWorldEdits(VoxelWorld& world) {
     if (skipWorldUploads) { world.clearDirty(); return; }
-    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.uploadRuns.empty()) return;
-    noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
+    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.dirtyCoarse.empty() && world.uploadRuns.empty()) return;
+    noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + world.dirtyCoarse.size() * 4 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
     // whole runs of bricks from regions that are loading
     for (auto run : world.uploadRuns) {
@@ -283,6 +283,20 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
     if (world.coarseDirty) {
         glBindBuffer(GL_TEXTURE_BUFFER, coarseBuf);
         glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.coarse.size() * 4), world.coarse.data());
+    } else if (!world.dirtyCoarse.empty()) {
+        // Single cells, sent in runs: cells of one region lie a row of the grid apart, so gaps of up to a row and a
+        // bit are sent along with them instead of making a call per cell.
+        uniq(world.dirtyCoarse);
+        glBindBuffer(GL_TEXTURE_BUFFER, coarseBuf);
+        const std::vector<uint32_t>& dc = world.dirtyCoarse;
+        const uint32_t gap = (uint32_t)world.cdim.x + 32u;
+        for (size_t i = 0; i < dc.size();) {
+            size_t j = i;
+            while (j + 1 < dc.size() && dc[j + 1] - dc[j] <= gap) ++j;
+            if (dc[j] < world.coarse.size())
+                glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)dc[i] * 4), (GLsizeiptr)((size_t)(dc[j] - dc[i] + 1) * 4), &world.coarse[dc[i]]);
+            i = j + 1;
+        }
     }
     world.clearDirty();
 }

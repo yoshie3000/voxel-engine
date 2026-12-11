@@ -2,6 +2,8 @@
 #include "world/WorldPlan.h"
 #include "world/Materials.h"
 #include "core/Noise.h"
+#include "world/WorldStream.h"
+#include "world/Lighting.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -10,8 +12,6 @@
 #include <cstring>
 #include <thread>
 #include <unordered_map>
-#include "world/WorldStream.h"
-#include "world/Lighting.h"
 
 using namespace glm;
 using noise::perlin2; using noise::perlin3; using noise::fbm2; using noise::fbm3;
@@ -26,12 +26,17 @@ using worldgen::kLiftVox;
 constexpr float kLift = kLiftVox / VPM;
 struct GenView {
     VoxelWorld* w = nullptr;
+    // Set once the land is built and most of it is held in its distant form again: a look at a place first brings
+    // the pages of that column back (20 cm blocks; rays cast here go straight up or down).
+    WorldStream* pages = nullptr;
+    void want(int x, int z) const { if (pages) pages->promoteAt(ivec3(x >> 6, 0, z >> 6)); }
     ivec3 lo() const { return ivec3(0, -kLiftVox, 0); }
     ivec3 hi() const { return ivec3(w->dim.x - 1, w->dim.y - 1 - kLiftVox, w->dim.z - 1); }
-    uint8_t get(int x, int y, int z) const { return w->get(x, y + kLiftVox, z); }
-    bool solid(int x, int y, int z) const { return w->solid(x, y + kLiftVox, z); }
+    uint8_t get(int x, int y, int z) const { want(x, z); return w->get(x, y + kLiftVox, z); }
+    bool solid(int x, int y, int z) const { want(x, z); return w->solid(x, y + kLiftVox, z); }
     void set(int x, int y, int z, uint8_t m) const { w->set(x, y + kLiftVox, z, m); }
     RayHit raycast(vec3 o, vec3 d, float maxDist, bool collidableOnly = true) const {
+        want((int)std::floor(o.x * VPM), (int)std::floor(o.z * VPM));
         RayHit h = w->raycast(o + vec3(0, kLift, 0), d, maxDist, collidableOnly);
         h.pos.y -= kLift; h.voxel.y -= kLiftVox;
         return h;
@@ -906,6 +911,7 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
     case P_LEAVES: case P_BUSH: {
         vec3 d = p - pr.a;
         float dist = length(d) / pr.ra;
+        if (dist > 1.02f || dist < 0.176f) return 0;      // beyond the widest or inside the narrowest the edge below can be
         float sp = (float)(pr.seed & 1023);
         float edge = 0.72f + 0.30f * perlin3(p.x * 0.03f + sp, p.y * 0.03f, p.z * 0.03f);
         if (dist > edge || dist < edge * 0.42f) return 0;
@@ -929,6 +935,7 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         float rr = pr.ra * std::min(t, 1.f);
         float dx = p.x - pr.b.x, dz = p.z - pr.b.z;
         float d = std::sqrt(dx * dx + dz * dz);
+        if (d > rr * 1.1f) return 0;
         float sp = (float)(pr.seed & 1023);
         float wob = 0.85f + 0.25f * perlin3(p.x * 0.05f + sp, p.y * 0.05f, p.z * 0.05f);
         if (d > rr * wob) return 0;
@@ -1204,6 +1211,7 @@ uint8_t lilyAt(int x, int z) {
 }
 
 // Generates one brick. Returns true if any voxel is non-air. out[512].
+inline bool reaches(const Prim& p, vec3 lo, vec3 hi);
 void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::vector<int>& caves, uint8_t* out, uint8_t* base = nullptr) {
     memset(out, 0, 512);
     // ---- cave lattice (3x3x3 samples at 4 voxel spacing) ----
@@ -1224,6 +1232,7 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
     for (int pi : prims) {
         const Prim& p = gPrims[pi];
         if (p.bmax.x < bmin.x || p.bmin.x > bmax.x || p.bmax.y < bmin.y || p.bmin.y > bmax.y || p.bmax.z < bmin.z || p.bmin.z > bmax.z) continue;
+        if ((p.type == P_LEAVES || p.type == P_BUSH || p.type == P_CONE) && !reaches(p, bmin, bmax)) continue;
         if (nl < 64) local[nl++] = pi;
     }
     // Deep inside a cave: nothing but air.
@@ -2250,13 +2259,28 @@ void placeTrees(Gen& g, uint32_t seed) {
 
 void buildColumns(Gen& g, int threads) {
     g.cols.resize((size_t)g.n.x * g.n.y);
+    // The height of every column of the tile and of a rim of 25 cm around it, worked out once: the slope of the
+    // ground is read off the same grid.
+    const int RIM = 10, hx = g.n.x + 2 * RIM, hz = g.n.y + 2 * RIM;
+    std::vector<float> H((size_t)hx * hz), HL((size_t)hx * hz);
+    {
+        std::atomic<int> row{0};
+        auto work = [&]() {
+            for (int z; (z = row++) < hz;) for (int x = 0; x < hx; ++x)
+                H[(size_t)z * hx + x] = terrainHeight((g.o.x + x - RIM + 0.5f) / VPM, (g.o.y + z - RIM + 0.5f) / VPM, &HL[(size_t)z * hx + x]);
+        };
+        std::vector<std::thread> th;
+        for (int i = 0; i < threads; ++i) th.emplace_back(work);
+        for (auto& t : th) t.join();
+    }
+    auto Hat = [&](int x, int z) { return H[(size_t)(z - g.o.y + RIM) * hx + (x - g.o.x + RIM)]; };
     std::atomic<int> row{g.o.y};
     auto work = [&]() {
         for (int z; (z = row++) < g.o.y + g.n.y;) {
             for (int x = g.o.x; x < g.o.x + g.n.x; ++x) {
                 float mx = (x + 0.5f) / VPM, mz = (z + 0.5f) / VPM;
-                float hill;
-                float h = terrainHeight(mx, mz, &hill);
+                float hill = HL[(size_t)(z - g.o.y + RIM) * hx + (x - g.o.x + RIM)];
+                float h = Hat(x, z);
                 Column c{ h * VPM, S_GRASS, 0, 0, 0, 0, 0 };
                 bool special = false;
                 if (gPlan.waterNear(mx, mz)) {
@@ -2313,9 +2337,9 @@ void buildColumns(Gen& g, int threads) {
                     if (!raised && (noise::hash2i(x, z, 21) % 41u) == 0 && fbm2(mx * 0.4f, mz * 0.4f, 2) > 0.25f) c.blade = (uint8_t)(1 + noise::hash2i(x, z, 22) % 3u);
                 }
                 // slope from neighbors
-                float hx = terrainHeight(mx + 0.25f, mz) - terrainHeight(mx - 0.25f, mz);
-                float hz = terrainHeight(mx, mz + 0.25f) - terrainHeight(mx, mz - 0.25f);
-                float slope = std::sqrt(hx * hx + hz * hz) / 0.5f;
+                float sx = Hat(x + RIM, z) - Hat(x - RIM, z);
+                float sz = Hat(x, z + RIM) - Hat(x, z - RIM);
+                float slope = std::sqrt(sx * sx + sz * sz) / 0.5f;
                 float dp = distToPath(vec2(mx, mz));
                 float entr = length(vec2(mx, mz) - vec2(kEntrance.x, kEntrance.z));
                 if (special) {}
@@ -2420,6 +2444,16 @@ inline bool reaches(const Prim& p, vec3 lo, vec3 hi) {
         if (p.type == P_CYLM && p.mat2 == CS_DCOL) return std::max(dx, dz) <= p.ra * 0.70f + 1.f;
         float R = p.ra + (p.type == P_TOWER ? 5.f : 2.5f);
         return dx * dx + dz * dz <= R * R;
+    }
+    if (p.type == P_LEAVES || p.type == P_BUSH) {                 // a ball of foliage, not the cube around it
+        vec3 d = max(max(lo - p.a, p.a - hi), vec3(0.f));
+        return dot(d, d) <= p.ra * p.ra * 1.0609f;
+    }
+    if (p.type == P_CONE) {                                       // a pine's skirt: widest at its foot
+        float dx = std::max(std::max(lo.x - p.b.x, p.b.x - hi.x), 0.f), dz = std::max(std::max(lo.z - p.b.z, p.b.z - hi.z), 0.f);
+        float t = clamp((p.a.y - lo.y) / std::max(p.a.y - p.b.y, 1.f), 0.f, 1.f);
+        float r = p.ra * t * 1.1f + 1.f;
+        return dx * dx + dz * dz <= r * r;
     }
     if (p.type == P_STAIRS) {                                     // the air over a flight of steps
         int len = (int)((p.mat2 < 2) ? p.b.x - p.a.x : p.b.z - p.a.z);
@@ -2942,8 +2976,14 @@ bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int thread
     binToCells(g);
 
     ivec3 lc = dim / LIGHT_CELL;
-    std::vector<uint8_t> T((size_t)lc.x * lc.y * lc.z, 255);
-    int done = 0, total = st.rdim.x * st.rdim.z;
+    TransField T;
+    T.init(lc);
+    LightStore ls;
+    if (!ls.create(dir + "/light.bin", lc)) return false;
+    const int RX = st.rdim.x, RZ = st.rdim.z;
+    int done = 0, total = RX * RZ;
+    const bool stats = getenv("VX_GEN_STATS") != nullptr;
+    double tCols = 0, tVox = 0, tStore = 0, tDist = 0, tLight = 0;
     // VX_GEN_ONLY="x,z,r" (meters) builds only the land within r of a point and leaves the rest empty: a quick look at one place.
     vec3 only(0, 0, -1);
     if (const char* e = getenv("VX_GEN_ONLY")) sscanf(e, "%f,%f,%f", &only.x, &only.y, &only.z);
@@ -2955,77 +2995,126 @@ bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int thread
         }
         ivec2 a = max(ivec2(rx * R - 8, rz * R - 8), ivec2(0)), b = min(ivec2((rx + 1) * R + 8, (rz + 1) * R + 8), ivec2(dim.x, dim.z));
         g.o = a; g.n = b - a;
+        double t0 = since();
         buildColumns(g, threads);
+        double t1 = since();
         for (int ry = 0; ry < st.rdim.y; ++ry) {
             int r = st.regionIndex(rx, ry, rz);
             generateRegion(g, st.regions[r].c0, st.regions[r].c1, threads);
             st.adopt(r);
         }
-        if (getenv("VX_GEN_STATS")) printf("  column %d,%d: %ld bricks sampled, %ld near structures, %ld fine kept (%.1fs)\n", rx, rz, gStatBrick.exchange(0), gStatFine.exchange(0), gStatFineKept.exchange(0), since());
-        printf("  land %d/%d  (%.0fs)\r", ++done, total, since()); fflush(stdout);
+        tCols += t1 - t0; tVox += since() - t1;
+        if (stats) printf("  column %d,%d: %ld bricks sampled, %ld near structures, %ld fine kept (%.1fs)\n", rx, rz, gStatBrick.exchange(0), gStatFine.exchange(0), gStatFineKept.exchange(0), since());
+        if (!stats && (done % 8 == 0 || done + 1 == total)) { printf("  land %d/%d  (%.0fs)\r", done + 1, total, since()); fflush(stdout); }
+        ++done;
+    };
+    // A column of regions goes through these steps, each as soon as the columns around it allow:
+    //   1 built: its bricks are on disk and it is held in far form (pages only)
+    //   2 its pages have their empty-space distances (which look into the neighbours' pages) and are on disk
+    //   3 its pages are dropped (distant form), once no neighbour needs to look into them any more
+    // and its light is baked when the columns around it are built, after which their transmittance can go.
+    std::vector<uint8_t> step((size_t)total, 0), lit((size_t)total, 0);
+    bool lightsFinal = false;
+    auto colAt = [&](int x, int z) -> uint8_t { return x < 0 || z < 0 || x >= RX || z >= RZ ? (uint8_t)255 : step[(size_t)z * RX + x]; };
+    auto around = [&](int x, int z, int least) { for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) if (colAt(x + dx, z + dz) < least) return false; return true; };
+    auto litAt = [&](int x, int z) -> int { return x < 0 || z < 0 || x >= RX || z >= RZ ? 1 : lit[(size_t)z * RX + x]; };
+    std::vector<ivec2> lightReady;
+    auto advance = [&](int x, int z) {
+        if (x < 0 || z < 0 || x >= RX || z >= RZ) return;
+        uint8_t& s = step[(size_t)z * RX + x];
+        if (s == 1 && around(x, z, 1)) {
+            double t0 = since();
+            for (int ry = 0; ry < st.rdim.y; ++ry) {
+                int r = st.regionIndex(x, ry, z);
+                world.computeBrickDistances(st.regions[r].c0, st.regions[r].c1, threads);
+                if (!st.storeFar(r)) { fprintf(stderr, "[worldgen] write error\n"); std::exit(1); }
+            }
+            tDist += since() - t0;
+            s = 2;
+        }
+        if (s == 2 && around(x, z, 2)) {
+            for (int ry = 0; ry < st.rdim.y; ++ry) st.demote(st.regionIndex(x, ry, z));
+            s = 3;
+        }
+        if (lightsFinal && s >= 1 && !lit[(size_t)z * RX + x] && around(x, z, 1)) { lit[(size_t)z * RX + x] = 2; lightReady.push_back(ivec2(x, z)); }
+    };
+    // Light is baked for a batch of columns at a time, so every thread has a block to work on.
+    auto bakeLight = [&]() {
+        if (lightReady.empty()) return;
+        double t0 = since();
+        std::atomic<int> next{0};
+        const int nb = (int)lightReady.size() * ls.bdim.y;
+        auto work = [&]() {
+            std::vector<uint8_t> out;
+            for (int i; (i = next++) < nb;) {
+                ivec3 bc(lightReady[i / ls.bdim.y].x, i % ls.bdim.y, lightReady[i / ls.bdim.y].y);
+                int kind = bakeLightBlock(T, info.lights, bc, out);
+                ls.put(ls.index(bc), kind, out.data());
+            }
+        };
+        std::vector<std::thread> th;
+        for (int i = 0; i < std::min(threads, nb); ++i) th.emplace_back(work);
+        for (auto& t : th) t.join();
+        for (ivec2 c : lightReady) lit[(size_t)c.y * RX + c.x] = 1;
+        for (ivec2 c : lightReady)
+            for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {       // transmittance nobody needs any more
+                int nx = c.x + dx, nz = c.y + dz;
+                if (nx < 0 || nz < 0 || nx >= RX || nz >= RZ) continue;
+                bool all = true;
+                for (int ez = -1; ez <= 1 && all; ++ez) for (int ex = -1; ex <= 1 && all; ++ex) all = litAt(nx + ex, nz + ez) == 1;
+                if (all) T.drop(nx, nz);
+            }
+        lightReady.clear();
+        tLight += since() - t0;
     };
     auto finishColumn = [&](int rx, int rz) {
+        double t0 = since();
         for (int ry = 0; ry < st.rdim.y; ++ry) {
             int r = st.regionIndex(rx, ry, rz);
-            fillTransmittance(world, st.regions[r].c0 * 4, st.regions[r].c1 * 4, T, lc, threads);
-            if (!st.store(r)) { fprintf(stderr, "[worldgen] write error\n"); std::exit(1); }
+            fillTransmittance(world, st.regions[r].c0 * 4, st.regions[r].c1 * 4, T, threads);
+            if (!st.store(r, threads)) { fprintf(stderr, "[worldgen] write error\n"); std::exit(1); }
             st.evict(r);
         }
+        tStore += since() - t0;
+        step[(size_t)rz * RX + rx] = 1;
+        for (int pass = 0; pass < 2; ++pass)
+            for (int dz = -2; dz <= 2; ++dz) for (int dx = -2; dx <= 2; ++dx) advance(rx + dx, rz + dz);
+        if ((int)lightReady.size() >= std::max(2, threads)) bakeLight();
     };
     // The cave system is decorated by looking at its finished voxels, so the regions it runs through are
     // generated first and kept in memory together.
     std::vector<uint8_t> first((size_t)total, 0);
     for (int ei = 0; ei < gHillCaves; ++ei) {
         const CaveElem& e = gCave[ei];
-        ivec2 a = clamp(ivec2(floor((vec2(e.bmin.x, e.bmin.z) - 8.f * VPM) / (REGION_CELLS * 64.f))), ivec2(0), ivec2(st.rdim.x - 1, st.rdim.z - 1));
-        ivec2 b = clamp(ivec2(floor((vec2(e.bmax.x, e.bmax.z) + 8.f * VPM) / (REGION_CELLS * 64.f))), ivec2(0), ivec2(st.rdim.x - 1, st.rdim.z - 1));
-        for (int z = a.y; z <= b.y; ++z) for (int x = a.x; x <= b.x; ++x) first[(size_t)z * st.rdim.x + x] = 1;
+        ivec2 a = clamp(ivec2(floor((vec2(e.bmin.x, e.bmin.z) - 8.f * VPM) / (REGION_CELLS * 64.f))), ivec2(0), ivec2(RX - 1, RZ - 1));
+        ivec2 b = clamp(ivec2(floor((vec2(e.bmax.x, e.bmax.z) + 8.f * VPM) / (REGION_CELLS * 64.f))), ivec2(0), ivec2(RX - 1, RZ - 1));
+        for (int z = a.y; z <= b.y; ++z) for (int x = a.x; x <= b.x; ++x) first[(size_t)z * RX + x] = 1;
     }
-    printf("[worldgen] voxelizing the land, %d x %d regions (%d threads)...\n", st.rdim.x, st.rdim.z, threads);
-    for (int z = 0; z < st.rdim.z; ++z) for (int x = 0; x < st.rdim.x; ++x) if (first[(size_t)z * st.rdim.x + x]) genColumn(x, z);
+    printf("[worldgen] voxelizing the land, %d x %d regions (%d threads)...\n", RX, RZ, threads);
+    for (int z = 0; z < RZ; ++z) for (int x = 0; x < RX; ++x) if (first[(size_t)z * RX + x]) genColumn(x, z);
     decorateCaves(view, info, seed);
-    for (int z = 0; z < st.rdim.z; ++z) for (int x = 0; x < st.rdim.x; ++x) if (first[(size_t)z * st.rdim.x + x]) finishColumn(x, z);
-    for (int z = 0; z < st.rdim.z; ++z) for (int x = 0; x < st.rdim.x; ++x) if (!first[(size_t)z * st.rdim.x + x]) { genColumn(x, z); finishColumn(x, z); }
-    printf("\n[worldgen] empty-space distance field... (%.0fs)\n", since());
+    lightsFinal = true;
+    for (int z = 0; z < RZ; ++z) for (int x = 0; x < RX; ++x) if (first[(size_t)z * RX + x]) finishColumn(x, z);
+    for (int z = 0; z < RZ; ++z) for (int x = 0; x < RX; ++x) if (!first[(size_t)z * RX + x]) { genColumn(x, z); finishColumn(x, z); }
+    for (int pass = 0; pass < 3; ++pass) for (int z = 0; z < RZ; ++z) for (int x = 0; x < RX; ++x) advance(x, z);
+    bakeLight();
+    printf("\n[worldgen] land built in %.0fs: ground %.0fs, voxels %.0fs, packing %.0fs, distances %.0fs, light %.0fs (%zu lights)\n", since(), tCols, tVox, tStore, tDist, tLight, info.lights.size());
     world.computeCoarseDistances(threads);
-    {
-        std::atomic<size_t> next{0};
-        auto work = [&]() { for (size_t r; (r = next++) < st.regions.size();) world.computeBrickDistances(st.regions[r].c0, st.regions[r].c1); };
-        std::vector<std::thread> th;
-        for (int i = 0; i < threads; ++i) th.emplace_back(work);
-        for (auto& t : th) t.join();
-    }
     world.distancesValid = true;
+    view.pages = &st;
     fillSpawnsIn(view, info, seed);
+    view.pages = nullptr;
     {
         int n[5] = { 0, 0, 0, 0, 0 };
         for (const EncounterSpot& e : info.encounters) ++n[std::min<int>(e.site, 4)];
         printf("[worldgen] places to meet creatures: %d on the land, %d in the dungeon, %d in caves, %d in towers, %d in the city\n", n[0], n[1], n[2], n[3], n[4]);
     }
-    printf("[worldgen] light (%zu lights)... (%.0fs)\n", info.lights.size(), since());
-    {
-        LightStore ls;
-        if (!ls.create(dir + "/light.bin", lc)) return false;
-        std::atomic<int> next{0};
-        int nb = (int)ls.table.size();
-        auto work = [&]() {
-            std::vector<uint8_t> out;
-            for (int b; (b = next++) < nb;) {
-                ivec3 bc(b % ls.bdim.x, (b / ls.bdim.x) % ls.bdim.y, b / (ls.bdim.x * ls.bdim.y));
-                int kind = bakeLightBlock(T, lc, info.lights, bc, out);
-                ls.put(b, kind, out.data());
-            }
-        };
-        std::vector<std::thread> th;
-        for (int i = 0; i < threads; ++i) th.emplace_back(work);
-        for (auto& t : th) t.join();
-        if (!ls.finish()) return false;
-    }
-    size_t bricks = 0, fine = 0;
-    for (auto& R : st.regions) { bricks += R.nNormal + R.nFine; fine += R.nFine; }
+    if (!ls.finish()) return false;
+    size_t bricks = 0, fine = 0, npages = 0; uint64_t disk = 0;
+    for (auto& R : st.regions) { bricks += R.nNormal + R.nFine; fine += R.nFine; npages += R.nPages; disk += R.bytes + R.farBytes; }
     if (!st.finishCreate(serializeInfo(info))) return false;
-    printf("[worldgen] done in %.1fs: %zu pages, %zu bricks (%zu of them with 1.25 cm detail), %.1f GB on disk\n",
-           since(), world.pageCount(), bricks, fine, (bricks * 512.0 + fine * 512.0 + world.pageCount() * 4096.0) / 1073741824.0);
+    printf("[worldgen] done in %.1fs: %zu pages, %zu bricks (%zu of them with 1.25 cm detail), %.1f GB of voxels on disk\n",
+           since(), npages, bricks, fine, disk / 1073741824.0);
     return true;
 }
 
