@@ -1001,10 +1001,11 @@ void Game::update(float dt) {
     const double hT0 = glfwGetTime();
     time += dt;
     if (keyPressed(GLFW_KEY_ESCAPE)) {
-        if (mouseCaptured) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); mouseCaptured = false; }
+        if (packOpen) setPack(false);
+        else if (mouseCaptured) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); mouseCaptured = false; }
         else glfwSetWindowShouldClose(window, GLFW_TRUE);
     }
-    if (!mouseCaptured && !overrideCam && opt.screenshot.empty() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
+    if (!mouseCaptured && !packOpen && !overrideCam && opt.screenshot.empty() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED); mouseCaptured = true; haveMouse = false; prevLmb = true;
     }
     if (keyPressed(GLFW_KEY_TAB)) { flyMode = !flyMode; if (flyMode) { flyCam.pos = camPos; flyCam.yaw = camYaw; flyCam.pitch = camPitch; } }
