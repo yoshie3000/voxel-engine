@@ -529,8 +529,17 @@ struct Planner {
         p.ranges.clear();
         Range main; main.width = rng.range(sp(46.f, 62.f), sp(52.f, 78.f)); main.height = rng.range(26.f, 29.f);
         vec2 u = p.cityU();
-        // it starts far enough in that its foot ends where the mountain's own does: the forecourt stays open
-        if (!ridge(main, p.mountain + u * (std::max(0.f, main.width - p.mountainR) + 3.f), std::atan2(u.y, u.x), (int)sp(3.f, 11.f), (int)sp(2.f, 5.f))) return false;
+        // The crest runs across behind the gate, to both sides, so the gate is cut into the flank of the range.
+        // It lies far enough in that its foot ends where the mountain's own does: the forecourt stays open.
+        vec2 mid = p.mountain + u * (std::max(0.f, main.width - p.mountainR) + 3.f), v(-u.y, u.x);
+        Range left = main, right = main;
+        float lean = rng.range(-0.25f, 0.25f);
+        if (!ridge(left, mid, std::atan2(v.y, v.x) + lean, (int)sp(2.f, 6.f), (int)sp(1.f, 3.f))) return false;
+        if (!ridge(right, mid, std::atan2(-v.y, -v.x) + lean, (int)sp(2.f, 6.f), (int)sp(1.f, 3.f))) return false;
+        main.ridge.assign(left.ridge.rbegin(), left.ridge.rend());
+        main.ridge.insert(main.ridge.end(), right.ridge.begin() + 1, right.ridge.end());
+        // either arm may swing back around the front of the gate: the way to the forecourt must stay open
+        for (vec2 q : main.ridge) { vec2 c = p.worldToCity(q); if (c.x < 20.f && std::fabs(c.y) < main.width + 40.f && length(q - mid) > 30.f) return false; }
         p.ranges.push_back(main);
         int more = p.spread > 0.5f ? rng.irange(1, 2) : 0;
         for (int k = 0; k < 60 && more > 0; ++k) {

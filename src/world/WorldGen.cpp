@@ -2986,6 +2986,8 @@ const Plan& plan(uint32_t seed) {
                p.lake.x, p.lake.y, p.circle.x, p.circle.y, p.tors.size(), p.fords.size());
         for (const worldgen::TowerSite& t : p.towers) printf("           tower (%.0f, %.0f): %s, %d floors, ground at %.1f m\n", t.c.x, t.c.y, t.kind == 0 ? "watchtower" : t.kind == 1 ? "keep" : "spire", t.floors, t.baseY + kLift);
         if (p.city) printf("           mountain (%.0f, %.0f) with the dwarven gate at (%.0f, %.0f), %zu towers\n", p.mountain.x, p.mountain.y, p.gate.x, p.gate.y, p.towers.size());
+        for (size_t i = 0; i < p.ranges.size(); ++i) { const worldgen::Range& r = p.ranges[i]; float len = 0; for (size_t k = 0; k + 1 < r.ridge.size(); ++k) len += length(r.ridge[k + 1] - r.ridge[k]);
+            printf("           %s range from (%.0f, %.0f) to (%.0f, %.0f): %.0f m long, %.0f m wide, crest %.0f m\n", i ? "lesser" : "great", r.ridge.front().x, r.ridge.front().y, r.ridge.back().x, r.ridge.back().y, len, r.width * 2, r.height); }
     }
     return gPlan;
 }
