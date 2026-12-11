@@ -102,7 +102,7 @@ float Plan::rangeDist(vec2 q) const {
 }
 // The flanks are kept on a grid (the ridge lines are long, and the ground asks millions of times).
 void Plan::buildRangeGrid() {
-    rangeAmt.clear(); rangeHgt.clear(); rgx = rgz = 0;
+    rangeAmt.clear(); rangeHgt.clear(); rangeNear.clear(); rgx = rgz = 0;
     if (ranges.empty()) return;
     rgx = (int)std::ceil(sizeX / 4.f) + 1; rgz = (int)std::ceil(sizeZ / 4.f) + 1;
     rangeAmt.assign((size_t)rgx * rgz, 0.f); rangeHgt.assign((size_t)rgx * rgz, 0.f);
@@ -130,9 +130,20 @@ void Plan::buildRangeGrid() {
             run += len;
         }
     }
+    int nx = (rgx + 3) / 4, nz = (rgz + 3) / 4;
+    rangeNear.assign((size_t)nx * nz, 0);
+    for (int z = 0; z < rgz; ++z) for (int x = 0; x < rgx; ++x) if (rangeAmt[(size_t)z * rgx + x] > 0.f)
+        for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {       // the foot wanders by up to 9 m
+            int cx = x / 4 + dx, cz = z / 4 + dz;
+            if (cx >= 0 && cz >= 0 && cx < nx && cz < nz) rangeNear[(size_t)cz * nx + cx] = 1;
+        }
 }
 float Plan::rangeAmount(float x, float z, float* height) const {
     if (rangeAmt.empty()) return 0.f;
+    {
+        int nx = (rgx + 3) / 4, nz = (rgz + 3) / 4, cx = (int)(x * (1.f / 16.f)), cz = (int)(z * (1.f / 16.f));
+        if (cx < 0 || cz < 0 || cx >= nx || cz >= nz || !rangeNear[(size_t)cz * nx + cx]) return 0.f;
+    }
     // the foot of the range wanders in and out
     float wx = x + 9.f * fbm2(x * 0.02f + 71.f, z * 0.02f, 2), wz = z + 9.f * fbm2(x * 0.02f, z * 0.02f + 133.f, 2);
     float fx = clamp(wx / 4.f, 0.f, (float)rgx - 1.001f), fz = clamp(wz / 4.f, 0.f, (float)rgz - 1.001f);

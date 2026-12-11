@@ -89,6 +89,7 @@ struct Plan {
     std::vector<uint8_t> waterMask; int wmx = 0, wmz = 0;   // coarse cells near water or the castle
     // mountain ranges. The first one starts at the mountain over the dwarven gate and runs on over the city.
     std::vector<Range> ranges;
+    std::vector<uint8_t> rangeNear;                         // 16 m cells: a range lies within reach (a quick no for most of the land)
     std::vector<float> rangeAmt, rangeHgt; int rgx = 0, rgz = 0;   // 4 m cells: how far up the flank (0 foot, 1 crest), crest height
     void buildRangeGrid();
     float rangeDist(glm::vec2 q) const;                    // meters outside the foot of the nearest range (negative inside)
