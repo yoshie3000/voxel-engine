@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Engine wiki</title>
+<meta name="claude:search" content="A wiki for a from-scratch C++ voxel engine and its fantasy action RPG demo. It documents the ray traced brick-grid renderer, world generation and paging, lighting, destruction, the painted mesh renderer and measured frame rates, then how the Shadowdark tabletop rules are used and softened, and lists the four playable heroes and all 87 creatures in a filterable table. Pages are chosen from a contents rail on the left.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@700&family=IBM+Plex+Mono&family=IBM+Plex+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="shell">
+<nav class="rail" aria-label="Wiki contents">
+  <p class="brand">Voxel Engine</p>
+  <p class="brand-sub">Project wiki. State of <code>main</code> on 11 December 2026.</p>
+  <button class="menu-btn" type="button">Contents</button>
+  <div class="links">
+    <ul><li><a href="#home">Overview</a></li></ul>
+    <h2>Engine</h2>
+    <ul>
+      <li><a href="#renderer">Ray traced renderer</a></li>
+      <li><a href="#world">World generation and paging</a></li>
+      <li><a href="#lighting">Light, day and night</a></li>
+      <li><a href="#destruction">Destruction and fire</a></li>
+      <li><a href="#painted">Painted renderer</a></li>
+      <li><a href="#performance">Performance on the Mac</a></li>
+    </ul>
+    <h2>Rules</h2>
+    <ul>
+      <li><a href="#rules">Stats, levels and treasure</a></li>
+      <li><a href="#combat">Dice combat and spells</a></li>
+      <li><a href="#gear">Gear, light and darkness</a></li>
+      <li><a href="#travel">Travel and encounters</a></li>
+      <li><a href="#softened">Where the rules were bent</a></li>
+    </ul>
+    <h2>Cast</h2>
+    <ul>
+      <li><a href="#heroes">Playable heroes</a></li>
+      <li><a href="#creatures">Creatures</a></li>
+    </ul>
+    <h2>Reference</h2>
+    <ul>
+      <li><a href="#running">Build, run and test</a></li>
+      <li><a href="#history">History and open items</a></li>
+    </ul>
+  </div>
+</nav>
+
+<main>
+
+<!-- ============================================================ OVERVIEW -->
+<section class="page" id="home">
+<h1>Voxel Engine</h1>
+<p class="lede">A voxel engine written from scratch in C++17 for an over-the-shoulder high-fantasy action RPG, and a demo land that runs on a tabletop rule set. This wiki records what is built so far.</p>
+
+<figure><img src="img/forest.jpg" alt="The knight on a forest path, every grass blade and flower a voxel"><figcaption>The forest near the start. Grass blades, flowers, bark and leaves are real 2.5 cm voxels.</figcaption></figure>
+
+<div class="facts">
+  <div><b>2.5 cm</b><span>voxel size. Heroes, creatures and buildings use 1.25 cm</span></div>
+  <div><b>435 m</b><span>square land, 112 m from deepest cave to sky</span></div>
+  <div><b>27 million</b><span>stored bricks, about 15 GB, paged from disk</span></div>
+  <div><b>112 / 61 fps</b><span>average and 1% low at 2560x1440 on the Mac mini M4</span></div>
+  <div><b>4 heroes</b><span>knight, wizard, thief, priest</span></div>
+  <div><b>87 creatures</b><span>every level 1 to 3 creature of the rules, plus the cave troll</span></div>
+</div>
+
+<h2>The three rules</h2>
+<ol>
+  <li><strong>Tiny cubes.</strong> Every voxel of the land is 2.5 cm. Characters, weapons and arrows are made of voxels too.</li>
+  <li><strong>A detailed world.</strong> Individual grass blades, bark ridges, pebbles, stalactites and crystals are stored, not textured on.</li>
+  <li><strong>60 fps at 2560x1440</strong> on a Mac mini M4, where macOS stops at OpenGL 4.1.</li>
+</ol>
+<p>No Unreal, Unity or Godot. The only libraries are GLFW (window and input), GLM (math) and glad (OpenGL loader). The code is about 20,000 lines of C++ and 900 lines of GLSL.</p>
+
+<h2>What is in the game</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Area</th><th>State</th><th>Page</th></tr></thead>
+<tbody>
+<tr><td>Ray traced brick-grid renderer, one ray per pixel</td><td><span class="tag done">on main, default</span></td><td><a href="#renderer">Ray traced renderer</a></td></tr>
+<tr><td>Seeded land with town, castle, caves, abbey dungeon, towers and a dwarven city</td><td><span class="tag done">on main</span></td><td><a href="#world">World generation and paging</a></td></tr>
+<tr><td>Baked light volume, sun shadow maps, day and night</td><td><span class="tag done">on main</span></td><td><a href="#lighting">Light, day and night</a></td></tr>
+<tr><td>Cutting, falling trees, fire, the priest's hammer</td><td><span class="tag done">on main</span></td><td><a href="#destruction">Destruction and fire</a></td></tr>
+<tr><td>Painted mesh renderer for the land</td><td><span class="tag done">on main, behind a flag</span></td><td><a href="#painted">Painted renderer</a></td></tr>
+<tr><td>Smooth, sculpted heroes and creatures for the painted renderer</td><td><span class="tag wip">in progress, draft PR 10</span></td><td><a href="#painted">Painted renderer</a></td></tr>
+<tr><td>Character sheets, levels, talents, treasure for experience</td><td><span class="tag done">on main</span></td><td><a href="#rules">Stats, levels and treasure</a></td></tr>
+<tr><td>d20 combat, hot bar, 19 spells</td><td><span class="tag done">on main</span></td><td><a href="#combat">Dice combat and spells</a></td></tr>
+<tr><td>Gear slots, backpack, market, torches, darkness, resting</td><td><span class="tag done">on main</span></td><td><a href="#gear">Gear, light and darkness</a></td></tr>
+<tr><td>Hex travel with random encounters, safe town, creatures by depth</td><td><span class="tag done">on main</span></td><td><a href="#travel">Travel and encounters</a></td></tr>
+</tbody></table></div>
+
+<h2>The land</h2>
+<p>Every seed gives a different land (<code>--seed N</code>, default 1337), and six places are in every one of them:</p>
+<ul>
+  <li><strong>The town.</strong> Walled, 48 m square, with a gatehouse, market square, inn, chapel, smithy, stable and about twenty cottages. The hero starts here and nothing hostile comes inside.</li>
+  <li><strong>The castle.</strong> Curtain wall, corner towers, a keep with a furnished hall, in a moat fed by a river whose water flows.</li>
+  <li><strong>The cave system.</strong> A cave mouth in a rocky hill, tunnels, a hall with a light shaft, a crystal grotto and a troll's lair.</li>
+  <li><strong>The ruined abbey</strong> and a three-level dungeon under it, ending in a deep hall where a troll sits on a hoard.</li>
+  <li><strong>Eight to eleven towers</strong> to climb: round watchtowers, square keeps and wizards' spires, a room on every floor.</li>
+  <li><strong>The dwarven city</strong> under the mountain: a gate hall, a stair of 150 steps, the 80 m Hall of Kings, bridges over lava, forges, and two more levels below.</li>
+</ul>
+<p>Between them lie a river and a marshy lake, woodland, meadow and heather moor, rocky tors, a stone circle with a goblin camp, and the roads that join it all.</p>
+
+<div class="pair">
+  <figure><img src="img/castle.jpg" alt="The castle in its moat seen from above"><figcaption>The castle and its moat.</figcaption></figure>
+  <figure><img src="img/town.jpg" alt="The market square of the walled town"><figcaption>The market square where the hero starts.</figcaption></figure>
+  <figure><img src="img/grotto.jpg" alt="Glowing crystals in a dark cave"><figcaption>The crystal grotto, lit only by what glows.</figcaption></figure>
+  <figure><img src="img/dungeon_abbey.jpg" alt="Dungeon rooms and the abbey ruin above them"><figcaption>The abbey ruin and rooms of the dungeon under it.</figcaption></figure>
+</div>
+
+<h2>Where the source of each page lives</h2>
+<p>The repository is <code>yoshie3000/voxel-engine</code>. Engine notes are in <code>docs/ARCHITECTURE.md</code> and <code>docs/PAINTED.md</code>, rules notes in <code>docs/STATS.md</code>, <code>CREATURES.md</code>, <code>TRAVEL.md</code> and <code>GEAR.md</code>. This wiki is the folder <code>wiki/</code>; open <code>wiki/index.html</code> in a browser.</p>
+</section>
+
+<!-- ============================================================ RENDERER -->
+<section class="page" id="renderer">
+<h1>Ray traced renderer</h1>
+<p class="lede">The default renderer casts one ray per pixel through a sparse grid of 8x8x8 bricks, in a fragment shader, with the world held in texture buffers.</p>
+
+<h2>Why it is built this way</h2>
+<p>macOS stops at OpenGL 4.1, which has no compute shaders and no shader storage buffers. So the tracer is a full-screen fragment shader and the world reaches the GPU as integer texture buffers. The renderer is kept apart in <code>src/render</code> so that a Metal or Vulkan backend could replace it later.</p>
+
+<h2>Units</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Thing</th><th>Size</th></tr></thead>
+<tbody>
+<tr><td>Voxel</td><td>2.5 cm, 40 to the meter. Game code works in meters, the tracer in voxels</td></tr>
+<tr><td>Brick</td><td>8x8x8 voxels, 20 cm</td></tr>
+<tr><td>Coarse cell</td><td>8x8x8 bricks, 1.6 m</td></tr>
+<tr><td>Light cell</td><td>16x16x16 voxels, 40 cm</td></tr>
+<tr><td>Fine brick</td><td>16x16x16 bits over one brick, 1.25 cm, for buildings only</td></tr>
+</tbody></table></div>
+
+<h2>World storage</h2>
+<p><code>src/world/VoxelWorld.*</code> holds a three-level sparse grid:</p>
+<pre><code>coarse[]  uint32 per coarse cell   empty | SOLID|material | page index
+pages[]   512 uint32 per page      empty | SOLID|material | brick index
+bricks[]  512 bytes per brick      material id per voxel (0 = air)</code></pre>
+<ul>
+  <li>A uniform cell (open air, solid rock) stores no children. Deep rock is a handful of coarse entries.</li>
+  <li>An empty entry carries the distance (1 to 8) to the nearest non-empty cell at its level, so a ray in open space leaps a whole cube of cells in one step. This is what keeps rays that skim the grass or cross the sky cheap. Extra bits allow flat leaps, which gave 5 to 10% in long views on the Mac.</li>
+  <li>After generation, solid bricks whose six neighbours are also solid are collapsed to uniform entries: nobody can ever see them.</li>
+  <li>The same three arrays go to the GPU unchanged. Brick bytes are read as packed 32-bit words, four voxels per texel.</li>
+  <li>Edits record dirty bricks and pages, and only those ranges are uploaded again.</li>
+</ul>
+
+<h2>Ray traversal</h2>
+<p><code>traceRay</code> in <code>shaders/common.glsl</code> is one loop over three levels:</p>
+<ol>
+  <li>Find the coarse cell. Empty: leap to the exit of the empty cube. Uniform: hit.</li>
+  <li>Find the brick. Empty: leap. Uniform: hit.</li>
+  <li>Otherwise walk the voxels of the brick with an incremental DDA (at most 22 steps), then continue.</li>
+</ol>
+<p>The hit normal is the axis of the last boundary crossed. A primary ray may take 220 outer steps, a sun shadow ray 96. <code>F4</code> shows the step count per pixel as a heat map.</p>
+
+<h2>Fine bricks: 1.25 cm buildings</h2>
+<p>Masonry, doors and furniture looked blocky at 2.5 cm. Halving the voxel everywhere would have multiplied memory by eight on a 16 GB machine, so only buildings got finer:</p>
+<ul>
+  <li>A structure brick carries a second layer, a 16x16x16 occupancy bitmap (128 words). The material still comes from the 2.5 cm voxel.</li>
+  <li>All bricks that have a fine layer sit in one index range, so the shader needs two uniforms (<code>uFineStart</code>, <code>uFineCount</code>) and no extra data per brick. Widening the per-brick texel instead cost 0.15 ms everywhere.</li>
+  <li>Collision, physics and light still see 2.5 cm voxels.</li>
+  <li>The generator re-samples walls at the fine size, recesses the mortar and chamfers edges.</li>
+</ul>
+<p>The fine walk costs about 0.5 ms a frame on the Mac, mostly at the castle and in the dungeon.</p>
+<figure><img src="img/castle_fine.jpg" alt="Castle gatehouse and towers with fine masonry"><figcaption>The castle with 1.25 cm masonry. The land around it stays at 2.5 cm.</figcaption></figure>
+
+<h2>Shading</h2>
+<ul>
+  <li><strong>Colour</strong> from a 256-entry material table, varied per voxel by a hash of its position.</li>
+  <li><strong>Sun</strong>: a Lambert term times a lookup in a sun shadow map baked on the CPU (see <a href="#lighting">Light, day and night</a>). Traced shadow rays are still available with <code>F5</code>.</li>
+  <li><strong>Ambient</strong>: sky colour times sky visibility from the light volume, times ambient occlusion from the neighbours of the hit face.</li>
+  <li><strong>Block light</strong>: RGB from the light volume, flood-filled so a torch does not shine through rock.</li>
+  <li><strong>Dynamic lights</strong>: up to eight unshadowed point lights (the carried torch, campfires, fireballs).</li>
+  <li><strong>Character shadows</strong>: up to sixteen spheres tested along the sun direction.</li>
+  <li>Distance fog, a procedural sky with clouds, stars and a moon, eye adaptation between forest and cave, ACES tone mapping.</li>
+</ul>
+
+<h2>The frame</h2>
+<ol>
+  <li>World pass into an RGBA16F and depth target at the internal resolution (2560x1440 by default). The shader writes depth.</li>
+  <li>Character meshes and particle cubes are rasterized into the same target with a normal depth test.</li>
+  <li>Post pass: exposure, tone mapping, scaling to the window.</li>
+  <li>HUD, drawn with a built-in 5x7 bitmap font and no textures.</li>
+</ol>
+
+<h2>Characters</h2>
+<p>Heroes and creatures are voxel models built in code (<code>src/game/Models.cpp</code>, <code>CreatureModels.cpp</code>), at 1.25 cm close up and 2.5 cm beyond 14 m. Each is meshed with one quad per exposed face and baked corner occlusion, posed as rigid parts (walk, swing, bow draw, flinch, roll, death), and bursts into voxel debris when it dies. There is no skeletal animation.</p>
+<p>The character controller treats bodies as vertical cylinders. It scans five columns under the feet for the highest walkable voxel within a 45 cm step, which gives smooth walking over 2.5 cm roughness. Grass, leaves and flames are flagged non-solid.</p>
+
+<h2>Known limits</h2>
+<ul>
+  <li>No anti-aliasing. Beyond about 30 m a voxel is smaller than a pixel, so far grass and leaves shimmer.</li>
+  <li>Terrain is a height field with carved caves, so there are no overhangs outside caves and buildings.</li>
+  <li>No audio.</li>
+</ul>
+</section>
+
+<!-- ============================================================ WORLD -->
+<section class="page" id="world">
+<h1>World generation and paging</h1>
+<p class="lede">A seed decides where everything lies. A planner lays the land out in meters, a generator turns the plan into voxels, and the result is kept on disk and paged in around the hero.</p>
+
+<figure><img src="img/seed_maps.jpg" alt="Top-down maps of eight different seeds"><figcaption>Eight seeds drawn with <code>--map</code>, which takes about a second and generates no voxels. (From the first seeded version; the land is now larger and also has the town, towers and mountain.)</figcaption></figure>
+
+<h2>Stage 1: the plan</h2>
+<p><code>worldgen::makePlan</code> in <code>src/world/WorldPlan.*</code> works in meters only and takes about 30 ms. It places each thing by rejection sampling against what is already there:</p>
+<ol>
+  <li>The mountain and the gate of the dwarven city, which faces one of the four directions. The city runs 190 m into the mountain.</li>
+  <li>The castle and the water: a river in from one edge, round the moat, on to a lake, and out again.</li>
+  <li>The cave hill and the frame of the cave system: a rotation, an optional mirror and a slow warp that bends the tunnels.</li>
+  <li>The abbey, with dry ground over the first dungeon level.</li>
+  <li>The town, its gate turned toward the caves, and a camp outside the gate where the road begins.</li>
+  <li>The stone circle, six to eleven tors, a paddock and a graveyard.</li>
+  <li>Eight to eleven towers at least 55 m apart, each with a track to the nearest road.</li>
+  <li>Roads, as cheapest routes over a 1.6 m grid that weigh slope and obstacles. A road crosses the river only as a last resort, and the plan records a ford there.</li>
+  <li>The biome balance: two noise fields shifted until woodland and moor cover the share this seed asks for. The rest is meadow.</li>
+</ol>
+<p>If a step fails, the whole plan is tried again with the next sub-seed. Every seed tested found a layout.</p>
+
+<h2>Stage 2: the voxels</h2>
+<p><code>worldgen::generate</code> in <code>src/world/WorldGen.cpp</code> reads the plan for the height function, water channels, ground cover, trees and clutter. Buildings are lists of primitives built relative to an anchor that stands on whole meters, so masonry and stairs fall on the same voxels in every land.</p>
+<ul>
+  <li>Towers (<code>Towers.inl</code>), the dwarven city (<code>City.inl</code>) and the town (<code>Town.inl</code>) are written in their own frame with a small builder (<code>Kit.inl</code>), so the same code builds a tower with its door to the north or a city whose gate looks east.</li>
+  <li>The generator works region by region on all cores. Bricks that lie wholly in plain air or hidden stone are skipped, which is what makes the great halls quick to generate.</li>
+  <li>Both stages are deterministic for a seed, so spawn points, bot routes and lights are recreated from the plan when a cached world is opened.</li>
+</ul>
+<div class="note"><strong>Limits.</strong> The castle gate and abbey door always face west (those two are moved, not turned). The cave system keeps its topology: it is turned, mirrored and bent, not regrown. Tree positions can differ between the Mac and Linux builds of the same seed, because of evaluation order in the vegetation code.</div>
+
+<h2>The world cache</h2>
+<p>The first launch of a seed generates the land and writes it to <code>world_&lt;seed&gt;_v&lt;n&gt;/</code> under the working directory. The version is now 17.</p>
+<div class="tablewrap"><table>
+<thead><tr><th>File</th><th>Holds</th></tr></thead>
+<tbody>
+<tr><td><code>index.bin</code></td><td>The coarse grid and all pages for the whole land</td></tr>
+<tr><td><code>regions.bin</code></td><td>The bricks, stored region by region</td></tr>
+<tr><td><code>light.bin</code></td><td>The baked light volume in blocks</td></tr>
+<tr><td>overlay files</td><td>Regions the player changed, written when they leave memory</td></tr>
+</tbody></table></div>
+<p>On the Mac mini M4 generation takes about 5 minutes and the cache is about 14 GB. After that the game opens in about 3 seconds. Bump <code>worldgen::kVersion</code> whenever the generator changes.</p>
+
+<h2>Paging</h2>
+<p>The land is far larger than memory at full detail, so <code>src/world/WorldStream.*</code> holds only the surroundings of the camera.</p>
+<ul>
+  <li>The land is cut into <strong>regions</strong>: columns of 25.6 m, each in two layers (deep underground, and the rest).</li>
+  <li>Regions within 66 m (<code>--radius</code>) are loaded by a worker thread into free slots of a fixed brick pool. The main thread sends them to the GPU a few megabytes per frame, then switches the page entries.</li>
+  <li>Where a region is not loaded, its pages are in <strong>far form</strong>: each 20 cm brick is one solid material or empty. Distant hills, walls and tree crowns are still drawn, at 20 cm.</li>
+  <li>CPU pools and GPU buffers are allocated once at full size and never move, so workers can read them while regions come and go.</li>
+  <li>The light volume and the sun shadow map are windows that follow the camera.</li>
+  <li>A camera jump of more than 30 m (a respawn, a benchmark route) loads the surroundings before the next frame.</li>
+</ul>
+<figure><img src="img/tower_fine.jpg" alt="A round tower with a red roof above the river"><figcaption>One of the towers. Each has a room on every floor and stairs that change sides up to the roof.</figcaption></figure>
+</section>
+
+<!-- ============================================================ LIGHTING -->
+<section class="page" id="lighting">
+<h1>Light, day and night</h1>
+<p class="lede">Light comes from three places: a baked volume for sky and static lights, a sun shadow map baked on the CPU, and a few dynamic point lights. The sun and moon move with a clock.</p>
+
+<h2>The light volume</h2>
+<p><code>src/world/Lighting.cpp</code> bakes an RGBA8 volume with one texel per 40 cm.</p>
+<ul>
+  <li><strong>Alpha is sky visibility</strong>: full in columns open to the sky, weakened through foliage, then spread sideways with a 0.8 falloff per cell.</li>
+  <li><strong>RGB is block light</strong> from torches, crystals, glowing fungi and lava, flood-filled through open cells with a 0.86 falloff. A torch round a corner does not light the next tunnel.</li>
+  <li>Solid cells take the average of their open neighbours, so filtering does not darken surfaces.</li>
+  <li>When the land is changed, the volume is recomputed on a worker thread and swapped in.</li>
+</ul>
+
+<h2>Sun shadows</h2>
+<p>Tracing a shadow ray per pixel cost about 2.2 ms on the Mac and no shortcut helped. The default is a sun shadow map baked on the CPU by walking the voxel grid, which is nearly free at run time.</p>
+<figure><img src="img/shadow_cmp.jpg" alt="The same view with a baked shadow map and with traced shadow rays"><figcaption>Baked shadow map against traced shadow rays at the same spot.</figcaption></figure>
+
+<h2>A moving sun with baked shadows</h2>
+<p>A bake is about a quarter of a billion voxel steps, so it cannot follow the sun frame by frame. The light moves in steps of a few degrees instead:</p>
+<ol>
+  <li>While one map is in use, worker threads bake a second one, tile by tile, for where the light will stand a little later.</li>
+  <li>When it is complete, the picture dissolves from one to the other over 2.5 seconds. Each pixel reads one map or the other through a fixed dither pattern, so the dissolve costs nothing extra.</li>
+  <li>The next map is begun.</li>
+</ol>
+<p>The two maps are 8192x8192 float textures that live only on the GPU. A bake takes 9 to 20 seconds on the Mac and causes no long frame. At dawn and dusk the light stays at least 11.5 degrees above the horizon while its strength fades, and that is when the map changes over from sun to moon.</p>
+
+<h2>The clock</h2>
+<ul>
+  <li>A day and its night last 24 minutes of real time (<code>--day-minutes M</code>; 0 stops the clock). A new game starts at 08:00.</li>
+  <li>Sunrise 06:00, noon 12:00, sunset 18:00. The moon is always full and opposite the sun.</li>
+  <li>Sky, horizon, clouds, fog and sunlight change colour by the hour. Stars come out at night.</li>
+  <li>Benchmarks and screenshots keep the clock at noon so their numbers compare with older ones.</li>
+</ul>
+<div class="pair">
+  <figure><img src="img/dusk.jpg" alt="The town square at dusk with lit windows"><figcaption>Dusk in the town.</figcaption></figure>
+  <figure><img src="img/night_torch.jpg" alt="The knight at night holding a torch"><figcaption>Night under the moon, with a torch.</figcaption></figure>
+  <figure><img src="img/cave_torch.jpg" alt="The knight in a cave lit by a torch and crystals"><figcaption>A torch in the caves. The carried light is one of the renderer's dynamic lights.</figcaption></figure>
+</div>
+<p>How light and darkness affect play is on <a href="#gear">Gear, light and darkness</a>.</p>
+</section>
+
+<!-- ============================================================ DESTRUCTION -->
+<section class="page" id="destruction">
+<h1>Destruction and fire</h1>
+<p class="lede">The land can be cut, burned and broken, and what loses its support falls as a rigid body made of its own voxels.</p>
+
+<h2>What cuts what</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Tool</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td>Sword, daggers, arrows</td><td>Cut grass, leaves, wood and soil. Stone only sparks</td></tr>
+<tr><td>Priest's hammer</td><td>Breaks stone: chips cave walls and castle masonry</td></tr>
+<tr><td>Fireball</td><td>Blasts a crater, stone included, and sets alight what burns</td></tr>
+<tr><td>Burning hands, oil flask</td><td>Set alight what burns in front of the hero</td></tr>
+</tbody></table></div>
+
+<h2>Falling trees and timber</h2>
+<p>After each cut a background job in <code>src/game/Destruction.cpp</code> checks what the removed voxels were holding up.</p>
+<ul>
+  <li>Wood that no longer reaches the ground becomes a rigid body, together with the leaves it carries.</li>
+  <li>A trunk cut part of the way is tested for bending: the weight above the thinnest layer times its lever arm, against the section modulus of the wood that is left. When it fails, the tree hinges on the edge of the remaining wood, so it falls toward the notch.</li>
+  <li>A body gets its mass, centre of mass and inertia tensor from its voxels. It collides with the world through sample points on its wooden surface (leaves hold no weight).</li>
+  <li>When it comes to rest it is written back into the voxel grid. Falling trees hurt whoever is underneath.</li>
+  <li>Wooden structures follow the same rule: they come down at the point where they were hit.</li>
+</ul>
+<figure><img src="img/tree_fall.jpg" alt="Six frames of a tree being chopped and falling"><figcaption>Frames from <code>--chop</code>, the automated lumberjack test.</figcaption></figure>
+
+<h2>Fire</h2>
+<p><code>src/game/Fire.*</code>: wood, leaves and plants can be set alight. Fire burns in cells of four voxels, glows and chars while it lasts, spreads to what touches it (upward most readily) and leaves a little ash that settles on the ground below. Wood that loses its footing to the flames falls like any cut wood. Flames near the hero count as a light.</p>
+
+<h2>Test hooks</h2>
+<p><code>--chop</code> runs the lumberjack, <code>--ignite x,y,z</code> starts a fire and <code>--smash x,y,z</code> strikes with the hammer at a point.</p>
+</section>
+
+<!-- ============================================================ PAINTED -->
+<section class="page" id="painted">
+<h1>Painted renderer</h1>
+<p class="lede">A second renderer draws the same voxel world as smooth, brush-painted meshes. It is on main behind <code>--renderer painted</code>; the ray tracer stays the default.</p>
+
+<div class="pair">
+  <figure><img src="img/voxel_same_spot.jpg" alt="A forest path drawn by the ray tracer as cubes"><figcaption>The ray tracer.</figcaption></figure>
+  <figure><img src="img/painted_path.jpg" alt="The same forest path drawn as smooth painted meshes"><figcaption>The painted renderer at the same spot, with the game's own colours.</figcaption></figure>
+</div>
+
+<h2>Decisions that shape it</h2>
+<ul>
+  <li><strong>The voxel grid stays the source of truth.</strong> Collision, destruction, fire, paging and creatures do not know which renderer is on.</li>
+  <li><strong>The style changes, the colours do not.</strong> Material colours, sun, sky and fog come from the game. Brush strokes may only make a colour lighter or darker.</li>
+  <li><strong>Nothing painterly may be fixed to the screen.</strong> A screen-space wobble and canvas grain showed as a mask when the camera moved, and were removed. Brushwork lives on world surfaces.</li>
+</ul>
+
+<h2>How it works</h2>
+<ul>
+  <li><strong>Meshing</strong> (<code>src/render/Painted.cpp</code>): surface nets over 5 cm cells within 48 m and 20 cm cells out to 150 m (<code>--paint-radius</code>). Vertices are relaxed toward their neighbours, which rounds trunks and turns voxel steps into slopes while thin wood survives. Normals and occlusion come from a blurred copy of the solid fraction.</li>
+  <li><strong>Cards</strong>: leaf sprays on the outside of crowns, grass tufts and flower blooms. The leaf atlas and the brush-stroke texture are made in code at start-up.</li>
+  <li><strong>Shading</strong> (<code>shaders/painted*.glsl</code>): strokes projected from three sides, a shadow edge that follows the strokes, and a rasterized 4096 sun shadow map over the near ring.</li>
+  <li><strong>Air</strong>: haze, plus a quarter-resolution march through the shadow map that adds sunlit air, so trunks and crowns cut shafts into it.</li>
+</ul>
+
+<h2>Following the game</h2>
+<p>The land is cut into squares of 12.8 m. Each is meshed whole on worker threads and swapped in when ready, so the old mesh stays until its replacement arrives. Edits to the voxel grid mark the near squares they touch, and those are meshed again ahead of everything else. That is how cut grass, felled trees, fire and hammer blows show up. A falling tree is meshed by the land's own mesher, so it keeps its painted bark and leaf cards while it falls.</p>
+<figure><img src="img/painted_felling.jpg" alt="Frames of a tree being felled in the painted renderer"><figcaption>Felling a tree in the painted renderer.</figcaption></figure>
+
+<h2>Not done yet</h2>
+<ul>
+  <li>Caves and interiors are not lit from the light volume, so underground looks wrong.</li>
+  <li>An edit shows after its square is meshed again (a fraction of a second), not in the same frame.</li>
+  <li>Region paging does not trigger a re-mesh.</li>
+  <li>No level of detail between the two rings. Triangle count is the first thing to cut for more margin while moving.</li>
+</ul>
+
+<h2>Heroes and creatures <span class="tag wip">in progress, draft PR 10</span></h2>
+<p>On main, heroes and creatures in the painted renderer are still the cube meshes. Draft PR 10 raises their detail and is not merged:</p>
+<ul>
+  <li>Every voxel model is also meshed as one smooth surface, with relaxation limited by thickness so limbs round off while blades keep their section.</li>
+  <li>Figure shading with separate treatments for metal, skin, cloth and leather, and a small shadow map for figures.</li>
+  <li>The knight, wizard, thief, priest, goblin and troll were re-sculpted in code at a finer build resolution. The other 86 creatures are still built by body plan.</li>
+  <li>Open in that PR: bending elbows and knees, moving cloth, and the flying frame rate, which sits just under 60 fps.</li>
+</ul>
+<div class="pair">
+  <figure><img src="img/sculpt_heroes.jpg" alt="The four heroes as smooth sculpted figures"><figcaption>The four heroes after the second sculpting round on PR 10.</figcaption></figure>
+  <figure><img src="img/sculpt_troll.jpg" alt="The troll as a smooth sculpted figure"><figcaption>The troll on PR 10.</figcaption></figure>
+</div>
+<p>The step planned after this wiki is a different route to character fidelity: reference images, image-to-3D, and rigging in Blender.</p>
+</section>
+
+<!-- ============================================================ PERFORMANCE -->
+<section class="page" id="performance">
+<h1>Performance on the Mac</h1>
+<p class="lede">The target is 60 fps at 2560x1440 on a Mac mini M4 with 16 GB. Every number here was measured on that machine, fullscreen, at 1440p internal resolution.</p>
+
+<div class="note"><strong>Stale text in the repo.</strong> <code>README.md</code> and <code>docs/ARCHITECTURE.md</code> still say the target has not been measured on real hardware. It has, many times. This page is the current record.</div>
+
+<h2>Ray tracer: the 100 second benchmark</h2>
+<p><code>--benchmark</code> flies a camera through the forest, caves, castle, river, lake, dungeon and dwarven city. Routes change with the land, so only rows close in time compare exactly.</p>
+<div class="tablewrap"><table>
+<thead><tr><th>State of the game</th><th class="num">Average</th><th class="num">1% low</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>First forest and caves</td><td class="num">105 fps</td><td class="num">61.5 fps</td><td>Forest section low 58</td></tr>
+<tr><td>Bigger land, dungeon, three more heroes</td><td class="num">121 fps</td><td class="num">60.6 fps</td><td>First run of this round was 52 low; see lessons</td></tr>
+<tr><td>1.25 cm buildings, fire, hammer</td><td class="num">110 to 116 fps</td><td class="num">59 fps</td><td>Josh accepted about 1 fps under 60 for the finer buildings</td></tr>
+<tr><td>Paged land with towers and dwarven city</td><td class="num">113 fps</td><td class="num">61.3 fps</td><td>City section 117 / 66</td></tr>
+<tr><td>All 86 creatures along the route</td><td class="num">107 to 111 fps</td><td class="num">58 to 61 fps</td><td>About 0.5 ms of CPU for creatures</td></tr>
+<tr><td>Dice combat and spells</td><td class="num">113 fps</td><td class="num">61 fps</td><td>No measurable cost</td></tr>
+<tr><td>435 m land, town, hex travel</td><td class="num">111.6 fps</td><td class="num">61.5 fps</td><td>Memory footprint 8.0 GB</td></tr>
+<tr><td>Day and night, gear</td><td class="num">111.6 fps</td><td class="num">61.5 fps</td><td>Same with the sun moving</td></tr>
+</tbody></table></div>
+<p>The margin is thin. The slow spots have not changed: long forest overviews near the start and the castle seen from outside, where the 1% low sits between 57 and 60.</p>
+
+<h2>Painted renderer</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Test at a forest spot</th><th class="num">Average</th><th class="num">1% low</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Ray tracer, turning on the spot</td><td class="num">68 fps</td><td class="num">58 fps</td><td>GPU 14.0 ms</td></tr>
+<tr><td>Painted, turning on the spot</td><td class="num">112 fps</td><td class="num">87 to 93 fps</td><td>GPU 8.7 ms, 7.1 M triangles a frame</td></tr>
+<tr><td>Painted, flying a 60 m circle</td><td class="num">92 fps</td><td class="num">59 to 66 fps</td><td>Meshes arriving while moving</td></tr>
+<tr><td>Painted, felling a tree</td><td class="num">95 to 125 fps</td><td class="num"></td><td>One 25 ms frame when the tree breaks loose</td></tr>
+<tr><td>Painted with PR 10 figures, flying <span class="tag wip">draft</span></td><td class="num">80.5 fps</td><td class="num">58.9 fps</td><td>Just under the target</td></tr>
+</tbody></table></div>
+
+<h2>Lessons that cost time to learn</h2>
+<ul>
+  <li><strong>The cloud machine does not predict the Mac.</strong> The build machine has no GPU and uses a software rasterizer. A change that gave 26% there gave nothing on the Mac. Measure on the Mac.</li>
+  <li><strong>Baked sun shadows.</strong> Per-pixel shadow rays cost 2.2 ms; the CPU-baked shadow map is nearly free.</li>
+  <li><strong>Draw calls that touch the world buffers are expensive on macOS.</strong> Any program that sampled the big texture buffers cost about 25 microseconds per draw. Creature and particle shaders are now compiled without them, which gave back 2 to 3 ms a frame.</li>
+  <li><strong>Cull creatures.</strong> The first Mac run of one round was 44 fps because every creature within 80 m was drawn, even behind rock. Frustum and sight-line culling fixed it.</li>
+  <li><strong>Things that were slower on the Mac and were removed:</strong> distance level of detail on primary rays, and a per-ray texel cache.</li>
+  <li><strong>Hitches were disk reads.</strong> Lows in the moor and city came from 1 MB light blocks read in the frame after fast travel. They are read on a background task now.</li>
+  <li><strong>Vsync is off on macOS</strong>, because the display is 100 Hz and vsync turned 11 ms frames into 50 fps.</li>
+  <li><strong>Two copies of the game do not fit in 16 GB.</strong> Never benchmark while another copy runs.</li>
+  <li><strong>Unsigned math for hashes.</strong> A signed overflow in a hash caused a crash only at <code>-O3</code>.</li>
+</ul>
+
+<h2>Finding where the time goes</h2>
+<p>The benchmark prints the GPU split (world tracing against rasterized characters), the CPU split and the slowest moments. <code>--profile</code> runs cost experiments with <code>--variant</code> bits. In play, <code>F5</code> to <code>F8</code> change shadows, occlusion and resolution, <code>F4</code> shows the traversal heat map, and <code>VX_HITCH=ms</code> prints the phase split of slow frames.</p>
+</section>
+
+<!-- ============================================================ RULES -->
+<section class="page" id="rules">
+<h1>Stats, levels and treasure</h1>
+<p class="lede">Heroes and creatures run on the Shadowdark RPG rules, implemented in code from the mechanics. This page covers the character sheet; the pages after it cover fighting, gear and travel.</p>
+
+<div class="note"><strong>About the rule set.</strong> Josh's decisions: use the rules as written for heroes and creatures, start at level 1, and earn experience from treasure, not from kills. The name does not appear in the game. The rulebook itself is not in the repository, and its publisher's third-party licence does not cover video games, which matters only if the game is ever shipped.</div>
+
+<h2>Where the rules live in the code</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>File</th><th>Holds</th></tr></thead>
+<tbody>
+<tr><td><code>src/game/Stats.*</code></td><td>Abilities, classes, attack and casting rolls, spells, talents, treasure, save file. No engine code</td></tr>
+<tr><td><code>src/game/Bestiary.*</code></td><td>The creature table and the choice of what lives where</td></tr>
+<tr><td><code>src/game/Gear.*</code></td><td>Items, gear slots, light sources</td></tr>
+<tr><td><code>src/game/Travel.*</code></td><td>Hexes, encounter checks and tables</td></tr>
+<tr><td><code>src/game/HeroStats.cpp</code>, <code>Abilities.cpp</code>, <code>Backpack.cpp</code>, <code>Wilderness.cpp</code>, <code>Creatures.cpp</code></td><td>The game's side: where the rules meet the world</td></tr>
+<tr><td><code>tests/stats_test.cpp</code></td><td>Checks of the rules, built as <code>voxel_stats_test</code></td></tr>
+</tbody></table></div>
+<p>The scale between sheet and engine: one hit point on the sheet is 10 in the engine, and one round is 6 seconds.</p>
+
+<h2>The character sheet</h2>
+<p><code>P</code> opens it and pauses the game.</p>
+<figure><img src="img/sheet.jpg" alt="The character sheet of a level 9 thief"><figcaption>A thief's sheet with a talent choice waiting.</figcaption></figure>
+<div class="tablewrap"><table>
+<thead><tr><th>Rule</th><th>In the game</th></tr></thead>
+<tbody>
+<tr><td>Six abilities, 3d6 each, modifiers from -4 to +4</td><td>Rolled per hero. <code>R</code> on the selection screen rolls a level 1 hero again</td></tr>
+<tr><td>Hit die by class: fighter d8, priest d6, thief d4, wizard d4</td><td>One die rolled at every new level</td></tr>
+<tr><td>Armor class from armor: leather 11 + DEX, mail 13 + DEX, plate 15, shield +2, none 10 + DEX</td><td>Each hero wears the armor of the class</td></tr>
+<tr><td>Melee uses STR, ranged uses DEX, daggers the better of the two</td><td>Same</td></tr>
+</tbody></table></div>
+
+<h2>Levels and talents</h2>
+<ul>
+  <li>A hero levels up at level x 10 experience, which then resets to 0. The highest level is 10.</li>
+  <li>A talent is rolled on 2d6 on the class table at levels 1, 3, 5, 7 and 9. A 12 gives any talent of the table or two ability points.</li>
+  <li>Results with a choice wait on the sheet: press 1 to 6.</li>
+  <li>Spellcasters learn spells by level and tier from the class tables. New spells are chosen on the sheet.</li>
+</ul>
+<div class="tablewrap"><table>
+<thead><tr><th>Class</th><th>What its talents give</th></tr></thead>
+<tbody>
+<tr><td>Fighter</td><td>Weapon mastery, +1 to attacks, +2 to STR, DEX or CON, +1 armor class</td></tr>
+<tr><td>Wizard</td><td>Quicker spells, +2 INT or +1 to casting, a spell cast with the better of two dice, an extra spell</td></tr>
+<tr><td>Thief</td><td>Faster on foot, an extra backstab die, +2 to STR, DEX or CHA, +1 to attacks</td></tr>
+<tr><td>Priest</td><td>A spell cast with the better of two dice, +1 to attacks, +1 to casting, +2 to STR or WIS</td></tr>
+</tbody></table></div>
+
+<h2>Treasure is experience</h2>
+<ul>
+  <li>Creatures drop a pouch; walk to it. Roaming creatures carry treasure half the time, the troll in its lair always.</li>
+  <li>The creature's level picks the table and a d100 picks the find.</li>
+  <li>A poor find gives 0 experience, a normal one 1, a fabulous one 3.</li>
+  <li>The finds are the game's own list with the same spread of values as the rules: a bent spoon at the bottom, an enchanted blade at the top.</li>
+  <li>A find worth less than 5 gp goes into the purse. Anything worth more is carried in a gear slot until it is sold in the town.</li>
+</ul>
+<p>Heroes are saved in <code>heroes.sav</code> in the working directory. Death is a respawn in the town square, and the hero keeps levels and treasure.</p>
+</section>
+
+<!-- ============================================================ COMBAT -->
+<section class="page" id="combat">
+<h1>Dice combat and spells</h1>
+<p class="lede">A blow, an arrow or a spell still has to reach its target in the world. When it does, the dice decide, for heroes and creatures alike.</p>
+
+<figure><img src="img/dice.jpg" alt="A priest in the dungeon with the hot bar and dice log on screen"><figcaption>The hot bar at the bottom and the dice log at the lower right.</figcaption></figure>
+
+<h2>Attacks</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Rule</th><th>In the game</th></tr></thead>
+<tbody>
+<tr><td>d20 + modifier must reach the target's armor class. A 1 always misses, a 20 always hits</td><td>Rolled at the moment a blow, arrow or creature attack connects. A miss shows as grey sparks</td></tr>
+<tr><td>Damage is the weapon's or creature's dice plus bonuses. A 20 doubles the dice, not the bonuses</td><td>Sword and longbow d8, one-handed hammer d6, daggers, shortbow and staff d4</td></tr>
+<tr><td>Every roll is shown</td><td>The dice log lists each d20, its bonus, the armor class it met and the damage dice</td></tr>
+</tbody></table></div>
+
+<h2>Class abilities</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Class</th><th>Rule</th><th>In the game</th></tr></thead>
+<tbody>
+<tr><td>Fighter</td><td>Weapon mastery: +1 and half level to attack and damage</td><td>With the sword, always on</td></tr>
+<tr><td>Fighter</td><td>Grit: the better of two dice on Strength checks</td><td>Applies to every grab, web or throw a creature attempts</td></tr>
+<tr><td>Fighter</td><td>Oil flask: 1d4 a round for four rounds in a close area</td><td>Key 1</td></tr>
+<tr><td>Thief</td><td>Backstab: an extra weapon die, plus one per two levels, on an unaware target</td><td>With dagger or arrow. A tile lights when a nearby foe has not noticed the thief</td></tr>
+<tr><td>Thief</td><td>Skilled at hiding: the better of two dice</td><td>Key 2. Dexterity against 12, or one die against 15 while watched. Unseen for five rounds or until she strikes or is hurt</td></tr>
+<tr><td>Priest</td><td>Turn undead: undead roll d20 + CHA against the casting roll</td><td>Its own key. Fail and they flee five rounds; fail by 10 and they crumble if not above the priest's level</td></tr>
+</tbody></table></div>
+
+<h2>Casting</h2>
+<ul>
+  <li>d20 + INT (wizard) or WIS (priest) against 10 + the spell's tier. A 20 doubles one number of the spell.</li>
+  <li>A failed casting loses the spell until a rest. The tile turns red and counts down.</li>
+  <li>A wizard's 1 is a mishap. Eight results are in: an explosion, the spell turns on the caster, a mind wound, another spell lost, lights out, a scream, a glow that helps foes hit, a faltering tier.</li>
+  <li>A priest's 1 needs penance: a sacrifice of 5, 20 or 40 gp by tier, taken from gold found.</li>
+  <li>Focus spells need a casting roll every round and whenever the caster is hurt. Only one can be held.</li>
+  <li>In total darkness, attack and casting rolls take the worse of two d20.</li>
+</ul>
+
+<h2>The 19 spells</h2>
+<p>Number keys use the hot bar; <code>Q</code> is the first tile (the wizard's second, the priest's healing). The descriptions say what each spell does in this game.</p>
+<div class="tablewrap"><table>
+<thead><tr><th>Spell</th><th>Class</th><th class="num">Tier</th><th>What it does here</th></tr></thead>
+<tbody>
+<tr><td>Magic missile</td><td>Wizard</td><td class="num">1</td><td>A bolt at the foe under the crosshair, 1d4, cast with the better of two dice. Left click</td></tr>
+<tr><td>Burning hands</td><td>Wizard</td><td class="num">1</td><td>1d6 to all within close reach. What burns in front of the wizard catches fire</td></tr>
+<tr><td>Light</td><td>Both</td><td class="num">1</td><td>Bright light for an hour, on a surface in reach or on the caster</td></tr>
+<tr><td>Mage armor</td><td>Wizard</td><td class="num">1</td><td>Armor class 14 for ten rounds, 18 on a 20</td></tr>
+<tr><td>Sleep</td><td>Wizard</td><td class="num">1</td><td>The living of level 2 or less within near fall asleep until hurt</td></tr>
+<tr><td>Acid arrow</td><td>Wizard</td><td class="num">2</td><td>1d6 when it lands and every round while focus holds</td></tr>
+<tr><td>Mirror image</td><td>Wizard</td><td class="num">2</td><td>Half the wizard's level in doubles; each takes one attack</td></tr>
+<tr><td>Misty step</td><td>Wizard</td><td class="num">2</td><td>Teleport to the place looked at, within near</td></tr>
+<tr><td>Hold person</td><td>Wizard</td><td class="num">2</td><td>A two-legged creature of level 4 or less cannot act while focus holds</td></tr>
+<tr><td>Fireball</td><td>Wizard</td><td class="num">3</td><td>4d6 to all in the blast, and a crater in the land</td></tr>
+<tr><td>Lightning bolt</td><td>Wizard</td><td class="num">3</td><td>3d6 to all in a straight line</td></tr>
+<tr><td>Turn undead</td><td>Priest</td><td class="num">1</td><td>See class abilities</td></tr>
+<tr><td>Cure wounds</td><td>Priest</td><td class="num">1</td><td>Heals 1 + half level d6</td></tr>
+<tr><td>Holy weapon</td><td>Priest</td><td class="num">1</td><td>Five rounds: +1 to hit and damage, and the hammer counts as magic</td></tr>
+<tr><td>Shield of faith</td><td>Priest</td><td class="num">1</td><td>+2 armor class for five rounds</td></tr>
+<tr><td>Smite</td><td>Priest</td><td class="num">2</td><td>1d6 to the foe under the crosshair within near</td></tr>
+<tr><td>Cleansing weapon</td><td>Priest</td><td class="num">2</td><td>Five rounds: +1d4 fire on each blow, 1d6 against undead</td></tr>
+<tr><td>Bless</td><td>Priest</td><td class="num">2</td><td>A luck token: the next failed roll is made again</td></tr>
+<tr><td>Mass cure</td><td>Priest</td><td class="num">3</td><td>Heals 2d6</td></tr>
+</tbody></table></div>
+<p>A wizard starts with magic missile, burning hands and light. A priest starts with cure wounds, light and turn undead.</p>
+
+<h2>Not in the game yet</h2>
+<ul>
+  <li>Spells of tiers 4 and 5, and spells that neither fight nor light (charm, detect magic and the like).</li>
+  <li>Learning from scrolls, morale checks for creatures, and the death timer.</li>
+  <li>Ancestries, backgrounds and alignment.</li>
+</ul>
+</section>
+
+<!-- ============================================================ GEAR -->
+<section class="page" id="gear">
+<h1>Gear, light and darkness</h1>
+<p class="lede">What a hero can carry, how long a torch burns, and what happens when the light goes out all follow the rule set.</p>
+
+<figure><img src="img/market.jpg" alt="The backpack screen with carried gear on the left and the market on the right"><figcaption>The backpack inside the town walls. The right half is the market.</figcaption></figure>
+
+<h2>Gear slots</h2>
+<ul>
+  <li>A hero carries as many slots as their Strength score, or ten if that is more.</li>
+  <li>Everything but ordinary clothing fills a slot. Chainmail fills two and plate three.</li>
+  <li>Small things share a slot: twenty arrows, three rations, ten iron spikes.</li>
+  <li>The first hundred coins are free; every further hundred fills a slot. The backpack itself is free.</li>
+  <li>A treasure worth 5 gp or more fills a slot until it is sold. With no slot free it cannot be picked up.</li>
+</ul>
+<p>A new hero has the arms and armor of the class, the delver's kit (flint and steel, two torches, three rations, ten iron spikes, a grappling hook, a rope; the fighter also two flasks of oil) as far as the slots allow, and what is left of 2d6 x 5 gold pieces.</p>
+<p><code>B</code> or <code>I</code> opens the backpack. Inside the town the market sells gear at the rulebook's prices and a merchant pays a treasure's worth.</p>
+
+<h2>Light sources</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Source</th><th>Reach</th><th>Lasts</th></tr></thead>
+<tbody>
+<tr><td>Torch</td><td>Near (9 m)</td><td>One hour of real time</td></tr>
+<tr><td>Lantern</td><td>Twice as far</td><td>One flask of oil an hour; takes the next flask by itself</td></tr>
+<tr><td>Light spell</td><td>Near</td><td>One hour of real time</td></tr>
+<tr><td>Campfire (three torches)</td><td>Cannot be moved</td><td>Eight hours of the clock</td></tr>
+</tbody></table></div>
+<p><code>L</code> lights the lantern if there is one with oil, else a torch. Lighting anything takes flint and steel. What is lit shows at the bottom left with the minutes left.</p>
+
+<h2>Darkness</h2>
+<p>By the rules there is rarely total darkness outdoors, so a night under the open sky is dim and blue but nobody is blind in it. A place is in <strong>total darkness</strong> when no daylight or moonlight reaches it and nothing burns or glows within reach. While the hero stands in it:</p>
+<ul>
+  <li>Attack rolls and casting rolls take the worse of two d20.</li>
+  <li>The place counts as deadly: a random encounter is checked every round (6 seconds), a 1 on a d6. What comes is drawn from the creatures of that place and depth, and it comes hunting.</li>
+</ul>
+<p>Creatures of the dark see in it and roll as always.</p>
+
+<h2>Resting</h2>
+<p><code>R</code> in the backpack. A rest takes a ration and eight hours, heals every wound and ailment, and brings back spells lost to failed rolls. Inside the town it is safe. Elsewhere the night is checked for random encounters by the danger of the place; if something comes, the rest is broken and a Constitution check against 12 decides whether it still did its work. Underground a rest needs light, which is what the campfire is for.</p>
+</section>
+
+<!-- ============================================================ TRAVEL -->
+<section class="page" id="travel">
+<h1>Travel and encounters</h1>
+<p class="lede">Creatures have fixed homes in five kinds of place. Everything met on the open land between them is rolled while travelling, hex by hex. The town is safe.</p>
+
+<figure><img src="img/hexmap.jpg" alt="A map of seed 7 with the hex grid and danger dots" style="max-width:min(100%,620px)"><figcaption>Seed 7 drawn with <code>--map</code>. Dots mark each hex: green safe, yellow unsafe, orange risky, red deadly.</figcaption></figure>
+
+<h2>Hexes</h2>
+<p>The land is divided into about 70 hexes, each 64 m across. Each has:</p>
+<ul>
+  <li>A <strong>kind of country</strong> read off the land itself: forest, grassland, swamp (the moor and marsh), riverside or mountain.</li>
+  <li>A <strong>danger level</strong>, a d6 rolled per hex from the seed: 1 safe, 2 to 3 unsafe, 4 to 5 risky, 6 deadly. The town's hex is always safe.</li>
+</ul>
+
+<h2>Checks</h2>
+<p>Crossing a hex takes 4 hours of travel time, so a travel hour lasts about 3.6 seconds at a walk. A check falls due every 3 hours in unsafe country, every 2 in risky and every hour in deadly. The check is a d6 and a 1 brings an encounter. The travel clock stands still in the town, inside any of the five kinds of place, under a roof and during a fight.</p>
+
+<h2>What is met</h2>
+<p>A d100 on the table of that kind of country, then:</p>
+<div class="tablewrap"><table>
+<thead><tr><th>Roll</th><th>Decides</th></tr></thead>
+<tbody>
+<tr><td>The dice on the table line</td><td>How many</td></tr>
+<tr><td>d6</td><td>How far: 1 close (about 5 m), 2 to 4 near (9 to 12 m), 5 to 6 far (20 to 27 m)</td></tr>
+<tr><td>2d6</td><td>What it is doing: hunting, eating, nesting, at play, on guard or asleep</td></tr>
+<tr><td>2d6 + the hero's Charisma modifier</td><td>How it takes to the hero: 6 or less hostile, 7 to 8 suspicious, 9 neutral, 10 to 11 curious, 12 or more friendly. Undead are always hostile</td></tr>
+<tr><td>A coin toss</td><td>Half of all random encounters carry no treasure</td></tr>
+</tbody></table></div>
+<p>The roll is shown on screen, for example "4 WOLF NEAR: HUNTING, HOSTILE". Anything but hostile leaves the hero alone unless struck.</p>
+
+<h2>The crowded places and depth</h2>
+<p>The generator lists places where creatures live, each with a kind of site and a <strong>tier</strong> for its depth. Deeper or higher means harder.</p>
+<div class="tablewrap"><table>
+<thead><tr><th class="num">Tier</th><th>Where</th><th>What lives there</th></tr></thead>
+<tbody>
+<tr><td class="num">1</td><td>First dungeon level, upper caves, ground floor of a tower, first level of the city, castle yard</td><td>Level 1 creatures only</td></tr>
+<tr><td class="num">2</td><td>One level deeper or one floor higher, the castle wall walk</td><td>Level 2, with some level 1</td></tr>
+<tr><td class="num">3</td><td>The next, and the keep's hall</td><td>Level 3, with some level 2</td></tr>
+<tr><td class="num">4+</td><td>Below that</td><td>Level 3, in larger bands</td></tr>
+</tbody></table></div>
+<ul>
+  <li>Creatures have habitats. Pirates are not met in the dwarven city, and fish only in water.</li>
+  <li>The choice comes from the seed and the place alone, so a place holds the same creatures each time until it is cleared.</li>
+  <li>Places fill when the hero comes within about 45 m and empty beyond about 70 m. At most 72 creatures are alive at once, with a separate count for wandering bands.</li>
+  <li>A banner names the level when the depth changes.</li>
+</ul>
+
+<h2>The town</h2>
+<p>Inside the walls nothing notices or attacks the hero, no random encounter is placed within 8 m of the walls, and the townsfolk and the watch cannot be harmed. The hero starts in the square and rises there again after dying.</p>
+<figure><img src="img/town_above.jpg" alt="The walled town from above"><figcaption>The town from above.</figcaption></figure>
+</section>
+
+<!-- ============================================================ SOFTENED -->
+<section class="page" id="softened">
+<h1>Where the rules were bent</h1>
+<p class="lede">The rules were written for a table, a party and turns. This is a real-time game where one hero fights alone. Every departure is listed here so each can be judged.</p>
+
+<div class="note"><strong>Not yet judged.</strong> Most of these were choices made while building and documented at the time. Josh has not yet said yes or no to them one by one.</div>
+
+<h2>Time and actions</h2>
+<ul>
+  <li><strong>Actions.</strong> The rules give one action a round. Here a weapon swings as fast as its animation, and each spell has a short recast time.</li>
+  <li><strong>A rest after a failed spell</strong> is 20 seconds. A mind wound keeps a spell away for three minutes. (The full eight-hour rest in the backpack also exists.)</li>
+  <li><strong>Distances.</strong> Near is 9 m and close is 2.2 m. A fireball burns everything within 3.6 m.</li>
+  <li><strong>Two clocks.</strong> Travel hours are counted by land crossed (about 3.6 seconds each), far faster than the clock in the sky. Light sources last an hour of real time, as written, so a torch outlasts two game days.</li>
+  <li>Two attacks a round for a creature became a shorter pause between blows. The troll makes one attack per swing, not three a round.</li>
+</ul>
+
+<h2>Heroes</h2>
+<ul>
+  <li><strong>Starting hit points</strong> are a full hit die plus 4 plus the CON modifier, not one rolled die, because blows land several times a second.</li>
+  <li><strong>Ability scores.</strong> The best of the six rolls is moved to the class's main ability.</li>
+  <li><strong>Death</strong> is a respawn with levels and treasure kept. There is no death timer.</li>
+  <li><strong>The priest's hammer</strong> is one-handed (d6), because the other arm carries the shield.</li>
+  <li><strong>The wizard's own fireball</strong> weakens with distance for the caster, so a blast at the feet is not certain death.</li>
+  <li><strong>Talents without a real-time meaning</strong> are replaced: the thief's initiative talent makes her 6% faster on foot, and the wizard's magic item makes spells ready 15% sooner.</li>
+  <li><strong>Penance</strong> is taken from gold automatically.</li>
+  <li>Eight of the twelve wizard mishaps are in.</li>
+</ul>
+
+<h2>Creatures</h2>
+<ul>
+  <li><strong>Deadly poison</strong> does not kill outright. A failed Constitution check means damage over six seconds.</li>
+  <li><strong>Paralysis and sleep</strong> last a second or two, and cannot strike twice within eight seconds.</li>
+  <li><strong>Turning to stone</strong> slows the hero; only a second failure while slowed locks the limbs for a moment.</li>
+  <li><strong>Life drain and strength drain</strong> halve the hero's damage for a while instead of lowering scores for good.</li>
+  <li><strong>Only harmed by silver or magic</strong> became half damage from plain weapons. The priest's hammer counts as blessed.</li>
+  <li><strong>Charm songs</strong> pull the hero's feet toward the singer. <strong>Darkness</strong> smothers the hero's lights for seven seconds. <strong>Latching on</strong> is four seconds of bleeding.</li>
+  <li><strong>Left out:</strong> swallowing, shape changing, spell lists and speech. Spell casters throw a bolt.</li>
+  <li>Creatures of the water never leave it.</li>
+</ul>
+
+<h2>Travel</h2>
+<ul>
+  <li>The encounter tables hold only lines the game can show. Lines that call for a bigger creature, a storm, a trap or a landmark are rolled again.</li>
+  <li>No more than 8 of one kind appear at once.</li>
+  <li>The Charisma modifier is always added to the reaction roll, because there is no talking yet.</li>
+  <li>Close and near encounters appear behind the camera when there is room.</li>
+  <li>The kind of country comes from the land, not the hex terrain table. Navigation checks, rations for travel and getting lost are left out.</li>
+</ul>
+
+<h2>Gear and light</h2>
+<ul>
+  <li><strong>Each light keeps its own hour</strong>; a torch put out keeps what is left of it.</li>
+  <li><strong>Hands are not counted.</strong> A torch is carried beside a shield or a second dagger.</li>
+  <li><strong>Arms and armor are the class's own</strong> and cannot be changed or left behind.</li>
+  <li><strong>Too many coins</strong> halve the hero's pace until some are spent.</li>
+  <li>Treasure is value only: found items cannot be used yet. Rope, iron spikes and the grappling hook can be carried and bought but have no use yet.</li>
+</ul>
+
+<h2>Open balance questions</h2>
+<ul>
+  <li>A level 1 hero dies often on dungeon level 3 and when crossing the cave hill, where about 70 creatures can be alive.</li>
+  <li>Levelling is slow: about four treasure finds for every twenty kills.</li>
+</ul>
+</section>
+
+<!-- ============================================================ HEROES -->
+<section class="page" id="heroes">
+<h1>Playable heroes</h1>
+<p class="lede">Four heroes, one for each class of the rules. The game opens on a selection screen; <code>H</code> changes hero later without leaving the spot.</p>
+
+<figure><img src="img/heroes.jpg" alt="The selection screen with knight, wizard, thief and priest"><figcaption>The selection screen: keys 1 to 4, Enter to begin, <code>R</code> to roll a level 1 hero again.</figcaption></figure>
+
+<div class="cards">
+  <div class="card">
+    <h3>Knight</h3>
+    <p>The fighter. Sword and longbow.</p>
+    <dl>
+      <dt>Hit die</dt><dd>d8</dd>
+      <dt>Armor</dt><dd>Plate, AC 15</dd>
+      <dt>Left click</dt><dd>Sword, d8</dd>
+      <dt>Right click</dt><dd>Hold to draw the longbow, d8</dd>
+      <dt>Hot bar</dt><dd>Flask of burning oil</dd>
+      <dt>Always on</dt><dd>Weapon mastery, grit</dd>
+    </dl>
+  </div>
+  <div class="card">
+    <h3>Wizard</h3>
+    <p>Casts with Intelligence. Staff when a spell is lost.</p>
+    <dl>
+      <dt>Hit die</dt><dd>d4</dd>
+      <dt>Armor</dt><dd>Robe, AC 10 + DEX</dd>
+      <dt>Left click</dt><dd>Magic missile (staff d4 when lost)</dd>
+      <dt>Right click</dt><dd>The second spell on the bar</dd>
+      <dt>Hot bar</dt><dd>Spells known. Starts with burning hands and light</dd>
+    </dl>
+  </div>
+  <div class="card">
+    <h3>Thief</h3>
+    <p>A woman with two daggers and a shortbow.</p>
+    <dl>
+      <dt>Hit die</dt><dd>d4</dd>
+      <dt>Armor</dt><dd>Leather, AC 11 + DEX</dd>
+      <dt>Left click</dt><dd>Two daggers, d4</dd>
+      <dt>Right click</dt><dd>Shortbow, d4, quick to draw</dd>
+      <dt>Hot bar</dt><dd>Three arrows at once, hide</dd>
+      <dt>Always on</dt><dd>Backstab on a foe that has not seen her</dd>
+    </dl>
+  </div>
+  <div class="card">
+    <h3>Priest</h3>
+    <p>Casts with Wisdom. Hammer and shield.</p>
+    <dl>
+      <dt>Hit die</dt><dd>d6</dd>
+      <dt>Armor</dt><dd>Mail and shield, AC 15 + DEX</dd>
+      <dt>Left click</dt><dd>Hammer, d6. Breaks stone</dd>
+      <dt>Right click</dt><dd>Raise the shield</dd>
+      <dt>Hot bar</dt><dd>Turn undead, cure wounds, light, more with levels</dd>
+    </dl>
+  </div>
+</div>
+
+<h2>All heroes</h2>
+<ul>
+  <li>Move with W A S D, sprint with Shift, jump with Space, dodge roll with Ctrl or C (brief invulnerability).</li>
+  <li>Start at level 1 with rolled abilities, the class's arms and armor and the delver's kit.</li>
+  <li>Each of the four keeps its own sheet in the save file.</li>
+</ul>
+<p>The rules' ancestries (elf, dwarf and so on) are not in the game.</p>
+
+<h2>Detail work in progress</h2>
+<p>The heroes above are the voxel models on main. Draft PR 10 holds smooth re-sculpted versions for the painted renderer; see <a href="#painted">Painted renderer</a>.</p>
+</section>
+
+<!-- ============================================================ CREATURES -->
+<section class="page" id="creatures">
+<h1>Creatures</h1>
+<p class="lede">The game holds every creature of levels 1, 2 and 3 of the rule set: 86 of them (19, 34 and 33), plus a cave troll and the townsfolk.</p>
+
+<figure><img src="img/creatures.jpg" alt="A troll, giant bat, skeleton, goblin and the priest in a row"><figcaption>From the <code>--gallery</code> line-up: giant bat, troll, skeleton, goblin, and the priest for scale.</figcaption></figure>
+
+<h2>How they are made</h2>
+<p>Nobody carved 86 models by hand. <code>CreatureModels.cpp</code> has a builder for each of eleven body plans, and each creature is a handful of measures, materials and features given to one of them. Models are built on worker threads at start-up in about half a second, at 2.5 cm for distance and 1.25 cm for close up.</p>
+
+<h2>Outside the table</h2>
+<ul>
+  <li><strong>Cave troll</strong> (level 5, 24 hit points, AC 12). One in the troll's lair of the cave system and one on the hoard in the deep hall of the dungeon. Regenerates 2d6 a round unless burned. Always carries treasure.</li>
+  <li><strong>Townsfolk and the watch.</strong> They live inside the town walls and cannot be harmed.</li>
+</ul>
+
+<h2>The 86</h2>
+<p>Hit points and armor class are the sheet values (one sheet hit point is 10 in the engine). Group is the most met together at a fixed place.</p>
+<div class="filters">
+  <label for="f-name">Name or ability<input id="f-name" type="search" placeholder="e.g. wolf, venom, undead"></label>
+  <label for="f-level">Level<select id="f-level"><option value="">All</option><option>1</option><option>2</option><option>3</option></select></label>
+  <label for="f-where">Lives in<select id="f-where"><option value="">Anywhere</option><option>Wild</option><option>Cave</option><option>Dungeon</option><option>Tower</option><option>City</option></select></label>
+  <label for="f-body">Body plan<select id="f-body"><option value="">All</option></select></label>
+</div>
+<p id="creature-count"></p>
+<div class="tablewrap"><table>
+<thead><tr><th>Creature</th><th class="num">Lv</th><th class="num">HP</th><th class="num">AC</th><th>Attack</th><th>Body plan</th><th>Lives in</th><th class="num">Group</th><th>What it does</th></tr></thead>
+<tbody id="creature-rows"></tbody>
+</table></div>
+<p>The table is generated from <code>src/game/Bestiary.cpp</code> by <code>wiki/tools/make_creatures.py</code>.</p>
+
+<h2>Seeing them in the game</h2>
+<p><code>--gallery</code> lines them all up behind the heroes, one row per level. <code>VX_GALLERY=NAME</code> shows one alone, and <code>VX_CREATURES=1</code> prints every encounter as it is placed.</p>
+</section>
+
+<!-- ============================================================ RUNNING -->
+<section class="page" id="running">
+<h1>Build, run and test</h1>
+<p class="lede">How to build the game, the controls, and the switches used to test it without a person at the keyboard.</p>
+
+<h2>Build</h2>
+<pre><code># macOS: xcode-select --install &amp;&amp; brew install cmake
+# Linux: sudo apt install build-essential cmake git libx11-dev libxrandr-dev \
+#        libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+./build/voxelgame</code></pre>
+<p>CMake downloads GLFW and GLM at the first configure. The first launch generates the world. After a shader edit, copy <code>shaders/*</code> to <code>build/shaders/</code>, because they are copied only on relink.</p>
+
+<h2>Controls</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Input</th><th>Action</th></tr></thead>
+<tbody>
+<tr><td>W A S D, mouse</td><td>Move, look</td></tr>
+<tr><td>Shift / Space / Ctrl or C</td><td>Sprint / jump / dodge roll</td></tr>
+<tr><td>Left click, right click</td><td>The hero's two attacks (see <a href="#heroes">Playable heroes</a>)</td></tr>
+<tr><td>1 to 9, 0, Q</td><td>The hot bar</td></tr>
+<tr><td>P</td><td>Character sheet</td></tr>
+<tr><td>B or I</td><td>Backpack, market, rest, campfire</td></tr>
+<tr><td>L</td><td>Light a torch or the lantern, or put it out</td></tr>
+<tr><td>H</td><td>Change hero</td></tr>
+<tr><td>[ and ]</td><td>Turn the clock back and forward</td></tr>
+<tr><td>Tab</td><td>Free camera</td></tr>
+<tr><td>F1 / F3</td><td>Help / engine statistics</td></tr>
+<tr><td>F4</td><td>Debug view: traversal steps, normals, light volume</td></tr>
+<tr><td>F5 / F6</td><td>Sun shadow mode / ambient occlusion</td></tr>
+<tr><td>F7 / F8</td><td>Lower / raise internal resolution</td></tr>
+<tr><td>F9, R</td><td>Respawn enemies, respawn after death</td></tr>
+</tbody></table></div>
+
+<h2>Command line</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Option</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td><code>--seed N</code></td><td>Another land (default 1337)</td></tr>
+<tr><td><code>--map file.bmp</code></td><td>Top-down map of a seed in a second, with hexes</td></tr>
+<tr><td><code>--hero knight|wizard|thief|priest</code></td><td>Skip the selection screen</td></tr>
+<tr><td><code>--new-heroes</code>, <code>--level N</code>, <code>--sheet</code></td><td>Fresh characters, a test run at level N, open the sheet at start</td></tr>
+<tr><td><code>--renderer painted</code></td><td>The painted renderer. <code>--paint-radius N,F</code> sets its rings</td></tr>
+<tr><td><code>--time H</code>, <code>--day-minutes M</code></td><td>Start hour, and real minutes per day (0 stops the clock)</td></tr>
+<tr><td><code>--fullscreen</code>, <code>--res WxH</code>, <code>--window WxH</code></td><td>Display and internal resolution</td></tr>
+<tr><td><code>--shadows map|edges|traced|off</code>, <code>--ao fast|full|off</code></td><td>Shadow and occlusion modes</td></tr>
+<tr><td><code>--radius M</code>, <code>--pool N</code></td><td>Paging distance, brick pool in thousands</td></tr>
+<tr><td><code>--regen</code></td><td>Generate the world again</td></tr>
+</tbody></table></div>
+
+<h2>Testing without a person</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Option</th><th>Does</th></tr></thead>
+<tbody>
+<tr><td><code>--benchmark</code></td><td>100 second camera flight, prints average, 1% low and a per-section breakdown</td></tr>
+<tr><td><code>--profile</code></td><td>Cost experiments (<code>--variant</code> bits)</td></tr>
+<tr><td><code>--paint-bench SEC</code></td><td>Painted renderer: turn on the spot, then fly a 60 m circle</td></tr>
+<tr><td><code>--bot</code>, <code>--bot dungeon</code>, <code>--bot city</code></td><td>The hero plays itself along a route</td></tr>
+<tr><td><code>--gallery</code></td><td>Every hero and creature in rows</td></tr>
+<tr><td><code>--chop</code>, <code>--ignite x,y,z</code>, <code>--smash x,y,z</code></td><td>Lumberjack, fire and hammer tests</td></tr>
+<tr><td><code>--screenshot out.png --cam x,y,z,yaw,pitch --no-hud</code></td><td>A picture from a fixed camera</td></tr>
+<tr><td><code>--spawn X,Z,YAW</code>, <code>--quit-after SEC</code></td><td>Start the hero at a point, stop after a time</td></tr>
+</tbody></table></div>
+<p>Environment switches print what the rules are doing: <code>VX_DICE=1</code> (dice log), <code>VX_TRAVEL=1</code> (travel checks), <code>VX_TRAVEL_TEST=1</code> (every check brings an encounter), <code>VX_CREATURES=1</code>, <code>VX_SUN=1</code> (shadow map changes), <code>VX_STREAM=1</code> (paging), <code>VX_HITCH=ms</code> (slow frames), <code>VX_LOOT=1</code> (a test pouch at the start).</p>
+<p>The cloud build machine has no GPU. Tests there run under Xvfb with a software rasterizer at <code>--res 320x180</code>, and shaders are checked at GLSL 410. Frame rates are measured only on the Mac. The repository has no CI.</p>
+</section>
+
+<!-- ============================================================ HISTORY -->
+<section class="page" id="history">
+<h1>History and open items</h1>
+<p class="lede">The project began on 6 December 2026. This is the order in which things were built, and what is still open.</p>
+
+<h2>Rounds</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Date</th><th>What was added</th><th>Where</th></tr></thead>
+<tbody>
+<tr><td>6 to 7 Dec</td><td>The engine, a forest and cave demo, the knight, goblins, skeleton archers and a troll. Destruction with falling trees. Then a doubled land with the castle, moat and flying bats</td><td>main</td></tr>
+<tr><td>8 Dec</td><td>Land doubled again, the abbey and its three-level dungeon, wizard, thief and priest</td><td>main</td></tr>
+<tr><td>9 Dec</td><td>1.25 cm buildings and characters, fire, the stone-breaking hammer, falling timber</td><td>main</td></tr>
+<tr><td>9 Dec</td><td>Character stats, levels and treasure</td><td>PR 1</td></tr>
+<tr><td>9 Dec</td><td>Land generated from a seed</td><td>PR 2</td></tr>
+<tr><td>9 Dec</td><td>All 86 creatures of levels 1 to 3, met by depth</td><td>PR 3, PR 5</td></tr>
+<tr><td>9 Dec</td><td>Paged land four times the size, towers, the dwarven city</td><td>PR 4</td></tr>
+<tr><td>9 Dec</td><td>Dice combat, the hot bar, spells</td><td>PR 6</td></tr>
+<tr><td>9 Dec</td><td>435 m land, the walled town, hex travel</td><td>PR 7</td></tr>
+<tr><td>10 Dec</td><td>Day and night, gear slots, backpack, torches, darkness</td><td>PR 9</td></tr>
+<tr><td>10 Dec</td><td>Painted renderer for the land, following the camera and edits</td><td>PR 8</td></tr>
+<tr><td>10 Dec</td><td>Smooth sculpted heroes and creatures for the painted renderer</td><td>PR 10 <span class="tag wip">draft</span></td></tr>
+</tbody></table></div>
+
+<h2>Open items</h2>
+<h3>Engine</h3>
+<ul>
+  <li>The ray tracer's 1% low sits within a frame or two of 60 in forest overviews and at the castle.</li>
+  <li>No anti-aliasing, no audio, no skeletal animation.</li>
+  <li>Painted renderer: cave lighting, level of detail, re-meshing when regions page in.</li>
+  <li>Character fidelity: PR 10 is a draft; the next planned step is reference images, image-to-3D and Blender rigging.</li>
+  <li><code>README.md</code> and <code>docs/ARCHITECTURE.md</code> carry some stale lines (the unmeasured target, "no saving").</li>
+</ul>
+<h3>Rules</h3>
+<ul>
+  <li>The departures on <a href="#softened">Where the rules were bent</a> wait for a verdict.</li>
+  <li>Balance: deaths of level 1 heroes in deep places, and the slow pace of levelling.</li>
+  <li>Not built: spell tiers 4 and 5, utility spells, scrolls, usable found items, morale, the death timer, ancestries, talking to creatures, creatures above level 3.</li>
+</ul>
+</section>
+
+</main>
+</div>
+<script src="creatures.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
