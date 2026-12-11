@@ -9,6 +9,7 @@
 #include "app/Options.h"
 #include "game/Destruction.h"
 #include "game/Stats.h"
+#include "game/Travel.h"
 #include "game/Fire.h"
 #include "render/Renderer.h"
 #include "world/Lighting.h"
@@ -288,7 +289,26 @@ private:
     bool takeArrows(int n);
     bool takeOil();
     void makeCampfire();
-    void rest();
+    // Camping (Camp.cpp): lying down to rest, the hours of the night and what they bring, hunger and foraging.
+    struct Camp {
+        rpg::Rest rest;                      // the hours of sleep still owed
+        bool asleep = false, safe = false, bedOut = false, forced = false;
+        float lie = 0;                       // 0 standing, 1 lying down
+        glm::vec3 bed{0}; float bedYaw = 0;  // where the bedroll is spread
+        float fireAwayT = 0, hpWas = 0;
+    } camp;
+    int startPick = 1; float newAskT = 0;    // the selection screen: the level a new hero sets out at; N pressed once
+    int foragedDay[HERO_COUNT] = {};
+    int bedMesh = -1, logsMesh = -1;
+    void initCamp();
+    void rest();                             // lie down: a new rest, or the hours left of a broken one
+    void wake(bool stressed);
+    void finishRest();
+    void forage();
+    void passHours(float hours);             // the clock, the fire and whatever burns, while the hero sleeps
+    void updateCamp(float dt);
+    void drawCamp();
+    void drawCampHud(int fbW, int fbH, float s);
     void darkEncounter();
 
     // camera

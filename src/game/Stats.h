@@ -53,6 +53,8 @@ int spellsKnownAt(int cls, int level, int tier);     // how many spells of a tie
 
 constexpr float kHpScale = 10.f;
 constexpr int kMaxLevel = 10;
+constexpr int kMaxStart = 5;         // the highest level a new hero may set out at
+constexpr float kFastHours = 72.f;   // a hero can go three days without a ration; each day after that costs a point of Constitution
 constexpr int kStartHp = 4;          // sheet hit points every hero starts with on top of the hit die
 constexpr float kRound = 6.f;        // seconds one round of the rules lasts for effects counted in rounds
 constexpr float kRest = 20.f;        // seconds until a spell lost to a failed casting roll comes back (the game has no camp to rest in)
@@ -166,14 +168,26 @@ struct Sheet {
     std::vector<std::string> talents;   // what was gained, in order, for the sheet
     std::vector<Choice> pending;        // talents waiting for the player to pick
 
-    // A new level 1 character: 3d6 six times, the best roll goes to the calling's main ability.
-    void create(int heroClass, Rng& rng);
+    // A new character: 3d6 six times, the best roll goes to the calling's main ability. One that sets out above
+    // level 1 is brought there as play would have: a hit die for every level, a talent at every odd one, the spells
+    // of the level (the first are given, the rest wait on the sheet), and no experience toward the next.
+    void create(int heroClass, Rng& rng, int atLevel = 1);
+    // The same abilities as they were rolled, begun again at another level.
+    void restart(int atLevel, Rng& rng);
+    int startLevel = 1;                 // the level this hero set out at
+    int rolled[ABILITY_COUNT] = { 0, 0, 0, 0, 0, 0 };    // the abilities as the dice gave them (all 0: not known, an old save)
+    // Food: hours since the last ration, and the Constitution lost to hunger (which a rest gives back).
+    float fasting = 0; int starved = 0;
+    int hunger(float hours);            // the hours pass without food; returns the points of Constitution lost now
+    void eat() { fasting = 0; }
+    void recover();                     // a rest that did its work: stat damage is healed
+    bool starvedToDeath() const { return score[CON] <= 0; }
     int mod(int a) const { return modifier(score[a]); }
     int hitDie() const;
     int armorClass() const;
     const char* armorText() const;
     int xpToNext() const { return level * 10; }
-    bool untouched() const { return level == 1 && xp == 0; }
+    bool untouched() const { return level == startLevel && xp == 0; }
     // Returns how many levels were gained.
     int addXp(int amount, Rng& rng);
     void choose(int option);            // settles pending.front()
@@ -200,6 +214,7 @@ struct Sheet {
 
 private:
     void rollTalent(Rng& rng);
+    void begin(int atLevel, Rng& rng);
     void offerSpell(int tier, int atLevel);       // tier 0: any tier already known
     void offerAdvantage(int atLevel);
     std::vector<Effect> talentMenu() const;      // every entry of the class's table, for the double six

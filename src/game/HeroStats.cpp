@@ -30,6 +30,7 @@ void Game::initStats() {
     if (!loaded) party.create(dice);
     if (opt.level > 1)
         for (auto& s : party.sheet) {
+            s.create(s.cls, dice, std::min(opt.level, rpg::kMaxStart));
             while (s.level < std::min(opt.level, rpg::kMaxLevel)) s.addXp(s.xpToNext() - s.xp, dice);
             if (opt.bot || opt.benchmark) s.chooseForMe();
         }
@@ -251,6 +252,25 @@ void Game::drawHeroLine(int fbW, int fbH, float s) {
     for (int a = 0; a < rpg::ABILITY_COUNT; ++a) n += snprintf(buf + n, sizeof(buf) - n, "%s %d  ", rpg::abilityName(a), c.score[a]);
     snprintf(buf + n, sizeof(buf) - n, " HP %d  AC %d%s", c.maxHp, c.armorClass(), c.untouched() ? "    R ROLLS AGAIN" : "");
     float ts = s * 1.6f, w = Renderer::textWidth(buf, ts), x = fbW * 0.5f - w / 2, y = fbH * 0.19f;
+    r->hudRect(x - 6 * s, y - 4 * s, w + 12 * s, 7 * ts + 8 * s, vec4(0, 0, 0, 0.55f));
+    r->hudText(x, y, ts, buf, vec4(0.85f, 0.95f, 1, 1));
+    // the level to set out at, and what it brings
+    y += 7 * ts + 14 * s;
+    if (c.untouched()) {
+        snprintf(buf, sizeof(buf), "STARTING LEVEL  %s %d %s   UP / DOWN CHANGES IT", c.startLevel > 1 ? "<" : " ", c.startLevel, c.startLevel < rpg::kMaxStart ? ">" : " ");
+        float ts2 = s * 2.f; w = Renderer::textWidth(buf, ts2); x = fbW * 0.5f - w / 2;
+        r->hudRect(x - 6 * s, y - 4 * s, w + 12 * s, 7 * ts2 + 8 * s, vec4(0, 0, 0, 0.55f));
+        r->hudText(x, y, ts2, buf, vec4(1, 0.85f, 0.4f, 1));
+        y += 7 * ts2 + 12 * s;
+        int spells = 0;
+        const int picks = (int)c.pending.size();
+        for (int sp = 0; sp < rpg::SPELL_COUNT; ++sp) if (c.knows(sp)) ++spells;
+        n = snprintf(buf, sizeof(buf), "%d TALENT%s", (int)c.talents.size(), c.talents.size() == 1 ? "" : "S");
+        if (c.caster()) n += snprintf(buf + n, sizeof(buf) - n, "   %d SPELLS", spells);
+        if (picks) n += snprintf(buf + n, sizeof(buf) - n, "   %d CHOICE%s ON THE SHEET (P, ONCE YOU HAVE SET OUT)", picks, picks == 1 ? " WAITS" : "S WAIT");
+    } else if (newAskT > 0) snprintf(buf, sizeof(buf), "PRESS N AGAIN TO GIVE UP THIS HERO AND BEGIN A NEW ONE AT LEVEL %d", startPick);
+    else snprintf(buf, sizeof(buf), "A HERO WITH A PAST: LEVEL %d, %d EXPERIENCE.   N BEGINS A NEW ONE AT LEVEL %d  (UP / DOWN)", c.level, c.xp, startPick);
+    ts = s * 1.4f; w = Renderer::textWidth(buf, ts); x = fbW * 0.5f - w / 2;
     r->hudRect(x - 6 * s, y - 4 * s, w + 12 * s, 7 * ts + 8 * s, vec4(0, 0, 0, 0.55f));
     r->hudText(x, y, ts, buf, vec4(0.85f, 0.95f, 1, 1));
 }

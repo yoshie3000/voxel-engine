@@ -20,6 +20,22 @@ int checkHours(int danger);
 // The check itself: 1 on a d6.
 inline bool encounterCheck(Rng& d) { return d.die(6) == 1; }
 
+// A rest: a ration and eight hours of sleep. Where the land is dangerous the sleeper is checked for a random
+// encounter as a traveller is, every three, two or one hours. An interruption asks a Constitution check against
+// kRestDC: passed, the hero may lie down again and sleep the hours that are left; failed, the ration is gone
+// and the rest gives nothing.
+constexpr int kRestDC = 12;
+struct Rest {
+    float left = 0;                  // hours of sleep still owed (0: no rest under way)
+    float sinceCheck = 0;            // hours slept since the last check
+    void begin(float hours) { left = hours; sinceCheck = 0; }
+    bool under() const { return left > 0; }
+    // Sleeps up to `hours` in country checked every `every` hours (0: safe). Stops at a check that brings an
+    // encounter and returns true; slept gets the hours that did pass.
+    bool sleep(float hours, int every, Rng& d, float& slept);
+    void spoil() { left = 0; sinceCheck = 0; }
+};
+
 enum Distance : uint8_t { DI_CLOSE = 0, DI_NEAR, DI_FAR };               // d6: 1 close, 2-4 near, 5-6 far
 enum Activity : uint8_t { AC_HUNTING = 0, AC_EATING, AC_NESTING, AC_SOCIAL, AC_GUARDING, AC_SLEEPING };   // 2d6
 enum Attitude : uint8_t { AT_HOSTILE = 0, AT_SUSPICIOUS, AT_NEUTRAL, AT_CURIOUS, AT_FRIENDLY };           // 2d6 + CHA
