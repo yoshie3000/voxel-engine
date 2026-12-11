@@ -28,6 +28,7 @@ struct FrameParams {
     glm::vec3 horizonColor{0.50f, 0.60f, 0.70f};
     glm::vec3 fogColor{0.5f, 0.6f, 0.7f};
     float fogDensity = 0.004f;     // per meter
+    float viewDist = 640.f;        // meters: land further than this is lost in the haze and not traced
     float seaY = 0;                // meters: beyond the grid the sea goes on to the horizon at this height (0 = none)
     float exposure = 1.0f;
     float damage = 0.0f;

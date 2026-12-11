@@ -37,6 +37,7 @@ struct Options {
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
+    float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze
     float farRadius = 260.f;                   // meters around the camera drawn in 20 cm blocks; beyond, in 1.6 m blocks
     int poolPages = 420;                       // thousands of pages held in memory (and on the GPU)
     float startHour = -1, dayMinutes = -1;     // --time, --day-minutes (below zero: the default for the kind of run)
@@ -80,6 +81,7 @@ struct Options {
             else if (a == "--pool") { poolBricks = atoi(next()); poolFine = std::min(poolFine, poolBricks / 4); }
             else if (a == "--radius") loadRadius = (float)atof(next());
             else if (a == "--far") farRadius = (float)atof(next());
+            else if (a == "--view") viewDist = std::max(100.f, (float)atof(next()));
             else if (a == "--pages") poolPages = atoi(next());
             else if (a == "--spawn") { hasSpawn = true; sscanf(next(), "%f,%f,%f", &spawnX, &spawnZ, &spawnYaw); }
             else if (a == "--quit-after") { quitAfter = (float)atof(next()); }
@@ -102,6 +104,7 @@ struct Options {
                        "  --map f.bmp        write a top-down map of the land the seed gives and exit (no window, takes seconds)\n"
                        "  --regen            regenerate the world even if a cached one exists\n"
                        "  --radius M         meters around the camera kept at full detail (default 66); further land is drawn in 20 cm blocks\n"
+                       "  --view M           meters a ray travels before the land is lost in the haze (default 640)\n"
                        "  --far M            meters around the camera drawn in 20 cm blocks (default 260); beyond that the land is drawn\n"
                        "                     in 1.6 m blocks and costs no memory\n"
                        "  --pages N          room for N thousand pages, the 20 cm form of the land (default 420, about 1.7 GB with the GPU's copy)\n"

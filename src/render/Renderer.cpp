@@ -490,6 +490,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uFlags"), (p.shadowMode ? 1 : 0) | (p.aoMode ? 2 : 0) | (p.aoMode == 2 ? 16 : 0) | ((p.shadowMode == 1 || p.shadowMode == 2) ? 4 : 0) | (p.shadowMode == 2 ? 8 : 0));
     glUniform1f(U(prog, "uTime"), p.time);
     glUniform1f(U(prog, "uSeaY"), p.seaY * VOXELS_PER_METER);
+    glUniform1f(U(prog, "uViewDist"), p.viewDist * VOXELS_PER_METER);
     glUniform1i(U(prog, "uSeaMat"), (int)Mat::Water0);
     glUniform1i(U(prog, "uVariant"), p.variant);
     // a cell of two voxels covers one pixel where distance * (2 tan(fov/2) / rows) equals two voxels

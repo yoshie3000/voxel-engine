@@ -7,6 +7,7 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;   // per voxel
 uniform int uDebug;
 uniform int uSeaMat;
+uniform float uViewDist;     // voxels: no land is traced beyond this, it has faded into the haze by then
 
 float cornerAO(bool s1, bool s2, bool c) {
     if (s1 && s2) return 0.0;
@@ -63,7 +64,7 @@ void main() {
     Hit h;
     vec3 col;
     float depth = 1.0;
-    bool hit = traceRay(ro, rd, 1e9, (uVariant & 128) != 0 ? 110 : 220, false, h);
+    bool hit = traceRay(ro, rd, uViewDist, (uVariant & 128) != 0 ? 110 : 220, false, h);
     if (!hit && uSeaY > 0.0 && rd.y < -1e-4 && ro.y > uSeaY) {       // past the edge of the grid the sea goes on
         h.t = (uSeaY - ro.y) / rd.y;
         vec3 sp = ro + rd * h.t;
@@ -96,6 +97,7 @@ void main() {
             col += uSunColor * pow(max(dot(rr, gSunDir), 0.0), 180.0) * gVis * 1.6;
         }
         float fog = 1.0 - exp(-h.t * uFogDensity);
+        if (!gOpenSea) fog = max(fog, smoothstep(0.8, 1.0, h.t / uViewDist));
         col = mix(col, uFogColor, fog);
         vec4 clip = uViewProj * vec4(p / 40.0, 1.0);
         depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 0.999999);

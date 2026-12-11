@@ -1226,6 +1226,7 @@ FrameParams Game::frameParams(float aspect) {
     p.view = lookAt(camPos, camPos + camFwd, UP);
     p.camPos = camPos;
     p.seaY = info ? info->seaY : 0.f;
+    p.viewDist = opt.viewDist;
     lastViewProj = p.proj * p.view;
     {
         const SunShadowMap& F = sunMaps[sunFront];
