@@ -148,7 +148,7 @@ float terrainHeight(float x, float z, float* hillOut = nullptr) {
     float crest = 0;
     float ra = gPlan.rangeAmount(x, z, &crest);
     if (ra > 0.f) {
-        float peaks = 0.66f + 0.34f * smoothstep(-0.35f, 0.4f, fbm2(x * 0.011f + 40.f, z * 0.011f + 9.f, 2));
+        float peaks = 0.5f + 0.5f * smoothstep(-0.3f, 0.35f, fbm2(x * 0.016f + 40.f, z * 0.016f + 9.f, 2));
         float rh = std::pow(ra, 1.15f) * (crest * peaks + 6.f * ra * noise::ridged2(x * 0.03f + 5.f, z * 0.03f, 4) + 2.5f * fbm2(x * 0.13f, z * 0.13f, 4));
         float step = 2.6f, q = rh / step + 1.0f * perlin2(x * 0.06f + 9.f, z * 0.06f) + 0.3f * perlin2(x * 0.27f, z * 0.27f);
         float fl = std::floor(q), fr = q - fl;

@@ -122,7 +122,8 @@ void Plan::buildRangeGrid() {
                     // the range is lower and narrower toward its two ends
                     float s = (run + t * len) / std::max(total, 1.f);
                     float taper = 0.62f + 0.38f * smoothstep(0.f, 0.22f, std::min(s, 1.f - s));
-                    float amt = 1.f - smoothstep(r.width * 0.1f * taper, r.width * taper, d);
+                    float lin = 1.f - clamp(d / (r.width * taper), 0.f, 1.f);                  // a pointed crest, a soft foot
+                    float amt = 0.45f * lin + 0.55f * lin * lin * (3.f - 2.f * lin);
                     size_t k = (size_t)z * rgx + x;
                     if (amt > rangeAmt[k]) { rangeAmt[k] = amt; rangeHgt[k] = r.height * taper; }
                 }
@@ -515,14 +516,14 @@ struct Planner {
     // inland over the city, so the gate is the mouth of the range; lesser ranges rise elsewhere.
     bool placeRanges() {
         p.ranges.clear();
-        Range main; main.width = rng.range(sp(46.f, 62.f), sp(52.f, 78.f)); main.height = rng.range(27.f, 31.f);
+        Range main; main.width = rng.range(sp(46.f, 62.f), sp(52.f, 78.f)); main.height = rng.range(26.f, 29.f);
         vec2 u = p.cityU();
         // it starts far enough in that its foot ends where the mountain's own does: the forecourt stays open
         if (!ridge(main, p.mountain + u * (std::max(0.f, main.width - p.mountainR) + 3.f), std::atan2(u.y, u.x), (int)sp(3.f, 11.f), (int)sp(2.f, 5.f))) return false;
         p.ranges.push_back(main);
         int more = p.spread > 0.5f ? rng.irange(1, 2) : 0;
         for (int k = 0; k < 60 && more > 0; ++k) {
-            Range r; r.width = rng.range(44.f, 64.f); r.height = rng.range(20.f, 29.f);
+            Range r; r.width = rng.range(44.f, 64.f); r.height = rng.range(20.f, 27.f);
             vec2 from = rnd2(80.f, p.sizeX - 80.f, 80.f, p.sizeZ - 80.f);
             float heading = rng.range(0.f, 6.2832f);
             if (!inside(from, r.width + 26.f) || p.rangeDist(from) < 260.f || length(from - p.gate) < 330.f) continue;
