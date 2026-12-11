@@ -6,7 +6,16 @@ uniform vec3 uSunDir, uSunColor, uAmbSky, uAmbGround, uHaze, uScatter, uCamPos, 
 uniform float uHazeDensity, uTime;
 uniform int uNumLights;
 uniform vec4 uLightPos[8];           // meters, w = radius
-uniform vec4 uLightCol[8];
+uniform vec4 uLightCol[8];           // rgb, w = how far it carries before thinning as the square of the distance (m^2)
+// The game's baked light, a window of 40 cm cells around the camera: rgb = sqrt(block light / 4) from
+// torches, crystals and glowing fungi, a = sqrt(how much sky reaches the cell). The same data the ray
+// tracer lights caves with, so the darkness rules see what the picture shows.
+uniform sampler3D uLight;
+uniform vec3 uLightMin, uLightMax, uLightDim;
+uniform float uLightDeep;
+uniform vec3 uOrbDir, uOrbColor, uCloudColor;
+uniform float uStars;
+uniform vec4 uMist;                  // x: height of the ground mist's top (m), y: 1 / its thickness, z: how much thicker than the air above
 
 float sunShadow1(vec3 p) {
     vec4 s = uShadowMat * vec4(p, 1.0);
@@ -34,9 +43,16 @@ vec4 strokes(vec3 p, vec3 n, float scale) {
     return a * w.x + b * w.y + c * w.z;
 }
 // Air: dim and cool where the sun does not reach. The sunlit part is added afterwards from the shaft pass.
+// Optical depth from the camera to p: thin air everywhere plus a layer of mist lying on the ground.
+float airDepth(vec3 p) {
+    vec3 d = p - uCamPos;
+    float L = length(d);
+    float a = (uCamPos.y - uMist.x) * uMist.y, s = d.y * uMist.y;
+    float m = exp(-clamp(a, -4.0, 30.0)) * (abs(s) > 1e-3 ? (1.0 - exp(-clamp(s, -30.0, 30.0))) / s : 1.0);
+    return L * uHazeDensity * (1.0 + uMist.z * min(m, 6.0));
+}
 vec3 applyHaze(vec3 col, vec3 p) {
-    float f = 1.0 - exp(-length(p - uCamPos) * uHazeDensity);
-    return mix(col, uHaze, f);
+    return mix(col, uHaze, 1.0 - exp(-airDepth(p)));
 }
 float sunPhase(vec3 rd) {
     float s = max(dot(rd, uSunDir), 0.0);
@@ -49,9 +65,39 @@ vec3 pointLights(vec3 p, vec3 n) {
         float dist = length(d), r = uLightPos[i].w;
         if (dist > r) continue;
         float att = 1.0 - dist / r;
-        att = att * att / (1.0 + dist * dist);
-        sum += uLightCol[i].rgb * att * max(dot(n, d / max(dist, 1e-3)) * 0.7 + 0.3, 0.0);
+        att = att * att / (1.0 + dist * dist / uLightCol[i].w);
+        sum += uLightCol[i].rgb * att * max(dot(n, d / max(dist, 1e-3)) * 0.8 + 0.2, 0.0);
     }
     return sum;
 }
 vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
+
+// Baked light at a point (meters): block light, and how much of the sky reaches it.
+vec3 lightVolume(vec3 p, out float sky) {
+    vec3 c = p * 2.5;
+    vec4 L = texture(uLight, c / uLightDim);
+    L *= L;
+    vec3 e = min(c - uLightMin, uLightMax - c);
+    float k = clamp((min(e.x, min(e.y, e.z)) - 0.5) / 6.0, 0.0, 1.0);
+    L = mix(vec4(0.0, 0.0, 0.0, c.y >= uLightDeep ? 1.0 : 0.0), L, k);
+    sky = L.a;
+    return L.rgb * 4.0;
+}
+float skyAt(vec3 p) { float s; lightVolume(p, s); return s; }
+// The sun reaches a place only if the sky does: the shadow map covers the near land alone and knows
+// nothing of a cave roof further off.
+float sunGate(float sky) { return smoothstep(0.02, 0.25, sky); }
+// A wet glint of the carried lights on a surface: small, in the light's own colour.
+vec3 caveSheen(vec3 p, vec3 n, float rough) {
+    vec3 vd = normalize(uCamPos - p), sum = vec3(0.0);
+    for (int i = 0; i < uNumLights; ++i) {
+        vec3 d = uLightPos[i].xyz - p;
+        float dist = length(d), r = uLightPos[i].w;
+        if (dist > r) continue;
+        float att = 1.0 - dist / r;
+        att = att * att / (1.0 + dist * dist / uLightCol[i].w);
+        float s = dot(n, normalize(d / max(dist, 1e-3) + vd)) + (rough - 0.5) * 0.10;
+        sum += uLightCol[i].rgb * att * smoothstep(0.90, 0.97, s) * 0.10;
+    }
+    return sum;
+}

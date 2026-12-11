@@ -44,7 +44,10 @@ static uint8_t toSrgb8(float v) { v = clamp(v, 0.f, 1.f); v = v <= 0.0031308f ? 
 // ------------------------------------------------------------------------------------------------
 enum { K_PLAIN = 0, K_FLOOR = 1, K_BARK = 2, K_ROCK = 3, K_WATER = 4, K_PATH = 5, K_CROWN = 6, K_GRASS = 7 };
 enum { C_SOLID = 0, C_COVER = 1, C_CANOPY = 2, C_SKIP = 3 };
-struct Paint { vec3 col; uint8_t kind, cls; bool wood, flower; };
+// spray: which leaf tile a crown of this material is painted with. plant: how a ground plant is drawn.
+enum { T_LEAF_A = 0, T_LEAF_B = 1, T_TUFT = 2, T_BLOOM = 3, T_NEEDLE = 4, T_FERN = 5, T_REED = 6, T_HEATHER = 7, T_IVY = 8, T_BLOSSOM = 9, T_TUFT_B = 10 };
+enum { PL_GRASS = 0, PL_FERN = 1, PL_REED = 2, PL_HEATHER = 3, PL_NONE = 4 };
+struct Paint { vec3 col; uint8_t kind, cls; bool wood, flower; uint8_t spray = T_LEAF_A, plant = PL_GRASS; float glow = 0; };
 
 static const Paint* paintTable() {
     static Paint t[256];
@@ -54,6 +57,9 @@ static const Paint* paintTable() {
     for (int i = 0; i < 256; ++i) {
         vec3 a = mats[i].albedo + mats[i].emissive * 0.25f;       // every material keeps its own colour
         t[i] = { a, K_PLAIN, (uint8_t)((mats[i].flags & MF_FOLIAGE) ? C_SKIP : C_SOLID), false, false };
+        // what gives off light (crystals, fungi, flames, lava, lit windows) is painted with its own glow, so it shows in the dark
+        float e = std::max(mats[i].emissive.r, std::max(mats[i].emissive.g, mats[i].emissive.b));
+        if (e > 0) t[i].glow = clamp(e / 5.f, 0.08f, 1.f);
     }
     auto set = [&](std::initializer_list<int> ids, int kind, int cls) { for (int i : ids) { t[i].kind = (uint8_t)kind; t[i].cls = (uint8_t)cls; } };
     using namespace Mat;
@@ -68,6 +74,13 @@ static const Paint* paintTable() {
     for (int i : { FlowerRed, FlowerYellow, FlowerBlue, FlowerWhite, LilyFlower, Heather }) t[i].flower = true;
     set({ MushCap, MushStem, MushSpot, GlowShroom, Hay, HayDark }, K_PLAIN, C_SOLID);
     set({ Leaf0, Leaf1, Leaf2, LeafAutumn, Needle0, Needle1, Blossom, Ivy, Fruit }, K_CROWN, C_CANOPY);
+    for (int i : { Needle0, Needle1 }) t[i].spray = T_NEEDLE;
+    t[Ivy].spray = T_IVY; t[Blossom].spray = T_BLOSSOM;
+    for (int i : { Fern, FernLight }) t[i].plant = PL_FERN;
+    for (int i : { Reed, ReedHead, MarshGrass }) t[i].plant = PL_REED;
+    for (int i : { Heather, HeatherDark }) t[i].plant = PL_HEATHER;
+    t[LilyPad].plant = PL_NONE;
+    t[Heather].flower = false;       // heather is a low bush with its bloom painted into the sprig
     done = true;
     return t;
 }
@@ -200,9 +213,9 @@ inline float triSample(const std::vector<float>& a, vec3 p) {     // p in cells;
     return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
 }
 
-void addCard(MeshOut& out, vec3 c, vec3 ax, vec3 ay, vec3 n, vec3 col, int tile, float swayBottom, float swayTop) {
+void addCard(MeshOut& out, vec3 c, vec3 ax, vec3 ay, vec3 n, vec3 col, int tile, float swayBottom, float swayTop, float deep = 1.f) {
     uint32_t base = (uint32_t)out.cv.size();
-    const float tu = (float)(tile & 1) * 0.5f, tv = (float)(tile >> 1) * 0.5f;
+    const float tu = (float)(tile & 3) * 0.25f, tv = (float)(tile >> 2) * 0.25f;
     for (int k = 0; k < 4; ++k) {
         float u = (k == 1 || k == 2) ? 1.f : 0.f, v = (k >= 2) ? 1.f : 0.f;
         vec3 p = c + ax * (u - 0.5f) + ay * (v - 0.5f);
@@ -210,8 +223,8 @@ void addCard(MeshOut& out, vec3 c, vec3 ax, vec3 ay, vec3 n, vec3 col, int tile,
         cv.x = p.x; cv.y = p.y; cv.z = p.z;
         cv.nx = (int8_t)(n.x * 127); cv.ny = (int8_t)(n.y * 127); cv.nz = (int8_t)(n.z * 127);
         cv.sway = (int8_t)(mix(swayBottom, swayTop, v) * 127);
-        cv.r = toSrgb8(col.r); cv.g = toSrgb8(col.g); cv.b = toSrgb8(col.b); cv.a = 255;
-        cv.u = (uint16_t)((tu + u * 0.5f) * 65535.f); cv.v = (uint16_t)((tv + (1.f - v) * 0.5f) * 65535.f);
+        cv.r = toSrgb8(col.r); cv.g = toSrgb8(col.g); cv.b = toSrgb8(col.b); cv.a = (uint8_t)(clamp(deep, 0.f, 1.f) * 255.f);
+        cv.u = (uint16_t)((tu + u * 0.25f) * 65535.f); cv.v = (uint16_t)((tv + (1.f - v) * 0.25f) * 65535.f);
         out.cv.push_back(cv);
         out.mn = min(out.mn, p); out.mx = max(out.mx, p);
     }
@@ -296,11 +309,11 @@ void meshSampled(Scratch& S, int s, ivec3 o, bool nearRing, vec3 shift, MeshOut&
             float near1 = triSample(S.blur, p + n * 1.7f), near2 = triSample(S.blur, p + n * 3.2f);
             float ao = 1.f - smoothstep(0.04f, 0.5f, near1 * 0.6f + near2 * 0.6f);
             // colour: the solid cells that meet at this corner
-            vec3 col(0); float wsum = 0; int kind = -1; static const int prio[8] = { 2, 3, 6, 5, 0, 4, 1, 0 };   // by kind: bark wins, then rock...
+            vec3 col(0); float wsum = 0, glow = 0; int kind = -1; static const int prio[8] = { 2, 3, 6, 5, 0, 4, 1, 0 };   // by kind: bark wins, then rock...
             for (int k = 0; k < 8; ++k) {
                 uint8_t m = S.occ[ci(c.x - 1 + (k & 1), c.y - 1 + ((k >> 1) & 1), c.z - 1 + (k >> 2))];
                 if (!m) continue;
-                col += P[m].col; wsum += 1;
+                col += P[m].col; wsum += 1; glow = std::max(glow, P[m].glow);
                 if (kind < 0 || prio[P[m].kind] > prio[kind]) kind = P[m].kind;
             }
             col = wsum > 0 ? col / wsum : vec3(0.5f);
@@ -317,7 +330,8 @@ void meshSampled(Scratch& S, int s, ivec3 o, bool nearRing, vec3 shift, MeshOut&
             vec3 wp = origin + p * cell;
             PVert pv;
             pv.x = wp.x; pv.y = wp.y; pv.z = wp.z;
-            pv.nx = (int8_t)(n.x * 127); pv.ny = (int8_t)(n.y * 127); pv.nz = (int8_t)(n.z * 127); pv.ao = (int8_t)(clamp(ao, 0.f, 1.f) * 127);
+            pv.nx = (int8_t)(n.x * 127); pv.ny = (int8_t)(n.y * 127); pv.nz = (int8_t)(n.z * 127); // 0..63: how open the place is; 64..127: a material that glows, and how strongly (see painted.frag)
+            pv.ao = (int8_t)(glow > 0 ? 64 + (int)(glow * 63.f) : (int)(clamp(ao, 0.f, 1.f) * 63.f));
             pv.r = toSrgb8(col.r); pv.g = toSrgb8(col.g); pv.b = toSrgb8(col.b); pv.kind = (uint8_t)kind;
             out.mn = min(out.mn, wp); out.mx = max(out.mx, wp);
             S.remap[id] = (int)out.v.size();
@@ -370,7 +384,10 @@ void meshSampled(Scratch& S, int s, ivec3 o, bool nearRing, vec3 shift, MeshOut&
             vec3 ax = (t * std::cos(ang) + b2 * std::sin(ang)) * size, ay = (b2 * std::cos(ang) - t * std::sin(ang)) * size;
             vec3 c = origin + (vec3(x0, y0, z0) + cen) * cell + outw * 0.08f + randUnit(r) * 0.12f;
             vec3 puff = normalize(outw * 0.8f + vec3(0, 0.55f, 0) + f * 0.15f);
-            addCard(out, c, ax, ay, puff, leafTint(base, r), (int)(r.f() * 2.f) & 1, 0.7f, 0.7f);
+            int tile = P[mat].spray == T_LEAF_A ? ((int)(r.f() * 2.f) & 1) : P[mat].spray;
+            // a spray buried in its crown keeps to the crown's shade; the outer ones take the light
+            float deep = clamp(1.25f - fill * 1.1f, 0.35f, 1.f) * (0.85f + 0.15f * r.f());
+            addCard(out, c, ax, ay, puff, leafTint(base, r), tile, 0.7f, 0.7f, deep);
         }
     }
     // ---- grass tufts and flowers where they stand on solid ground ----
@@ -389,16 +406,44 @@ void meshSampled(Scratch& S, int s, ivec3 o, bool nearRing, vec3 shift, MeshOut&
         if (pm.flower) {
             if (k > 0.6f) continue;
             // a bloom: a small tilted card where the flower's voxels are
-            float a = r.range(0, 6.2831853f), size = r.range(0.09f, 0.14f);
+            float a = r.range(0, 6.2831853f), size = r.range(0.10f, 0.16f);
             vec3 ax(std::cos(a), r.range(-0.3f, 0.3f), std::sin(a)), ay(-std::sin(a), r.range(-0.3f, 0.3f), std::cos(a));
-            addCard(out, foot + vec3(0, cell * r.range(0.3f, 0.9f), 0), ax * size, ay * size, vec3(0, 1, 0), pm.col * r.range(0.9f, 1.15f), 3, 0.6f, 0.6f);
-        } else if (k < 0.032f) {
-            // a tuft: two crossed cards
-            float a = r.range(0, 3.14159f), hgt = std::max(0.16f, tall * cell * r.range(1.1f, 1.6f)), wdt = hgt * r.range(1.0f, 1.5f);
+            addCard(out, foot + vec3(0, cell * r.range(0.3f, 0.9f), 0), ax * size, ay * size, vec3(0, 1, 0), pm.col * r.range(0.9f, 1.15f), T_BLOOM, 0.6f, 0.6f);
+        } else if (pm.plant == PL_FERN) {
+            if (k > 0.10f) continue;
+            // a fern: three fans of fronds leaning out from one foot
+            float a0 = r.range(0, 6.2831853f), size = std::max(0.45f, tall * cell * 2.2f) * r.range(0.9f, 1.3f);
+            vec3 col = pm.col * r.range(1.0f, 1.45f);
+            for (int c = 0; c < 3; ++c) {
+                float a = a0 + c * 2.0944f;
+                vec3 dir(std::cos(a), 0, std::sin(a)), side(-dir.z, 0, dir.x);
+                vec3 up = normalize(vec3(0, 1, 0) + dir * 0.75f);
+                addCard(out, foot + up * (size * 0.36f) - vec3(0, 0.03f, 0), side * size, up * (size * 0.8f), normalize(vec3(0, 1, 0) + dir * 0.4f), col, T_FERN, 0.f, 0.8f);
+            }
+        } else if (pm.plant == PL_REED) {
+            if (k > 0.07f) continue;
+            float a = r.range(0, 3.14159f), hgt = std::max(0.5f, tall * cell * r.range(1.15f, 1.5f)), wdt = hgt * r.range(0.45f, 0.7f);
+            vec3 col = pm.col * r.range(1.0f, 1.5f);
+            for (int c = 0; c < 2; ++c) {
+                vec3 dir(std::cos(a + c * 1.5708f), 0, std::sin(a + c * 1.5708f));
+                addCard(out, foot + vec3(0, hgt * 0.5f - 0.03f, 0), dir * wdt, vec3(0, hgt, 0), vec3(0, 1, 0), col, T_REED, 0.f, 1.f);
+            }
+        } else if (pm.plant == PL_HEATHER) {
+            if (k > 0.075f) continue;
+            float a = r.range(0, 3.14159f), hgt = std::max(0.22f, tall * cell * r.range(1.2f, 1.7f)), wdt = hgt * r.range(1.3f, 1.8f);
+            vec3 col = pm.col * r.range(1.0f, 1.5f);
+            for (int c = 0; c < 2; ++c) {
+                vec3 dir(std::cos(a + c * 1.5708f), 0, std::sin(a + c * 1.5708f));
+                addCard(out, foot + vec3(0, hgt * 0.5f - 0.02f, 0), dir * wdt, vec3(0, hgt, 0), vec3(0, 1, 0), col, T_HEATHER, 0.f, 0.5f);
+            }
+        } else if (pm.plant == PL_GRASS && k < 0.05f) {
+            // a tuft: two crossed cards, tall and thin or low and broad
+            bool broad = r.f() < 0.4f;
+            float a = r.range(0, 3.14159f), hgt = std::max(0.16f, tall * cell * r.range(1.1f, 1.6f)) * (broad ? 0.8f : 1.f), wdt = hgt * r.range(1.0f, 1.5f) * (broad ? 1.5f : 1.f);
             vec3 col = pm.col * r.range(1.1f, 1.7f);
             for (int c = 0; c < 2; ++c) {
                 vec3 dir(std::cos(a + c * 1.5708f), 0, std::sin(a + c * 1.5708f));
-                addCard(out, foot + vec3(0, hgt * 0.5f - 0.02f, 0), dir * wdt, vec3(0, hgt, 0), vec3(0, 1, 0), col, 2, 0.f, 1.f);
+                addCard(out, foot + vec3(0, hgt * 0.5f - 0.02f, 0), dir * wdt, vec3(0, hgt, 0), vec3(0, 1, 0), col, broad ? T_TUFT_B : T_TUFT, 0.f, 1.f);
             }
         }
     }
@@ -447,15 +492,16 @@ static std::vector<uint8_t> makeBrush(int S) {
     return out;
 }
 
-// 2 x 2 tiles: two leaf sprays, a grass tuft, one fallen leaf. Colour is a grey paint value the card tints.
+// 4 x 4 tiles (see the T_ names): leaf sprays, grass tufts, a bloom, needles, fern, reeds, heather, ivy,
+// blossom. Colour is a grey paint value the card tints with its material's own colour.
 static std::vector<uint8_t> makeAtlas(int T) {
-    const int S = T * 2;
+    const int S = T * 4;
     std::vector<uint8_t> px((size_t)S * S * 4);
     for (size_t i = 0; i < (size_t)S * S; ++i) { px[i * 4] = 215; px[i * 4 + 1] = 205; px[i * 4 + 2] = 190; px[i * 4 + 3] = 0; }
     auto put = [&](int tile, float x, float y, vec3 col, float a) {      // x, y in 0..1 of the tile
         int ix = (int)(x * T), iy = (int)(y * T);
         if (ix < 2 || iy < 2 || ix >= T - 2 || iy >= T - 2) return;
-        size_t i = ((size_t)(iy + (tile >> 1) * T) * S + ix + (tile & 1) * T) * 4;
+        size_t i = ((size_t)(iy + (tile >> 2) * T) * S + ix + (tile & 3) * T) * 4;
         float old = px[i + 3] / 255.f, na = std::max(old, a);
         for (int k = 0; k < 3; ++k) px[i + k] = (uint8_t)(clamp(mix(px[i + k] / 255.f, col[k], a), 0.f, 1.f) * 255.f);
         px[i + 3] = (uint8_t)(na * 255.f);
@@ -477,6 +523,28 @@ static std::vector<uint8_t> makeAtlas(int T) {
             put(tile, c.x + x, c.y + y, hue * l, d > 0.9f ? (1.f - d) * 10.f : 1.f);
         }
     };
+    // a stroke of the brush from p0 to p1, w0 wide at the start and w1 at the end
+    auto stroke = [&](int tile, vec2 p0, vec2 p1, float w0, float w1, float lum) {
+        int n = (int)(length(p1 - p0) * T * 2.f) + 2;
+        for (int k = 0; k <= n; ++k) {
+            float t = (float)k / n, wd = mix(w0, w1, t);
+            vec2 c = mix(p0, p1, t);
+            int ext = (int)(wd * T) + 1;
+            for (int dy = -ext; dy <= ext; ++dy) for (int dx = -ext; dx <= ext; ++dx) {
+                float x = (float)dx / T, y = (float)dy / T;
+                if (x * x + y * y > wd * wd) continue;
+                put(tile, c.x + x, c.y + y, vec3(lum), 1.f);
+            }
+        }
+    };
+    auto dab = [&](int tile, vec2 c, float rad, float lum) {
+        int ext = (int)(rad * T) + 1;
+        for (int dy = -ext; dy <= ext; ++dy) for (int dx = -ext; dx <= ext; ++dx) {
+            float x = (float)dx / T, y = (float)dy / T, d = std::sqrt(x * x + y * y) / rad;
+            if (d >= 1) continue;
+            put(tile, c.x + x, c.y + y, vec3(lum * (0.8f + 0.2f * (1.f - d))), d > 0.85f ? (1.f - d) * 6.7f : 1.f);
+        }
+    };
     for (int tile = 0; tile < 2; ++tile) {
         Rng r(300 + tile);
         int n = tile == 0 ? 34 : 26;
@@ -488,17 +556,88 @@ static std::vector<uint8_t> makeAtlas(int T) {
             leaf(tile, c, a, a * r.range(0.42f, 0.6f), r.range(0, 6.2831853f), r.range(0.62f, 1.f), hue, hashU(i * 31 + tile));
         }
     }
-    {   // grass tuft: blades fanning from the bottom centre (v = 1 is the ground)
-        Rng r(555);
-        for (int i = 0; i < 13; ++i) {
-            float x0 = 0.5f + r.range(-0.06f, 0.06f), lean = r.range(-0.36f, 0.36f), curve = lean * r.range(0.2f, 0.9f), h = r.range(0.5f, 0.92f), w0 = r.range(0.012f, 0.022f), lum = r.range(0.6f, 1.f);
+    for (int tile : { (int)T_TUFT, (int)T_TUFT_B }) {   // grass tufts: blades fanning from the bottom centre (v = 1 is the ground)
+        Rng r(555 + tile);
+        bool broad = tile == T_TUFT_B;
+        for (int i = 0; i < (broad ? 17 : 13); ++i) {
+            float x0 = 0.5f + r.range(-0.06f, 0.06f) * (broad ? 2.5f : 1.f), lean = r.range(-0.36f, 0.36f) * (broad ? 1.25f : 1.f), curve = lean * r.range(0.2f, 0.9f), h = r.range(0.5f, 0.92f), w0 = r.range(0.012f, 0.022f), lum = r.range(0.6f, 1.f);
             for (int k = 0; k < 400; ++k) {
                 float t = k / 400.f, cx = x0 + lean * t + curve * t * t, cy = 0.985f - h * t, wd = w0 * (1.f - t * 0.9f);
-                for (float o = -wd; o <= wd; o += 0.4f / T) put(2, cx + o, cy, vec3(lum * (0.8f + 0.2f * t)), 1.f);
+                for (float o = -wd; o <= wd; o += 0.4f / T) put(tile, cx + o, cy, vec3(mix(0.74f, 0.86f + 0.14f * lum, t)), 1.f);      // dark at the foot, where it sinks into the ground; light at the tip
             }
         }
     }
-    leaf(3, vec2(0.5f, 0.5f), 0.44f, 0.24f, 0.5f, 0.95f, vec3(1.f, 0.95f, 0.9f), 99);
+    {   // a bloom: five petals around a darker eye
+        Rng r(99);
+        for (int i = 0; i < 5; ++i) {
+            float a = i * 1.2566f + 0.3f;
+            leaf(T_BLOOM, vec2(0.5f + 0.2f * std::cos(a), 0.5f + 0.2f * std::sin(a)), 0.23f, 0.17f, a, r.range(0.85f, 1.f), vec3(1.f), 99 + i);
+        }
+        dab(T_BLOOM, vec2(0.5f), 0.09f, 0.45f);
+    }
+    {   // needles: twigs from the middle, each a comb of short strokes
+        Rng r(404);
+        for (int i = 0; i < 7; ++i) {
+            float a = i * 0.8976f + r.range(-0.25f, 0.25f), len = r.range(0.28f, 0.42f);
+            vec2 d(std::cos(a), std::sin(a)), nrm(-d.y, d.x), p0 = vec2(0.5f) + d * 0.03f;
+            stroke(T_NEEDLE, p0, p0 + d * len, 0.012f, 0.005f, 0.5f);
+            for (int k = 2; k < 22; ++k) {
+                float t = k / 22.f; vec2 at = p0 + d * (len * t);
+                float nl = r.range(0.06f, 0.10f) * (1.f - 0.5f * t), lum = r.range(0.6f, 1.f);
+                for (int sgn = -1; sgn <= 1; sgn += 2) stroke(T_NEEDLE, at, at + (nrm * (float)sgn + d * 0.7f) * nl, 0.007f, 0.003f, lum);
+            }
+        }
+    }
+    {   // fern: fronds arching out of the bottom centre, leaflets shrinking to the tip
+        Rng r(505);
+        for (int i = 0; i < 7; ++i) {
+            float lean = (i - 3) * 0.14f + r.range(-0.03f, 0.03f), h = r.range(0.62f, 0.9f) * (1.f - 0.3f * std::abs(lean)), lum = r.range(0.62f, 1.f);
+            vec2 prev(0.5f, 0.985f);
+            for (int k = 1; k <= 26; ++k) {
+                float t = k / 26.f;
+                vec2 at(0.5f + lean * t * 1.3f + lean * t * t * 1.6f, 0.985f - h * t * (1.f - 0.22f * t * std::abs(lean) * 6.f));
+                stroke(T_FERN, prev, at, 0.006f, 0.005f, lum * 0.7f);
+                vec2 d = normalize(at - prev), nrm(-d.y, d.x);
+                float pl = 0.075f * std::sin(std::min(t * 1.25f, 1.f) * 3.14159f) + 0.008f;
+                if (k > 2) for (int sgn = -1; sgn <= 1; sgn += 2) stroke(T_FERN, at, at + (nrm * (float)sgn + d * 0.45f) * pl, 0.010f, 0.003f, lum * r.range(0.85f, 1.05f));
+                prev = at;
+            }
+        }
+    }
+    {   // reeds: tall straight blades, some carrying a dark head
+        Rng r(606);
+        for (int i = 0; i < 9; ++i) {
+            float x0 = 0.5f + r.range(-0.16f, 0.16f), lean = r.range(-0.12f, 0.12f), h = r.range(0.6f, 0.93f), lum = r.range(0.62f, 1.f);
+            vec2 top(x0 + lean, 0.985f - h);
+            stroke(T_REED, vec2(x0, 0.985f), top, 0.014f, 0.004f, lum);
+            if (i % 3 == 0) stroke(T_REED, top + vec2(0, 0.10f), top + vec2(0, 0.01f), 0.022f, 0.016f, 0.42f);
+        }
+    }
+    {   // heather: a low bush of wiry twigs, their ends beaded with bloom
+        Rng r(707);
+        for (int i = 0; i < 16; ++i) {
+            float x0 = 0.5f + r.range(-0.12f, 0.12f), lean = r.range(-0.42f, 0.42f), h = r.range(0.45f, 0.9f), lum = r.range(0.55f, 0.8f);
+            vec2 base(x0, 0.985f), top(x0 + lean, 0.985f - h);
+            stroke(T_HEATHER, base, top, 0.010f, 0.005f, lum);
+            for (int k = 0; k < 9; ++k) { float t = r.range(0.45f, 1.f); dab(T_HEATHER, mix(base, top, t) + vec2(r.range(-0.03f, 0.03f), r.range(-0.03f, 0.03f)), r.range(0.014f, 0.026f), r.range(0.85f, 1.f)); }
+        }
+    }
+    {   // ivy: broad leaves, and blossom: clusters of small round petals among a few leaves
+        Rng r(808);
+        for (int i = 0; i < 22; ++i) {
+            float rad = std::sqrt(r.f()) * 0.34f, th = r.range(0, 6.2831853f), a = r.range(0.09f, 0.13f);
+            leaf(T_IVY, vec2(0.5f + rad * std::cos(th), 0.5f + rad * std::sin(th)), a, a * r.range(0.78f, 0.95f), r.range(0, 6.2831853f), r.range(0.6f, 1.f), vec3(1.f), hashU(i * 53 + 8));
+        }
+        for (int i = 0; i < 8; ++i) {
+            float rad = std::sqrt(r.f()) * 0.34f, th = r.range(0, 6.2831853f), a = r.range(0.07f, 0.10f);
+            leaf(T_BLOSSOM, vec2(0.5f + rad * std::cos(th), 0.5f + rad * std::sin(th)), a, a * 0.5f, r.range(0, 6.2831853f), r.range(0.5f, 0.7f), vec3(1.f), hashU(i * 59 + 9));
+        }
+        for (int i = 0; i < 26; ++i) {
+            float rad = std::sqrt(r.f()) * 0.36f, th = r.range(0, 6.2831853f);
+            vec2 c(0.5f + rad * std::cos(th), 0.5f + rad * std::sin(th));
+            for (int k = 0; k < 5; ++k) dab(T_BLOSSOM, c + vec2(std::cos(k * 1.2566f), std::sin(k * 1.2566f)) * 0.026f, 0.022f, r.range(0.86f, 1.f));
+        }
+    }
     return px;
 }
 
@@ -540,6 +679,27 @@ bool PaintedWorld::init(const std::string& dir) {
     progCardDepth = buildProgram(dir, "painted_card.vert", "painted_card_depth.frag");
     progShaft = buildProgram(dir, "fullscreen.vert", "painted_shafts.frag");
     progPost = buildProgram(dir, "fullscreen.vert", "painted_post.frag");
+    progMotes = buildProgram(dir, "painted_motes.vert", "painted_motes.frag");
+    if (!progMotes) return false;
+    {   // motes: four corners each, all placed by the vertex shader
+        const int N = 2600;
+        std::vector<float> seed((size_t)N * 16); std::vector<uint32_t> idx;
+        Rng r(4242);
+        for (int i = 0; i < N; ++i) {
+            float v[4] = { r.f(), r.f(), r.f(), r.f() };
+            for (int k = 0; k < 4; ++k) memcpy(&seed[((size_t)i * 4 + k) * 4], v, sizeof(v));
+            for (uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) idx.push_back((uint32_t)i * 4 + k);
+        }
+        glGenVertexArrays(1, &motesVao); glBindVertexArray(motesVao);
+        GLuint vbo, ibo;
+        glGenBuffers(1, &vbo); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, seed.size() * 4, seed.data(), GL_STATIC_DRAW);
+        glGenBuffers(1, &ibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * 4, idx.data(), GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0); glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 16, (void*)0);
+        glBindVertexArray(0);
+        motesCount = (GLsizei)idx.size();
+    }
     if (!progLand || !progCard || !progSky || !progDepth || !progCardDepth || !progShaft || !progPost) return false;
 
     auto brush = makeBrush(512);
@@ -552,7 +712,7 @@ bool PaintedWorld::init(const std::string& dir) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 
-    auto atlas = makeAtlas(512);
+    auto atlas = makeAtlas(256);
     glGenTextures(1, &atlasTex);
     glBindTexture(GL_TEXTURE_2D, atlasTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1024, 1024, 0, GL_RGBA, GL_UNSIGNED_BYTE, atlas.data());
@@ -974,7 +1134,17 @@ void PaintedWorld::setLook(GLuint prog, const FrameParams& p, const mat4& viewPr
     { const mat4 one(1); glUniformMatrix4fv(U(prog, "uModel"), 1, GL_FALSE, value_ptr(one)); }
     vec4 lp[8], lc[8];
     int nl = std::min((int)p.lights.size(), 8);
-    for (int i = 0; i < nl; ++i) { lp[i] = vec4(p.lights[i].pos, p.lights[i].radius); lc[i] = vec4(p.lights[i].color, 1); }
+    for (int i = 0; i < nl; ++i) { lp[i] = vec4(p.lights[i].pos, p.lights[i].radius); lc[i] = vec4(p.lights[i].color, std::max(p.lights[i].soft, 0.01f)); }
+    glUniform1i(U(prog, "uLight"), 6);
+    glUniform3f(U(prog, "uLightMin"), (float)p.lightMin.x, (float)p.lightMin.y, (float)p.lightMin.z);
+    glUniform3f(U(prog, "uLightMax"), (float)p.lightMax.x, (float)p.lightMax.y, (float)p.lightMax.z);
+    glUniform3f(U(prog, "uLightDim"), (float)lightDim.x, (float)lightDim.y, (float)lightDim.z);
+    glUniform1f(U(prog, "uLightDeep"), p.lightDeep);
+    glUniform3fv(U(prog, "uOrbDir"), 1, value_ptr(p.orbDir));
+    glUniform3fv(U(prog, "uOrbColor"), 1, value_ptr(p.orbColor));
+    glUniform3fv(U(prog, "uCloudColor"), 1, value_ptr(p.cloudColor));
+    glUniform1f(U(prog, "uStars"), p.stars);
+    glUniform4fv(U(prog, "uMist"), 1, value_ptr(mist));
     glUniform1i(U(prog, "uNumLights"), nl);
     if (nl) { glUniform4fv(U(prog, "uLightPos"), nl, value_ptr(lp[0])); glUniform4fv(U(prog, "uLightCol"), nl, value_ptr(lc[0])); }
 }
@@ -987,6 +1157,33 @@ void PaintedWorld::drawWorld(const FrameParams& p, const mat4& viewProj, GLuint 
     look.hazeDensity = std::max(p.fogDensity * 2.2f, 0.007f);
     look.skyTop = p.skyColor; look.skyLow = p.horizonColor;
     ++frame;
+    // The baked light volume is the renderer's texture on unit 6 (bound by the caller); its size is asked now and then.
+    if (lightDim.x <= 1 || frame % 120 == 1) {
+        GLint w3 = 0, h3 = 0, d3 = 0;
+        glActiveTexture(GL_TEXTURE6);
+        glGetIntegerv(GL_TEXTURE_BINDING_3D, &w3);
+        if (w3) {
+            glGetTexLevelParameteriv(GL_TEXTURE_3D, 0, GL_TEXTURE_WIDTH, &w3); glGetTexLevelParameteriv(GL_TEXTURE_3D, 0, GL_TEXTURE_HEIGHT, &h3); glGetTexLevelParameteriv(GL_TEXTURE_3D, 0, GL_TEXTURE_DEPTH, &d3);
+            if (w3 > 0 && h3 > 0 && d3 > 0) lightDim = ivec3(w3, h3, d3);
+        }
+        glActiveTexture(GL_TEXTURE0);
+    }
+    // Ground mist: a layer two metres thick lying on the land around the camera, thin at noon, thicker at
+    // dawn, dusk and by night, none underground. The ground's height is followed slowly so it does not jump.
+    {
+        const float underSky = clamp((0.03f - p.fogDensity) / 0.0268f, 0.f, 1.f);       // the game thickens its fog as the sky is lost
+        if (world && frame % 20 == 1) {
+            const float brickM = 8 * VOXEL_SIZE;
+            int bx = (int)std::floor(p.camPos.x / brickM), bz = (int)std::floor(p.camPos.z / brickM), by = std::min((int)std::floor(p.camPos.y / brickM), world->dim.y / 8 - 1);
+            uint8_t m = 0; const uint8_t* d = nullptr;
+            for (; by > 0; --by) if (brickState(*world, bx, by, bz, m, d) == 1) break;
+            float g = (by + 1) * brickM;
+            mistGround = mistGround < -1e8f ? g : mix(mistGround, g, 0.08f);
+        }
+        float lowSun = smoothstep(0.45f, 0.10f, p.orbDir.y);
+        float amount = (0.1f + 0.8f * std::max(p.stars, lowSun)) * underSky;
+        mist = vec4(mistGround + 0.5f, 1.f / 2.f, amount, 0.f);
+    }
     { double t0 = glfwGetTime(); update(p.camPos); double ms = (glfwGetTime() - t0) * 1000.0; worstUpdateMs = std::max(worstUpdateMs, ms); }
     // A new shadow map is begun when the sun moves, when the camera has left the middle of the current one,
     // or when an edit changed the land under it; it is drawn over several frames (all at once the first time).
@@ -1037,6 +1234,15 @@ void PaintedWorld::drawWorld(const FrameParams& p, const mat4& viewProj, GLuint 
     glDisable(GL_CULL_FACE);
     setLook(progCard, p, viewProj);
     for (const Group& g : groups) if (g.cvao && visible(g)) { glBindVertexArray(g.cvao); glDrawElements(GL_TRIANGLES, g.ccount, GL_UNSIGNED_INT, nullptr); drawnTris += g.ccount / 3; }
+    // motes in the air, added on top of the land (they do not write depth)
+    setLook(progMotes, p, viewProj);
+    glUniform3f(U(progMotes, "uCamRight"), p.view[0][0], p.view[1][0], p.view[2][0]);
+    glUniform3f(U(progMotes, "uCamUp"), p.view[0][1], p.view[1][1], p.view[2][1]);
+    glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE); glDepthMask(GL_FALSE);
+    glBindVertexArray(motesVao); glDrawElements(GL_TRIANGLES, motesCount, GL_UNSIGNED_INT, nullptr);
+    glDepthMask(GL_TRUE); glDisable(GL_BLEND);
+    // what the game draws next (heroes, creatures, falling bodies) uses the land program
+    glUseProgram(progLand);
     glEnable(GL_CULL_FACE);
     glActiveTexture(GL_TEXTURE0);
 }
@@ -1047,7 +1253,7 @@ void PaintedWorld::post(const FrameParams& p, const mat4& viewProj, GLuint color
         if (shaftTex) glDeleteTextures(1, &shaftTex);
         glGenTextures(1, &shaftTex);
         glBindTexture(GL_TEXTURE_2D, shaftTex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, sw, sh, 0, GL_RED, GL_HALF_FLOAT, nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R11F_G11F_B10F, sw, sh, 0, GL_RGB, GL_HALF_FLOAT, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);

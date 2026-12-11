@@ -28,13 +28,22 @@ void main() {
     float sh = sunShadow(sp, 2.5);
     float lit = smoothstep(-0.05, 0.40, ndl + (b.b - 0.5) * 0.35) * sh;
     lit = mix(lit, smoothstep(0.30, 0.62, lit), 0.65);
-    float ao = 0.35 + 0.65 * vAO;
-    vec3 amb = mix(uAmbGround, uAmbSky, n.y * 0.5 + 0.5) * ao;
-    vec3 col = alb * (amb + uSunColor * lit * (0.75 + 0.25 * vAO) + pointLights(p, n));
+    // the vertex's fourth byte: 0 to 63 is how open the place is, above that how strongly the material glows
+    float open_ = min(vAO * 2.016, 1.0), glow = max(vAO * 2.016 - 1.016, 0.0);
+    float ao = 0.35 + 0.65 * open_;
+    // Under a roof the sky and the sun are gone: what is left is the baked light of sconces, crystals and
+    // fungi and whatever the party carries. Nothing is added, so a cave without a light is black.
+    float sky;
+    vec3 block = lightVolume(p + n * 0.22, sky);
+    vec3 amb = (mix(uAmbGround, uAmbSky, n.y * 0.5 + 0.5) * sky + block) * ao;
+    // lamplight reaches as far as the strokes carry it: its edge is broken like the sun's shadow edge
+    vec3 lamp = pointLights(sp, n) * ao;
+    vec3 col = alb * (amb + uSunColor * lit * sunGate(sky) * (0.75 + 0.25 * open_) + lamp) + vCol * glow * 5.0;
+    if (vKind == 3 && sky < 0.6) col += caveSheen(p, n, b.g) * (1.0 - sky / 0.6);      // cave rock is damp: it catches the lamp
     if (gloss > 0.0) {
         vec3 vd = normalize(uCamPos - p);
         float fr = pow(1.0 - max(dot(vd, n), 0.0), 4.0);
-        col = mix(col, uSkyLow * 1.2, fr * 0.7);
+        col = mix(col, uSkyLow * 1.2 * sky + caveSheen(p, n, b.g) * 4.0, fr * 0.7);
     }
     oColor = vec4(applyHaze(col, p), 1.0);
 }

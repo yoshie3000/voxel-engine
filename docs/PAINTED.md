@@ -33,7 +33,6 @@ middle or the land under it changed, at most four times a second.
 
 ## What it does not do yet
 
-* Caves and interiors are not lit from the light volume, so underground is wrong.
 * Heroes, creatures, particles and falling bodies (a felled tree while it falls) are still the cube meshes.
 * An edit shows after its 12.8 m square is meshed again (a fraction of a second), not in the same frame.
 * Region paging does not trigger a re-mesh; far squares meshed before their region loaded keep the coarse form.
@@ -89,3 +88,38 @@ Mac mini M4, fullscreen, `--chop --renderer painted --spawn 90,222,180 --quit-af
 frame of 25 to 28 ms when the tree breaks loose (game update 17 to 20 ms: taking 700k voxels out of the
 world) and one of 22 ms when the landed tree has been stamped back. The 90 to 120 ms frames seen earlier
 came from the test itself: `--chop --screenshot` writes a 15 MB PNG every 0.45 s. Peak footprint 4.6 GB.
+
+## Caves, foliage and air (phases 2 and 3, 2026-12-11)
+
+Nothing here changes a colour: materials, sun, moon, sky, fog and lamp colours are the game's. Only how
+they are laid on differs, and every stroke, mote and mist layer has a place in the world, none on the screen.
+
+**Caves and interiors.** The painted shaders read the game's baked light volume (the same 40 cm cells the
+ray tracer uses): sky light and sunlight fade as the sky is lost, and what remains underground is the baked
+light of sconces, crystals and fungi plus the carried lights. Torch, lantern, light spell, campfire, fire and
+spell flashes use the ray tracer's falloff (each light's `soft` reach), so a lantern lights a room in both
+renderers. Nothing is added underground: with no light the picture is black, as the darkness rules assume.
+Glowing materials (crystals, glow fungi, flames, lava, lit windows) are painted with their own glow; a
+vertex's fourth byte now holds openness in 0..63 and glow above that. Cave rock and water catch a small wet
+glint of the carried light. The light shafts no longer hang daylight in caves, and each carried light has
+a soft glow in the air around it.
+
+**Foliage.** The card atlas grew from 4 to 11 tiles (4 x 4 at 256 px, the same texture size): firs and
+pines get needle sprays, ivy broad leaves, blossom trees petals; ferns are fans of fronds, reeds tall
+blades with heads, heather low beaded bushes, flowers five-petalled blooms. Grass tufts are lighter at
+the tip than at the foot, come in two shapes and are half again as many. Sprays inside a crown keep to
+its shade, the outer ones take the light, which gives crowns depth. Wind crosses the land in slow gusts
+that bend crowns and comb the grass.
+
+**Air and sky.** The sky pass now draws the game's sun or moon, its stars and its cloud colour for the
+hour (it used white clouds at night). A layer of mist two metres thick lies on the ground around the
+camera: faint at noon, thicker at dawn, dusk and by night, none underground. About 2,600 motes drift in a
+24 m block of air that repeats through the world; they show where a shaft of sun or a lamp catches them,
+and a few are fireflies under the night sky.
+
+**Cost.** Per pixel: one more 3D texture read on land and cards, eight in the quarter-resolution shaft
+march. About 5,000 more triangles for motes. Not yet measured on the Mac mini.
+
+**With the character work (PR 10):** its `figure()` shading in `painted.frag` still takes sky ambient and sun
+without asking the light volume, so heroes and creatures will look lit by the sky underground until it calls
+`lightVolume()` / `sunGate()` from `painted_common.glsl` the way the land does.
