@@ -707,6 +707,18 @@ void WorldStream::update(vec3 cam) {
     };
     auto bringPages = [&](int r) {
         Region& R = regions[r];
+        // The page pool is full (a far radius too wide for it, or very dense land): the furthest land in far
+        // form goes back to its distant form to make room, as long as it lies well beyond the one wanted.
+        for (int guard = 0; guard < 64 && pagesFree() < (size_t)R.nPages + 4096; ++guard) {
+            int out = -1;
+            for (size_t i = 0; i < regions.size(); ++i) {
+                Region& Q = regions[i];
+                if (Q.state != Unloaded || Q.overlay || Q.nPages == 0) continue;
+                if (out < 0 || Q.farDist > regions[out].farDist) out = (int)i;
+            }
+            if (out < 0 || regions[out].farDist < R.farDist + 30.f) break;
+            demote(out);
+        }
         if (pagesFree() < (size_t)R.nPages + 4096) return false;
         R.state = FarLoading;
         post(r);
