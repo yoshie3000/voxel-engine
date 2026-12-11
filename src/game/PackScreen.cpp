@@ -450,7 +450,7 @@ void Game::drawPack(int fbW, int fbH, float s) {
 
     // the grid: a square to a gear slot
     const int used = c.slotsUsed(), cap = c.slotsMax();
-    snprintf(buf, sizeof(buf), c.score[rpg::STR] >= 10 ? "GEAR SLOTS %d / %d   STRENGTH %d" : "GEAR SLOTS %d / %d   STRENGTH %d (TEN AT LEAST)", used, cap, c.score[rpg::STR]);
+    snprintf(buf, sizeof(buf), c.score[rpg::STR] >= 10 ? "GEAR SLOTS %d / %d   STRENGTH %d" : "GEAR SLOTS %d / %d  (STR %d: TEN AT LEAST)", used, cap, c.score[rpg::STR]);
     text(14, 37, buf, used > cap ? red : white);
     for (int i = 0; i < pk.cap; ++i) drawCell(r, L.cell(i), cs, cs, u, i == packCursor && !dragging ? kEdgeLit : kEdge, kFill);
     for (int i = 0; i < (int)pk.items.size(); ++i) {
