@@ -48,6 +48,7 @@ struct WorldInfo {
     // The land outside the walls is divided into hexes for travel (game/Travel.cpp). Rows of pointy-topped hexes,
     // hexAcross meters from flat side to flat side; every second row is shifted by half a hex.
     float hexAcross = 64.f; int hexCols = 0, hexRows = 0;
+    float seaY = 0;                       // height of the sea around the island in meters, 0 = the land has no sea
     std::vector<uint8_t> hexes;                                // terrain (HT_) in the low four bits, danger (HD_) above
     glm::vec2 hexCentre(int col, int row) const { return glm::vec2((col + ((row & 1) ? 0.5f : 0.f)) * hexAcross, row * hexAcross * 0.8660254f); }
     int hexAt(float x, float z) const {                        // index into hexes, or -1
@@ -72,6 +73,7 @@ namespace worldgen {
 constexpr int kVersion = 18;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
+int landRegions();                 // regions along one side of the grid (58 unless VX_REGIONS says otherwise)
 // The voxel grid reaches this far below the generator's y = 0 (see WorldGen.cpp). Multiple of 64.
 constexpr int kLiftVox = 2560;
 // Generates the world for a seed into a directory (index.bin, regions.bin, light.bin; see WorldStream.h): the

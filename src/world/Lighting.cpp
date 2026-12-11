@@ -275,13 +275,14 @@ int bakeLightBlock(const TransField& Tg, const std::vector<LightSource>& lights,
     static float pw[256];
     static std::once_flag once;
     std::call_once(once, []() { for (int i = 0; i < 256; ++i) pw[i] = std::pow(i / 255.f, 0.7f); });
-    F.init(d0, d1);
     auto tg = [&](int x, int y, int z) { return Tg.get(x, y, z); };
+    // Most blocks are solid rock or open air through and through: find that out before setting anything up.
     bool allSolid = true, allOpen = true;
-    for (int z = d0.z; z < d1.z; ++z) for (int y = d0.y; y < d1.y; ++y) for (int x = d0.x; x < d1.x; ++x) {
-        uint8_t t = tg(x, y, z);
-        F.T[F.idx(x - d0.x, y - d0.y, z - d0.z)] = t / 255.f;
-        allSolid &= t == 0; allOpen &= t == 255;
+    for (int z = d0.z; z < d1.z && (allSolid || allOpen); ++z) for (int x = d0.x; x < d1.x && (allSolid || allOpen); ++x) {
+        const std::vector<uint8_t>& col = Tg.col[(size_t)(z / LIGHT_BLOCK) * Tg.bx + x / LIGHT_BLOCK];
+        if (col.empty()) { allSolid = false; continue; }
+        const uint8_t* c = &col[TransField::at(x, 0, z, wc.y)];
+        for (int y = d0.y; y < d1.y; ++y) { uint8_t t = c[(size_t)y * LIGHT_BLOCK]; allSolid &= t == 0; allOpen &= t == 255; }
     }
     bool lit = false;
     for (const auto& L : lights) {
@@ -290,6 +291,19 @@ int bakeLightBlock(const TransField& Tg, const std::vector<LightSource>& lights,
     }
     out.assign((size_t)LIGHT_BLOCK * LIGHT_BLOCK * LIGHT_BLOCK * 4, 0);
     if (allSolid) return 0;
+    if (allOpen && !lit) {                               // open air: under open sky unless something stands above it
+        bool skyFull = true;
+        for (int z = d0.z; z < d1.z && skyFull; ++z) for (int x = d0.x; x < d1.x && skyFull; ++x) {
+            const std::vector<uint8_t>& col = Tg.col[(size_t)(z / LIGHT_BLOCK) * Tg.bx + x / LIGHT_BLOCK];
+            if (col.empty()) continue;
+            const uint8_t* c = &col[TransField::at(x, 0, z, wc.y)];
+            for (int y = d1.y; y < wc.y; ++y) if (c[(size_t)y * LIGHT_BLOCK] != 255) { skyFull = false; break; }
+        }
+        if (skyFull) return 1;
+    }
+    F.init(d0, d1);
+    for (int z = d0.z; z < d1.z; ++z) for (int y = d0.y; y < d1.y; ++y) for (int x = d0.x; x < d1.x; ++x)
+        F.T[F.idx(x - d0.x, y - d0.y, z - d0.z)] = tg(x, y, z) / 255.f;
     // sky light straight down each column, from the top of the world
     bool skyFull = true;
     for (int z = d0.z; z < d1.z; ++z) for (int x = d0.x; x < d1.x; ++x) {

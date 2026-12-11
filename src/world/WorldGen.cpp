@@ -49,7 +49,7 @@ struct GenView {
 // smaller landmarks go. The names below are the anchors the rest of this file builds on.
 // ---------------------------------------------------------------------------
 worldgen::Plan gPlan = worldgen::classicPlan(0);
-using worldgen::kMoatBox;
+using worldgen::kMoatBox; using worldgen::kSeaDeep;
 const float& kWorldX = gPlan.sizeX; const float& kWorldZ = gPlan.sizeZ;
 const vec2& kCastle = gPlan.castle;   // centre of the castle
 const float kWaterY = 11.25f;         // river and moat surface
@@ -81,14 +81,17 @@ Channel channelAt(float x, float z) {
     vec2 p(x, z);
     Channel c{ 1e9f, vec2(1, 0), false, 0.8f };
     if (!gPlan.waterNear(x, z)) return c;
-    float dl = lakeDist(x, z);
+    int which = -1;
+    float dl = gPlan.lakeDist(x, z, &which);
     if (dl < 16.f) {
         float dL = dl < 0 ? 0.f : dl + 1.5f;                       // shallow right up to the shore
-        vec2 r = p - kLake;
+        vec2 r = p - (which < 0 ? kLake : gPlan.lakes[which].c);
         c.d = dL; c.flow = normalize(vec2(-r.y, r.x) + vec2(1e-3f)); c.moat = true;
         // a marsh rim, deeper water in the middle, and a few reedy islands
         float isl = fbm2(x * 0.16f + 20.f, z * 0.16f, 3);
         c.depth = 0.18f + 0.95f * smoothstep(0.f, 7.f, -dl) - (isl > 0.24f ? 1.6f * smoothstep(0.24f, 0.4f, isl) * smoothstep(1.f, 4.f, -dl) : 0.f);
+        // the large lakes of the open country are deep in the middle: too deep to wade
+        if (which >= 0 && gPlan.lakes[which].scale > 1.4f) c.depth += 1.9f * smoothstep(9.f, 20.f, -dl);
     }
     vec2 dir;
     float d = gPlan.riverDist(p, &dir);
@@ -118,6 +121,7 @@ bool gTowerFlat = true;      // off while the plan measures the untouched ground
 float terrainHeight(float x, float z, float* hillOut = nullptr) {
     float base = 12.f + gPlan.relief * fbm2(x * 0.03f, z * 0.03f, 4) + 0.45f * fbm2(x * 0.12f, z * 0.12f, 3)
                + 0.06f * perlin2(x * 0.9f, z * 0.9f);
+    base += gPlan.rolling(x, z);
     float hill = hillAmount(x, z);
     float hh = hill * (gPlan.hillHeight + 3.0f * noise::ridged2(x * 0.06f, z * 0.06f, 4) + 2.2f * fbm2(x * 0.16f, z * 0.16f, 4));
     if (hill > 0.02f) {
@@ -205,6 +209,21 @@ float terrainHeight(float x, float z, float* hillOut = nullptr) {
             h = mix(h, bank, 1.f - smoothstep(3.4f, 13.f, c.d));
             float bed = kWaterY - c.depth + 0.12f * perlin2(x * 0.7f, z * 0.7f);
             h = mix(bed, h, smoothstep(1.5f, 3.4f, c.d));
+        }
+        // The shore: the land runs down a beach into the sea, which shelves to wading depth a few strides out and
+        // then drops to a level bed. A river that reaches the shore keeps its channel through the beach.
+        float in = gPlan.coast(x, z);
+        if (in < 44.f) {
+            float prof;
+            if (in >= 0) prof = kWaterY + 0.04f + in * 0.032f + 0.05f * perlin2(x * 0.5f, z * 0.5f);
+            else {
+                float off = -in;
+                prof = kWaterY - 0.11f * off - (kSeaDeep - 1.5f) * smoothstep(11.f, 30.f, off);
+                prof = std::max(prof, kWaterY - kSeaDeep);
+                if (off < 30.f) prof += 0.06f * perlin2(x * 0.6f, z * 0.6f) * (1.f - smoothstep(20.f, 30.f, off));
+            }
+            float hs = mix(prof, h, smoothstep(10.f, 44.f, in));
+            h = h < kWaterY ? std::min(h, hs) : hs;
         }
     }
     return std::min(h, 46.f);
@@ -915,9 +934,10 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         float sp = (float)(pr.seed & 1023);
         float edge = 0.72f + 0.30f * perlin3(p.x * 0.03f + sp, p.y * 0.03f, p.z * 0.03f);
         if (dist > edge || dist < edge * 0.42f) return 0;
-        float n = perlin3(p.x * 0.16f + sp, p.y * 0.16f, p.z * 0.16f) + 0.5f * perlin3(p.x * 0.4f, p.y * 0.4f + sp, p.z * 0.4f);
         float thr = mix(-0.35f, 0.25f, dist / edge);
-        if (n < thr) return 0;
+        float n = perlin3(p.x * 0.16f + sp, p.y * 0.16f, p.z * 0.16f);
+        if (n + 0.52f < thr) return 0;                    // the finer noise below cannot lift it over the threshold
+        if (n - 0.52f < thr && n + 0.5f * perlin3(p.x * 0.4f, p.y * 0.4f + sp, p.z * 0.4f) < thr) return 0;
         uint32_t h = noise::hash3i(ix, iy, iz, pr.seed);
         if ((h & 7) == 0) return 0;
         // darker inside, lighter on top
@@ -956,6 +976,7 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         vec3 dir = normalize(pr.b - pr.a);
         // bark ridges run along the branch axis
         vec3 rel = p - q;
+        if (length(rel) - r > std::min(3.0f, r * 0.2f) * 1.05f + (r > 5.f ? 0.95f : 0.f)) return 0;      // further out than the deepest ridge reaches
         float along = dot(p, dir);
         float ridge = perlin3(rel.x * 0.35f + sp, along * 0.05f, rel.z * 0.35f + rel.y * 0.35f);
         float fine = perlin3(rel.x * 0.9f + sp, along * 0.12f, rel.z * 0.9f + rel.y * 0.9f);    // narrow furrows inside the big ridges
@@ -983,6 +1004,7 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         float sp = (float)(pr.seed & 255);
         float s = (k - 1.f) * std::min(pr.b.x, std::min(pr.b.y, pr.b.z));
         float big = std::min(1.f, std::min(pr.b.x, std::min(pr.b.y, pr.b.z)) / 16.f);
+        if (s > big * 5.f) return 0;
         s += big * (4.f * fbm3(p.x * 0.05f + sp, p.y * 0.05f, p.z * 0.05f, 3) + 0.8f * perlin3(p.x * 0.3f, p.y * 0.3f, p.z * 0.3f));
         if (s > 0) return 0;
         if (pr.mat == Mat::Gold) { uint32_t hg = noise::hash3i(ix, iy, iz, pr.seed); return (hg % 23u) == 0 ? Mat::Gem : ((hg & 3) == 0 ? Mat::GoldDark : Mat::Gold); }   // a heap of coins
@@ -1461,6 +1483,7 @@ bool keepClear(float x, float z, float m, float pathM = -1.f) {
     if (length((p - kAbbey) / vec2(1.25f, 1.f)) < 9.5f + m) return true;
     if (length(p - kCircle) < 6.5f + m) return true;
     if (gPlan.waterNear(x, z)) {
+        if (gPlan.coast(x, z) < 12.f + m) return true;             // the beach and the sea
         if (lakeDist(x, z) < 1.5f + m) return true;
         if (castleBox(x, z) < 8.5f + m) return true;
         if (channelAt(x, z).d < 3.8f + m) return true;
@@ -2300,6 +2323,11 @@ void buildColumns(Gen& g, int threads) {
                             c.surf = S_LAWN;
                             if (noise::hash2f(x, z, 23) < 0.6f) c.blade = (uint8_t)(1 + noise::hash2i(x, z, 24) % 3u);
                         }
+                    } else if (c.h < (float)kWaterTop && gPlan.coast(mx, mz) < 2.f) {     // the sea: waves run in toward the shore
+                        special = true;
+                        vec2 fl = -gPlan.seaward(mx, mz);
+                        c.surf = S_BED;
+                        c.water = (uint8_t)(1 + ((int)std::floor(std::atan2(fl.y, fl.x) / 0.7853982f + 0.5f) & 7));
                     } else if (c.h < (float)kWaterTop) {
                         special = true;
                         Channel ch = channelAt(mx, mz);
@@ -2314,6 +2342,9 @@ void buildColumns(Gen& g, int threads) {
                             c.blade = (uint8_t)(depth + 14 + (hh >> 8) % 20u);
                             if (((hh >> 16) % 5u) == 0) c.flower = Mat::ReedHead;
                         } else if (ch.moat && depth > 12.f) c.kind = 2;
+                    } else if (gPlan.coast(mx, mz) < 17.f + 3.f * perlin2(mx * 0.15f, mz * 0.15f) && c.h < (float)kWaterTop + 26.f) {
+                        special = true;                                     // the beach
+                        c.surf = S_SHORE;
                     } else {
                         Channel ch = channelAt(mx, mz);
                         if (ch.d < 4.2f && c.h < (float)kWaterTop + 9.f) {
@@ -2903,7 +2934,14 @@ float groundAt(const GenView& w, float x, float z, float fromY) {
 
 namespace worldgen {
 
-glm::ivec3 demoWorldSize() { return ivec3(17408, 4480, 17408); }      // 435.2 m square, 112 m tall
+// The grid is 64 regions square (1638.4 m) and 112 m tall: an island of ten times the area of the old 435 m land
+// with the sea around it. VX_REGIONS=n builds a smaller one (17 = the old land, no sea), for tests.
+int landRegions() {
+    static int n = 0;
+    if (!n) { n = 64; if (const char* e = getenv("VX_REGIONS")) n = clamp(atoi(e), 12, 64); }
+    return n;
+}
+glm::ivec3 demoWorldSize() { return ivec3(landRegions() * 1024, 4480, landRegions() * 1024); }
 
 const Plan& plan(uint32_t seed) {
     static bool have = false;
@@ -3148,7 +3186,7 @@ static void fillHexes(WorldInfo& info, const Plan& P, uint32_t seed) {
             int ring = k == 0 ? 0 : (k < 7 ? 1 : (k < 19 ? 2 : 3)), first = ring == 0 ? 0 : (ring == 1 ? 1 : (ring == 2 ? 7 : 19)), cnt = ring == 0 ? 1 : ring * 6;
             float an = (k - first) * 6.2832f / cnt + ring * 0.3f, rad = ring * A * 0.15f;
             vec2 q = ctr + vec2(std::cos(an), std::sin(an)) * rad;
-            if (q.x < 1 || q.y < 1 || q.x > P.sizeX - 1 || q.y > P.sizeZ - 1) continue;
+            if (q.x < 1 || q.y < 1 || q.x > P.sizeX - 1 || q.y > P.sizeZ - 1 || P.coast(q.x, q.y) < 0.f) continue;
             ++all;
             if (P.mountainAmount(q.x, q.y) > 0.12f || hillAmount(q.x, q.y) > 0.2f || torAmount(q.x, q.y) > 0.2f) ++n[HT_MOUNTAIN];
             else if (lakeDist(q.x, q.y) < 5.f || P.riverDist(q) < 7.f) ++n[HT_RIVER];
@@ -3209,6 +3247,7 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
         info.spawnYaw = std::atan2(U.x, U.y);
         info.town = vec3(P.town.x, P.townY, P.town.y);
         info.townHalf = worldgen::kTownHalf;
+        info.seaY = P.island > 0 ? kWaterY + kLiftVox / VPM : 0.f;
     }
     info.caveEntrance = at(kEntrance.x, kEntrance.z, 20.f);
     info.castle = vec3(C.x, kYardY, C.y);
@@ -3425,7 +3464,8 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
 // A top-down picture of the land a seed gives, without generating any voxels: one pixel per 20 cm.
 bool writeMap(uint32_t seed, const std::string& path) {
     const Plan& P = plan(seed);
-    const float px = 0.2f;
+    const float px = P.sizeX > 600.f ? 0.5f : 0.2f;       // 20 cm a pixel for the small test lands, 50 cm for the island
+    const float mk = px / 0.2f;                            // markers grow with the pixel so they stay visible
     int W = (int)(P.sizeX / px), H = (int)(P.sizeZ / px);
     std::vector<uint8_t> img((size_t)W * H * 3);
     auto put = [&](int x, int y, vec3 c) {
@@ -3440,17 +3480,18 @@ bool writeMap(uint32_t seed, const std::string& path) {
             float mx = (x + 0.5f) * px, mz = (y + 0.5f) * px;
             vec2 p(mx, mz);
             float hill, h = terrainHeight(mx, mz, &hill);
-            float shade = 1.f + 0.55f * clamp((terrainHeight(mx - 0.4f, mz - 0.4f) - terrainHeight(mx + 0.4f, mz + 0.4f)) / 0.8f, -1.f, 1.f);
+            float shade = 1.f + 0.55f * clamp((terrainHeight(mx - 0.4f, mz - 0.4f) - terrainHeight(mx + 0.4f, mz + 0.4f)) / 0.8f * (P.rollHeight > 0 ? 2.5f : 1.f), -1.f, 1.f);
             float forest;
             Biome b = biomeAt(mx, mz, &forest);
             vec3 c = b == B_FOREST ? vec3(0.16f, 0.36f, 0.14f) : (b == B_MOOR ? vec3(0.45f, 0.34f, 0.45f) : vec3(0.42f, 0.62f, 0.26f));
             if (hill > 0.3f || torAmount(mx, mz) > 0.15f) c = vec3(0.52f, 0.5f, 0.47f);
             if (h > 37.f) c = vec3(0.92f, 0.94f, 0.97f);
             c *= (0.8f + 0.03f * std::min(h - 12.f, 8.f)) * shade;
+            if (h >= kWaterY && P.coast(mx, mz) < 16.f && h < kWaterY + 0.6f) c = vec3(0.86f, 0.8f, 0.6f);     // beach
             float dB = castleBox(mx, mz);
             if (dB <= 0.15f) c = dB > -1.6f ? vec3(0.35f) : vec3(0.62f, 0.58f, 0.5f);
-            else if (h < kWaterY) c = mix(vec3(0.3f, 0.55f, 0.8f), vec3(0.1f, 0.25f, 0.55f), clamp((kWaterY - h) / 1.2f, 0.f, 1.f));
-            else if (distToPath(p) < 1.1f) c = vec3(0.78f, 0.66f, 0.42f);
+            else if (h < kWaterY) c = mix(mix(vec3(0.3f, 0.55f, 0.8f), vec3(0.1f, 0.25f, 0.55f), clamp((kWaterY - h) / 1.2f, 0.f, 1.f)), vec3(0.05f, 0.14f, 0.38f), clamp((kWaterY - h - 1.2f) / 3.5f, 0.f, 1.f));
+            else if (distToPath(p) < 1.1f * std::max(1.f, mk * 0.6f)) c = vec3(0.78f, 0.66f, 0.42f);
             if (length((p - kAbbey) / vec2(1.25f, 1.f)) < 8.2f) c = vec3(0.6f, 0.6f, 0.56f);
             float dT = P.townBox(mx, mz);
             if (dT < 0.f) c = dT > -1.6f ? vec3(0.3f) : (((int)(mx * 0.5f) + (int)(mz * 0.5f)) & 1 ? vec3(0.7f, 0.62f, 0.5f) : vec3(0.64f, 0.57f, 0.47f));
@@ -3482,7 +3523,7 @@ bool writeMap(uint32_t seed, const std::string& path) {
             for (float an = 0; an < 6.2832f; an += 0.02f) { vec2 o = (vec2(q.x, q.z) + vec2(std::cos(an), std::sin(an)) * r) / VPM; put((int)(o.x / px), (int)(o.y / px), vec3(1.f, 0.85f, 0.2f)); }
         }
     }
-    disc(kSpawn, 1.4f, vec3(1.f, 1.f, 1.f)); disc(kSpawn, 0.8f, vec3(0.9f, 0.1f, 0.1f));      // the camp
+    disc(kSpawn, 1.4f * mk, vec3(1.f, 1.f, 1.f)); disc(kSpawn, 0.8f * mk, vec3(0.9f, 0.1f, 0.1f));      // the camp
     {   // the travel hexes: outlines, and a dot at each centre coloured by danger (green safe, yellow unsafe, orange risky, red deadly)
         WorldInfo hi;
         fillHexes(hi, P, seed);
@@ -3492,15 +3533,15 @@ bool writeMap(uint32_t seed, const std::string& path) {
             int a = hi.hexAt(mx, mz);
             if (a != hi.hexAt(mx + px, mz) || a != hi.hexAt(mx, mz + px)) { uint8_t* o = &img[((size_t)y * W + x) * 3]; o[0] = (uint8_t)(o[0] * 0.45f); o[1] = (uint8_t)(o[1] * 0.45f); o[2] = (uint8_t)(o[2] * 0.45f); }
         }
-        for (int r = 0; r < hi.hexRows; ++r) for (int c = 0; c < hi.hexCols; ++c) { vec2 q = hi.hexCentre(c, r); disc(q, 2.2f, vec3(0.05f)); disc(q, 1.6f, dcol[hi.hexes[(size_t)r * hi.hexCols + c] >> 4]); }
+        for (int r = 0; r < hi.hexRows; ++r) for (int c = 0; c < hi.hexCols; ++c) { vec2 q = hi.hexCentre(c, r); if (P.coast(q.x, q.y) < 0.f) continue; disc(q, 2.2f * mk, vec3(0.05f)); disc(q, 1.6f * mk, dcol[hi.hexes[(size_t)r * hi.hexCols + c] >> 4]); }
     }
     for (int i = 0; i < 11; ++i) { float an = i * 6.2832f / 11 + 0.2f; disc(kCircle + vec2(std::cos(an), std::sin(an)) * 4.9f, 0.5f, vec3(0.85f)); }
     for (vec2 q : { P.paddock, P.graveyard }) for (float t = -7.f; t <= 7.f; t += 0.1f) for (int k = 0; k < 4; ++k) {
         vec2 o = q + (k == 0 ? vec2(t, -7) : k == 1 ? vec2(t, 7) : k == 2 ? vec2(-7, t) : vec2(7, t));
         put((int)(o.x / px), (int)(o.y / px), q == P.paddock ? vec3(0.95f, 0.85f, 0.3f) : vec3(0.2f));
     }
-    for (vec2 f : P.fords) disc(f, 1.0f, vec3(1.f, 0.5f, 0.f));
-    for (const worldgen::TowerSite& t : P.towers) { disc(t.c, 5.2f, vec3(0.25f)); disc(t.c, 3.8f, t.kind == 0 ? vec3(0.7f) : t.kind == 1 ? vec3(0.8f, 0.7f, 0.5f) : vec3(0.6f, 0.45f, 0.85f)); }
+    for (vec2 f : P.fords) disc(f, 1.0f * mk, vec3(1.f, 0.5f, 0.f));
+    for (const worldgen::TowerSite& t : P.towers) { disc(t.c, 5.2f * std::max(1.f, mk * 0.6f), vec3(0.25f)); disc(t.c, 3.8f * std::max(1.f, mk * 0.6f), t.kind == 0 ? vec3(0.7f) : t.kind == 1 ? vec3(0.8f, 0.7f, 0.5f) : vec3(0.6f, 0.45f, 0.85f)); }
     if (P.city) { disc(P.gate, 2.4f, vec3(0.1f)); disc(P.gate, 1.5f, vec3(1.f, 0.8f, 0.2f)); }
     // 24-bit BMP, bottom-up, rows padded to 4 bytes
     FILE* f = fopen(path.c_str(), "wb");
@@ -3539,7 +3580,7 @@ template <class B, class I> void infoFields(B& b, I& i, bool write) {
     fv(i.encounters); f(i.castle); f(i.spawnYaw); f(i.abbeyDoor); fv(i.botCaveRoute); fv(i.botDungeonRoute);
     fv(i.benchForest); fv(i.benchCastle); fv(i.benchSouth); f(i.benchCaveStart); f(i.benchDungeonStart);
     fv(i.botCityRoute); fv(i.benchCity);
-    f(i.town); f(i.townHalf); f(i.camp); f(i.hexAcross); f(i.hexCols); f(i.hexRows); fv(i.hexes);
+    f(i.town); f(i.townHalf); f(i.camp); f(i.hexAcross); f(i.hexCols); f(i.hexRows); fv(i.hexes); f(i.seaY);
 }
 }
 

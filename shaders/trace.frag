@@ -6,6 +6,7 @@ uniform mat4 uViewProj;
 uniform vec3 uFogColor;
 uniform float uFogDensity;   // per voxel
 uniform int uDebug;
+uniform int uSeaMat;
 
 float cornerAO(bool s1, bool s2, bool c) {
     if (s1 && s2) return 0.0;
@@ -63,6 +64,12 @@ void main() {
     vec3 col;
     float depth = 1.0;
     bool hit = traceRay(ro, rd, 1e9, (uVariant & 128) != 0 ? 110 : 220, false, h);
+    if (!hit && uSeaY > 0.0 && rd.y < -1e-4 && ro.y > uSeaY) {       // past the edge of the grid the sea goes on
+        h.t = (uSeaY - ro.y) / rd.y;
+        vec3 sp = ro + rd * h.t;
+        h.n = vec3(0.0, 1.0, 0.0); h.mat = uint(uSeaMat); h.voxel = ivec3(floor(sp - vec3(0.0, 0.5, 0.0)));
+        gOpenSea = true; gFineHit = false; hit = true;
+    }
     if (hit && (uVariant & 512) != 0) {          // cost experiment: traversal only, no shading
         col = h.n * 0.25 + 0.5;
         depth = 0.5;
