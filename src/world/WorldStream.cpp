@@ -640,7 +640,27 @@ void WorldStream::update(vec3 cam) {
     size_t bytes = cfg.uploadBytes;
     int flips = cfg.flipPages, farBudget = cfg.farPages;
     bool busy = false;
-    for (size_t r = 0; r < regions.size(); ++r) {
+    // The island has thousands of regions and nearly all of them are far away and at rest. Most frames look only
+    // at the columns within reach of the camera; every 64th frame, and for as long as anything is found out
+    // there (after the camera jumped), all of them.
+    const float reach = cfg.farRadius + cfg.farMargin + 64.f, rs = REGION_CELLS * COARSE_VOX * VOXEL_SIZE;
+    const int wx0 = std::max(0, (int)std::floor((cam.x - reach) / rs)), wx1 = std::min(rdim.x - 1, (int)std::floor((cam.x + reach) / rs));
+    const int wz0 = std::max(0, (int)std::floor((cam.z - reach) / rs)), wz1 = std::min(rdim.z - 1, (int)std::floor((cam.z + reach) / rs));
+    static const bool scanEverything = getenv("VX_SCAN_ALL") != nullptr;     // for comparison: look at every region every frame
+    const bool all = scanEverything || scanAll > 0 || (scanFrame++ & 63u) == 0;
+    scan.clear();
+    if (all) { scan.resize(regions.size()); for (size_t i = 0; i < regions.size(); ++i) scan[i] = (int)i; }
+    else for (int z = wz0; z <= wz1; ++z) for (int y = 0; y < rdim.y; ++y) for (int x = wx0; x <= wx1; ++x) scan.push_back(regionIndex(x, y, z));
+    bool outside = false;
+    if (all) {
+        for (int z = 0; z < rdim.z; ++z) for (int y = 0; y < rdim.y; ++y) for (int x = 0; x < rdim.x; ++x) {
+            if (x >= wx0 && x <= wx1 && z >= wz0 && z <= wz1) continue;
+            const Region& Q = regions[regionIndex(x, y, z)];
+            if (Q.state != Distant && !(Q.state == Unloaded && Q.overlay)) { outside = true; break; }
+        }
+        scanAll = outside ? 2 : std::max(scanAll - 1, 0);
+    }
+    for (int r : scan) {
         Region& R = regions[r];
         if (R.state == Distant || R.state == Unloaded || R.state == Loaded) continue;
         if (R.state == FarPlacing) {
@@ -671,7 +691,7 @@ void WorldStream::update(vec3 cam) {
     // What costs nothing is done at once: land far behind gives up its pages, and regions that have none
     // (open sea, solid rock) count as far the moment they come within reach.
     int want = -1, farthest = -1, wantFar = -1, demotes = 0;
-    for (size_t r = 0; r < regions.size(); ++r) {
+    for (int r : scan) {
         Region& R = regions[r];
         if (R.state == Loaded) {
             R.dist = distanceTo(R, cam);

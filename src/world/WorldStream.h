@@ -70,6 +70,8 @@ public:
     };
     std::vector<Region> regions;
     glm::ivec3 rdim{0};
+    std::vector<int> scan;           // the regions update() looks at this frame
+    int scanAll = 2; unsigned scanFrame = 0;
     std::vector<int> ycut;               // layer boundaries in coarse cells: 0, ..., cdim.y
 
     ~WorldStream();
