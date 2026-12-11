@@ -57,7 +57,8 @@ prices, and a merchant who pays a treasure's worth.
 * A torch lights what is near (9 m) and burns for one hour of real time. A lantern lights twice as far and
   burns a flask of oil an hour, taking the next flask by itself. The light spell is as it was: near, one hour.
 * Lighting anything takes flint and steel (with them it never fails).
-* Three torches make a campfire (`F` in the backpack): it cannot be moved and burns eight hours of the clock.
+* Three torches make a campfire (`F` in the backpack): it cannot be moved and burns eight hours of the clock,
+  as long as the hero stays near it.
 * What is lit shows at the bottom left with the minutes left, and warns at five minutes and at one.
 * The light is a real light on the world: it is one of the renderer's dynamic point lights, like the
   fireball's glow, and it lights the voxels and the creatures around the hero.
@@ -77,12 +78,9 @@ The creatures of the dark see in it: they roll as always.
 
 ## Resting
 
-`R` in the backpack: a rest takes a ration and eight hours, and heals every wound and ailment and brings
-back spells lost to failed rolls. Inside the town walls it is safe. Elsewhere the night is checked for random
-encounters as travel is (every three, two or one hours by the danger of the place); if something comes, the
-rest is broken and a Constitution check against 12 decides whether it still did its work. Underground a rest
-needs light, which is what the campfire is for. Whatever was burning when the hero lay down has burned out by
-morning.
+`Z` in the world or `R` in the backpack: a rest takes a ration and eight hours, and heals every wound and
+ailment and brings back spells lost to failed rolls. Camping, its dangers, the campfire, hunger and foraging
+are described in [CAMPING.md](CAMPING.md).
 
 ## Where a real-time game needed something else
 

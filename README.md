@@ -57,6 +57,8 @@ Goblins, skeleton archers and giant bats guard all of it.
 
 The game opens on a selection screen (keys 1 to 4 or left / right, Enter or click to begin). `H` changes hero
 later without leaving the spot, and `--hero knight|wizard|thief|priest` skips the screen.
+`Up` / `Down` on that screen sets the level a new hero starts at, 1 to 5, with the hit points, talents, spells
+and bonuses of that level: see [docs/CAMPING.md](docs/CAMPING.md), which also covers camping, hunger and foraging.
 
 Every hero has a character sheet (`P`): six abilities, hit points, armor class, levels and talents, with
 attack rolls behind every blow. Creatures drop treasure, and treasure is what earns experience. See
@@ -127,6 +129,8 @@ and `F4` cycles to a traversal-cost heat map.
 | Left mouse (on the world) | The sword cuts grass, leaves, wood and soil. Stone only sparks. Notch a trunk and the tree falls toward the notch |
 | L | Light a torch or the lantern, or put it out |
 | B or I | Backpack: gear slots, the town's market, rest, campfire (see docs/GEAR.md) |
+| Z | Make camp: eat a ration and sleep eight hours (see docs/CAMPING.md) |
+| G | Forage for a ration, once a day |
 | Tab | Free camera (W A S D, Q/E down/up, Shift fast) |
 | [ and ] | Turn the clock back and forward |
 | F1 / F3 | Help / engine statistics |

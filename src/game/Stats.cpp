@@ -71,18 +71,54 @@ std::string effectText(const Effect& e) {
 // ---------------------------------------------------------------------------
 // creation and growth
 // ---------------------------------------------------------------------------
-void Sheet::create(int heroClass, Rng& rng) {
+void Sheet::create(int heroClass, Rng& rng, int atLevel) {
     *this = Sheet();
     cls = std::clamp(heroClass, 0, CLASS_COUNT - 1);
     int best = 0;
     for (int a = 0; a < ABILITY_COUNT; ++a) { score[a] = rng.dice(3, 6); if (score[a] > score[best]) best = a; }
     std::swap(score[best], score[kPrime[cls]]);
+    for (int a = 0; a < ABILITY_COUNT; ++a) rolled[a] = score[a];
+    begin(atLevel, rng);
+}
+
+void Sheet::restart(int atLevel, Rng& rng) {
+    if (rolled[0] <= 0) { create(cls, rng, atLevel); return; }
+    Sheet fresh;
+    fresh.cls = cls;
+    for (int a = 0; a < ABILITY_COUNT; ++a) fresh.score[a] = fresh.rolled[a] = rolled[a];
+    *this = fresh;
+    begin(atLevel, rng);
+}
+
+void Sheet::begin(int atLevel, Rng& rng) {
     // A full hit die at level 1 plus kStartHp: a real-time fight lands far more blows than a
     // tabletop round does, and a 3 hit point wizard would not live to see the cave.
     maxHp = std::max(1, hitDie() + kStartHp + mod(CON));
     learnDue();
     rollTalent(rng);
+    startLevel = std::clamp(atLevel, 1, kMaxStart);
+    while (level < startLevel) addXp(xpToNext() - xp, rng);
     outfit(rng, true);
+}
+
+// Three days without a ration do no harm; every day after that takes a point of Constitution.
+int Sheet::hunger(float hours) {
+    if (hours <= 0) return 0;
+    fasting += hours;
+    int lost = 0;
+    while (score[CON] > 0 && fasting >= kFastHours + 24.f * (starved + 1)) {
+        int before = mod(CON);
+        --score[CON]; ++starved; ++lost;
+        maxHp = std::max(1, maxHp + mod(CON) - before);
+    }
+    return lost;
+}
+
+void Sheet::recover() {
+    if (starved <= 0) return;
+    int before = mod(CON);
+    score[CON] = std::min(18, score[CON] + starved); starved = 0;
+    maxHp = std::max(1, maxHp + mod(CON) - before);
 }
 
 // A new hero has 2d6 x 5 gold pieces; the delver's kit takes 7 of them. The arms and armor of the calling come free.
@@ -528,6 +564,8 @@ bool Party::save(const std::string& path) const {
                 s.score[0], s.score[1], s.score[2], s.score[3], s.score[4], s.score[5],
                 s.attackBonus, s.spellBonus, s.armorBonus, s.mastery, s.backstabDice, s.spellDice, s.quickCast, s.fleet, (int)s.sureCast, s.gold);
         fprintf(f, "spells %d %u %u %d %d %d\n", c, s.known, s.sure, s.extraSpells[0], s.extraSpells[1], s.extraSpells[2]);
+        fprintf(f, "start %d %d  %d %d %d %d %d %d\n", c, s.startLevel, s.rolled[0], s.rolled[1], s.rolled[2], s.rolled[3], s.rolled[4], s.rolled[5]);
+        fprintf(f, "food %d %.2f %d\n", c, s.fasting, s.starved);
         if (s.geared) {
             fprintf(f, "purse %d %d\n", c, s.silver);
             for (auto& st : s.pack.items) fprintf(f, "gear %d %d %d %d %s\n", c, st.item, st.count, st.gp, st.name.c_str());
@@ -562,7 +600,7 @@ bool Party::load(const std::string& path) {
             if (c < 0 || c >= CLASS_COUNT) continue;
             s.cls = c; s.sureCast = sure != 0;
             s.level = std::clamp(s.level, 1, kMaxLevel); s.maxHp = std::clamp(s.maxHp, 1, 999); s.xp = std::clamp(s.xp, 0, s.xpToNext() - 1);
-            for (int& v : s.score) v = std::clamp(v, 3, 18);
+            for (int& v : s.score) v = std::clamp(v, 1, 18);
             s.quickCast = std::clamp(s.quickCast, 0, 60); s.fleet = std::clamp(s.fleet, 0, 30);
             p.sheet[c] = s; have[c] = true;
         } else if (!strncmp(line, "spells ", 7)) {
@@ -573,6 +611,19 @@ bool Party::load(const std::string& path) {
             for (int i = 0; i < SPELL_COUNT; ++i) if ((k >> i & 1) && (spell(i).classes >> c & 1)) s.known |= 1u << i;
             s.sure = a & s.known;
             for (int i = 0; i < kSpellTiers; ++i) s.extraSpells[i] = std::clamp(x[i], 0, 8);
+        } else if (!strncmp(line, "start ", 6)) {
+            int lv = 1, x[6] = { 0, 0, 0, 0, 0, 0 };
+            if (sscanf(line, "start %d %d %d %d %d %d %d %d", &c, &lv, &x[0], &x[1], &x[2], &x[3], &x[4], &x[5]) != 8 || c < 0 || c >= CLASS_COUNT) continue;
+            Sheet& s = p.sheet[c];
+            s.startLevel = std::clamp(lv, 1, std::min(kMaxStart, s.level));
+            bool ok = true;
+            for (int v : x) if (v < 3 || v > 18) ok = false;
+            for (int a = 0; a < ABILITY_COUNT; ++a) s.rolled[a] = ok ? x[a] : 0;
+        } else if (!strncmp(line, "food ", 5)) {
+            float h = 0; int lost = 0;
+            if (sscanf(line, "food %d %f %d", &c, &h, &lost) != 3 || c < 0 || c >= CLASS_COUNT) continue;
+            Sheet& s = p.sheet[c];
+            s.fasting = std::clamp(h, 0.f, 10000.f); s.starved = std::clamp(lost, 0, 18);
         } else if (!strncmp(line, "purse ", 6)) {
             int sp = 0;
             if (sscanf(line, "purse %d %d", &c, &sp) != 2 || c < 0 || c >= CLASS_COUNT) continue;

@@ -1,4 +1,5 @@
 #include "game/Travel.h"
+#include <algorithm>
 
 namespace rpg {
 
@@ -125,6 +126,21 @@ void addBand(Encounter& e, const char* name, int n, int m, Rng& d) {
 const char* terrainName(int t) { static const char* n[TE_COUNT] = { "GRASSLAND", "FOREST", "SWAMP", "RIVERSIDE", "MOUNTAIN" }; return n[t < 0 || t >= TE_COUNT ? 0 : t]; }
 const char* dangerName(int d) { static const char* n[4] = { "SAFE", "UNSAFE", "RISKY", "DEADLY" }; return n[d & 3]; }
 int checkHours(int danger) { return danger == DG_UNSAFE ? 3 : (danger == DG_RISKY ? 2 : (danger == DG_DEADLY ? 1 : 0)); }
+
+bool Rest::sleep(float hours, int every, Rng& d, float& slept) {
+    slept = 0;
+    while (hours > 1e-6f && left > 0) {
+        float step = std::min(hours, left);
+        if (every > 0) step = std::min(step, std::max(0.f, (float)every - sinceCheck));
+        left -= step; hours -= step; slept += step; sinceCheck += step;
+        if (left < 1e-4f) { left = 0; return false; }          // the last hour ends the rest: nothing comes at the moment of waking
+        if (every > 0 && sinceCheck >= (float)every - 1e-4f) {
+            sinceCheck = 0;
+            if (encounterCheck(d)) return true;
+        }
+    }
+    return false;
+}
 
 int rollDistance(Rng& d) { int r = d.die(6); return r == 1 ? DI_CLOSE : (r <= 4 ? DI_NEAR : DI_FAR); }
 int rollActivity(Rng& d) {
