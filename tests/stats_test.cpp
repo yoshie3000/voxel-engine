@@ -2,6 +2,7 @@
 #include "game/Stats.h"
 #include "game/Bestiary.h"
 #include "game/Travel.h"
+#include "world/SitePlan.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -253,7 +254,7 @@ int main() {
     }
     // travel: every line of the encounter tables names creatures the game has and keeps to its range of the d100
     {
-        for (int t = 0; t < TE_COUNT; ++t) {
+        for (int t = 0; t < TE_COUNT + SI_COUNT; ++t) {                          // the lands, then the four kinds of site
             int prev = 0;
             CHECK(tableLines(t) >= 10);
             for (int i = 0; i < tableLines(t); ++i) {
@@ -372,5 +373,56 @@ int main() {
         CHECK(std::abs(broken[DG_DEADLY] / (double)N - 0.7209) < 0.02);
     }
     printf(fails ? "%d checks FAILED\n" : "all stats checks passed\n", fails);
+    // sites: the dice of the site rules (world/SitePlan.h)
+    {
+        using namespace worldgen;
+        CHECK(roomsOf(SZ_SMALL) == 5 && roomsOf(SZ_MEDIUM) == 8 && roomsOf(SZ_LARGE) == 12);
+        static const RoomType want[10] = { RT_EMPTY, RT_EMPTY, RT_TRAP, RT_MINOR, RT_SOLO, RT_NPC, RT_MOB, RT_MAJOR, RT_TREASURE, RT_BOSS };
+        for (int d = 1; d <= 10; ++d) CHECK(roomTypeOf(d) == want[d - 1]);
+        CHECK(crawlRounds(DG_UNSAFE) == 3 && crawlRounds(DG_RISKY) == 2 && crawlRounds(DG_DEADLY) == 1);
+        CHECK(trapRule(DG_UNSAFE, false).sides == 6 && trapRule(DG_RISKY, false).dice == 2 && trapRule(DG_DEADLY, false).sides == 10 && trapRule(DG_UNSAFE, true).sides == 8);
+        SiteSpec dungeon;                                        // the sheet under the abbey
+        dungeon.kind = SK_DUNGEON; dungeon.lo = glm::vec2(-26, -16); dungeon.hi = glm::vec2(48, 23);
+        dungeon.lo1 = glm::vec2(-26, -7); dungeon.hi1 = glm::vec2(17, 20); dungeon.entry = glm::vec2(-3.5f, 0); dungeon.entryHalf = glm::vec2(4.5f, 4);
+        dungeon.nameMask = nameMaskFor(SK_DUNGEON);
+        SiteSpec cave;                                           // the sheet under the cave hill
+        cave.kind = SK_CAVE; cave.cave = true; cave.type = ST_CAVE; cave.lo = glm::vec2(-40, -28); cave.hi = glm::vec2(16, 14);
+        cave.entry = glm::vec2(-12, 1); cave.entryHalf = glm::vec2(7, 6); cave.drop = 8.f; cave.nameMask = nameMaskFor(SK_CAVE);
+        SiteSpec tower;                                          // a tower of four floors and the ground under it
+        tower.kind = SK_TOWER; tower.type = ST_RUINS; tower.towerFloors = 4; tower.lo = glm::vec2(-26); tower.hi = glm::vec2(26);
+        tower.entry = glm::vec2(-9.5f, 1); tower.entryHalf = glm::vec2(4, 3.5f); tower.topHeight = 2.8f; tower.nameMask = nameMaskFor(SK_TOWER);
+        tower.keepOut.push_back({ glm::vec2(-5.5f, -0.4f), glm::vec2(3, 2.4f) });
+        const SiteSpec* specs[3] = { &dungeon, &cave, &tower };
+        int sizes[3] = { 0, 0, 0 }, dangers[4] = { 0, 0, 0, 0 }, types[10] = {}, rooms = 0, none = 0;
+        for (int k = 0; k < 3; ++k) for (uint32_t seed = 1; seed <= 150; ++seed) {
+            SiteLayout L = rollSite(seed, (uint32_t)k, *specs[k]);
+            if (L.rooms.empty()) { ++none; continue; }
+            SiteLayout again = rollSite(seed, (uint32_t)k, *specs[k]);          // the same seed gives the same site
+            CHECK(again.name == L.name && again.rooms.size() == L.rooms.size() && again.danger == L.danger && again.boss == L.boss);
+            for (size_t i = 0; i < L.rooms.size() && i < again.rooms.size(); ++i) CHECK(again.rooms[i].c == L.rooms[i].c && again.rooms[i].roll == L.rooms[i].roll && again.rooms[i].a == L.rooms[i].a);
+            CHECK((int)L.rooms.size() == roomsOf(L.size));
+            CHECK(L.danger >= SD_UNSAFE && L.danger <= SD_DEADLY);
+            CHECK(L.name.size() > 8 && L.name.find(" OF THE ") != std::string::npos);
+            ++sizes[L.size]; ++dangers[L.danger];
+            int high = 0, objectives = 0;
+            for (const SiteRoom& r : L.rooms) { high = std::max(high, r.roll); objectives += r.objective; CHECK(r.roll >= 1 && r.roll <= 10 && r.type == roomTypeOf(r.roll)); ++types[r.roll - 1]; ++rooms; }
+            CHECK(objectives == 1 && L.boss >= 0 && L.boss < (int)L.rooms.size());
+            if (L.boss >= 0 && L.boss < (int)L.rooms.size()) CHECK(L.rooms[(size_t)L.boss].roll == high && L.rooms[(size_t)L.boss].objective);
+            for (size_t i = 0; i < L.rooms.size(); ++i) CHECK(!L.path(0, (int)i).empty());                      // every room can be walked to
+            if (k == 0) for (size_t i = 0; i < L.rooms.size(); ++i) for (size_t j = i + 1; j < L.rooms.size(); ++j) {    // rooms of one level keep apart
+                const SiteRoom& a = L.rooms[i]; const SiteRoom& b = L.rooms[j];
+                if (a.level != b.level) continue;
+                CHECK(std::max(std::fabs(a.c.x - b.c.x) - a.half.x - b.half.x, std::fabs(a.c.y - b.c.y) - a.half.y - b.half.y) > 1.f);
+            }
+        }
+        CHECK(none == 0);
+        const int n = sizes[0] + sizes[1] + sizes[2];
+        CHECK(sizes[0] > n / 5 && sizes[1] > n / 3 && sizes[2] > n / 12 && sizes[2] < n / 3);                    // d6: 1-2, 3-5, 6
+        CHECK(dangers[1] > dangers[2] && dangers[2] > dangers[3] && dangers[3] > n / 12);                         // d6: 1-3, 4-5, 6
+        for (int d = 0; d < 10; ++d) CHECK(types[d] > rooms / 16 && types[d] < rooms / 6);                        // a fair d10
+        // every line of the detail tables has a name
+        for (int t = RT_TRAP; t < RT_COUNT; ++t) for (int d = 1; d <= 6; ++d) CHECK(detailName(t, 0, d)[0] != 0);
+        for (int e = 0; e < 300; ++e) { Rng r; r.s = 77u + (uint32_t)e * 2654435761u; Encounter enc; if (rollSiteEncounter(e % SI_COUNT, r, 0, enc)) { CHECK(enc.bands >= 1 && enc.band[0].count >= 1); } }
+    }
     return fails ? 1 : 0;
 }

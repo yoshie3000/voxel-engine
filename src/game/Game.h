@@ -135,7 +135,7 @@ private:
     void drawActor(const Actor& a);
     bool keyPressed(int key);
     void botInput(glm::vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire);
-    bool botHop = false; int botWaypoint = 0, botDeaths = 0; float botStuckT = 0, botLogT = 0, botBlockedT = 0, botRouteT = 0; glm::vec3 botLastPos{0};
+    bool botHop = false; int botWaypoint = 0, botDeaths = 0; float botOverT = 0, botSkipFliersT = 0, botStuckT = 0, botLogT = 0, botBlockedT = 0, botRouteT = 0; glm::vec3 botLastPos{0};
 
     GLFWwindow* window = nullptr;
     VoxelWorld* world = nullptr;
@@ -225,6 +225,17 @@ private:
     int hexNow = -1, wildSerial = 0, travelChecks = 0, travelMet = 0;
     int hudTerrain = 0, hudDanger = 0; bool hudAbroad = false, hudTown = false, wasInTown = false;
     bool heroSafe = false;                 // the hero is inside the town walls: nothing notices or attacks them
+    // Adventuring sites (Sites.cpp): what the rolled rooms of the dungeon, the caves and the towers hold.
+    struct RoomState { bool entered = false, sprung = false, looted = false, fell = false; float roundT = 0; };
+    std::vector<RoomState> roomStates;
+    std::vector<int> spotRoom;             // the room an encounter spot belongs to, or -1
+    int siteNow = -1, roomNow = -1, crawlRound = 0, crawlChecks = 0, crawlMet = 0;
+    float crawlT = 0, siteCheckT = 0;
+    void initSites();
+    void updateSites(float dt);
+    int roomCreature(int spot, uint32_t hash, int& count);
+    void dressRoomActor(Actor& a, int spot, int k);
+    bool antimagic() const;                // the hero stands where no spell can be cast
     void updateAilments(float dt);
     Actor& spawnCreature(int kind, glm::vec3 p, int spot);
     bool heroSaves(int ability, int dc);

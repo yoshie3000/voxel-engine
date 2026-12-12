@@ -45,6 +45,7 @@ static std::string findShaderDir(const char* argv0) {
 int main(int argc, char** argv) {
     Options opt;
     if (!opt.parse(argc, argv)) return 0;
+    if (opt.sites) { worldgen::printSites(opt.seed); return 0; }
     if (!opt.map.empty()) {
         bool ok = worldgen::writeMap(opt.seed, opt.map);
         printf(ok ? "wrote %s\n" : "could not write %s\n", opt.map.c_str());
