@@ -648,7 +648,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
             goal = route[botWaypoint];
             auto flat = [&](int i) { return length(vec2(route[i].x - p.pos.x, route[i].z - p.pos.z)); };
             // a fight can carry the player past a waypoint (down a ledge, say): carry on from the nearer one
-            if (flat(botWaypoint) < (opt.botRoute == 1 || opt.botRoute == 3 ? 0.9f : 1.6f) || (opt.botRoute == 0 && botWaypoint + 1 < nRoute && flat(botWaypoint + 1) < flat(botWaypoint) && (route[botWaypoint + 1].y == route[0].y || std::fabs(route[botWaypoint + 1].y - p.pos.y) < 2.5f))) ++botWaypoint;   // not a point on the level below
+            if (flat(botWaypoint) < (opt.botRoute == 1 || opt.botRoute == 3 ? 0.9f : 1.6f) || (opt.botRoute == 0 && botWaypoint + 1 < nRoute && flat(botWaypoint + 1) < flat(botWaypoint) && (route[botWaypoint + 1].y == route[0].y || std::fabs(route[botWaypoint + 1].y - p.pos.y) < 1.0f))) ++botWaypoint;   // not a point on the level below
             if (botWaypoint < nRoute) goal = route[botWaypoint];
         } else goal = p.pos;
         vec3 d = goal - p.pos;
@@ -675,6 +675,15 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
             printf("[bot] rejoined the route at waypoint %d\n", botWaypoint - 1);
             botRouteT = 0;
         } else if (botRouteT > 4.f && botWaypoint + 1 < nRoute) { ++botWaypoint; botRouteT = 0; }   // this waypoint cannot be reached from here
+        if (getenv("VX_ROUTE") && !tgt && botRouteT > 1.4f && botRouteT < 2.1f) {
+            printf("[probe] at (%.2f %.2f %.2f) wp %d goal (%.1f %.1f %.1f)\n", p.pos.x, p.pos.y, p.pos.z, botWaypoint, goal.x, goal.y, goal.z);
+            vec3 dir = length(d) > 0.01f ? normalize(d) : vec3(1, 0, 0);
+            for (float t = 0.25f; t <= 3.01f; t += 0.25f) {
+                vec3 q = p.pos + dir * t; float g = -1; bool ok = groundHeight(*world, q + vec3(0, 1.0f, 0), 0.2f, 0.5f, 4.f, g);
+                ivec3 v = ivec3(floor((vec3(q.x, g + 0.2f, q.z)) * VOXELS_PER_METER));
+                printf("[probe]   %.2f m: ground %s %.2f blocked %d mat %d\n", t, ok ? "y" : "n", g, ok ? (int)bodyBlocked(*world, vec3(q.x, g, q.z), 0.3f, 1.8f) : -1, ok ? (int)world->get(v.x, v.y, v.z) : -1);
+            }
+        }
         botLastPos = p.pos; botStuckT = 0;
     }
     if (botHop && p.onGround) { jump = true; botHop = false; }
