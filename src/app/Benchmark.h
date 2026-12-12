@@ -42,6 +42,7 @@ public:
             wildAt[0] = 0.8f; wildAt[1] = 0.87f; wildAt[2] = 0.93f;
             duration *= 1.25f;
         }
+        if (getenv("VX_BENCH_DEBUG")) printf("[bench] routes %zu %zu %zu %zu wild %zu %zu %zu\n", pts.size(), castlePts.size(), southPts.size(), cityPts.size(), wild[0].size(), wild[1].size(), wild[2].size());
         for (auto& f : wildFrames) f.clear();
         cityFrames.clear(); routeNow = 0; skip = 0;
         t = 0; slow.clear(); frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear(); moorFrames.clear(); dungeonFrames.clear();
@@ -71,6 +72,7 @@ public:
         t += skip > 0 ? std::min(dt, 0.05f) : dt;
         float u = std::min(t / duration, 1.f);
         int ri = u < split ? 0 : (u < split2 ? 1 : (u < split3 ? 2 : (u < split4 ? 3 : (u < wildAt[1] ? 4 : (u < wildAt[2] ? 5 : 6)))));
+        if (split4 >= 1.f) ri = std::min(ri, 3);   // a land without the wild sections ends on the city route
         if (ri != routeNow) { routeNow = ri; skip = 4; }
         const std::vector<glm::vec3>& route = ri == 0 ? pts : (ri == 1 ? castlePts : (ri == 2 ? southPts : (ri == 3 ? cityPts : wild[ri - 4])));
         float ur = ri == 0 ? u / split : (ri == 1 ? (u - split) / (split2 - split) : (ri == 2 ? (u - split2) / (split3 - split2) : (ri == 3 ? (u - split3) / (split4 - split3)
