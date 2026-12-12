@@ -976,6 +976,7 @@ uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         // only, and a quarter of the foliage does it.
         const float inner = pr.mat == Mat::Ivy ? 0.76f : 0.42f;
         if (dist > edge || dist < edge * inner) return 0;
+        if (pr.mat == Mat::Ivy && d.y < -0.22f * pr.ra) return 0;          // and domes, open underneath
         float thr = pr.mat == Mat::Ivy ? mix(-0.35f, 0.25f, (dist / edge - inner) / (1.f - inner)) : mix(-0.35f, 0.25f, dist / edge);
         float n = perlin3(p.x * 0.16f + sp, p.y * 0.16f, p.z * 0.16f);
         if (n + 0.52f < thr) return 0;                    // the finer noise below cannot lift it over the threshold
@@ -1657,15 +1658,7 @@ void makePole(noise::Rng& rng, float x, float z, float h) {
     vec3 mid = base + vec3(0, H * 0.55f, 0) + lean * 0.5f, top = base + vec3(0, H, 0) + lean;
     addPrim(P_TRUNK, base, mid, r0, r0 * 0.75f, Mat::BarkDark, 0, s);
     addPrim(P_TRUNK, mid, top, r0 * 0.75f, r0 * 0.4f, Mat::BarkDark, 0, s + 1);
-    int nb = rng.irange(1, 2);
-    for (int i = 0; i < nb; ++i) {
-        float a = rng.f() * 6.2832f, f = rng.range(0.6f, 0.9f);
-        vec3 st = base + vec3(0, H * f, 0) + lean * f;
-        vec3 en = st + normalize(vec3(std::cos(a), 0.4f, std::sin(a))) * rng.range(0.7f, 1.2f) * VPM;
-        addPrim(P_TRUNK, st, en, r0 * 0.35f, 0.04f * VPM, Mat::BarkDark, 0, s + 20 + i);
-        addPrim(P_LEAVES, en, vec3(0), rng.range(0.6f, 0.9f) * VPM, 0, Mat::Leaf0, 0, s + 40 + i);
-    }
-    addPrim(P_LEAVES, top, vec3(0), rng.range(0.8f, 1.1f) * VPM, 0, Mat::Leaf0, 0, s + 60);
+    addPrim(P_LEAVES, top, vec3(0), rng.range(0.7f, 1.0f) * VPM, 0, Mat::Leaf0, 0, s + 60);
 }
 
 // A tree of the swamp: a short, thick trunk on arching roots that stand in the water, a low wide crown, and
@@ -2646,7 +2639,8 @@ void buildColumns(Gen& g, int threads) {
                         c.blade = (uint8_t)(2 + (int)(((hh >> 8) % 7) * tall) + (int)(5 * tall));
                         uint32_t fh = (hh >> 16) & 1023;
                         float fz = perlin2(mx * 0.3f + 50.f, mz * 0.3f);
-                        if (fh < 14 && fz > 0.1f) c.flower = fz > 0.35f ? Mat::FlowerYellow : ((fh & 1) ? Mat::FlowerRed : Mat::FlowerWhite);
+                        if (deepFloor) {}                                    // no flowers in the shade
+                        else if (fh < 14 && fz > 0.1f) c.flower = fz > 0.35f ? Mat::FlowerYellow : ((fh & 1) ? Mat::FlowerRed : Mat::FlowerWhite);
                         else if (fh < 22 && fz < -0.2f) c.flower = Mat::FlowerBlue;
                         if (c.flower) c.blade = (uint8_t)std::max<int>(c.blade, 9);
                         c.dry = perlin2(mx * 0.1f + 9.f, mz * 0.1f) > 0.35f;
