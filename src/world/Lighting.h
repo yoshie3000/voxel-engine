@@ -41,7 +41,7 @@ struct LightVolume {
 // light.bin: the baked light of the whole land.
 struct LightStore {
     glm::ivec3 bdim{0};
-    std::vector<uint64_t> table;          // per block: 0 = dark, 1 = open sky, otherwise the file offset of 64^3 texels
+    std::vector<uint64_t> table;          // per block: 0 = dark, 1 = open sky, otherwise the file offset of its 64^3 texels (packed)
     std::map<int, std::vector<uint8_t>> edited;   // blocks relit while playing
     FILE* f = nullptr;
     ~LightStore() { if (f) fclose(f); }
@@ -64,10 +64,22 @@ std::vector<LightRead> readLightBlocks(LightStore& store, const std::vector<glm:
 bool placeLightBlock(LightVolume& lv, const LightRead& r, std::vector<std::pair<glm::ivec3, glm::ivec3>>& boxes);
 
 // ---- baking (world generation) ----
+// How much light each cell lets through, held per column of blocks: the land is far too large to keep it all,
+// so a column is dropped again once the blocks around it are baked.
+struct TransField {
+    glm::ivec3 wc{0};                     // cells in the whole world
+    int bx = 0, bz = 0;
+    std::vector<std::vector<uint8_t>> col;
+    void init(glm::ivec3 worldCells) { wc = worldCells; bx = (wc.x + LIGHT_BLOCK - 1) / LIGHT_BLOCK; bz = (wc.z + LIGHT_BLOCK - 1) / LIGHT_BLOCK; col.assign((size_t)bx * bz, {}); }
+    std::vector<uint8_t>& column(int cx, int cz) { auto& c = col[(size_t)cz * bx + cx]; if (c.empty()) c.assign((size_t)LIGHT_BLOCK * LIGHT_BLOCK * wc.y, 255); return c; }
+    void drop(int cx, int cz) { std::vector<uint8_t>().swap(col[(size_t)cz * bx + cx]); }
+    static size_t at(int x, int y, int z, int wy) { return (size_t)(x & (LIGHT_BLOCK - 1)) + (size_t)LIGHT_BLOCK * ((size_t)y + (size_t)wy * (z & (LIGHT_BLOCK - 1))); }
+    uint8_t get(int x, int y, int z) const { const auto& c = col[(size_t)(z / LIGHT_BLOCK) * bx + x / LIGHT_BLOCK]; return c.empty() ? 255 : c[at(x, y, z, wc.y)]; }
+};
 // Transmittance of the cells of a box (cells, c1 exclusive) from the voxels currently in the world.
-void fillTransmittance(const VoxelWorld& w, glm::ivec3 c0, glm::ivec3 c1, std::vector<uint8_t>& T, glm::ivec3 worldCells, int threads);
-// Bakes one block from the transmittance of the whole land. Returns its kind (see LightStore::put).
-int bakeLightBlock(const std::vector<uint8_t>& T, glm::ivec3 worldCells, const std::vector<LightSource>& lights, glm::ivec3 block, std::vector<uint8_t>& out);
+void fillTransmittance(const VoxelWorld& w, glm::ivec3 c0, glm::ivec3 c1, TransField& T, int threads);
+// Bakes one block from the transmittance around it. Returns its kind (see LightStore::put).
+int bakeLightBlock(const TransField& T, const std::vector<LightSource>& lights, glm::ivec3 block, std::vector<uint8_t>& out);
 
 // ---- relighting while playing ----
 struct LightPatch { glm::ivec3 c0{0}, c1{0}; std::vector<uint8_t> rgba; };   // cells, c1 exclusive

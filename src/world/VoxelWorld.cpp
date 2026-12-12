@@ -60,6 +60,7 @@ void VoxelWorld::init(glm::ivec3 d, size_t brickCapacity, size_t fineCap, size_t
     fineStart = (uint32_t)(brickCap - fineCap);
     pages.alloc(pageCap * 512);
     pagesUsed = 1;
+    pageHoles.clear();
     pageCell.assign(pageCap, 0u);
     bricks.alloc(brickCap * 512);
     masks.alloc(brickCap * MASK_WORDS);
@@ -76,11 +77,19 @@ bool VoxelWorld::solid(int x, int y, int z) const { return matSolid(get(x, y, z)
 
 uint32_t VoxelWorld::addPage(const uint32_t* entries, uint32_t cell) {
     std::lock_guard<std::mutex> lk(allocMutex);
-    if (pagesUsed >= pageCap) return 0;
-    uint32_t idx = (uint32_t)pagesUsed++;
+    uint32_t idx;
+    if (!pageHoles.empty()) { idx = pageHoles.back(); pageHoles.pop_back(); }
+    else if (pagesUsed >= pageCap) return 0;
+    else idx = (uint32_t)pagesUsed++;
     memcpy(&pages[(size_t)idx * 512], entries, 512 * 4);
     pageCell[idx] = cell;
     return idx;
+}
+void VoxelWorld::freePage(uint32_t page) {
+    if (page == 0 || page >= pagesUsed) return;
+    std::lock_guard<std::mutex> lk(allocMutex);
+    pageCell[page] = 0;
+    pageHoles.push_back(page);
 }
 uint32_t VoxelWorld::addBrick(const uint8_t* data, bool fine) {
     uint32_t idx;
@@ -129,7 +138,8 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
         c = addPage(fill, (uint32_t)ci);
         if (!c) return;
         coarse[ci] = c;
-        coarseDirty = true;
+        dirtyCoarse.push_back((uint32_t)ci);
+        dirtyPages.push_back(c);
         structureGrew = true;
         if (wasEmpty && distancesValid) onCoarseFilled(x >> 6, y >> 6, z >> 6);
     }
@@ -228,16 +238,15 @@ void VoxelWorld::onCoarseFilled(int cx, int cy, int cz) {
                 uint32_t& e = coarse[coarseIndex(x, y, z)];
                 if ((e & 0xC0000000u) != EMPTY_BIT) continue;
                 uint32_t d = (uint32_t)std::max(std::abs(x - cx), std::max(std::abs(y - cy), std::abs(z - cz)));
-                if ((e & 0xFFu) > d) e = (e & ~0xFFu) | d;
+                if ((e & 0xFFu) > d) { e = (e & ~0xFFu) | d; dirtyCoarse.push_back((uint32_t)coarseIndex(x, y, z)); }
             }
     for (int z = std::max(cz - 15, 0); z <= std::min(cz + 15, cdim.z - 1); ++z)
         for (int x = std::max(cx - 15, 0); x <= std::min(cx + 15, cdim.x - 1); ++x) {
             uint32_t& e = coarse[coarseIndex(x, cy, z)];
             if ((e & 0xC0000000u) != EMPTY_BIT) continue;
             uint32_t d = (uint32_t)std::max(std::abs(x - cx), std::abs(z - cz));
-            if (((e >> 8) & 15u) > d) e = (e & ~0xF00u) | (d << 8);
+            if (((e >> 8) & 15u) > d) { e = (e & ~0xF00u) | (d << 8); dirtyCoarse.push_back((uint32_t)coarseIndex(x, cy, z)); }
         }
-    coarseDirty = true;
 }
 
 // Chebyshev distance transform of a binary grid (0 where occupied), capped at 8.
@@ -315,19 +324,20 @@ void VoxelWorld::compactRegion(glm::ivec3 mn, glm::ivec3 mx) {
 void VoxelWorld::computeCoarseDistances(int threads) {
     if (threads <= 0) threads = std::max(1u, std::thread::hardware_concurrency());
     std::vector<uint8_t> d(coarse.size());
-    for (size_t i = 0; i < coarse.size(); ++i) d[i] = entryEmpty(coarse[i]) ? 8 : 0;
+    // a cell that is nothing in its distant form (see WorldStream.h) still counts as occupied: it may hold a page later
+    for (size_t i = 0; i < coarse.size(); ++i) d[i] = entryOccupied(coarse[i]) ? 0 : 8;
     std::vector<uint8_t> flat(coarse.size());
-    for (size_t i = 0; i < coarse.size(); ++i) flat[i] = entryEmpty(coarse[i]) ? 15 : 0;
+    for (size_t i = 0; i < coarse.size(); ++i) flat[i] = entryOccupied(coarse[i]) ? 0 : 15;
     chebyshev(d, cdim, threads);
     chebyshev(flat, cdim, threads, true);
     // low byte: empty cube around the cell; bits 8-11: empty square within the cell's own layer, which is
     // what a ray skimming over the ground or the treetops can use
-    for (size_t i = 0; i < coarse.size(); ++i) if (entryEmpty(coarse[i])) coarse[i] = EMPTY_BIT | d[i] | ((uint32_t)flat[i] << 8);
+    for (size_t i = 0; i < coarse.size(); ++i) if (!entryOccupied(coarse[i])) coarse[i] = EMPTY_BIT | d[i] | ((uint32_t)flat[i] << 8);
 }
 
 // Brick level, on the global brick grid so leaps may cross page boundaries. The box gets a margin of 16 bricks
 // of context, which is as far as a stored distance can reach.
-void VoxelWorld::computeBrickDistances(glm::ivec3 c0, glm::ivec3 c1) {
+void VoxelWorld::computeBrickDistances(glm::ivec3 c0, glm::ivec3 c1, int threads) {
     bool any = false;                 // nothing to do where no cell has a page
     for (int cz = c0.z; cz < c1.z && !any; ++cz) for (int cy = c0.y; cy < c1.y && !any; ++cy) for (int cx = c0.x; cx < c1.x; ++cx) {
         uint32_t c = coarse[coarseIndex(cx, cy, cz)];
@@ -350,8 +360,8 @@ void VoxelWorld::computeBrickDistances(glm::ivec3 c0, glm::ivec3 c1) {
     }
     std::vector<uint8_t> flat(d.size());
     for (size_t i = 0; i < d.size(); ++i) flat[i] = d[i] ? 15 : 0;
-    chebyshev(d, n, 1);
-    chebyshev(flat, n, 1, true);
+    chebyshev(d, n, threads);
+    chebyshev(flat, n, threads, true);
     for (int cz = c0.z; cz < c1.z; ++cz) for (int cy = c0.y; cy < c1.y; ++cy) for (int cx = c0.x; cx < c1.x; ++cx) {
         uint32_t c = coarse[coarseIndex(cx, cy, cz)];
         if (entryEmpty(c) || (c & SOLID_BIT)) continue;
