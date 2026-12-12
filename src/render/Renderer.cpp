@@ -208,7 +208,7 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     makeTbo(coarseBuf, coarseTex, world.coarse.size() * 4, world.coarse.data());
     pageCapacity = world.pageCap;
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
-    glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pagesUsed * 512 * 4), world.pages.data());
+    if (world.pagesUsed > 1) glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pagesUsed * 512 * 4), world.pages.data());
     createBrickBuffers(world, world.brickCap);
     makeTbo(maskBuf, maskTex, brickCapacity * 8, nullptr, GL_RG32UI);
     fineStart = world.fineStart; fineCount = (uint32_t)world.fineCount() - 1;
@@ -219,8 +219,8 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
 
 void Renderer::syncWorldEdits(VoxelWorld& world) {
     if (skipWorldUploads) { world.clearDirty(); return; }
-    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.uploadRuns.empty()) return;
-    noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
+    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.dirtyCoarse.empty() && world.uploadRuns.empty()) return;
+    noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + world.dirtyCoarse.size() * 4 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
     // whole runs of bricks from regions that are loading
     for (auto run : world.uploadRuns) {
@@ -229,16 +229,16 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         for (uint32_t at = b; at < b + n;) {                     // a run may cross from one brick buffer into the next
             int bi = (int)(at >> brickShift);
             uint32_t local = at & (uint32_t)(bricksPerBuf - 1), cnt = (uint32_t)std::min<size_t>(b + n - at, bricksPerBuf - local);
-            glBindBuffer(GL_TEXTURE_BUFFER, brickBuf[bi]);
-            glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)local * 512), (GLsizeiptr)((size_t)cnt * 512), &world.bricks[(size_t)at * 512]);
+            upBuf = brickBuf[bi];
+            put((GLintptr)((size_t)local * 512), (GLsizeiptr)((size_t)cnt * 512), &world.bricks[(size_t)at * 512]);
             at += cnt;
         }
-        glBindBuffer(GL_TEXTURE_BUFFER, maskBuf);
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)b * 8), (GLsizeiptr)((size_t)n * 8), &world.masks[(size_t)b * 2]);
+        upBuf = maskBuf;
+        put((GLintptr)((size_t)b * 8), (GLsizeiptr)((size_t)n * 8), &world.masks[(size_t)b * 2]);
         if (b + n > world.fineStart) {
             uint32_t f0 = world.fineOf(std::max(b, world.fineStart)), f1 = world.fineOf(b + n - 1);
-            glBindBuffer(GL_TEXTURE_BUFFER, fineBuf);
-            glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)f0 * VoxelWorld::FINE_WORDS * 4), (GLsizeiptr)((size_t)(f1 - f0 + 1) * VoxelWorld::FINE_WORDS * 4), &world.fineBits[(size_t)f0 * VoxelWorld::FINE_WORDS]);
+            upBuf = fineBuf;
+            put((GLintptr)((size_t)f0 * VoxelWorld::FINE_WORDS * 4), (GLsizeiptr)((size_t)(f1 - f0 + 1) * VoxelWorld::FINE_WORDS * 4), &world.fineBits[(size_t)f0 * VoxelWorld::FINE_WORDS]);
         }
     }
     uniq(world.dirtyBricks);
@@ -253,38 +253,58 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         while (j + 1 < db.size() && db[j + 1] - db[j] <= 16 && (db[j + 1] >> brickShift) == (db[i] >> brickShift)) ++j;
         int bi = (int)(db[i] >> brickShift);
         size_t local = db[i] & (bricksPerBuf - 1), count = db[j] - db[i] + 1;
-        glBindBuffer(GL_TEXTURE_BUFFER, brickBuf[bi]);
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)(local * 512), (GLsizeiptr)(count * 512), &world.bricks[(size_t)db[i] * 512]);
+        upBuf = brickBuf[bi];
+        put((GLintptr)(local * 512), (GLsizeiptr)(count * 512), &world.bricks[(size_t)db[i] * 512]);
         i = j + 1;
     }
-    glBindBuffer(GL_TEXTURE_BUFFER, maskBuf);
+    upBuf = maskBuf;
     for (size_t i = 0; i < db.size();) {
         size_t j = i;
         while (j + 1 < db.size() && db[j + 1] - db[j] <= 256) ++j;
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)db[i] * 8), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 8), &world.masks[(size_t)db[i] * 2]);
+        put((GLintptr)((size_t)db[i] * 8), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 8), &world.masks[(size_t)db[i] * 2]);
         i = j + 1;
     }
     if (!world.dirtyFine.empty()) {
         uniq(world.dirtyFine);
-        glBindBuffer(GL_TEXTURE_BUFFER, fineBuf);
+        upBuf = fineBuf;
         for (uint32_t f : world.dirtyFine)
             if ((size_t)(f + 1) * VoxelWorld::FINE_WORDS <= world.fineBits.size())
-                glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)f * VoxelWorld::FINE_WORDS * 4), VoxelWorld::FINE_WORDS * 4, &world.fineBits[(size_t)f * VoxelWorld::FINE_WORDS]);
+                put((GLintptr)((size_t)f * VoxelWorld::FINE_WORDS * 4), VoxelWorld::FINE_WORDS * 4, &world.fineBits[(size_t)f * VoxelWorld::FINE_WORDS]);
     }
-    glBindBuffer(GL_TEXTURE_BUFFER, pageBuf);
+    upBuf = pageBuf;
     const std::vector<uint32_t>& dp = world.dirtyPages;
     for (size_t i = 0; i < dp.size();) {
         size_t j = i;
         while (j + 1 < dp.size() && dp[j + 1] - dp[j] <= 2) ++j;
         if (dp[j] < pageCapacity)
-            glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)dp[i] * 2048), (GLsizeiptr)((size_t)(dp[j] - dp[i] + 1) * 2048), &world.pages[(size_t)dp[i] * 512]);
+            put((GLintptr)((size_t)dp[i] * 2048), (GLsizeiptr)((size_t)(dp[j] - dp[i] + 1) * 2048), &world.pages[(size_t)dp[i] * 512]);
         i = j + 1;
     }
     if (world.coarseDirty) {
         glBindBuffer(GL_TEXTURE_BUFFER, coarseBuf);
         glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.coarse.size() * 4), world.coarse.data());
+    } else if (!world.dirtyCoarse.empty()) {
+        // Single cells, sent in runs along x. Rows are not joined: on the island a row of the grid is 4 KB, and
+        // joining them made megabytes of upload out of one region giving up its pages.
+        uniq(world.dirtyCoarse);
+        upBuf = coarseBuf;
+        const std::vector<uint32_t>& dc = world.dirtyCoarse;
+        const uint32_t gap = 256u;
+        for (size_t i = 0; i < dc.size();) {
+            size_t j = i;
+            while (j + 1 < dc.size() && dc[j + 1] - dc[j] <= gap) ++j;
+            if (dc[j] < world.coarse.size())
+                put((GLintptr)((size_t)dc[i] * 4), (GLsizeiptr)((size_t)(dc[j] - dc[i] + 1) * 4), &world.coarse[dc[i]]);
+            i = j + 1;
+        }
     }
     world.clearDirty();
+}
+
+void Renderer::put(size_t dst, size_t n, const void* data) {
+    if (!n) return;
+    glBindBuffer(GL_TEXTURE_BUFFER, upBuf);
+    glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)dst, (GLsizeiptr)n, data);
 }
 
 void Renderer::uploadLightVolume(const LightVolume& lv) {
@@ -475,6 +495,9 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     if (no) glUniform4fv(U(prog, "uOccluders"), no, value_ptr(oc[0]));
     glUniform1i(U(prog, "uFlags"), (p.shadowMode ? 1 : 0) | (p.aoMode ? 2 : 0) | (p.aoMode == 2 ? 16 : 0) | ((p.shadowMode == 1 || p.shadowMode == 2) ? 4 : 0) | (p.shadowMode == 2 ? 8 : 0));
     glUniform1f(U(prog, "uTime"), p.time);
+    glUniform1f(U(prog, "uSeaY"), p.seaY * VOXELS_PER_METER);
+    glUniform1f(U(prog, "uViewDist"), p.viewDist * VOXELS_PER_METER);
+    glUniform1i(U(prog, "uSeaMat"), (int)Mat::Water0);
     glUniform1i(U(prog, "uVariant"), p.variant);
     // a cell of two voxels covers one pixel where distance * (2 tan(fov/2) / rows) equals two voxels
     glUniform1f(U(prog, "uFarCells"), 2.0f * (float)renderH * p.proj[1][1] * 0.5f);

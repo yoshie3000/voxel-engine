@@ -2,9 +2,11 @@
 #include "game/Stats.h"
 #include "game/Bestiary.h"
 #include "game/Travel.h"
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <vector>
 using namespace rpg;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAILED line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
@@ -147,17 +149,69 @@ int main() {
         CHECK(burnLights(p, l, 3601.f) == LE_REFILLED && l.lanternLit && p.count(IT_OIL) == 0);
         CHECK(burnLights(p, l, 3601.f) == LE_OIL_SPENT && !l.lanternLit);
     }
+    // the backpack's grid: a square to a slot, mail two in a row and plate three, nothing on top of anything
+    {
+        auto sound = [&](const Pack& p) {
+            std::vector<int> seen(p.cap, 0);
+            for (auto& st : p.items) {
+                CHECK(st.cell >= 0 && st.cell + Pack::width(st.item) <= p.cap && st.cell / kGridCols == (st.cell + Pack::width(st.item) - 1) / kGridCols);
+                CHECK(st.count >= 1 && st.count <= item(st.item).perSlot);
+                for (int c = st.cell; c >= 0 && c < st.cell + Pack::width(st.item) && c < p.cap; ++c) CHECK(seen[c]++ == 0);
+            }
+        };
+        for (int c = 0; c < CLASS_COUNT; ++c) for (int str = 3; str <= 18; ++str) {
+            Pack q; startingGear(q, c, str, 53);
+            CHECK(q.cap == Pack::capacity(str));
+            sound(q);
+            int squares = 0; for (auto& st : q.items) squares += Pack::width(st.item);
+            CHECK(squares == q.used(0));                                    // squares filled are the gear slots filled
+        }
+        Pack p; p.arrange(10);
+        p.add(IT_ARROWS, 45); CHECK(p.items.size() == 3 && p.used(0) == 3 && p.count(IT_ARROWS) == 45); sound(p);
+        p.remove(IT_ARROWS, 7); CHECK(p.items.size() == 2 && p.count(IT_ARROWS) == 38 && p.used(0) == 2);
+        p.add(IT_PLATE, 1); CHECK(p.items.back().cell == 2 && p.at(4) == (int)p.items.size() - 1); sound(p);
+        CHECK(!p.canPlace(IT_PLATE, 3) && !p.canPlace(IT_MAIL, 4) && p.canPlace(IT_MAIL, 5) && !p.canPlace(IT_MAIL, 9) && !p.canPlace(IT_TORCH, 10));
+        const int plate = (int)p.items.size() - 1;
+        CHECK(p.canMove(plate, 3) == Pack::MV_NONE && p.canMove(plate, 7) == Pack::MV_MOVE && p.canMove(plate, 1) == Pack::MV_NONE);
+        CHECK(p.move(plate, 6) == Pack::MV_MOVE && p.items[plate].cell == 6 && p.at(8) == plate && p.at(2) < 0); sound(p);
+        // a stack dropped on another of its kind tops it up; on something else of the same size they change places
+        p.items[0].count = 20; p.items[1].count = 18; CHECK(p.items[1].item == IT_ARROWS);
+        p.add(IT_ARROWS, 5); CHECK(p.items.size() == 4 && p.items[1].count == 20 && p.items[3].count == 3);
+        p.remove(IT_ARROWS, 20); p.add(IT_TORCH, 1); sound(p);
+        {
+            int ar = -1, full = -1, torch = -1;
+            for (int i = 0; i < (int)p.items.size(); ++i) { if (p.items[i].item == IT_TORCH) torch = i; else if (p.items[i].item == IT_ARROWS) (p.items[i].count < 20 ? ar : full) = i; }
+            CHECK(ar >= 0 && full >= 0 && torch >= 0 && p.items[ar].count == 3);
+            const int tc = p.items[torch].cell, fc = p.items[full].cell;
+            CHECK(p.canMove(torch, fc) == Pack::MV_SWAP && p.move(torch, fc) == Pack::MV_SWAP && p.items[torch].cell == fc && p.items[full].cell == tc);
+            CHECK(p.canMove(full, p.items[ar].cell) == Pack::MV_MERGE);
+            const int n = p.count(IT_ARROWS), used = p.used(0);
+            CHECK(p.move(full, p.items[ar].cell) == Pack::MV_MERGE && p.count(IT_ARROWS) == n && p.used(0) == used); sound(p);
+            CHECK(p.canMove(torch, plate >= 0 ? 6 : 0) == Pack::MV_NONE);       // a torch does not change places with plate
+        }
+        CHECK(p.canAddAt(IT_RATIONS, 2, 0) == (p.at(0) < 0) && !p.canAddAt(IT_TORCH, 1, 7) && !p.canAddAt(IT_RATIONS, 4, 9));
+        // when the gaps are too small for what the slots allow, everything is laid out afresh
+        Pack g; g.arrange(10);
+        g.addAt(IT_TORCH, 1, 1); g.addAt(IT_TORCH, 1, 3); g.addAt(IT_TORCH, 1, 6); g.addAt(IT_TORCH, 1, 8);
+        CHECK(g.freeCell(IT_PLATE) < 0 && g.fits(IT_PLATE, 1, 0, 10));
+        g.add(IT_PLATE, 1); CHECK(g.items.back().cell < 0);
+        g.arrange(10); sound(g); CHECK(g.used(0) == 7);
+        // more Strength, more squares; the purse fills the last free ones
+        g.arrange(12); sound(g); CHECK(g.cap == 12 && g.canPlace(IT_MAIL, 10));
+        CHECK(g.coinCells(100).empty() && g.coinCells(250) == std::vector<int>({ 11, 10 }) && g.coinCells(900).size() == 5);
+    }
     // the save file keeps the purse and the pack
     {
         Party a; a.create(rng);
         a.sheet[2].silver = 7; a.sheet[2].pack.addValuable("EMERALD RING", 40); a.sheet[2].pack.remove(IT_TORCH, 1);
+        { Pack& pk = a.sheet[0].pack; int free = -1; for (int c = pk.cap - 1; c >= 0 && free < 0; --c) if (pk.at(c) < 0) free = c; if (free >= 0) pk.move(0, free); }    // not where it would be laid by itself
         CHECK(a.save("gear_test.sav"));
         Party b; CHECK(b.load("gear_test.sav"));
         for (int c = 0; c < CLASS_COUNT; ++c) {
             CHECK(a.sheet[c].gold == b.sheet[c].gold && a.sheet[c].silver == b.sheet[c].silver && a.sheet[c].pack.items.size() == b.sheet[c].pack.items.size());
             for (size_t i = 0; i < a.sheet[c].pack.items.size() && i < b.sheet[c].pack.items.size(); ++i) {
                 const Stack& x = a.sheet[c].pack.items[i]; const Stack& y = b.sheet[c].pack.items[i];
-                CHECK(x.item == y.item && x.count == y.count && x.gp == y.gp && x.name == y.name);
+                CHECK(x.item == y.item && x.count == y.count && x.gp == y.gp && x.name == y.name && x.cell == y.cell && x.cell >= 0);
             }
         }
         remove("gear_test.sav");
@@ -244,6 +298,79 @@ int main() {
     }
     remove(path);
     Party none; CHECK(!none.load("no_such_file.sav"));
+
+    // a hero may set out at any of the first five levels: what the level brings is what play would have brought
+    for (int trial = 0; trial < 400; ++trial)
+        for (int c = 0; c < CLASS_COUNT; ++c)
+            for (int lv = 1; lv <= kMaxStart; ++lv) {
+                Sheet s; s.create(c, rng, lv);
+                CHECK(s.level == lv && s.startLevel == lv && s.xp == 0 && s.untouched());
+                // hit points: the first level's, and one hit die for each level after it
+                int first = s.hitDie() + kStartHp + modifier(s.rolled[CON]);
+                if (first < 1) first = 1;
+                Sheet t = s; t.chooseForMe();
+                int con = t.mod(CON) - modifier(s.rolled[CON]);
+                CHECK(t.maxHp >= std::max(1, first + con) + (lv - 1) && t.maxHp <= std::max(1, first + con) + (lv - 1) * t.hitDie() + (first + con < 1 ? 1 - first - con : 0));
+                CHECK((int)(t.talents.size()) >= (lv + 1) / 2);            // levels 1, 3, 5
+                for (int tier = 1; tier <= kSpellTiers; ++tier) {
+                    int most = 0;
+                    for (int i = 0; i < SPELL_COUNT; ++i) if (i != SP_TURN_UNDEAD && spell(i).tier == tier && (spell(i).classes >> c & 1)) ++most;
+                    int have = t.knownInTier(tier) - t.extraSpells[tier - 1];
+                    CHECK(t.caster() ? have == std::min(spellsKnownAt(c, lv, tier), most - t.extraSpells[tier - 1]) : have == 0);
+                }
+                CHECK(s.attackMod(ACT_MELEE) >= modifier(s.score[STR]) + (c == FIGHTER ? 1 + lv / 2 : 0));
+                // the same rolls begun again at another level
+                Sheet u = s; u.restart(1 + (lv % kMaxStart), rng);
+                CHECK(u.level == 1 + (lv % kMaxStart) && u.cls == c && u.untouched());
+                for (int a = 0; a < ABILITY_COUNT; ++a) CHECK(u.rolled[a] == s.rolled[a]);
+                // experience ends the choice
+                s.addXp(1, rng); CHECK(!s.untouched());
+            }
+    {   // the starting level and the rolls come back from the save file; an old file without them is a level 1 start
+        Party a; a.sheet[0].create(0, rng, 4); a.sheet[1].create(1, rng, 5); a.sheet[2].create(2, rng, 1); a.sheet[3].create(3, rng, 3);
+        a.sheet[2].fasting = 50.5f;
+        CHECK(a.save(path));
+        Party b; CHECK(b.load(path));
+        for (int c = 0; c < CLASS_COUNT; ++c) {
+            CHECK(b.sheet[c].startLevel == a.sheet[c].startLevel && b.sheet[c].level == a.sheet[c].level && b.sheet[c].untouched());
+            for (int i = 0; i < ABILITY_COUNT; ++i) CHECK(b.sheet[c].rolled[i] == a.sheet[c].rolled[i]);
+        }
+        CHECK(b.sheet[2].fasting > 50.f && b.sheet[2].fasting < 51.f);
+        remove(path);
+    }
+    {   // hunger: three days do no harm, then a point of Constitution a day, and a rest gives them back
+        Sheet s; s.create(FIGHTER, rng); s.chooseForMe();
+        const int con = s.score[CON], hp = s.maxHp;
+        CHECK(s.hunger(95.f) == 0 && s.score[CON] == con);
+        CHECK(s.hunger(1.f) == 1 && s.score[CON] == con - 1 && s.starved == 1);
+        CHECK(s.hunger(48.f) == 2 && s.score[CON] == con - 3);
+        CHECK(s.maxHp == std::max(1, hp + modifier(con - 3) - modifier(con)));
+        s.eat(); CHECK(s.fasting == 0 && s.hunger(71.f) == 0);
+        s.recover(); CHECK(s.score[CON] == con && s.starved == 0 && (s.maxHp == hp || hp + modifier(con - 3) - modifier(con) < 1));
+        int total = 0; for (int d = 0; d < 40 && !s.starvedToDeath(); ++d) total += s.hunger(24.f);
+        CHECK(s.starvedToDeath() && total == con);
+    }
+    {   // a rest: eight hours, checked every 3, 2 or 1 hours by the danger of the place; safe ground is never checked
+        int broken[4] = { 0, 0, 0, 0 };
+        const int N = 20000;
+        for (int danger = 0; danger < 4; ++danger)
+            for (int i = 0; i < N; ++i) {
+                Rest r; r.begin(8.f);
+                float total = 0; bool met = false;
+                for (int step = 0; step < 2000 && r.under() && !met; ++step) { float slept; met = r.sleep(0.03f, checkHours(danger), rng, slept); total += slept; }
+                if (met) { ++broken[danger]; CHECK(r.under() && total >= checkHours(danger) - 0.01f && total < 7.99f); }
+                else CHECK(!r.under() && total > 7.99f && total < 8.01f);
+                if (met && i < 50) {     // the hours that are left can be slept afterwards
+                    float more = 0; for (int step = 0; step < 4000 && r.under(); ++step) { float slept; r.sleep(0.03f, 0, rng, slept); more += slept; }
+                    CHECK(total + more > 7.99f && total + more < 8.01f);
+                }
+            }
+        // checks at hours 3 and 6; 2, 4 and 6; 1 to 7: one chance in six each
+        CHECK(broken[DG_SAFE] == 0);
+        CHECK(std::abs(broken[DG_UNSAFE] / (double)N - (1 - 25.0 / 36)) < 0.02);
+        CHECK(std::abs(broken[DG_RISKY] / (double)N - (1 - 125.0 / 216)) < 0.02);
+        CHECK(std::abs(broken[DG_DEADLY] / (double)N - 0.7209) < 0.02);
+    }
     printf(fails ? "%d checks FAILED\n" : "all stats checks passed\n", fails);
     return fails ? 1 : 0;
 }

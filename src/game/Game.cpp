@@ -26,6 +26,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     initCreatures();
     initStats();
     initGear();
+    initCamp();
     setHero(o.hero >= 0 ? o.hero : HERO_KNIGHT);
     choosing = o.choose || (o.hero < 0 && !o.benchmark && o.screenshot.empty() && !o.bot && !o.chop && !o.gallery && !o.fly && !o.hasCam);
     {
@@ -124,6 +125,7 @@ void Game::setHero(int h) {
     endFocus();
     { Magic fresh; fresh.lightT = magic.lightPlaced ? magic.lightT : 0; fresh.lightPlaced = magic.lightPlaced; fresh.lightPos = magic.lightPos; fresh.lightRange = magic.lightRange; magic = fresh; }     // spells end with the change; a light left on a wall stays
     lights = rpg::Lights(); inDark = false; packOpen = false;
+    camp = Camp();
     buildBar();
 }
 
@@ -328,6 +330,21 @@ void Game::carve(vec3 pos) {
     destruction.checkAround(pos, (float)rv);
 }
 
+// Nobody on foot can cross deep water: the sea and the middle of the great lakes. A ford, a moat or a river
+// can be waded (up to about chest height). `p` is where the feet would be; the bed may lie lower still.
+static bool tooDeep(const VoxelWorld& w, vec3 p) {
+    const int kDeep = 56;        // 1.4 m
+    ivec3 v = ivec3(floor(p * VOXELS_PER_METER));
+    if (!matWater(w.get(v.x, v.y + 12, v.z))) return false;          // not even knee-deep here
+    if (matWater(w.get(v.x, v.y + kDeep, v.z))) return true;
+    for (int d = 1; d <= kDeep; ++d) {                               // the bed drops away: how far below the surface is it?
+        uint8_t m = w.get(v.x, v.y - d, v.z);
+        if (m && !matWater(m)) return false;
+        if (matWater(w.get(v.x, v.y - d + kDeep, v.z))) return true;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 void Game::moveActor(Actor& a, float dt) {
     const ActorDef& def = defs[a.kind];
@@ -352,6 +369,7 @@ void Game::moveActor(Actor& a, float dt) {
                 if (o2 > overlap) { if (axis == 0) a.vel.x *= 0.5f; else a.vel.z *= 0.5f; continue; }
                 overlap = o2; wedged = o2 > 0;
             } else if (bodyBlocked(*world, np, def.radius, def.height)) { if (axis == 0) a.vel.x *= 0.5f; else a.vel.z *= 0.5f; continue; }
+            if (!def.flying && !def.swims && tooDeep(*world, np) && !tooDeep(*world, a.pos)) { if (axis == 0) a.vel.x = 0; else a.vel.z = 0; continue; }
             a.pos = np;
         }
     }
@@ -398,6 +416,12 @@ void Game::updatePlayer(float dt) {
         p.vel.x *= 0.9f; p.vel.z *= 0.9f;
         moveActor(p, dt);
         if (keyPressed(GLFW_KEY_R) || (opt.bot && p.deathT > 3.f)) { vec3 at = p.pos; respawnPlayer(); if (opt.bot) { player.pos = at; player.visualY = at.y; ++botDeaths; } message.clear(); messageT = 0; }
+        prevLmb = lmb; prevRmb = rmb;
+        return;
+    }
+    if (camp.asleep || camp.lie > 0.5f) {              // asleep, or getting up
+        p.vel.x = 0; p.vel.z = 0; p.attackT = -1; p.draw = 0;
+        moveActor(p, dt);
         prevLmb = lmb; prevRmb = rmb;
         return;
     }
@@ -980,12 +1004,13 @@ void Game::updateCamera(float dt) {
     }
     // over-the-shoulder follow camera
     bool aiming = player.draw > 0;
-    float wantDist = aiming ? 1.6f : 2.9f, wantFov = aiming ? 46.f : 62.f;
+    const float lieK = ease(camp.lie);        // over a sleeper the camera draws back and looks down at the camp
+    float wantDist = (aiming ? 1.6f : 2.9f) + 1.8f * lieK, wantFov = aiming ? 46.f : 62.f;
     fov += (wantFov - fov) * std::min(1.f, dt * 9.f);
-    vec3 f = dirFrom(camYaw, camPitch);
+    vec3 f = dirFrom(camYaw, mix(camPitch, std::min(camPitch, -0.55f), lieK));
     vec3 rt = normalize(cross(f, UP));
-    vec3 pivot = vec3(player.pos.x, player.visualY, player.pos.z) + vec3(0, 1.55f, 0);
-    vec3 shoulder = pivot + rt * (aiming ? 0.62f : 0.5f);
+    vec3 pivot = vec3(player.pos.x, player.visualY, player.pos.z) + vec3(0, mix(1.55f, 0.8f, lieK), 0) - yawDir(player.yaw) * (0.8f * lieK);
+    vec3 shoulder = pivot + rt * ((aiming ? 0.62f : 0.5f) * (1.f - lieK));
     // keep the shoulder offset out of walls
     RayHit hs = world->raycast(pivot, shoulder - pivot, distance(pivot, shoulder) + 0.2f, true);
     if (hs.hit) shoulder = pivot + normalize(shoulder - pivot) * std::max(0.f, hs.t - 0.2f);
@@ -1001,10 +1026,11 @@ void Game::update(float dt) {
     const double hT0 = glfwGetTime();
     time += dt;
     if (keyPressed(GLFW_KEY_ESCAPE)) {
-        if (mouseCaptured) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); mouseCaptured = false; }
+        if (packOpen) setPack(false);
+        else if (mouseCaptured) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); mouseCaptured = false; }
         else glfwSetWindowShouldClose(window, GLFW_TRUE);
     }
-    if (!mouseCaptured && !overrideCam && opt.screenshot.empty() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
+    if (!mouseCaptured && !packOpen && !overrideCam && opt.screenshot.empty() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED); mouseCaptured = true; haveMouse = false; prevLmb = true;
     }
     if (keyPressed(GLFW_KEY_TAB)) { flyMode = !flyMode; if (flyMode) { flyCam.pos = camPos; flyCam.yaw = camYaw; flyCam.pitch = camPitch; } }
@@ -1020,11 +1046,27 @@ void Game::update(float dt) {
         if (keyPressed(GLFW_KEY_RIGHT) || keyPressed(GLFW_KEY_D)) sel = (sel + 1) % HERO_COUNT;
         for (int k = 0; k < HERO_COUNT; ++k) if (keyPressed(GLFW_KEY_1 + k)) sel = k;
         if (sel != hero) { setHero(sel); chooseT = 0; }
-        if (keyPressed(GLFW_KEY_R) && sheet().untouched()) { sheet().create(hero, dice); setHero(hero); saveHeroes(); }   // roll the abilities again
+        // The level the hero sets out at: a hero who has not yet earned anything can be begun at any of the first five.
+        if (sheet().untouched()) startPick = sheet().startLevel;
+        int lv = startPick;
+        if (keyPressed(GLFW_KEY_UP) || keyPressed(GLFW_KEY_W)) lv = std::min(rpg::kMaxStart, lv + 1);
+        if (keyPressed(GLFW_KEY_DOWN) || keyPressed(GLFW_KEY_S)) lv = std::max(1, lv - 1);
+        if (lv != startPick) {
+            startPick = lv;
+            if (sheet().untouched()) { sheet().restart(startPick, dice); setHero(hero); saveHeroes(); }
+        }
+        if (keyPressed(GLFW_KEY_R) && sheet().untouched()) { sheet().create(hero, dice, startPick); setHero(hero); saveHeroes(); }   // roll the abilities again
+        if (sel != hero || sheet().untouched()) newAskT = 0;
+        newAskT = std::max(0.f, newAskT - dt);
+        if (keyPressed(GLFW_KEY_N) && !sheet().untouched()) {        // a hero with a past makes way for a new one: asked twice
+            if (newAskT > 0) { sheet().create(hero, dice, startPick); setHero(hero); saveHeroes(); newAskT = 0; }
+            else newAskT = 4.f;
+        }
         bool click = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         if (keyPressed(GLFW_KEY_ENTER) || keyPressed(GLFW_KEY_SPACE) || keyPressed(GLFW_KEY_KP_ENTER) || (click && !prevLmb && mouseCaptured && chooseT > 0.3f)) {
             choosing = false; respawnPlayer(); helpT = 14; prevLmb = true;
             message = std::string("THE ") + defs[AK_PLAYER].name + " SETS OUT"; messageT = 3;
+            if (!sheet().pending.empty()) { message += "  -  P: CHOOSE YOUR TALENTS AND SPELLS"; messageT = 6; }
         } else prevLmb = click;
     } else if (keyPressed(GLFW_KEY_H) && !opt.gallery) {       // change hero where you stand
         setHero((hero + 1) % HERO_COUNT);
@@ -1039,6 +1081,7 @@ void Game::update(float dt) {
     }
     updateSheet();
     updateGear(dt);
+    updateCamp(dt);
     if (keyPressed(GLFW_KEY_F9)) { spawnAll(); message = "ENEMIES RESPAWNED"; messageT = 2; trollSlain = false; }
     updateSky(dt);
     helpT -= dt; messageT -= dt;
@@ -1100,6 +1143,7 @@ void Game::update(float dt) {
     if (length(camPos - streamPos) > 30.f) jumpTo(camPos);
     streamPos = camPos; streamPosValid = true;
     const double hT2 = glfwGetTime();
+    stream->lastFrameMs = dt * 1000.f;
     stream->update(camPos);
     const double hT3 = glfwGetTime();
     light->recenter(camPos);
@@ -1209,6 +1253,8 @@ FrameParams Game::frameParams(float aspect) {
     p.proj = perspective(radians(fov), aspect, 0.05f, 400.f);
     p.view = lookAt(camPos, camPos + camFwd, UP);
     p.camPos = camPos;
+    p.seaY = info ? info->seaY : 0.f;
+    p.viewDist = opt.viewDist;
     lastViewProj = p.proj * p.view;
     {
         const SunShadowMap& F = sunMaps[sunFront];
@@ -1267,6 +1313,9 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     mat4 body = translate(mat4(1), vec3(a.pos.x, a.visualY + bob, a.pos.z)) * rotY(a.yaw);
     if (!a.alive) {
         float k = ease(a.deathT / 0.7f);
+        body = body * rotX(-1.5f * k) * translate(mat4(1), vec3(0, d.radius * 0.6f * k, 0));
+    } else if (&a == &player && camp.lie > 0) {            // asleep on the bedroll
+        float k = ease(camp.lie);
         body = body * rotX(-1.5f * k) * translate(mat4(1), vec3(0, d.radius * 0.6f * k, 0));
     }
     if (a.rollT >= 0) {
@@ -1413,7 +1462,7 @@ void Game::drawEntities() {
             drawActor(a, heroDefs[k]);
         }
     }
-    if (!choosing) { drawActor(player); drawGear(); drawImages(); }
+    if (!choosing) { drawActor(player); drawGear(); drawCamp(); drawImages(); }
     { double t0 = glfwGetTime(); int nv = 0; std::vector<Actor*> vis; for (auto& e : enemies) if (!e.removed && !(variant & 1024) && inView(e)) vis.push_back(&e);
       static double acc = 0, worst = 0; static int fr = 0; double dtv = (glfwGetTime() - t0) * 1000; acc += dtv; worst = std::max(worst, dtv); (void)nv;
       if (++fr % 120 == 0 && getenv("VX_UPLOADS")) { printf("[inview] %.3f ms avg, %.3f worst, %zu visible\n", acc / 120, worst, vis.size()); acc = worst = 0; }
@@ -1480,7 +1529,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         }
         r->hudText(cx - Renderer::textWidth(blurb[hero][0], s * 2) / 2, fbH * 0.865f, s * 2, blurb[hero][0], vec4(1, 1, 1, 0.95f));
         r->hudText(cx - Renderer::textWidth(blurb[hero][1], s * 1.5f) / 2, fbH * 0.865f + 24 * s, s * 1.5f, blurb[hero][1], vec4(0.8f, 0.9f, 1, 0.9f));
-        const char* how = "1 TO 4 OR LEFT / RIGHT TO LOOK   ENTER OR CLICK TO BEGIN   (H CHANGES HERO LATER)";
+        const char* how = "1 TO 4 OR LEFT / RIGHT: HERO   UP / DOWN: STARTING LEVEL   ENTER OR CLICK TO BEGIN";
         r->hudText(cx - Renderer::textWidth(how, s * 1.6f) / 2, fbH * 0.865f + 44 * s, s * 1.6f, how, vec4(1, 0.85f, 0.4f, 0.9f));
         drawHeroLine(fbW, fbH, s);
         return;
@@ -1516,6 +1565,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     r->hudText(bx + bw + 5 * s, by + s, s, buf, vec4(0.8f, 0.9f, 1, 0.95f));
     if (!sheetOpen && !packOpen) drawBar(fbW, fbH, s);
     drawLightHud(fbW, fbH, s);
+    drawCampHud(fbW, fbH, s);
     if (sheet().level >= rpg::kMaxLevel) snprintf(buf, sizeof(buf), "%s  LEVEL %d", defs[AK_PLAYER].name, sheet().level);
     else snprintf(buf, sizeof(buf), "%s  LEVEL %d  XP %d/%d", defs[AK_PLAYER].name, sheet().level, sheet().xp, sheet().xpToNext());
     r->hudText(bx, by - 12 * s, s * 1.2f, buf, vec4(1, 0.85f, 0.4f, 0.9f));
@@ -1537,7 +1587,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             hero == HERO_PRIEST ? "LEFT CLICK HAMMER   HOLD RIGHT CLICK RAISE SHIELD   NUMBER KEYS PRAY (Q HEALS)   H CHANGE HERO" :
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   1 OR Q OIL FLASK   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
-            "L TORCH OR LANTERN   B BACKPACK   TAB FREE CAMERA   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
+            "L TORCH OR LANTERN   B BACKPACK   Z MAKE CAMP   G FORAGE   TAB FREE CAMERA   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
             "P CHARACTER SHEET   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
         };

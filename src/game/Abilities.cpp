@@ -126,7 +126,7 @@ void Game::updateAbilities(float dt, bool canAct, bool quickKey) {
         burst(e.pos + vec3(0, defs[e.kind].height * 0.6f, 0), 12, acid ? vec3(0.45f, 0.9f, 0.15f) : vec3(1.0f, 0.5f, 0.1f), 2.f, acid ? 2.f : 5.f, 0.03f, 0.6f);
         damageActor(e, hp * rpg::kHpScale, e.pos, 0.f);
     }
-    if (!p.alive || !canAct || ail.stunT > 0 || sheetOpen || packOpen || choosing) return;
+    if (!p.alive || !canAct || ail.stunT > 0 || sheetOpen || packOpen || choosing || camp.asleep) return;
 
     int want = -1;
     if (!opt.bot) {

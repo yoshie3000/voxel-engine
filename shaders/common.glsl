@@ -31,6 +31,8 @@ uniform float uFarCells;         // distance in voxels beyond which primary rays
 uniform int uVariant;            // experimental cost switches, see --variant
 uniform vec3 uCamPos;            // voxels
 uniform float uTime;
+uniform float uSeaY;            // voxels; rays that leave the grid downward meet the open sea at this height (0 = none)
+bool gOpenSea = false;
 uniform sampler2D uSunMap;       // first-hit distance along each sun ray, see SunShadow.h
 uniform vec3 uSunMapU;
 uniform vec3 uSunMapV;
@@ -467,10 +469,12 @@ void waterSurface(vec3 p, vec3 n, ivec3 voxel, int flags, out vec3 wn, out vec3 
     shallow = 0.0;
     if (n.y > 0.5) {
         wn = normalize(vec3(-(fd.x * du + sd.x * dv) * 3.2, 1.0, -(fd.y * du + sd.y * dv) * 3.2));
-        uint b1 = voxelAt(voxel - ivec3(0, 4, 0)), b2 = voxelAt(voxel - ivec3(0, 12, 0));
-        bool w1 = (int(texelFetch(uMaterials, ivec2(int(b1), 1), 0).w) & 8) != 0;
-        bool w2 = (int(texelFetch(uMaterials, ivec2(int(b2), 1), 0).w) & 8) != 0;
-        shallow = w1 ? (w2 ? 0.0 : 0.45) : 1.0;
+        if (!gOpenSea) {
+            uint b1 = voxelAt(voxel - ivec3(0, 4, 0)), b2 = voxelAt(voxel - ivec3(0, 12, 0));
+            bool w1 = (int(texelFetch(uMaterials, ivec2(int(b1), 1), 0).w) & 8) != 0;
+            bool w2 = (int(texelFetch(uMaterials, ivec2(int(b2), 1), 0).w) & 8) != 0;
+            shallow = w1 ? (w2 ? 0.0 : 0.45) : 1.0;
+        }
     }
     float foam = smoothstep(0.74, 0.92, vnoise(q2 * 1.9 + 5.0) * 0.6 + h1 * 0.4 + shallow * 0.22);
     albedo = mix(vec3(0.022, 0.085, 0.10), vec3(0.13, 0.24, 0.18), shallow) * (0.75 + 0.5 * (h1 * 0.6 + h2 * 0.4)) + foam * 0.09;

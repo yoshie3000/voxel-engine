@@ -14,9 +14,14 @@ Three rules drive the design:
 ![Cave mouth](docs/cave_mouth.png)
 ![Crystal grotto](docs/crystal_grotto.png)
 
-The demo is a 435 m x 435 m land, 112 m from its deepest cave to the sky (17408 x 4480 x 17408 voxels, about
-27 million stored bricks, paged from disk around the hero), and **every seed gives a different one**: `--seed N`
-decides where everything lies, how the ground rolls and what grows on it.
+The demo is an island of 1.9 square kilometers (ten times the earlier 435 m land) in a 1638 m x 1638 m sea,
+112 m from its deepest cave to the sky (65536 x 4480 x 65536 voxels, paged from disk around the hero), and
+**every seed gives a different one**: `--seed N` decides the shoreline, where everything lies, how the hills
+roll and what grows on them. Lakes lie in the open country and drain to the sea by streams; a head lake feeds
+the river to the castle moat. A beach runs all round the island. Rivers, moats and lake shores can be waded,
+but water deeper than a hero's chest (the sea beyond the shelf, the middle of the great lakes) cannot be crossed.
+The strongholds lie far from the town: several hundred meters to the cave hill, the best part of a kilometer
+to the castle.
 Six things are in every land, placed by the generator where they fit:
 
 * **The town:** a walled town with a gatehouse, a market square, an inn, a chapel, a smithy and cottages. The
@@ -57,6 +62,8 @@ Goblins, skeleton archers and giant bats guard all of it.
 
 The game opens on a selection screen (keys 1 to 4 or left / right, Enter or click to begin). `H` changes hero
 later without leaving the spot, and `--hero knight|wizard|thief|priest` skips the screen.
+`Up` / `Down` on that screen sets the level a new hero starts at, 1 to 5, with the hit points, talents, spells
+and bonuses of that level: see [docs/CAMPING.md](docs/CAMPING.md), which also covers camping, hunger and foraging.
 
 Every hero has a character sheet (`P`): six abilities, hit points, armor class, levels and talents, with
 attack rolls behind every blow. Creatures drop treasure, and treasure is what earns experience. See
@@ -126,7 +133,9 @@ and `F4` cycles to a traversal-cost heat map.
 | 1 to 9, 0, Q | The hot bar: class abilities and spells (the fireball spell blasts a crater out of the voxel world) |
 | Left mouse (on the world) | The sword cuts grass, leaves, wood and soil. Stone only sparks. Notch a trunk and the tree falls toward the notch |
 | L | Light a torch or the lantern, or put it out |
-| B or I | Backpack: gear slots, the town's market, rest, campfire (see docs/GEAR.md) |
+| B or I | Backpack: a grid of gear slots to drag things in and out of, the town's market, rest, campfire (see docs/GEAR.md) |
+| Z | Make camp: eat a ration and sleep eight hours (see docs/CAMPING.md) |
+| G | Forage for a ration, once a day |
 | Tab | Free camera (W A S D, Q/E down/up, Shift fast) |
 | [ and ] | Turn the clock back and forward |
 | F1 / F3 | Help / engine statistics |
@@ -141,6 +150,11 @@ Enemies: goblins (melee), skeleton archers (ranged, lead their shots and arc the
 (heavy melee) in the deepest hall.
 
 Command line options: `--help`.
+
+## Wiki
+
+`wiki/index.html` is a small wiki of the whole project: the engine, how the tabletop rules are used and where they
+were bent, the four heroes and every creature. Open it in a browser.
 
 ## How it works
 

@@ -59,6 +59,7 @@ void Game::updateTravel(float dt) {
     }
     hudTerrain = terrain; hudDanger = town ? (int)rpg::DG_SAFE : danger; hudAbroad = abroad; hudTown = town;
     if (!abroad) { sinceCheck = 0; return; }
+    if (camp.asleep) { sinceCheck = 0; return; }           // a sleeper is checked by the hours slept (Camp.cpp)
     // the clock stands still while a fight is on
     for (auto& e : enemies) if (e.alive && e.aware && distance(e.pos, focus) < 32.f) return;
     const float hours = dt / hourSeconds();

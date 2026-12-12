@@ -36,14 +36,20 @@ constexpr int kCampfireTorches = 3;      // three torches make a campfire
 constexpr float kCampfireHours = 8.f;    // which burns for eight hours (of the game's clock) and cannot be moved
 constexpr int kRestHours = 8;            // a rest: a ration and eight hours of sleep
 
+// The backpack is shown as a grid of squares, one square to a gear slot, kGridCols to a row. A stack is one
+// slot's worth of a thing (one sword, up to twenty arrows) and lies in the squares it fills: mail two in a
+// row, plate three. cell is its first (leftmost) square, counted row by row; -1: not laid down yet.
+constexpr int kGridCols = 5;
 struct Stack {
     int item = IT_TORCH, count = 1;
     std::string name;                    // a treasure's own name
     int gp = 0;                          // and what it is worth
+    int cell = -1;
 };
 
 struct Pack {
-    std::vector<Stack> items;
+    std::vector<Stack> items;            // never more of a thing in one stack than shares a slot; at most one stack of a thing is not full
+    int cap = 10;                        // the squares of the grid, as arrange() was last told
     static int capacity(int strength) { return strength > 10 ? strength : 10; }
     static int coinSlots(int coins) { return coins <= kFreeCoins ? 0 : (coins - kFreeCoins + 99) / 100; }
     static int slotsOf(const Stack& s);
@@ -57,6 +63,27 @@ struct Pack {
     bool remove(int it, int n = 1);                   // false (and nothing taken) if there are fewer
     void removeAt(int index);
     int valuablesGp() const;
+
+    // The grid.
+    static int width(int it);                         // squares in a row one stack of it fills
+    int at(int cell) const;                           // which stack lies on a square, -1: none
+    // Can a stack of an item lie with its first square at cell? skip: a stack to look through (the one being moved).
+    bool canPlace(int it, int cell, int skip = -1) const;
+    int freeCell(int it) const;                       // the first place a new stack of it could lie, -1: none
+    // Gives every stack a place in a grid of capacity squares: stacks that lie well stay where they are, the
+    // rest go to the first free place, and if the gaps are too small for one, everything is laid out afresh.
+    void arrange(int capacity);
+    // What putting stack index down at cell would do: MV_MOVE it lies there, MV_MERGE it joins the stack of the
+    // same thing lying there (as much of it as that stack has room for), MV_SWAP the two change places.
+    enum Move { MV_NONE = 0, MV_MOVE, MV_MERGE, MV_SWAP };
+    Move canMove(int index, int cell) const;
+    Move move(int index, int cell);
+    // Lays n more of an item down at cell (a new stack there, or onto a stack of the same thing with room for all of it).
+    bool canAddAt(int it, int n, int cell) const;
+    bool addAt(int it, int n, int cell);
+    bool addValuableAt(const std::string& name, int gp, int cell);
+    // The squares the purse fills (every hundred coins after the first): the last free ones. Those that find no free square are not listed.
+    std::vector<int> coinCells(int coins) const;
 };
 
 // The gear a new hero of a class sets out with: the arms and armor of the calling, then the delver's kit
@@ -76,6 +103,8 @@ enum LightEvent { LE_NONE = 0, LE_TORCH_LIT, LE_LANTERN_LIT, LE_PUT_OUT, LE_NOTH
 // The light key: puts out what burns; otherwise lights the lantern if there is one with oil for it, else a torch.
 // A torch is taken from the pack when it is lit. Fire needs flint and steel (with them it never fails).
 LightEvent toggleLight(Pack& p, Lights& l);
+// Lights one thing in particular (IT_TORCH or IT_LANTERN), as when it is put into the hand; the other light goes out.
+LightEvent lightItem(Pack& p, Lights& l, int it);
 // Time passes: a spent torch is gone; a lantern takes the next flask of oil if there is one.
 LightEvent burnLights(Pack& p, Lights& l, float seconds);
 // How far (in the rules' sense, meters) the carried light reaches: 0 when nothing burns.

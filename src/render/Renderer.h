@@ -28,6 +28,8 @@ struct FrameParams {
     glm::vec3 horizonColor{0.50f, 0.60f, 0.70f};
     glm::vec3 fogColor{0.5f, 0.6f, 0.7f};
     float fogDensity = 0.004f;     // per meter
+    float viewDist = 640.f;        // meters: land further than this is lost in the haze and not traced
+    float seaY = 0;                // meters: beyond the grid the sea goes on to the horizon at this height (0 = none)
     float exposure = 1.0f;
     float damage = 0.0f;
     float time = 0;
@@ -56,6 +58,10 @@ public:
     void resizeRender(int w, int h);
     void uploadWorld(const VoxelWorld& world);
     void syncWorldEdits(VoxelWorld& world);
+    // Writes n bytes at dst into the buffer upBuf. (Gathering them into a staging buffer copied on the GPU was
+    // tried and measured on the M4: 4% slower than writing straight in.)
+    GLuint upBuf = 0;
+    void put(size_t dst, size_t n, const void* data);
     void uploadLightVolume(const LightVolume& lv);
     void updateLightBox(const LightVolume& lv, glm::ivec3 cell0, glm::ivec3 size);
     size_t maxBricks() const;          // how many bricks the brick buffers can address on this GPU
@@ -86,6 +92,7 @@ public:
     void flushHud(int fbW, int fbH);
 
     bool screenshot(const std::string& path, int fbW, int fbH);
+    double lastUploadMs = 0; mutable double statUploadMs = 0, statUploadWorst = 0; mutable int statUploadFrames = 0, statUploadN = 0;   // CPU time in syncWorldEdits
     double lastTraceMs = 0, lastRestMs = 0, lastGameMs = 0, lastDrawMs = 0, lastTris = 0, frameTris = 0;   // most recent frame
     mutable double statGameMs = 0, statDrawMs = 0, statGameWorst = 0, statDrawWorst = 0; mutable int statCpuFrames = 0;   // CPU: game update, creature drawing
     mutable double statTraceMs = 0, statRestMs = 0, statTris = 0; mutable int statFrames = 0;   // sums since the caller last cleared them
