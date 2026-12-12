@@ -83,7 +83,7 @@ void Game::heroLights(FrameParams& p, float daySky) {
 
 void Game::drawGear() {
     if (choosing || opt.gallery || !player.alive) return;
-    if (lights.any() && ail.darkT <= 0) {
+    if (lights.any() && ail.darkT <= 0 && camp.lie < 0.3f) {
         mat4 m = translate(mat4(1), handPos()) * rotate(mat4(1), player.yaw, vec3(0, 1, 0));
         if (lights.lanternLit) r->drawMesh(lanternMesh, m);
         else r->drawMesh(torchMesh, m * rotate(mat4(1), 0.25f, vec3(1, 0, 0)));
@@ -138,51 +138,9 @@ void Game::makeCampfire() {
     float g;
     if (!groundHeight(*world, at + vec3(0, 0.6f, 0), 0.2f, 0.8f, 3.f, g)) { message = "NO PLACE FOR A FIRE HERE"; messageT = 2.f; return; }
     c.pack.remove(rpg::IT_TORCH, rpg::kCampfireTorches);
-    campfire.pos = vec3(at.x, g, at.z); campfire.left = rpg::kCampfireHours;
+    campfire.pos = vec3(at.x, g, at.z); campfire.left = rpg::kCampfireHours; camp.fireAwayT = 0;
+    if (worldWritable) destruction.cut(campfire.pos + vec3(0, 0.3f, 0), 20.f, CUT_PLANT);      // cleared ground for the fire
     message = "THE CAMPFIRE BURNS: EIGHT HOURS OF LIGHT"; messageT = 3.f;
-    saveHeroes();
-}
-
-// A rest: a ration, eight hours of sleep, and every wound healed, unless something comes in the night.
-void Game::rest() {
-    rpg::Sheet& c = sheet();
-    auto say = [&](const char* t) { message = t; messageT = 3.f; };
-    if (!player.alive) return;
-    for (auto& e : enemies) if (e.alive && e.aware && distance(e.pos, player.pos) < 32.f) { say("NO REST WITH ENEMIES NEAR"); return; }
-    if (c.pack.count(rpg::IT_RATIONS) == 0) { say("A REST TAKES A RATION, AND YOU HAVE NONE"); return; }
-    const bool safe = inTown(player.pos, 0.f);
-    if (!safe && !litAt(player.pos)) { say("TOO DARK TO REST: MAKE A CAMPFIRE FIRST (THREE TORCHES)"); return; }
-    c.pack.remove(rpg::IT_RATIONS, 1);
-    setPack(false);
-    // Outside the walls the night is checked as travel is: every three, two or one hours by the danger of the place.
-    bool disturbed = false, benefit = true;
-    const vec4 L = light->sample(player.pos + vec3(0, 1.f, 0));
-    const bool under = L.a < 0.05f;
-    if (!safe && opt.enemies) {
-        int every = under ? 2 : rpg::checkHours(hudDanger);
-        if (under && !litAt(player.pos)) every = 1;
-        for (int h = every; every > 0 && h <= rpg::kRestHours && !disturbed; h += every) disturbed = rpg::encounterCheck(dice);
-        if (disturbed) {
-            rollNote("SOMETHING BREAKS YOUR REST", kWarn);
-            benefit = heroSaves(rpg::CON, 12);
-            if (under) darkEncounter(); else travelForce = true;
-        }
-    }
-    // the hours pass
-    dayHours += rpg::kRestHours;
-    lights.torchLit = lights.lanternLit = false; lights.torchT = 0; lights.lanternT = 0;      // whatever burned has burned out
-    magic.lightT = 0;
-    campfire.left = std::max(0.f, campfire.left - rpg::kRestHours);
-    updateSky(0);
-    resetSunMaps(camPos);
-    if (benefit) {
-        player.hp = defs[AK_PLAYER].maxHp;
-        ail = Ailments();
-        for (int sp = 0; sp < rpg::SPELL_COUNT; ++sp) if (!penance[sp]) lostT[sp] = 0;
-        say(disturbed ? "YOUR REST WAS BROKEN, BUT YOU ARE WHOLE AGAIN" : (safe ? "YOU SLEEP SAFE WITHIN THE WALLS. EVERY WOUND IS HEALED" : "YOU WAKE RESTED. EVERY WOUND IS HEALED"));
-        burst(player.pos + vec3(0, 1.0f, 0), 40, vec3(0.7f, 0.9f, 1.0f), 2.f, 4.f, 0.03f, 1.f);
-    } else say("YOUR REST WAS BROKEN: THE RATION IS GONE AND NOTHING IS HEALED");
-    if (opt.bot || getenv("VX_TRAVEL")) printf("[gear] rest: %s, day %d %02d:00\n", benefit ? (disturbed ? "disturbed but healed" : "healed") : "broken", dayNumber, (int)dayHours);
     saveHeroes();
 }
 

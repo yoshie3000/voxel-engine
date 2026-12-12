@@ -345,6 +345,7 @@ void Game::updatePack() {
     // keys
     if (keyPressed(GLFW_KEY_R)) { rest(); return; }
     if (keyPressed(GLFW_KEY_F)) { makeCampfire(); if (campfire.left > 0) setPack(false); else told(); return; }
+    if (keyPressed(GLFW_KEY_G)) { forage(); told(); return; }
     if (keyPressed(GLFW_KEY_L)) { pressLight(false); told(); return; }
     {
         int cur = std::clamp(packCursor, 0, pk.cap - 1);
@@ -616,7 +617,7 @@ void Game::drawPack(int fbW, int fbH, float s) {
     }
     text(14, H / u - 43, "LEFT BUTTON: DRAG   RIGHT CLICK OR ENTER: USE" + std::string(town ? ", BUY, SELL" : "") + ", TAKE   X: LEAVE BEHIND", dim);
     text(14, H / u - 32, "L LIGHT   ARROWS MOVE THE FRAME" + std::string(town ? "   1-9 BUY AT THE MARKET" : ""), dim);
-    text(14, H / u - 21, "R REST: A RATION AND EIGHT HOURS HEAL EVERY WOUND (SAFE ONLY IN TOWN)", dim);
+    text(14, H / u - 21, "R REST: A RATION AND EIGHT HOURS HEAL EVERY WOUND (SAFE ONLY IN TOWN)   G FORAGE", dim);
     text(14, H / u - 10, "F CAMPFIRE: THREE TORCHES BURN EIGHT HOURS WHERE THEY ARE LAID", dim);
 
     // the thing in the air follows the mouse

@@ -120,7 +120,7 @@ struct Options {
                        "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
                        "  --no-enemies, --no-hud\n"
                        "  --hero NAME        knight, wizard, thief or priest: start as that hero without the selection screen\n"
-                       "  --new-heroes       roll four fresh level 1 characters instead of loading heroes.sav\n"
+                       "  --new-heroes       roll four fresh characters instead of loading heroes.sav (the selection screen sets their level, 1 to 5)\n"
                        "  --level N          this run only: the heroes start at level N (nothing is saved)\n"
                        "  --sheet            start with the character sheet open\n"
                        "  --bot [dungeon]    the hero plays itself (automated gameplay test / attract mode): the path into the caves,\n"
