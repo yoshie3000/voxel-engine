@@ -637,8 +637,9 @@ void WorldStream::update(vec3 cam) {
         } else if (R.state == Leaving) R.state = Unflipping;
         else if (R.state == FarLoading) R.state = FarPlacing;
     }
-    size_t bytes = cfg.uploadBytes;
-    int flips = cfg.flipPages, farBudget = cfg.farPages;
+    const float share = glm::mix(1.f, cfg.leanShare, glm::clamp((lastFrameMs - cfg.easyMs) / std::max(cfg.heavyMs - cfg.easyMs, 0.1f), 0.f, 1.f));
+    size_t bytes = std::max<size_t>((size_t)(cfg.uploadBytes * share), 256u << 10);
+    int flips = std::max(16, (int)(cfg.flipPages * share)), farBudget = std::max(8, (int)(cfg.farPages * share));
     bool busy = false;
     // The island has thousands of regions and nearly all of them are far away and at rest. Most frames look only
     // at the columns within reach of the camera; every 64th frame, and for as long as anything is found out

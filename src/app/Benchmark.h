@@ -122,7 +122,7 @@ public:
         {
             char u[200]; int nf = std::max(r.statUploadN, 1);
             snprintf(u, sizeof(u), "World uploads:       %.2f ms avg CPU, worst %.2f ms, in %.0f%% of frames%s\n", r.statUploadMs / nf, r.statUploadWorst,
-                     100.0 * r.statUploadFrames / nf, getenv("VX_DIRECT_UPLOAD") ? " (direct writes)" : " (staged, copied on the GPU)");
+                     100.0 * r.statUploadFrames / nf, "");
             fputs(u, stdout);
             r.statUploadMs = r.statUploadWorst = 0; r.statUploadFrames = r.statUploadN = 0;
         }

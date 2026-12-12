@@ -58,13 +58,10 @@ public:
     void resizeRender(int w, int h);
     void uploadWorld(const VoxelWorld& world);
     void syncWorldEdits(VoxelWorld& world);
-    // World uploads are gathered into one staging buffer and copied on the GPU (glCopyBufferSubData), so a
-    // write into a buffer the GPU is still reading does not make the driver wait for the GPU first.
-    // VX_DIRECT_UPLOAD=1 writes straight into the buffers instead (the old way), for comparison.
-    struct Put { GLuint buf; size_t src, dst, n; };
-    std::vector<Put> puts; std::vector<uint8_t> stage; GLuint stageBuf = 0, upBuf = 0;
+    // Writes n bytes at dst into the buffer upBuf. (Gathering them into a staging buffer copied on the GPU was
+    // tried and measured on the M4: 4% slower than writing straight in.)
+    GLuint upBuf = 0;
     void put(size_t dst, size_t n, const void* data);
-    void flushPuts();
     void uploadLightVolume(const LightVolume& lv);
     void updateLightBox(const LightVolume& lv, glm::ivec3 cell0, glm::ivec3 size);
     size_t maxBricks() const;          // how many bricks the brick buffers can address on this GPU

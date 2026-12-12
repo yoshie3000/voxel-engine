@@ -84,6 +84,7 @@ int main(int argc, char** argv) {
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
     stream.cfg.loadRadius = opt.loadRadius;
     stream.cfg.farRadius = std::max(opt.farRadius, opt.loadRadius + 32.f);
+    if (getenv("VX_FIXED_UPLOAD")) stream.cfg.easyMs = stream.cfg.heavyMs = 1e9f;     // test switch: full paging budget every frame
     size_t pageCap = (size_t)opt.poolPages * 1000;
     double t0 = now();
     auto openWorld = [&]() {

@@ -1116,6 +1116,7 @@ void Game::update(float dt) {
     if (length(camPos - streamPos) > 30.f) jumpTo(camPos);
     streamPos = camPos; streamPosValid = true;
     const double hT2 = glfwGetTime();
+    stream->lastFrameMs = dt * 1000.f;
     stream->update(camPos);
     const double hT3 = glfwGetTime();
     light->recenter(camPos);

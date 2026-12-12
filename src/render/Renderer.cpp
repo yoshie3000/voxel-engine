@@ -298,33 +298,13 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
             i = j + 1;
         }
     }
-    flushPuts();
     world.clearDirty();
 }
 
 void Renderer::put(size_t dst, size_t n, const void* data) {
-    static const bool direct = getenv("VX_DIRECT_UPLOAD") != nullptr;
     if (!n) return;
-    if (direct) { glBindBuffer(GL_TEXTURE_BUFFER, upBuf); glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)dst, (GLsizeiptr)n, data); return; }
-    size_t at = stage.size();
-    stage.resize(at + ((n + 15) & ~(size_t)15));
-    memcpy(&stage[at], data, n);
-    puts.push_back({ upBuf, at, dst, n });
-}
-
-void Renderer::flushPuts() {
-    if (puts.empty()) return;
-    if (!stageBuf) glGenBuffers(1, &stageBuf);
-    glBindBuffer(GL_COPY_READ_BUFFER, stageBuf);
-    glBufferData(GL_COPY_READ_BUFFER, (GLsizeiptr)stage.size(), nullptr, GL_STREAM_DRAW);      // orphaned: a fresh buffer every frame
-    glBufferSubData(GL_COPY_READ_BUFFER, 0, (GLsizeiptr)stage.size(), stage.data());
-    GLuint bound = 0;
-    for (const Put& q : puts) {
-        if (q.buf != bound) { glBindBuffer(GL_COPY_WRITE_BUFFER, q.buf); bound = q.buf; }
-        glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, (GLintptr)q.src, (GLintptr)q.dst, (GLsizeiptr)q.n);
-    }
-    glBindBuffer(GL_COPY_READ_BUFFER, 0); glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
-    puts.clear(); stage.clear();
+    glBindBuffer(GL_TEXTURE_BUFFER, upBuf);
+    glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)dst, (GLsizeiptr)n, data);
 }
 
 void Renderer::uploadLightVolume(const LightVolume& lv) {

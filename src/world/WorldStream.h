@@ -44,7 +44,12 @@ public:
         float farRadius = 170.f;         // meters (measured level) within which a region keeps its pages
         float farMargin = 40.f;
         int farPages = 128;              // pages brought in per frame
+        // The budgets above are for light frames. On the M4 the uploads add to the frame instead of overlapping
+        // the GPU, so after a frame slower than `easyMs` they shrink, down to `leanShare` of the full amount
+        // after one of `heavyMs` or more: land still arrives, a little later, where the view is expensive.
+        float easyMs = 11.f, heavyMs = 15.f, leanShare = 0.2f;
     } cfg;
+    float lastFrameMs = 0;               // the game's previous frame time, for the budgets above
 
     // Distant: no pages. FarLoading / FarPlacing: its pages are being read / put in place. Unloaded: far form.
     enum State : uint8_t { Distant, FarLoading, FarPlacing, Unloaded, Loading, Uploading, Flipping, Loaded, Leaving, Unflipping };
