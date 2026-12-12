@@ -6,6 +6,18 @@ an adventuring site, from the land's seed. The same seed always gives the same s
 `./build/voxelgame --seed 7 --sites` prints every site of a seed (name, size, kind, danger, each room's die and
 details) in about a second, without generating the land.
 
+![The dungeon under the abbey](sites_dungeon.png)
+
+*The Barrow of the Lost Ravine under the abbey of seed 7: its name and danger level stand top right.*
+
+![A tower's cellar](sites_tower_cellar.png)
+
+*Under the Tower of the Deepwood Peak: the objective room is a major hazard (toxic vapors) with the hoard in it.*
+
+![The objective chamber of the caves](sites_cave_objective.png)
+
+*The deepest chamber of the Caves of the Cursed Depths, four levels down.*
+
 ## What is rolled
 
 | Step | Rule | In the game |
