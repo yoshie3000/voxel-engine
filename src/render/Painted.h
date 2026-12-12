@@ -6,8 +6,8 @@
 //   near ring   5 cm cells (2 voxels), surface nets with relaxed vertices, leaf / grass / litter cards
 //   far ring    20 cm cells (one brick), tree crowns as painted blobs
 //
-// What it does not do yet: follow the camera (the meshes are built once around the start), follow edits
-// (felled trees, fire), light caves from the light volume, or restyle creatures.
+// Underground it is lit from the game's baked light volume and the carried lights, like the ray tracer
+// (docs/PAINTED.md).
 #include <glad/gl.h>
 #include <string>
 #include <vector>
@@ -83,4 +83,8 @@ private:
     bool shadowStale = true; double shadowTime = -1;
     glm::ivec2 lastG{1 << 30};
     void setLook(GLuint prog, const FrameParams& p, const glm::mat4& viewProj);
+    // caves and air (phases 2 and 3): the baked light volume's size, ground mist, motes
+    glm::ivec3 lightDim{1};
+    glm::vec4 mist{0, 0.5f, 0, 0}; float mistGround = -1e9f;
+    GLuint progMotes = 0, motesVao = 0; GLsizei motesCount = 0;
 };
