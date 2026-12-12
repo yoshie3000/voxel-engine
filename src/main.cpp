@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
     WorldStream stream;
     LightStore lightStore;
     std::string cache = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(worldgen::kVersion);
-    if (worldgen::landRegions() != 64) cache += "_r" + std::to_string(worldgen::landRegions());
+    if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
     stream.cfg.loadRadius = opt.loadRadius;
@@ -107,6 +107,13 @@ int main(int argc, char** argv) {
         std::remove((old + ".vxw").c_str());
     }
     if (opt.hasSpawn) { info.spawn.x = opt.spawnX; info.spawn.z = opt.spawnZ; info.spawnYaw = radians(opt.spawnYaw); }
+    // VX_BOT_PASS=n: the test walker (--bot) starts at the foot of pass n and follows its road over the crest and down.
+    if (const char* e = getenv("VX_BOT_PASS")) {
+        std::vector<vec3> road;
+        for (const vec3& q : info.passRoads) if ((int)q.y == atoi(e)) road.push_back(vec3(q.x, 0, q.z));
+        if (road.size() > 2) { info.botCaveRoute = road; info.spawn.x = road[0].x; info.spawn.z = road[0].z; opt.hasSpawn = true; printf("[test] walking the road over pass %d, %zu waypoints\n", atoi(e), road.size()); }
+        else printf("[test] this land has no pass %d\n", atoi(e));
+    }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.skipWorldUploads = opt.painted;
     renderer.uploadWorld(world);

@@ -97,10 +97,16 @@ uint brickWord(uint brick, int word) {
 }
 #endif
 
+// The coarse grid is stored four cells to a texel: the full land has more cells than a buffer texture has texels.
+uint coarseAt(ivec3 c) {
+    int i = c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z);
+    return texelFetch(uCoarse, i >> 2)[i & 3];
+}
+
 uint voxelAt(ivec3 v) {
     if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, ivec3(uWorldDim)))) return 0u;
     ivec3 c = v >> 6;
-    uint cv = texelFetch(uCoarse, c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z)).r;
+    uint cv = coarseAt(c);
     if (isEmpty(cv)) return 0u;
     if ((cv & SOLID_BIT) != 0u) return cv & 255u;
     ivec3 bl = (v >> 3) & 7;
@@ -117,7 +123,7 @@ bool solidFine(ivec3 f) {
     ivec3 v = f >> 1;
     if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, ivec3(uWorldDim)))) return false;
     ivec3 c = v >> 6;
-    uint cv = texelFetch(uCoarse, c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z)).r;
+    uint cv = coarseAt(c);
     if (isEmpty(cv)) return false;
     if ((cv & SOLID_BIT) != 0u) return true;
     ivec3 bl = (v >> 3) & 7;
@@ -173,7 +179,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         vec3 p = ro + rd * t - n * 0.01;
         ivec3 v = clamp(ivec3(floor(p)), ivec3(0), wmax);
         ivec3 c = v >> 6;
-        uint cv = texelFetch(uCoarse, c.x + uCoarseDim.x * (c.y + uCoarseDim.y * c.z)).r;
+        uint cv = coarseAt(c);
         float te;
         if (isEmpty(cv)) {
             // leap over the cube of coarse cells known to be empty

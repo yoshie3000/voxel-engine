@@ -205,7 +205,10 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     coarseDim = world.cdim;
     worldDim = vec3(world.dim);
     if (skipWorldUploads) return;
-    makeTbo(coarseBuf, coarseTex, world.coarse.size() * 4, world.coarse.data());
+    // four cells to a texel (see coarseAt in common.glsl); the grid's x size is a multiple of 16, so nothing is left over
+    makeTbo(coarseBuf, coarseTex, world.coarse.size() * 4, world.coarse.data(), GL_RGBA32UI);
+    { GLint maxTexels = 0; glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
+      if (world.coarse.size() / 4 > (size_t)maxTexels) fprintf(stderr, "WARNING: the land (%zu coarse cells) is larger than this GPU can address (%d texels of four)\n", world.coarse.size(), maxTexels); }
     pageCapacity = world.pageCap;
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
     if (world.pagesUsed > 1) glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pagesUsed * 512 * 4), world.pages.data());
