@@ -142,6 +142,11 @@ Enemies: goblins (melee), skeleton archers (ranged, lead their shots and arc the
 
 Command line options: `--help`.
 
+## Wiki
+
+`wiki/index.html` is a small wiki of the whole project: the engine, how the tabletop rules are used and where they
+were bent, the four heroes and every creature. Open it in a browser.
+
 ## How it works
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full description. In short:
