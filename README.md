@@ -124,7 +124,7 @@ the size of the brick pool in thousands).
 ## Checking the 60 fps target
 
 ```sh
-./build/voxelgame --benchmark              # 100 s camera flight: forest, caves, castle, river, lake, dungeon, dwarven city
+./build/voxelgame --benchmark              # 125 s camera flight: forest, caves, castle, river, lake, dungeon, dwarven city, deep forest, swamp, mountain pass
 ./build/voxelgame --benchmark --fullscreen
 ./build/voxelgame --benchmark --res 1920x1080
 ```
