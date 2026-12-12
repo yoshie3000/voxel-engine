@@ -196,7 +196,9 @@ private:
         int focus = -1; float focusT = 0;        // the spell held by focus, and time to the next roll to keep it
         bool lightPlaced = false; glm::vec3 lightPos{0}; float lightRange = 15.f;
     } magic;
-    struct Loot { glm::vec3 pos; rpg::Treasure what; float born; };
+    // What lies on the ground: a creature's treasure, or gear the hero put down (item >= 0; dropped: it waits to be
+    // taken back through the backpack screen and is not picked up by walking over it).
+    struct Loot { glm::vec3 pos; rpg::Treasure what; float born; int item = -1, count = 0; bool dropped = false; };
     std::vector<Loot> loot;
     int lootMesh = -1;
     void dropTreasure(const Actor& a);           // a slain creature may leave its treasure behind
@@ -269,7 +271,17 @@ private:
     float shotT = 0; bool chopFound = false; int chopMiss = 0; float chopYaw = 0, chopLogT = 0; glm::vec3 chopStand{0};
     // Gear, light and darkness (Backpack.cpp; the rules are in Gear.h).
     bool packOpen = false, inDark = false, travelForce = false, overloaded = false;
-    int packSel = 0, packCol = 0;            // the backpack screen: the row chosen, and the side (0 the pack, 1 the market)
+    // The backpack screen (PackScreen.cpp): a grid of squares, one to a gear slot, and things dragged between
+    // the grid, the hand that holds the light, the ground and the town's market.
+    struct PackDrag { int zone = 0, index = -1, part = 0; glm::vec2 start{0}; bool moved = false; } drag;
+    int packCursor = 0;                      // the square the keys act on
+    glm::vec2 packMouse{0}, packMouseWas{-1};
+    bool packWasCaptured = false; int packFrame = 0;
+    void setPack(bool open);
+    bool takeLoot(size_t index, int cell);   // from the ground into the pack; cell -1: wherever there is room
+    void dropStack(int index);
+    void lightEvent(int ev, bool quiet);
+    std::vector<int> groundNear() const;     // what lies within reach, as indices into loot
     std::string packNote; float packNoteT = -10.f;
     rpg::Lights lights;                      // the torch or lantern in the hero's hand
     float darkRoundT = 0, lightWarned = 0;

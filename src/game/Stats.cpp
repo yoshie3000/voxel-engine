@@ -531,6 +531,10 @@ bool Party::save(const std::string& path) const {
         if (s.geared) {
             fprintf(f, "purse %d %d\n", c, s.silver);
             for (auto& st : s.pack.items) fprintf(f, "gear %d %d %d %d %s\n", c, st.item, st.count, st.gp, st.name.c_str());
+            // where each of them lies in the backpack's grid, in the same order (versions before the grid skip this line)
+            fprintf(f, "cells %d %d", c, (int)s.pack.items.size());
+            for (auto& st : s.pack.items) fprintf(f, " %d", st.cell);
+            fprintf(f, "\n");
         }
         for (auto& t : s.talents) fprintf(f, "talent %d %s\n", c, t.c_str());
         for (auto& t : s.finds) fprintf(f, "find %d %s\n", c, t.c_str());
@@ -586,7 +590,15 @@ bool Party::load(const std::string& path) {
                 std::string t = line + used;
                 while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
                 pk.addValuable(t.empty() ? "TREASURE" : t, std::clamp(gp, 0, 100000));
-            } else pk.add(it, std::min(n, 999));
+            } else if (n <= item(it).perSlot) { Stack st; st.item = it; st.count = n; pk.items.push_back(st); }      // a stack as it was saved
+            else pk.add(it, std::min(n, 999));
+        } else if (!strncmp(line, "cells ", 6)) {
+            int n = 0;
+            if (sscanf(line, "cells %d %d%n", &c, &n, &used) != 2 || c < 0 || c >= CLASS_COUNT) continue;
+            Pack& pk = p.sheet[c].pack;
+            if (n != (int)pk.items.size()) continue;
+            const char* q = line + used;
+            for (int i = 0; i < n; ++i) { int cell = -1, u2 = 0; if (sscanf(q, " %d%n", &cell, &u2) != 1) break; q += u2; pk.items[i].cell = std::clamp(cell, -1, 63); }
         } else if (sscanf(line, "talent %d %n", &c, &used) == 1 && used > 0 && c >= 0 && c < CLASS_COUNT) {
             std::string t = line + used;
             while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
@@ -611,7 +623,7 @@ bool Party::load(const std::string& path) {
     }
     fclose(f);
     for (bool h : have) if (!h) return false;
-    for (auto& sh : p.sheet) { sh.migrate(); if (!sh.geared) { Rng none; sh.outfit(none, false); } }      // a save from before there was gear
+    for (auto& sh : p.sheet) { sh.migrate(); if (!sh.geared) { Rng none; sh.outfit(none, false); } sh.pack.arrange(sh.slotsMax()); }      // a save from before there was gear, or before the grid
     *this = p;
     return true;
 }

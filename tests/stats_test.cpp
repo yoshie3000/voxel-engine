@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <vector>
 using namespace rpg;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAILED line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
@@ -147,17 +148,69 @@ int main() {
         CHECK(burnLights(p, l, 3601.f) == LE_REFILLED && l.lanternLit && p.count(IT_OIL) == 0);
         CHECK(burnLights(p, l, 3601.f) == LE_OIL_SPENT && !l.lanternLit);
     }
+    // the backpack's grid: a square to a slot, mail two in a row and plate three, nothing on top of anything
+    {
+        auto sound = [&](const Pack& p) {
+            std::vector<int> seen(p.cap, 0);
+            for (auto& st : p.items) {
+                CHECK(st.cell >= 0 && st.cell + Pack::width(st.item) <= p.cap && st.cell / kGridCols == (st.cell + Pack::width(st.item) - 1) / kGridCols);
+                CHECK(st.count >= 1 && st.count <= item(st.item).perSlot);
+                for (int c = st.cell; c >= 0 && c < st.cell + Pack::width(st.item) && c < p.cap; ++c) CHECK(seen[c]++ == 0);
+            }
+        };
+        for (int c = 0; c < CLASS_COUNT; ++c) for (int str = 3; str <= 18; ++str) {
+            Pack q; startingGear(q, c, str, 53);
+            CHECK(q.cap == Pack::capacity(str));
+            sound(q);
+            int squares = 0; for (auto& st : q.items) squares += Pack::width(st.item);
+            CHECK(squares == q.used(0));                                    // squares filled are the gear slots filled
+        }
+        Pack p; p.arrange(10);
+        p.add(IT_ARROWS, 45); CHECK(p.items.size() == 3 && p.used(0) == 3 && p.count(IT_ARROWS) == 45); sound(p);
+        p.remove(IT_ARROWS, 7); CHECK(p.items.size() == 2 && p.count(IT_ARROWS) == 38 && p.used(0) == 2);
+        p.add(IT_PLATE, 1); CHECK(p.items.back().cell == 2 && p.at(4) == (int)p.items.size() - 1); sound(p);
+        CHECK(!p.canPlace(IT_PLATE, 3) && !p.canPlace(IT_MAIL, 4) && p.canPlace(IT_MAIL, 5) && !p.canPlace(IT_MAIL, 9) && !p.canPlace(IT_TORCH, 10));
+        const int plate = (int)p.items.size() - 1;
+        CHECK(p.canMove(plate, 3) == Pack::MV_NONE && p.canMove(plate, 7) == Pack::MV_MOVE && p.canMove(plate, 1) == Pack::MV_NONE);
+        CHECK(p.move(plate, 6) == Pack::MV_MOVE && p.items[plate].cell == 6 && p.at(8) == plate && p.at(2) < 0); sound(p);
+        // a stack dropped on another of its kind tops it up; on something else of the same size they change places
+        p.items[0].count = 20; p.items[1].count = 18; CHECK(p.items[1].item == IT_ARROWS);
+        p.add(IT_ARROWS, 5); CHECK(p.items.size() == 4 && p.items[1].count == 20 && p.items[3].count == 3);
+        p.remove(IT_ARROWS, 20); p.add(IT_TORCH, 1); sound(p);
+        {
+            int ar = -1, full = -1, torch = -1;
+            for (int i = 0; i < (int)p.items.size(); ++i) { if (p.items[i].item == IT_TORCH) torch = i; else if (p.items[i].item == IT_ARROWS) (p.items[i].count < 20 ? ar : full) = i; }
+            CHECK(ar >= 0 && full >= 0 && torch >= 0 && p.items[ar].count == 3);
+            const int tc = p.items[torch].cell, fc = p.items[full].cell;
+            CHECK(p.canMove(torch, fc) == Pack::MV_SWAP && p.move(torch, fc) == Pack::MV_SWAP && p.items[torch].cell == fc && p.items[full].cell == tc);
+            CHECK(p.canMove(full, p.items[ar].cell) == Pack::MV_MERGE);
+            const int n = p.count(IT_ARROWS), used = p.used(0);
+            CHECK(p.move(full, p.items[ar].cell) == Pack::MV_MERGE && p.count(IT_ARROWS) == n && p.used(0) == used); sound(p);
+            CHECK(p.canMove(torch, plate >= 0 ? 6 : 0) == Pack::MV_NONE);       // a torch does not change places with plate
+        }
+        CHECK(p.canAddAt(IT_RATIONS, 2, 0) == (p.at(0) < 0) && !p.canAddAt(IT_TORCH, 1, 7) && !p.canAddAt(IT_RATIONS, 4, 9));
+        // when the gaps are too small for what the slots allow, everything is laid out afresh
+        Pack g; g.arrange(10);
+        g.addAt(IT_TORCH, 1, 1); g.addAt(IT_TORCH, 1, 3); g.addAt(IT_TORCH, 1, 6); g.addAt(IT_TORCH, 1, 8);
+        CHECK(g.freeCell(IT_PLATE) < 0 && g.fits(IT_PLATE, 1, 0, 10));
+        g.add(IT_PLATE, 1); CHECK(g.items.back().cell < 0);
+        g.arrange(10); sound(g); CHECK(g.used(0) == 7);
+        // more Strength, more squares; the purse fills the last free ones
+        g.arrange(12); sound(g); CHECK(g.cap == 12 && g.canPlace(IT_MAIL, 10));
+        CHECK(g.coinCells(100).empty() && g.coinCells(250) == std::vector<int>({ 11, 10 }) && g.coinCells(900).size() == 5);
+    }
     // the save file keeps the purse and the pack
     {
         Party a; a.create(rng);
         a.sheet[2].silver = 7; a.sheet[2].pack.addValuable("EMERALD RING", 40); a.sheet[2].pack.remove(IT_TORCH, 1);
+        { Pack& pk = a.sheet[0].pack; int free = -1; for (int c = pk.cap - 1; c >= 0 && free < 0; --c) if (pk.at(c) < 0) free = c; if (free >= 0) pk.move(0, free); }    // not where it would be laid by itself
         CHECK(a.save("gear_test.sav"));
         Party b; CHECK(b.load("gear_test.sav"));
         for (int c = 0; c < CLASS_COUNT; ++c) {
             CHECK(a.sheet[c].gold == b.sheet[c].gold && a.sheet[c].silver == b.sheet[c].silver && a.sheet[c].pack.items.size() == b.sheet[c].pack.items.size());
             for (size_t i = 0; i < a.sheet[c].pack.items.size() && i < b.sheet[c].pack.items.size(); ++i) {
                 const Stack& x = a.sheet[c].pack.items[i]; const Stack& y = b.sheet[c].pack.items[i];
-                CHECK(x.item == y.item && x.count == y.count && x.gp == y.gp && x.name == y.name);
+                CHECK(x.item == y.item && x.count == y.count && x.gp == y.gp && x.name == y.name && x.cell == y.cell && x.cell >= 0);
             }
         }
         remove("gear_test.sav");

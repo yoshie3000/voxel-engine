@@ -48,8 +48,36 @@ rations, ten iron spikes, a grappling hook, a rope; the fighter also two flasks 
 allow, and what is left of 2d6 x 5 gold pieces after the kit's 7. Heroes saved by earlier versions are given
 the same gear and keep their gold.
 
-`B` (or `I`) opens the backpack. Inside the town walls its right half is the market: gear at the rulebook's
-prices, and a merchant who pays a treasure's worth.
+## The backpack
+
+`B` (or `I`) opens the backpack and frees the mouse; `B` or `Esc` closes it. The game stands still while it is open.
+
+* **The grid.** The backpack is a grid of squares, five to a row, one square to a gear slot: a hero with
+  Strength 13 has thirteen squares, a hero with Strength 8 has ten. Every thing carried is a picture lying in
+  the squares it fills. Chainmail lies across two squares and plate across three; twenty arrows, three rations
+  or ten iron spikes are one stack in one square, with the count in its corner. Each hundred coins after the
+  first is a pouch in one of the last free squares. A full grid is a full pack: the squares are the rule.
+* **Dragging.** Hold the left button on a thing and carry it. Let go on another square to lay it there; on a
+  stack of the same thing to top that stack up; on something of the same size to make the two change places.
+  The squares it would land on show green, or red if it cannot lie there. Where things lie is kept in the save file.
+* **The ground.** The strip under the grid shows what lies within reach of the hero (3 m). Drag a thing from the
+  pack onto the strip, or anywhere off the backpack, and it is left on the ground in front of the hero as a
+  pouch. Drag a thing from the strip into the grid to take it. What the hero has put down is not picked up
+  again by walking over it, and stays where it is. A creature's treasure that found no free slot waits in the
+  strip the same way.
+* **The hand.** The square at the top right is the hand that holds the light. Drag a torch or the lantern
+  into it to light it; drag it back to the pack, or click it, to put it out; drag a burning torch off the
+  backpack to throw it away. A flask of oil dragged onto an empty lantern fills it.
+* **The market.** Inside the town walls the right half is the market: gear at the rulebook's prices. Drag a
+  ware into the pack to buy it, and drag a treasure onto the market to be paid its worth.
+* **Without dragging.** A right click uses the thing under the mouse (lights it, buys it, sells it, takes it
+  from the ground). The arrow keys move a frame over the grid; `Enter` uses what is in it and `X` leaves it
+  behind; `1` to `9` buy the market's wares.
+* The arms and armor of the calling have a blue frame. They can be laid anywhere in the grid but stay with the hero.
+
+The pictures are 16 x 16 pixel drawings kept as text in `tools/pack_icons.py`, which writes
+`src/game/PackIcons.inl` and a preview image. The rules of the grid are in `src/game/Gear.*` (tested by
+`voxel_stats_test`), the screen in `src/game/PackScreen.cpp`.
 
 ## Light
 
@@ -98,6 +126,9 @@ morning.
   see `TRAVEL.md`), which is far faster than the clock in the sky. The two are separate.
 * **Darkness spells and tricks** (a creature's darkness, a wizard's mishap) smother the hero's lights for
   their duration, after which they burn again.
+* **Wide things lie in one row.** Mail and plate are two and three squares side by side and do not turn. If the
+  free squares are too scattered for something the slots allow, the pack is laid out afresh to make room.
+* **The lantern keeps its square** while it burns in the hand (it still fills its slot); a lit torch has left the pack.
 * Rope, iron spikes and the grappling hook can be carried, bought and left behind but have no use yet.
   The mishaps table for light sources is not used.
 
@@ -110,6 +141,11 @@ VX_SUN=1           log every change of shadow map
 VX_START=x,y,z     the hero starts there (meters)
 VX_TORCH=1 / 2     start with a torch / the lantern lit
 VX_PACK=1          start with the backpack open
+VX_PACK_SCRIPT=..  open the backpack and work a scripted mouse, for unattended tests; every result is printed
+                   as a [pack] line. Steps are separated by ; and name places: gN a square of the grid, h the
+                   hand, wN a square of the ground strip, mN a ware of the market, x off the backpack.
+                   "g3>g7" drags, "rg2" right-clicks, a ! after the last drag holds it in the air.
+                   Example: VX_PACK_SCRIPT="g5>g9;g6>h;g7>x;w0>g2;m2>g8!"
 VX_SUN_HOLD=1      stop half way through the dissolve between two shadow maps (to look at it)
 VX_SPOTS=1         print the land's encounter spots
 ```

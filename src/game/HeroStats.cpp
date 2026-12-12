@@ -193,35 +193,17 @@ void Game::updateSheet() {
         Loot& l = loot[i];
         float age = time - l.born;
         vec3 d = l.pos - player.pos;
-        if (player.alive && age > 0.6f && length(vec2(d.x, d.z)) < 1.3f && std::fabs(d.y) < 2.2f && !sheet().canCarry(l.what)) {
+        const bool reach = player.alive && age > 0.6f && length(vec2(d.x, d.z)) < 1.3f && std::fabs(d.y) < 2.2f;
+        if (reach && (l.dropped || l.item >= 0)) {                    // put down by the hero: it waits for the backpack screen
+            if (messageT <= 0 && !packOpen) { message = l.what.name + " LIES HERE  (B: BACKPACK)"; messageT = 1.f; }
+            ++i; continue;
+        }
+        if (reach && !sheet().canCarry(l.what)) {
             if (messageT <= 0) { message = "NO GEAR SLOT FREE FOR THE " + l.what.name + "  (B: BACKPACK)"; messageT = 2.f; }
             ++i; continue;
         }
-        if (player.alive && age > 0.6f && length(vec2(d.x, d.z)) < 1.3f && std::fabs(d.y) < 2.2f) {
-            int was = sheet().maxHp;
-            int gained = sheet().collect(l.what, dice);
-            char b[160];
-            if (gained > 0) {
-                if (opt.bot || opt.benchmark) sheet().chooseForMe();
-                applySheet();
-                player.hp = std::min(defs[AK_PLAYER].maxHp, player.hp + (sheet().maxHp - was) * rpg::kHpScale);
-                snprintf(b, sizeof(b), sheet().pending.empty() ? "LEVEL %d!" : "LEVEL %d!  PRESS P TO CHOOSE A TALENT", sheet().level);
-                messageT = 4;
-                burst(player.pos + vec3(0, 1.0f, 0), 70, vec3(1.0f, 0.85f, 0.35f), 3.f, 7.f, 0.03f, 1.3f);
-                flashes.push_back({ player.pos + vec3(0, 1.4f, 0), 10.f, vec3(8, 6.5f, 3) });
-                printf("[hero] %s reaches level %d (HP %d, AC %d)\n", rpg::className(sheet().cls), sheet().level, sheet().maxHp, sheet().armorClass());
-            } else {
-                if (l.what.xp > 0) snprintf(b, sizeof(b), "%s  (%d GP)  +%d XP", l.what.name.c_str(), l.what.gp, l.what.xp);
-                else snprintf(b, sizeof(b), "%s  (%d GP)", l.what.name.c_str(), l.what.gp);
-                messageT = 2.5f;
-            }
-            message = b;
-            burst(l.pos + vec3(0, 0.2f, 0), 16, vec3(1.0f, 0.8f, 0.25f), 2.5f, 5.f, 0.02f, 0.5f);
-            if (opt.bot) printf("[hero] found %s (%d gp, %d xp)\n", l.what.name.c_str(), l.what.gp, l.what.xp);
-            saveHeroes();
-            loot.erase(loot.begin() + i);
-            continue;
-        }
+        if (reach && takeLoot(i, -1)) continue;
+        if (l.dropped) { ++i; continue; }
         if (age > 600.f) { loot.erase(loot.begin() + i); continue; }
         if (!sheetOpen && frand() < 0.06f && particles.size() < 3500)      // a glint, so it can be found in the grass
             particles.push_back({ l.pos + vec3(frand(-0.12f, 0.12f), 0.15f, frand(-0.12f, 0.12f)), vec3(0, frand(0.5f, 1.1f), 0), vec3(1.0f, 0.8f, 0.3f), 0.7f, 0.7f, 0.02f, 5.f, 0.f });

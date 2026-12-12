@@ -20,17 +20,6 @@ using namespace Mat;
 
 namespace {
 const vec3 kWarn(1.0f, 0.62f, 0.3f), kGood(0.6f, 1.0f, 0.6f), kPlain(0.85f, 0.87f, 0.92f);
-// what the market sells, in the order it is listed
-const int kWares[] = { rpg::IT_TORCH, rpg::IT_OIL, rpg::IT_LANTERN, rpg::IT_RATIONS, rpg::IT_ARROWS, rpg::IT_FLINT, rpg::IT_ROPE, rpg::IT_SPIKES, rpg::IT_HOOK };
-const int kWareCount = (int)(sizeof(kWares) / sizeof(int));
-
-std::string price(int sp) {
-    char b[32];
-    if (sp % 10 == 0) snprintf(b, sizeof(b), "%d GP", sp / 10);
-    else if (sp < 10) snprintf(b, sizeof(b), "%d SP", sp);
-    else snprintf(b, sizeof(b), "%d GP %d SP", sp / 10, sp % 10);
-    return b;
-}
 std::string minutes(float seconds) {
     char b[32];
     int m = (int)std::ceil(seconds / 60.f);
@@ -102,9 +91,11 @@ void Game::drawGear() {
 }
 
 // The light key.
-void Game::pressLight(bool quiet) {
+void Game::pressLight(bool quiet) { lightEvent(rpg::toggleLight(sheet().pack, lights), quiet); }
+
+// What came of lighting something or putting it out: the words, the sparks.
+void Game::lightEvent(int ev, bool quiet) {
     rpg::Sheet& c = sheet();
-    const rpg::LightEvent ev = rpg::toggleLight(c.pack, lights);
     const char* say = nullptr;
     switch (ev) {
     case rpg::LE_TORCH_LIT:   say = lights.torchT >= rpg::kLightSeconds - 1.f ? "YOU LIGHT A TORCH: AN HOUR OF LIGHT" : "YOU LIGHT THE TORCH AGAIN"; break;
@@ -162,7 +153,7 @@ void Game::rest() {
     const bool safe = inTown(player.pos, 0.f);
     if (!safe && !litAt(player.pos)) { say("TOO DARK TO REST: MAKE A CAMPFIRE FIRST (THREE TORCHES)"); return; }
     c.pack.remove(rpg::IT_RATIONS, 1);
-    packOpen = false;
+    setPack(false);
     // Outside the walls the night is checked as travel is: every three, two or one hours by the danger of the place.
     bool disturbed = false, benefit = true;
     const vec4 L = light->sample(player.pos + vec3(0, 1.f, 0));
@@ -253,7 +244,7 @@ void Game::darkEncounter() {
 // ---------------------------------------------------------------------------
 void Game::updateGear(float dt) {
     rpg::Sheet& c = sheet();
-    if (choosing || opt.gallery) { packOpen = false; return; }
+    if (choosing || opt.gallery) { if (packOpen) setPack(false); return; }
     {   // more than the slots hold (only coins can do that): half pace until some of it is spent or left behind
         const bool over = c.slotsUsed() > c.slotsMax();
         defs[AK_PLAYER].speed = heroDefs[hero].speed * c.speedScale() * (over ? 0.5f : 1.f);
@@ -264,9 +255,11 @@ void Game::updateGear(float dt) {
     if (!hooks) {                 // test hooks: start with a torch or the lantern lit, or with the backpack open
         hooks = true;
         if (const char* t = getenv("VX_TORCH")) { if (atoi(t) == 2) { c.pack.remove(rpg::IT_ROPE, 1); c.pack.remove(rpg::IT_SPIKES, 10); c.pack.add(rpg::IT_LANTERN, 1); c.pack.add(rpg::IT_OIL, 1); } pressLight(true); }
-        if (getenv("VX_PACK")) packOpen = true;
+        c.pack.arrange(c.slotsMax());
+        if (getenv("VX_PACK") || getenv("VX_PACK_SCRIPT")) setPack(true);
     }
-    if (!sheetOpen && (keyPressed(GLFW_KEY_B) || keyPressed(GLFW_KEY_I))) { packOpen = !packOpen; packSel = 0; packCol = 0; prevLmb = true; }
+    if (c.pack.cap != c.slotsMax()) c.pack.arrange(c.slotsMax());      // more Strength, more squares
+    if (!sheetOpen && (keyPressed(GLFW_KEY_B) || keyPressed(GLFW_KEY_I))) setPack(!packOpen);
     if (packOpen) { updatePack(); return; }
     if (sheetOpen) return;
     if (keyPressed(GLFW_KEY_L) && player.alive) pressLight(false);
@@ -326,167 +319,6 @@ void Game::updateGear(float dt) {
             if (met) darkEncounter();
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// the backpack screen
-// ---------------------------------------------------------------------------
-void Game::updatePack() {
-    rpg::Sheet& c = sheet();
-    const bool town = inTown(player.pos, 0.f);
-    const int nPack = (int)c.pack.items.size(), n = packCol == 0 ? nPack : kWareCount;
-    if (!town) packCol = 0;
-    if (keyPressed(GLFW_KEY_UP) || keyPressed(GLFW_KEY_W)) packSel = std::max(0, packSel - 1);
-    if (keyPressed(GLFW_KEY_DOWN) || keyPressed(GLFW_KEY_S)) packSel = std::min(std::max(0, n - 1), packSel + 1);
-    if (town && (keyPressed(GLFW_KEY_LEFT) || keyPressed(GLFW_KEY_RIGHT) || keyPressed(GLFW_KEY_A) || keyPressed(GLFW_KEY_D))) { packCol ^= 1; packSel = 0; }
-    packSel = clamp(packSel, 0, std::max(0, (packCol == 0 ? nPack : kWareCount) - 1));
-    auto say = [&](const std::string& t) { packNote = t; packNoteT = time; };
-    if (keyPressed(GLFW_KEY_R)) { rest(); return; }
-    if (keyPressed(GLFW_KEY_F)) { makeCampfire(); if (campfire.left > 0) packOpen = false; return; }
-    if (keyPressed(GLFW_KEY_L)) { pressLight(false); say(message); return; }
-    const bool use = keyPressed(GLFW_KEY_ENTER) || keyPressed(GLFW_KEY_E) || keyPressed(GLFW_KEY_KP_ENTER);
-    if (packCol == 1) {                                    // the market
-        if (!use) return;
-        const int it = kWares[packSel];
-        const rpg::ItemInfo& in = rpg::item(it);
-        if (c.purseSp() < in.costSp) { say("YOU CANNOT PAY FOR THAT"); return; }
-        if (!c.pack.fits(it, in.sold, c.coins(), c.score[rpg::STR])) { say("NO GEAR SLOT FREE FOR IT"); return; }
-        c.pay(in.costSp);
-        c.pack.add(it, in.sold);
-        say(std::string("BOUGHT: ") + in.name);
-        saveHeroes();
-        return;
-    }
-    if (packSel >= nPack) return;
-    rpg::Stack& st = c.pack.items[packSel];
-    const rpg::ItemInfo& in = rpg::item(st.item);
-    if (use) {
-        if (st.item == rpg::IT_VALUABLE) {
-            if (!town) { say("A MERCHANT IN TOWN WILL BUY IT"); return; }
-            char b[96]; snprintf(b, sizeof(b), "SOLD: %s FOR %d GP", st.name.c_str(), st.gp);
-            c.earn(st.gp * 10);
-            c.pack.removeAt(packSel);
-            say(b);
-            saveHeroes();
-        } else if (in.use == rpg::USE_LIGHT || (st.item == rpg::IT_OIL && c.pack.count(rpg::IT_LANTERN) > 0)) {
-            if (st.item == rpg::IT_TORCH && lights.lanternLit) { lights.lanternLit = false; }
-            pressLight(false); say(message);
-        } else if (in.use == rpg::USE_FOOD) say("R: REST. A REST TAKES ONE RATION AND EIGHT HOURS");
-        else if (in.use == rpg::USE_WEAPON || in.use == rpg::USE_ARMOR) say("IN USE");
-        else say(in.text);
-        return;
-    }
-    if (keyPressed(GLFW_KEY_X)) {
-        if (in.use == rpg::USE_WEAPON || in.use == rpg::USE_ARMOR) { say("YOU WILL NOT LEAVE YOUR ARMS AND ARMOR BEHIND"); return; }
-        if (st.item == rpg::IT_VALUABLE) {                 // a treasure dropped lies where it fell and can be picked up again
-            rpg::Treasure t; t.name = st.name; t.gp = st.gp; t.xp = 0;
-            loot.push_back({ player.pos + yawDir(player.yaw) * 1.6f, t, time });
-            say("DROPPED: " + st.name);
-            c.pack.removeAt(packSel);
-        } else {
-            const int nDrop = std::min(st.count, in.perSlot > 1 ? ((st.count - 1) % in.perSlot) + 1 : 1);
-            say(std::string("LEFT BEHIND: ") + in.name);
-            c.pack.remove(st.item, nDrop);
-        }
-        saveHeroes();
-    }
-}
-
-void Game::drawPack(int fbW, int fbH, float s) {
-    if (!packOpen || choosing) return;
-    const rpg::Sheet& c = sheet();
-    const bool town = inTown(player.pos, 0.f);
-    const float u = std::min(s * 1.5f, fbH / 380.f);
-    const float W = 500 * u, H = 330 * u, x0 = std::floor((fbW - W) / 2), y0 = std::floor((fbH - H) / 2);
-    const vec4 gold(1, 0.85f, 0.4f, 1), white(1, 1, 1, 0.95f), dim(0.72f, 0.78f, 0.85f, 0.95f), green(0.6f, 1, 0.6f, 1), red(1, 0.5f, 0.42f, 1);
-    char buf[200];
-    r->hudRect(x0 - 2 * u, y0 - 2 * u, W + 4 * u, H + 4 * u, vec4(0.75f, 0.6f, 0.3f, 0.9f));
-    r->hudRect(x0, y0, W, H, vec4(0.05f, 0.045f, 0.04f, 0.93f));
-    auto text = [&](float x, float y, const std::string& t, vec4 col, float k = 1.f) { r->hudText(x0 + x * u, y0 + y * u, u * k, t, col); };
-    text(14, 12, "BACKPACK", gold, 2.f);
-    text(W / u - 14 - 8 * 6, 14, "B CLOSES", dim);
-
-    // the slots, drawn as a row of boxes: filled, free
-    const int used = c.slotsUsed(), cap = c.slotsMax();
-    snprintf(buf, sizeof(buf), "GEAR SLOTS %d / %d   (STRENGTH %d, OR TEN)", used, cap, c.score[rpg::STR]);
-    text(14, 36, buf, used > cap ? red : white, 1.2f);
-    for (int i = 0; i < std::max(cap, used); ++i) {
-        float bx = 14 + i * 13.f, by = 49;
-        r->hudRect(x0 + bx * u, y0 + by * u, 11 * u, 9 * u, i < cap ? vec4(0.75f, 0.6f, 0.3f, 0.9f) : vec4(1, 0.3f, 0.25f, 0.9f));
-        r->hudRect(x0 + (bx + 1) * u, y0 + (by + 1) * u, 9 * u, 7 * u, i < used ? (i < cap ? vec4(0.62f, 0.5f, 0.22f, 1) : vec4(0.8f, 0.25f, 0.2f, 1)) : vec4(0.05f, 0.045f, 0.04f, 1));
-    }
-    const int coinSlots = rpg::Pack::coinSlots(c.coins());
-    if (c.silver) snprintf(buf, sizeof(buf), "PURSE  %d GP %d SP", c.gold, c.silver); else snprintf(buf, sizeof(buf), "PURSE  %d GP", c.gold);
-    text(14, 64, buf, gold, 1.2f);
-    snprintf(buf, sizeof(buf), coinSlots ? "%d COINS: %d SLOT%s (THE FIRST 100 ARE FREE, THEN 100 TO A SLOT)" : "%d COINS: NO SLOT (THE FIRST 100 ARE FREE, THEN 100 TO A SLOT)", c.coins(), coinSlots, coinSlots == 1 ? "" : "S");
-    text(150, 65, buf, dim);
-
-    // what is carried
-    const float lx = 14, ly = 82, row = 11;
-    text(lx, ly, "CARRIED", gold);
-    text(lx + 200, ly, "SLOTS", dim);
-    const int nPack = (int)c.pack.items.size();
-    for (int i = 0; i < nPack && i < 19; ++i) {
-        const rpg::Stack& st = c.pack.items[i];
-        const rpg::ItemInfo& in = rpg::item(st.item);
-        const float y = ly + 12 + i * row;
-        const bool sel = packCol == 0 && i == packSel;
-        if (sel) r->hudRect(x0 + (lx - 3) * u, y0 + (y - 2) * u, 232 * u, row * u, vec4(0.35f, 0.28f, 0.12f, 0.95f));
-        if (st.item == rpg::IT_VALUABLE) snprintf(buf, sizeof(buf), "%s  (%d GP)", st.name.c_str(), st.gp);
-        else if (st.count > 1 || in.perSlot > 1) snprintf(buf, sizeof(buf), "%s  X%d", in.name, st.count);
-        else snprintf(buf, sizeof(buf), "%s", in.name);
-        std::string t = buf;
-        if (st.item == rpg::IT_LANTERN && lights.lanternT > 0) t += "  OIL " + minutes(lights.lanternT);
-        if (t.size() > 32) t.resize(32);
-        text(lx, y, t, st.item == rpg::IT_VALUABLE ? gold : (in.use == rpg::USE_WEAPON || in.use == rpg::USE_ARMOR ? dim : white));
-        snprintf(buf, sizeof(buf), "%d", rpg::Pack::slotsOf(st));
-        text(lx + 212, y, buf, dim);
-    }
-    if (nPack == 0) text(lx, ly + 12, "NOTHING", dim);
-
-    // the right side: the market in town, else what the selected thing is
-    const float rx = 262;
-    if (town) {
-        text(rx, ly, "THE MARKET", gold);
-        text(rx + 100, ly, "LEFT / RIGHT CHANGES SIDE", dim, 0.85f);
-        for (int i = 0; i < kWareCount; ++i) {
-            const rpg::ItemInfo& in = rpg::item(kWares[i]);
-            const float y = ly + 12 + i * row;
-            const bool sel = packCol == 1 && i == packSel;
-            if (sel) r->hudRect(x0 + (rx - 3) * u, y0 + (y - 2) * u, 226 * u, row * u, vec4(0.35f, 0.28f, 0.12f, 0.95f));
-            if (in.sold > 1) snprintf(buf, sizeof(buf), "%s (%d)", in.name, in.sold); else snprintf(buf, sizeof(buf), "%s", in.name);
-            const bool can = c.purseSp() >= in.costSp && c.pack.fits(kWares[i], in.sold, c.coins(), c.score[rpg::STR]);
-            text(rx, y, buf, can ? white : dim);
-            text(rx + 150, y, price(in.costSp), can ? gold : dim);
-        }
-        text(rx, ly + 12 + kWareCount * row + 6, "ENTER BUYS. ENTER ON A TREASURE SELLS IT.", dim);
-        if (c.pack.valuablesGp() > 0) { snprintf(buf, sizeof(buf), "YOUR TREASURES ARE WORTH %d GP HERE", c.pack.valuablesGp()); text(rx, ly + 12 + kWareCount * row + 17, buf, green); }
-    } else {
-        text(rx, ly, "LIGHT", gold);
-        float y = ly + 12;
-        auto line = [&](const std::string& t, vec4 col) { text(rx, y, t, col); y += row; };
-        if (lights.lanternLit) line("LANTERN LIT: OIL FOR " + minutes(lights.lanternT), green);
-        else if (lights.torchLit) line("TORCH LIT: " + minutes(lights.torchT) + " LEFT", green);
-        else if (lights.torchT > 0) line("A TORCH PUT OUT, " + minutes(lights.torchT) + " LEFT IN IT", white);
-        else line("NOTHING IS LIT", dim);
-        if (magic.lightT > 0) line("LIGHT SPELL: " + minutes(magic.lightT), green);
-        if (campfire.left > 0) { snprintf(buf, sizeof(buf), "CAMPFIRE: %.0f HOURS LEFT", std::ceil(campfire.left)); line(buf, green); }
-        line(inDark ? "YOU STAND IN TOTAL DARKNESS" : "", red);
-        line("A TORCH LIGHTS WHAT IS NEAR FOR ONE HOUR.", dim);
-        line("A LANTERN LIGHTS TWICE AS FAR, A FLASK AN HOUR.", dim);
-        line("IN TOTAL DARKNESS EVERY ROLL THAT NEEDS EYES", dim);
-        line("TAKES THE WORSE OF TWO DICE, AND SOMETHING", dim);
-        line("MAY FIND YOU EVERY ROUND.", dim);
-        y += 6;
-        line("THE TOWN'S MARKET SELLS GEAR AND BUYS TREASURE.", dim);
-    }
-    // the selected thing
-    if (packCol == 0 && packSel < nPack) text(14, H / u - 46, rpg::item(c.pack.items[packSel].item).text, white);
-    else if (packCol == 1) text(14, H / u - 46, rpg::item(kWares[packSel]).text, white);
-    if (!packNote.empty() && time - packNoteT < 4.f) text(262, H / u - 46, packNote, green);
-    text(14, H / u - 32, "UP / DOWN CHOOSE   ENTER USE" + std::string(town ? ", BUY OR SELL" : "") + "   X LEAVE BEHIND   L LIGHT", dim);
-    text(14, H / u - 21, "R REST: A RATION AND EIGHT HOURS HEAL EVERY WOUND (SAFE ONLY IN TOWN)", dim);
-    text(14, H / u - 10, "F CAMPFIRE: THREE TORCHES BURN EIGHT HOURS WHERE THEY ARE LAID", dim);
 }
 
 // The light in hand and the darkness, on the playing screen.
