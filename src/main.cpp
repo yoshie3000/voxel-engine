@@ -215,7 +215,13 @@ int main(int argc, char** argv) {
             int w = std::max(160, (int)(opt.renderW * game.renderScale + 0.5f)), h = std::max(90, (int)(opt.renderH * game.renderScale + 0.5f));
             if (w != renderer.renderW || h != renderer.renderH) renderer.resizeRender(w, h);
         }
+        double tu0 = now();
         renderer.syncWorldEdits(world);
+        double tu1 = now();
+        renderer.lastUploadMs = (tu1 - tu0) * 1000; renderer.statUploadMs += renderer.lastUploadMs;
+        renderer.statUploadWorst = std::max(renderer.statUploadWorst, renderer.lastUploadMs);
+        if (renderer.lastUploadMs > 0.05) ++renderer.statUploadFrames;
+        ++renderer.statUploadN;
 
         FrameParams fp = game.frameParams((float)renderer.renderW / (float)renderer.renderH);
         if (opt.painted && opt.hasSun) {

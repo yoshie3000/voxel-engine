@@ -58,6 +58,13 @@ public:
     void resizeRender(int w, int h);
     void uploadWorld(const VoxelWorld& world);
     void syncWorldEdits(VoxelWorld& world);
+    // World uploads are gathered into one staging buffer and copied on the GPU (glCopyBufferSubData), so a
+    // write into a buffer the GPU is still reading does not make the driver wait for the GPU first.
+    // VX_DIRECT_UPLOAD=1 writes straight into the buffers instead (the old way), for comparison.
+    struct Put { GLuint buf; size_t src, dst, n; };
+    std::vector<Put> puts; std::vector<uint8_t> stage; GLuint stageBuf = 0, upBuf = 0;
+    void put(size_t dst, size_t n, const void* data);
+    void flushPuts();
     void uploadLightVolume(const LightVolume& lv);
     void updateLightBox(const LightVolume& lv, glm::ivec3 cell0, glm::ivec3 size);
     size_t maxBricks() const;          // how many bricks the brick buffers can address on this GPU
@@ -88,6 +95,7 @@ public:
     void flushHud(int fbW, int fbH);
 
     bool screenshot(const std::string& path, int fbW, int fbH);
+    double lastUploadMs = 0; mutable double statUploadMs = 0, statUploadWorst = 0; mutable int statUploadFrames = 0, statUploadN = 0;   // CPU time in syncWorldEdits
     double lastTraceMs = 0, lastRestMs = 0, lastGameMs = 0, lastDrawMs = 0, lastTris = 0, frameTris = 0;   // most recent frame
     mutable double statGameMs = 0, statDrawMs = 0, statGameWorst = 0, statDrawWorst = 0; mutable int statCpuFrames = 0;   // CPU: game update, creature drawing
     mutable double statTraceMs = 0, statRestMs = 0, statTris = 0; mutable int statFrames = 0;   // sums since the caller last cleared them

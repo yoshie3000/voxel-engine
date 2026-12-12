@@ -229,16 +229,16 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         for (uint32_t at = b; at < b + n;) {                     // a run may cross from one brick buffer into the next
             int bi = (int)(at >> brickShift);
             uint32_t local = at & (uint32_t)(bricksPerBuf - 1), cnt = (uint32_t)std::min<size_t>(b + n - at, bricksPerBuf - local);
-            glBindBuffer(GL_TEXTURE_BUFFER, brickBuf[bi]);
-            glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)local * 512), (GLsizeiptr)((size_t)cnt * 512), &world.bricks[(size_t)at * 512]);
+            upBuf = brickBuf[bi];
+            put((GLintptr)((size_t)local * 512), (GLsizeiptr)((size_t)cnt * 512), &world.bricks[(size_t)at * 512]);
             at += cnt;
         }
-        glBindBuffer(GL_TEXTURE_BUFFER, maskBuf);
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)b * 8), (GLsizeiptr)((size_t)n * 8), &world.masks[(size_t)b * 2]);
+        upBuf = maskBuf;
+        put((GLintptr)((size_t)b * 8), (GLsizeiptr)((size_t)n * 8), &world.masks[(size_t)b * 2]);
         if (b + n > world.fineStart) {
             uint32_t f0 = world.fineOf(std::max(b, world.fineStart)), f1 = world.fineOf(b + n - 1);
-            glBindBuffer(GL_TEXTURE_BUFFER, fineBuf);
-            glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)f0 * VoxelWorld::FINE_WORDS * 4), (GLsizeiptr)((size_t)(f1 - f0 + 1) * VoxelWorld::FINE_WORDS * 4), &world.fineBits[(size_t)f0 * VoxelWorld::FINE_WORDS]);
+            upBuf = fineBuf;
+            put((GLintptr)((size_t)f0 * VoxelWorld::FINE_WORDS * 4), (GLsizeiptr)((size_t)(f1 - f0 + 1) * VoxelWorld::FINE_WORDS * 4), &world.fineBits[(size_t)f0 * VoxelWorld::FINE_WORDS]);
         }
     }
     uniq(world.dirtyBricks);
@@ -253,31 +253,31 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         while (j + 1 < db.size() && db[j + 1] - db[j] <= 16 && (db[j + 1] >> brickShift) == (db[i] >> brickShift)) ++j;
         int bi = (int)(db[i] >> brickShift);
         size_t local = db[i] & (bricksPerBuf - 1), count = db[j] - db[i] + 1;
-        glBindBuffer(GL_TEXTURE_BUFFER, brickBuf[bi]);
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)(local * 512), (GLsizeiptr)(count * 512), &world.bricks[(size_t)db[i] * 512]);
+        upBuf = brickBuf[bi];
+        put((GLintptr)(local * 512), (GLsizeiptr)(count * 512), &world.bricks[(size_t)db[i] * 512]);
         i = j + 1;
     }
-    glBindBuffer(GL_TEXTURE_BUFFER, maskBuf);
+    upBuf = maskBuf;
     for (size_t i = 0; i < db.size();) {
         size_t j = i;
         while (j + 1 < db.size() && db[j + 1] - db[j] <= 256) ++j;
-        glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)db[i] * 8), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 8), &world.masks[(size_t)db[i] * 2]);
+        put((GLintptr)((size_t)db[i] * 8), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 8), &world.masks[(size_t)db[i] * 2]);
         i = j + 1;
     }
     if (!world.dirtyFine.empty()) {
         uniq(world.dirtyFine);
-        glBindBuffer(GL_TEXTURE_BUFFER, fineBuf);
+        upBuf = fineBuf;
         for (uint32_t f : world.dirtyFine)
             if ((size_t)(f + 1) * VoxelWorld::FINE_WORDS <= world.fineBits.size())
-                glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)f * VoxelWorld::FINE_WORDS * 4), VoxelWorld::FINE_WORDS * 4, &world.fineBits[(size_t)f * VoxelWorld::FINE_WORDS]);
+                put((GLintptr)((size_t)f * VoxelWorld::FINE_WORDS * 4), VoxelWorld::FINE_WORDS * 4, &world.fineBits[(size_t)f * VoxelWorld::FINE_WORDS]);
     }
-    glBindBuffer(GL_TEXTURE_BUFFER, pageBuf);
+    upBuf = pageBuf;
     const std::vector<uint32_t>& dp = world.dirtyPages;
     for (size_t i = 0; i < dp.size();) {
         size_t j = i;
         while (j + 1 < dp.size() && dp[j + 1] - dp[j] <= 2) ++j;
         if (dp[j] < pageCapacity)
-            glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)dp[i] * 2048), (GLsizeiptr)((size_t)(dp[j] - dp[i] + 1) * 2048), &world.pages[(size_t)dp[i] * 512]);
+            put((GLintptr)((size_t)dp[i] * 2048), (GLsizeiptr)((size_t)(dp[j] - dp[i] + 1) * 2048), &world.pages[(size_t)dp[i] * 512]);
         i = j + 1;
     }
     if (world.coarseDirty) {
@@ -287,18 +287,44 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         // Single cells, sent in runs along x. Rows are not joined: on the island a row of the grid is 4 KB, and
         // joining them made megabytes of upload out of one region giving up its pages.
         uniq(world.dirtyCoarse);
-        glBindBuffer(GL_TEXTURE_BUFFER, coarseBuf);
+        upBuf = coarseBuf;
         const std::vector<uint32_t>& dc = world.dirtyCoarse;
         const uint32_t gap = 256u;
         for (size_t i = 0; i < dc.size();) {
             size_t j = i;
             while (j + 1 < dc.size() && dc[j + 1] - dc[j] <= gap) ++j;
             if (dc[j] < world.coarse.size())
-                glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)((size_t)dc[i] * 4), (GLsizeiptr)((size_t)(dc[j] - dc[i] + 1) * 4), &world.coarse[dc[i]]);
+                put((GLintptr)((size_t)dc[i] * 4), (GLsizeiptr)((size_t)(dc[j] - dc[i] + 1) * 4), &world.coarse[dc[i]]);
             i = j + 1;
         }
     }
+    flushPuts();
     world.clearDirty();
+}
+
+void Renderer::put(size_t dst, size_t n, const void* data) {
+    static const bool direct = getenv("VX_DIRECT_UPLOAD") != nullptr;
+    if (!n) return;
+    if (direct) { glBindBuffer(GL_TEXTURE_BUFFER, upBuf); glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)dst, (GLsizeiptr)n, data); return; }
+    size_t at = stage.size();
+    stage.resize(at + ((n + 15) & ~(size_t)15));
+    memcpy(&stage[at], data, n);
+    puts.push_back({ upBuf, at, dst, n });
+}
+
+void Renderer::flushPuts() {
+    if (puts.empty()) return;
+    if (!stageBuf) glGenBuffers(1, &stageBuf);
+    glBindBuffer(GL_COPY_READ_BUFFER, stageBuf);
+    glBufferData(GL_COPY_READ_BUFFER, (GLsizeiptr)stage.size(), nullptr, GL_STREAM_DRAW);      // orphaned: a fresh buffer every frame
+    glBufferSubData(GL_COPY_READ_BUFFER, 0, (GLsizeiptr)stage.size(), stage.data());
+    GLuint bound = 0;
+    for (const Put& q : puts) {
+        if (q.buf != bound) { glBindBuffer(GL_COPY_WRITE_BUFFER, q.buf); bound = q.buf; }
+        glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, (GLintptr)q.src, (GLintptr)q.dst, (GLsizeiptr)q.n);
+    }
+    glBindBuffer(GL_COPY_READ_BUFFER, 0); glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+    puts.clear(); stage.clear();
 }
 
 void Renderer::uploadLightVolume(const LightVolume& lv) {
