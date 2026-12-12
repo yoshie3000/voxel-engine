@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include "app/Options.h"
@@ -36,12 +37,12 @@ public:
         t = 0; slow.clear(); frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear(); moorFrames.clear(); dungeonFrames.clear();
     }
     // Remembers the slowest moments of the run and what the frame was spent on (timings of the frames just before).
-    struct Slow { float t, ms, trace, rest, game, draw, tris; glm::vec3 pos; };
+    struct Slow { float t, ms, trace, rest, game, draw, tris, upload; glm::vec3 pos; };
     std::vector<Slow> slow;
     glm::vec3 lastPos{0};
     void note(float dt, const Renderer& r) {
         if (t <= warmup || skip > 0) return;
-        Slow s{ t, dt * 1000.f, (float)r.lastTraceMs, (float)r.lastRestMs, (float)r.lastGameMs, (float)r.lastDrawMs, (float)r.lastTris, lastPos };
+        Slow s{ t, dt * 1000.f, (float)r.lastTraceMs, (float)r.lastRestMs, (float)r.lastGameMs, (float)r.lastDrawMs, (float)r.lastTris, (float)r.lastUploadMs, lastPos };
         for (Slow& o : slow) if (std::fabs(o.t - t) < 1.5f) { if (s.ms > o.ms) o = s; return; }
         slow.push_back(s);
     }
@@ -118,10 +119,17 @@ public:
         r.statTraceMs = r.statRestMs = r.statTris = 0; r.statFrames = 0;
         r.statGameMs = r.statDrawMs = r.statGameWorst = r.statDrawWorst = 0; r.statCpuFrames = 0;
         std::sort(slow.begin(), slow.end(), [](const Slow& a, const Slow& b) { return a.ms > b.ms; });
-        std::string sl = "Slowest moments (frame ms: world tracing + rasterized on the GPU; game update + creature drawing on the CPU):\n";
+        {
+            char u[200]; int nf = std::max(r.statUploadN, 1);
+            snprintf(u, sizeof(u), "World uploads:       %.2f ms avg CPU, worst %.2f ms, in %.0f%% of frames%s\n", r.statUploadMs / nf, r.statUploadWorst,
+                     100.0 * r.statUploadFrames / nf, "");
+            fputs(u, stdout);
+            r.statUploadMs = r.statUploadWorst = 0; r.statUploadFrames = r.statUploadN = 0;
+        }
+        std::string sl = "Slowest moments (frame ms: world tracing + rasterized on the GPU; game update + creature drawing + world uploads on the CPU):\n";
         for (size_t i = 0; i < std::min<size_t>(slow.size(), 10); ++i) {
             char l[200]; const Slow& o = slow[i];
-            snprintf(l, sizeof(l), "  t=%5.1f s at (%.0f, %.0f, %.0f): %.1f ms: GPU %.1f + %.1f, CPU %.1f + %.1f, %.0f triangles\n", o.t, o.pos.x, o.pos.y, o.pos.z, o.ms, o.trace, o.rest, o.game, o.draw, o.tris);
+            snprintf(l, sizeof(l), "  t=%5.1f s at (%.0f, %.0f, %.0f): %.1f ms: GPU %.1f + %.1f, CPU %.1f + %.1f + %.1f, %.0f triangles\n", o.t, o.pos.x, o.pos.y, o.pos.z, o.ms, o.trace, o.rest, o.game, o.draw, o.upload, o.tris);
             sl += l;
         }
         fputs(buf, stdout); fputs(sl.c_str(), stdout);

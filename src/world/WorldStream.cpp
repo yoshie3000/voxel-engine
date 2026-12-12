@@ -3,16 +3,70 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
+#include <filesystem>
+#include <zstd.h>
 
 using glm::ivec3; using glm::vec3;
 
 namespace {
-const uint32_t kIndexMagic = 0x58495856u;    // "VXIX"
-const uint32_t kRegionMagic = 0x47525856u;   // "VXRG"
+const uint32_t kIndexMagic = 0x32495856u;    // "VXI2"
+const uint32_t kRegionMagic = 0x32525856u;   // "VXR2"
+const uint32_t kFarMagic = 0x32465856u;      // "VXF2"
 const uint32_t kFineFlag = 0x40000000u;      // in a stored entry: the brick is the n-th fine brick of the region
 inline bool isBrick(uint32_t e) { return e != 0 && (e & 0xC0000000u) == 0; }
+inline bool isPage(uint32_t c) { return c != 0 && (c & 0xC0000000u) == 0; }
 template <class T> bool wr(FILE* f, const T* p, size_t n) { return n == 0 || fwrite(p, sizeof(T), n, f) == n; }
 template <class T> bool rd(FILE* f, T* p, size_t n) { return n == 0 || fread(p, sizeof(T), n, f) == n; }
+
+// A block of bytes on disk: a count of chunks, each chunk's raw and packed size, then the packed chunks (zstd).
+// Chunks are packed independently, so a large block can be packed on several threads.
+const size_t kChunk = 4u << 20;
+bool writePacked(FILE* f, const uint8_t* raw, size_t n, int level, int threads, uint64_t& bytes) {
+    uint32_t nc = (uint32_t)((n + kChunk - 1) / kChunk);
+    std::vector<std::vector<uint8_t>> out(nc);
+    std::atomic<uint32_t> next{0};
+    std::atomic<bool> ok{true};
+    auto work = [&]() {
+        for (uint32_t c; (c = next++) < nc;) {
+            size_t at = (size_t)c * kChunk, len = std::min(kChunk, n - at);
+            out[c].resize(ZSTD_compressBound(len));
+            size_t k = ZSTD_compress(out[c].data(), out[c].size(), raw + at, len, level);
+            if (ZSTD_isError(k)) { ok = false; k = 0; }
+            out[c].resize(k);
+        }
+    };
+    if (threads > 1 && nc > 1) {
+        std::vector<std::thread> th;
+        for (int i = 0; i < std::min<int>(threads, (int)nc); ++i) th.emplace_back(work);
+        for (auto& t : th) t.join();
+    } else work();
+    std::vector<uint32_t> head{ nc };
+    for (uint32_t c = 0; c < nc; ++c) { head.push_back((uint32_t)std::min(kChunk, n - (size_t)c * kChunk)); head.push_back((uint32_t)out[c].size()); }
+    bool good = ok && wr(f, head.data(), head.size());
+    bytes = head.size() * 4;
+    for (uint32_t c = 0; good && c < nc; ++c) { good = wr(f, out[c].data(), out[c].size()); bytes += out[c].size(); }
+    return good;
+}
+bool readPacked(FILE* f, std::vector<uint8_t>& raw) {
+    uint32_t nc = 0;
+    if (!rd(f, &nc, 1) || nc > (1u << 16)) return false;
+    std::vector<uint32_t> head((size_t)nc * 2);
+    if (!rd(f, head.data(), head.size())) return false;
+    size_t total = 0;
+    for (uint32_t c = 0; c < nc; ++c) total += head[c * 2];
+    raw.resize(total);
+    std::vector<uint8_t> buf;
+    size_t at = 0;
+    for (uint32_t c = 0; c < nc; ++c) {
+        buf.resize(head[c * 2 + 1]);
+        if (!rd(f, buf.data(), buf.size())) return false;
+        size_t k = ZSTD_decompress(raw.data() + at, head[c * 2], buf.data(), buf.size());
+        if (ZSTD_isError(k) || k != head[c * 2]) return false;
+        at += k;
+    }
+    return true;
+}
 }
 
 // A brick seen from far away: one block of its commonest material when at least an eighth of it is filled,
@@ -28,6 +82,26 @@ uint32_t WorldStream::farEntry(const uint8_t* b) {
     return SOLID_BIT | (uint32_t)best;
 }
 
+// A page seen from very far away: one block when at least a quarter of it is filled, of the material that
+// shows most on top (grass rather than the earth under it); otherwise nothing, but still counted as occupied.
+uint32_t WorldStream::distantEntry(const uint32_t* pg) {
+    uint16_t top[256], all[256];
+    memset(top, 0, sizeof(top)); memset(all, 0, sizeof(all));
+    int n = 0;
+    for (int i = 0; i < 512; ++i) {
+        uint32_t e = pg[i];
+        if (!(e & SOLID_BIT)) continue;
+        ++n; ++all[e & 255u];
+        int y = (i >> 3) & 7;
+        if (y == 7 || !(pg[i + 8] & SOLID_BIT)) ++top[e & 255u];
+    }
+    if (n < 128) return EMPTY_BIT | SPARSE_BIT | 1u;
+    int best = 0;
+    for (int m = 1; m < 256; ++m) if (top[m] > top[best]) best = m;
+    if (!top[best]) for (int m = 1; m < 256; ++m) if (all[m] > all[best]) best = m;
+    return SOLID_BIT | (uint32_t)best;
+}
+
 WorldStream::~WorldStream() {
     if (worker.joinable()) {
         { std::lock_guard<std::mutex> lk(qMutex); quit = true; }
@@ -35,6 +109,7 @@ WorldStream::~WorldStream() {
         worker.join();
     }
     if (data) fclose(data);
+    if (farFile) fclose(farFile);
 }
 
 void WorldStream::layout(const std::vector<int>& ycuts) {
@@ -66,28 +141,35 @@ float WorldStream::distanceTo(const Region& R, vec3 cam) const {
     return glm::length(d);
 }
 
+float WorldStream::farDistanceTo(const Region& R, vec3 cam) const {
+    const float cs = COARSE_VOX * VOXEL_SIZE;
+    float dx = std::max(std::max(R.c0.x * cs - cam.x, cam.x - R.c1.x * cs), 0.f), dz = std::max(std::max(R.c0.z * cs - cam.z, cam.z - R.c1.z * cs), 0.f);
+    return std::sqrt(dx * dx + dz * dz);
+}
+
 int WorldStream::loadedCount() const { int n = 0; for (auto& R : regions) n += R.state == Loaded; return n; }
-bool WorldStream::idle() const { for (auto& R : regions) if (R.state != Loaded && R.state != Unloaded) return false; return true; }
+bool WorldStream::idle() const { for (auto& R : regions) if (!resting(R.state)) return false; return true; }
 
 std::string WorldStream::status() const {
-    int busy = 0;
-    for (auto& R : regions) busy += (R.state != Loaded && R.state != Unloaded);
-    char buf[160];
-    snprintf(buf, sizeof(buf), "REGIONS %d/%zu LOADED%s  BRICKS %zuK OF %zuK", loadedCount(), regions.size(), busy ? " (PAGING)" : "",
-             world->brickCount() / 1000, world->brickCap / 1000);
+    int busy = 0, far = 0;
+    for (auto& R : regions) { busy += !resting(R.state); far += R.state >= Unloaded; }
+    char buf[200];
+    snprintf(buf, sizeof(buf), "REGIONS %d FULL, %d FAR OF %zu%s  BRICKS %zuK OF %zuK  PAGES %zuK OF %zuK", loadedCount(), far, regions.size(), busy ? " (PAGING)" : "",
+             world->brickCount() / 1000, world->brickCap / 1000, world->pageCount() / 1000, world->pageCap / 1000);
     return buf;
 }
 
 // ---------------------------------------------------------------------------------------------------
 // region data
 // ---------------------------------------------------------------------------------------------------
-bool WorldStream::writeRegion(int r, FILE* f, uint64_t& bytes) {
+bool WorldStream::writeRegion(int r, FILE* f, uint64_t& bytes, int threads, int level) {
     VoxelWorld& w = *world;
     Region& R = regions[r];
-    std::vector<uint32_t> pageIdx, entries, normal, fine;
+    std::vector<uint32_t> cellIdx, entries, normal, fine;
     for (int z = R.c0.z; z < R.c1.z; ++z) for (int y = R.c0.y; y < R.c1.y; ++y) for (int x = R.c0.x; x < R.c1.x; ++x) {
-        uint32_t c = w.coarse[w.coarseIndex(x, y, z)];
-        if (!isBrick(c)) continue;
+        int ci = w.coarseIndex(x, y, z);
+        uint32_t c = w.coarse[ci];
+        if (!isPage(c)) continue;
         const uint32_t* pg = &w.pages[(size_t)c * 512];
         bool any = false;
         size_t at = entries.size();
@@ -99,20 +181,20 @@ bool WorldStream::writeRegion(int r, FILE* f, uint64_t& bytes) {
             if (e >= w.fineStart) { fine.push_back(e); entries[at + i] = kFineFlag | (uint32_t)fine.size(); }
             else { normal.push_back(e); entries[at + i] = (uint32_t)normal.size(); }
         }
-        if (any) pageIdx.push_back(c); else entries.resize(at);
+        if (any) cellIdx.push_back((uint32_t)ci); else entries.resize(at);
     }
-    uint32_t hdr[4] = { kRegionMagic, (uint32_t)pageIdx.size(), (uint32_t)normal.size(), (uint32_t)fine.size() };
-    bool ok = wr(f, hdr, 4) && wr(f, pageIdx.data(), pageIdx.size()) && wr(f, entries.data(), entries.size());
-    for (size_t i = 0; ok && i < normal.size();) {        // runs of neighbouring bricks in one write
-        size_t j = i;
-        while (j + 1 < normal.size() && normal[j + 1] == normal[j] + 1) ++j;
-        ok = wr(f, &w.bricks[(size_t)normal[i] * 512], (j - i + 1) * 512);
-        i = j + 1;
-    }
-    for (size_t i = 0; ok && i < fine.size(); ++i) ok = wr(f, &w.bricks[(size_t)fine[i] * 512], 512);
-    for (size_t i = 0; ok && i < fine.size(); ++i) ok = wr(f, &w.fineBits[(size_t)w.fineOf(fine[i]) * VoxelWorld::FINE_WORDS], VoxelWorld::FINE_WORDS);
-    R.nPages = hdr[1]; R.nNormal = hdr[2]; R.nFine = hdr[3];
-    bytes = 16 + (uint64_t)pageIdx.size() * 4 + (uint64_t)entries.size() * 4 + (uint64_t)normal.size() * 512 + (uint64_t)fine.size() * 1024;
+    uint32_t hdr[4] = { kRegionMagic, (uint32_t)cellIdx.size(), (uint32_t)normal.size(), (uint32_t)fine.size() };
+    std::vector<uint8_t> raw(cellIdx.size() * 4 + entries.size() * 4 + normal.size() * 512 + fine.size() * 1024);
+    uint8_t* o = raw.data();
+    auto put = [&](const void* p, size_t n) { if (n) memcpy(o, p, n); o += n; };
+    put(cellIdx.data(), cellIdx.size() * 4); put(entries.data(), entries.size() * 4);
+    for (uint32_t b : normal) put(&w.bricks[(size_t)b * 512], 512);
+    for (uint32_t b : fine) put(&w.bricks[(size_t)b * 512], 512);
+    for (uint32_t b : fine) put(&w.fineBits[(size_t)w.fineOf(b) * VoxelWorld::FINE_WORDS], VoxelWorld::FINE_WORDS * 4);
+    uint64_t packed = 0;
+    bool ok = wr(f, hdr, 4) && writePacked(f, raw.data(), raw.size(), level, threads, packed);
+    R.nNormal = hdr[2]; R.nFine = hdr[3];
+    bytes = 16 + packed;
     return ok;
 }
 
@@ -129,35 +211,41 @@ bool WorldStream::readRegion(int r) {
     }
     if (!f) { R.failed = true; return false; }
     uint32_t hdr[4] = { 0, 0, 0, 0 };
-    bool ok = rd(f, hdr, 4) && hdr[0] == kRegionMagic;
+    static thread_local std::vector<uint8_t> raw;
+    bool ok = rd(f, hdr, 4) && hdr[0] == kRegionMagic && readPacked(f, raw);
+    fclose(f);
     uint32_t nP = hdr[1], nN = hdr[2], nF = hdr[3];
+    ok = ok && raw.size() == (size_t)nP * 4 + (size_t)nP * 2048 + (size_t)nN * 512 + (size_t)nF * 1024;
     std::vector<std::pair<uint32_t, uint32_t>> runsN, runsF;
-    if (ok) {
-        R.flipPage.resize(nP); R.flipData.resize((size_t)nP * 512);
-        ok = rd(f, R.flipPage.data(), nP) && rd(f, R.flipData.data(), (size_t)nP * 512);
-    }
     if (ok) {
         std::lock_guard<std::mutex> lk(w.allocMutex);
         ok = w.brickFree.freeCount >= (size_t)nN + 8000 && w.fineFree.freeCount >= nF;
         if (ok) { w.brickFree.take(nN, runsN); w.fineFree.take(nF, runsF); }
     }
-    if (!ok) { fclose(f); R.flipPage.clear(); R.flipData.clear(); R.failed = true; return false; }
+    if (!ok) { R.failed = true; return false; }
+    const uint8_t* in = raw.data();
+    R.flipPage.resize(nP); R.flipData.resize((size_t)nP * 512);
+    memcpy(R.flipPage.data(), in, (size_t)nP * 4); in += (size_t)nP * 4;
+    memcpy(R.flipData.data(), in, (size_t)nP * 2048); in += (size_t)nP * 2048;
     // local index -> pool index
     std::vector<uint32_t> mapN(nN), mapF(nF);
     { size_t k = 0; for (auto& run : runsN) { for (uint32_t i = 0; i < run.second; ++i) mapN[k++] = run.first + i; } }
     { size_t k = 0; for (auto& run : runsF) { for (uint32_t i = 0; i < run.second; ++i) mapF[k++] = run.first + i; } }
-    for (auto& run : runsN) ok = ok && rd(f, &w.bricks[(size_t)run.first * 512], (size_t)run.second * 512);
-    for (auto& run : runsF) ok = ok && rd(f, &w.bricks[(size_t)run.first * 512], (size_t)run.second * 512);
-    for (auto& run : runsF) ok = ok && rd(f, &w.fineBits[(size_t)w.fineOf(run.first) * VoxelWorld::FINE_WORDS], (size_t)run.second * VoxelWorld::FINE_WORDS);
-    fclose(f);
+    for (auto& run : runsN) { memcpy(&w.bricks[(size_t)run.first * 512], in, (size_t)run.second * 512); in += (size_t)run.second * 512; }
+    for (auto& run : runsF) { memcpy(&w.bricks[(size_t)run.first * 512], in, (size_t)run.second * 512); in += (size_t)run.second * 512; }
+    for (auto& run : runsF) { memcpy(&w.fineBits[(size_t)w.fineOf(run.first) * VoxelWorld::FINE_WORDS], in, (size_t)run.second * VoxelWorld::FINE_WORDS * 4); in += (size_t)run.second * VoxelWorld::FINE_WORDS * 4; }
     for (size_t p = 0; p < nP; ++p) {
-        uint32_t page = R.flipPage[p];
+        // the record names the coarse cell; the page that cell has at the moment is where its bricks go
+        uint32_t cell = R.flipPage[p];
+        uint32_t page = cell < w.coarse.size() ? w.coarse[cell] : 0u;
+        if (!isPage(page)) { page = 0; ok = false; }
+        R.flipPage[p] = page;
         for (int i = 0; i < 512; ++i) {
             uint32_t& e = R.flipData[p * 512 + i];
             if (!e) continue;
             uint32_t local = (e & ~kFineFlag) - 1;
             bool fine = (e & kFineFlag) != 0;
-            if (local >= (fine ? nF : nN)) { e = 0; ok = false; continue; }
+            if (!page || local >= (fine ? nF : nN)) { e = 0; ok = false; continue; }
             e = fine ? mapF[local] : mapN[local];
             w.brickOwner[e] = page * 512 + i;
         }
@@ -170,6 +258,95 @@ bool WorldStream::readRegion(int r) {
     return true;
 }
 
+// ---------------------------------------------------------------------------------------------------
+// pages: far form <-> distant
+// ---------------------------------------------------------------------------------------------------
+bool WorldStream::readFar(int r) {
+    Region& R = regions[r];
+    R.farCell.clear(); R.farData.clear(); R.farAt = 0;
+    if (R.nPages == 0) return true;
+    FILE* f = fopen((dir + "/far.bin").c_str(), "rb");
+    if (!f) return false;
+    fseeko(f, (off_t)R.farOffset, SEEK_SET);
+    uint32_t hdr[2] = { 0, 0 };
+    static thread_local std::vector<uint8_t> raw;
+    bool ok = rd(f, hdr, 2) && hdr[0] == kFarMagic && readPacked(f, raw) && raw.size() == (size_t)hdr[1] * 2052;
+    fclose(f);
+    if (!ok) { fprintf(stderr, "[stream] the pages of region %d could not be read\n", r); return false; }
+    R.farCell.resize(hdr[1]); R.farData.resize((size_t)hdr[1] * 512);
+    memcpy(R.farCell.data(), raw.data(), (size_t)hdr[1] * 4);
+    memcpy(R.farData.data(), raw.data() + (size_t)hdr[1] * 4, (size_t)hdr[1] * 2048);
+    return true;
+}
+
+void WorldStream::placeFar(Region& R, int budget) {
+    VoxelWorld& w = *world;
+    size_t end = std::min(R.farCell.size(), R.farAt + (size_t)budget);
+    for (; R.farAt < end; ++R.farAt) {
+        uint32_t cell = R.farCell[R.farAt];
+        if (cell >= w.coarse.size() || isPage(w.coarse[cell])) continue;
+        uint32_t pg = w.addPage(&R.farData[R.farAt * 512], cell);
+        if (!pg) { static bool said = false; if (!said) { said = true; fprintf(stderr, "[stream] out of pages: far land stays coarse (raise --pages)\n"); } R.farAt = R.farCell.size(); break; }
+        w.coarse[cell] = pg;
+        w.dirtyPages.push_back(pg);
+        w.dirtyCoarse.push_back(cell);
+    }
+    if (R.farAt >= R.farCell.size()) {
+        R.farCell.clear(); R.farData.clear(); R.farCell.shrink_to_fit(); R.farData.shrink_to_fit();
+        R.state = Unloaded;
+    }
+}
+
+bool WorldStream::promote(int r) {
+    Region& R = regions[r];
+    if (R.state != Distant) return R.state >= Unloaded;
+    if (!readFar(r)) return false;
+    R.state = FarPlacing;
+    placeFar(R, 1 << 30);
+    return true;
+}
+
+void WorldStream::promoteAt(ivec3 c) {
+    if (c.x < 0 || c.z < 0 || c.x >= world->cdim.x || c.z >= world->cdim.z) return;
+    for (int ry = 0; ry < rdim.y; ++ry) promote(regionIndex(c.x / REGION_CELLS, ry, c.z / REGION_CELLS));
+}
+
+void WorldStream::demote(int r) {
+    VoxelWorld& w = *world;
+    Region& R = regions[r];
+    if (R.state != Unloaded) return;
+    for (int z = R.c0.z; z < R.c1.z; ++z) for (int y = R.c0.y; y < R.c1.y; ++y) for (int x = R.c0.x; x < R.c1.x; ++x) {
+        int ci = w.coarseIndex(x, y, z);
+        uint32_t c = w.coarse[ci];
+        if (!isPage(c)) continue;
+        w.coarse[ci] = distantEntry(&w.pages[(size_t)c * 512]);
+        w.freePage(c);
+        w.dirtyCoarse.push_back((uint32_t)ci);
+    }
+    R.state = Distant;
+}
+
+bool WorldStream::storeFar(int r) {
+    VoxelWorld& w = *world;
+    Region& R = regions[r];
+    std::vector<uint32_t> cells;
+    for (int z = R.c0.z; z < R.c1.z; ++z) for (int y = R.c0.y; y < R.c1.y; ++y) for (int x = R.c0.x; x < R.c1.x; ++x)
+        if (isPage(w.coarse[w.coarseIndex(x, y, z)])) cells.push_back((uint32_t)w.coarseIndex(x, y, z));
+    R.nPages = (uint32_t)cells.size();
+    R.farOffset = farPos; R.farBytes = 0;
+    if (cells.empty()) return true;
+    std::vector<uint8_t> raw(cells.size() * 2052);
+    memcpy(raw.data(), cells.data(), cells.size() * 4);
+    for (size_t i = 0; i < cells.size(); ++i) memcpy(raw.data() + cells.size() * 4 + i * 2048, &w.pages[(size_t)w.coarse[cells[i]] * 512], 2048);
+    uint32_t hdr[2] = { kFarMagic, (uint32_t)cells.size() };
+    uint64_t packed = 0;
+    fseeko(farFile, (off_t)farPos, SEEK_SET);
+    if (!wr(farFile, hdr, 2) || !writePacked(farFile, raw.data(), raw.size(), 3, 1, packed)) return false;
+    R.farBytes = 8 + packed;
+    farPos += R.farBytes;
+    return true;
+}
+
 // Far-form entries for every brick of the region, the list of its bricks, and a copy on disk if it was edited.
 void WorldStream::prepareLeave(int r) {
     VoxelWorld& w = *world;
@@ -178,7 +355,7 @@ void WorldStream::prepareLeave(int r) {
         std::string path = dir + "/overlay_" + std::to_string(r) + ".bin";
         FILE* f = fopen(path.c_str(), "wb");
         uint64_t bytes = 0;
-        if (f) { R.overlay = writeRegion(r, f, bytes); fclose(f); }
+        if (f) { R.overlay = writeRegion(r, f, bytes, 1, 1); fclose(f); }
     }
     R.failed = false;
     R.flipPage.clear(); R.flipData.clear(); R.runs.clear();
@@ -186,7 +363,7 @@ void WorldStream::prepareLeave(int r) {
     std::vector<uint32_t> all;
     for (int z = R.c0.z; z < R.c1.z; ++z) for (int y = R.c0.y; y < R.c1.y; ++y) for (int x = R.c0.x; x < R.c1.x; ++x) {
         uint32_t c = w.coarse[w.coarseIndex(x, y, z)];
-        if (!isBrick(c)) continue;
+        if (!isPage(c)) continue;
         const uint32_t* pg = &w.pages[(size_t)c * 512];
         size_t at = R.flipData.size();
         bool any = false;
@@ -214,6 +391,7 @@ void WorldStream::applyFlips(Region& R, int budget) {
     size_t end = std::min(R.flipPage.size(), R.flipAt + (size_t)budget);
     for (size_t p = R.flipAt; p < end; ++p) {
         uint32_t page = R.flipPage[p];
+        if (!page) continue;
         uint32_t* pg = &w.pages[(size_t)page * 512];
         const uint32_t* src = &R.flipData[p * 512];
         for (int i = 0; i < 512; ++i) if (src[i]) pg[i] = src[i];
@@ -262,7 +440,11 @@ bool WorldStream::beginCreate(const std::string& d, VoxelWorld& w, const std::ve
     if (data) fclose(data);
     data = fopen((dir + "/regions.bin").c_str(), "wb");
     writePos = 0;
-    return data != nullptr;
+    if (farFile) fclose(farFile);
+    farFile = fopen((dir + "/far.bin").c_str(), "wb");
+    farPos = 0;
+    for (auto& R : regions) R.state = Unloaded;      // an empty region has all its (no) pages
+    return data != nullptr && farFile != nullptr;
 }
 
 void WorldStream::adopt(int r) {
@@ -270,18 +452,18 @@ void WorldStream::adopt(int r) {
     Region& R = regions[r];
     for (int z = R.c0.z; z < R.c1.z; ++z) for (int y = R.c0.y; y < R.c1.y; ++y) for (int x = R.c0.x; x < R.c1.x; ++x) {
         uint32_t c = w.coarse[w.coarseIndex(x, y, z)];
-        if (!isBrick(c)) continue;
+        if (!isPage(c)) continue;
         const uint32_t* pg = &w.pages[(size_t)c * 512];
         for (int i = 0; i < 512; ++i) if (isBrick(pg[i])) { w.brickOwner[pg[i]] = c * 512 + i; w.updateBrickMask(pg[i]); }
     }
     R.state = Loaded;
 }
 
-bool WorldStream::store(int r) {
+bool WorldStream::store(int r, int threads) {
     Region& R = regions[r];
     uint64_t bytes = 0;
     fseeko(data, (off_t)writePos, SEEK_SET);
-    if (!writeRegion(r, data, bytes)) return false;
+    if (!writeRegion(r, data, bytes, threads, 3)) return false;
     R.offset = writePos; R.bytes = bytes;
     writePos += bytes;
     fflush(data);
@@ -306,6 +488,7 @@ void WorldStream::evict(int r) {
 
 bool WorldStream::fetch(int r) {
     Region& R = regions[r];
+    if (R.state == Distant && !promote(r)) return false;
     if (R.state != Unloaded) return R.state == Loaded;
     if (R.nNormal + R.nFine > 0 || R.overlay) {
         if (!readRegion(r)) { R.failed = false; return false; }
@@ -319,16 +502,18 @@ bool WorldStream::fetch(int r) {
 bool WorldStream::finishCreate(const std::vector<uint8_t>& extra) {
     VoxelWorld& w = *world;
     if (data) { fclose(data); data = nullptr; }
+    if (farFile) { fclose(farFile); farFile = nullptr; }
+    for (size_t r = 0; r < regions.size(); ++r) demote((int)r);      // the index holds the whole land in distant form
     FILE* f = fopen((dir + "/index.bin").c_str(), "wb");
     if (!f) return false;
-    uint64_t hdr[8] = { kIndexMagic, (uint64_t)w.dim.x, (uint64_t)w.dim.y, (uint64_t)w.dim.z, w.pagesUsed, regions.size(), ycut.size(), extra.size() };
+    uint64_t hdr[8] = { kIndexMagic, (uint64_t)w.dim.x, (uint64_t)w.dim.y, (uint64_t)w.dim.z, 0, regions.size(), ycut.size(), extra.size() };
     bool ok = wr(f, hdr, 8) && wr(f, ycut.data(), ycut.size());
     for (auto& R : regions) {
-        uint64_t rec[5] = { R.offset, R.bytes, R.nNormal, R.nFine, R.nPages };
-        ok = ok && wr(f, rec, 5);
+        uint64_t rec[7] = { R.offset, R.bytes, R.nNormal, R.nFine, R.nPages, R.farOffset, R.farBytes };
+        ok = ok && wr(f, rec, 7);
     }
-    ok = ok && wr(f, w.coarse.data(), w.coarse.size()) && wr(f, w.pages.data(), w.pagesUsed * 512) && wr(f, w.pageCell.data(), w.pagesUsed) &&
-         wr(f, extra.data(), extra.size());
+    uint64_t packed = 0;
+    ok = ok && writePacked(f, (const uint8_t*)w.coarse.data(), w.coarse.size() * 4, 3, (int)std::max(1u, std::thread::hardware_concurrency()), packed) && wr(f, extra.data(), extra.size());
     fclose(f);
     creating = false;
     return ok;
@@ -346,7 +531,7 @@ bool WorldStream::exists(const std::string& d) {
     return ok;
 }
 
-bool WorldStream::open(const std::string& d, VoxelWorld& w, std::vector<uint8_t>& extra, size_t brickCap, size_t fineCap) {
+bool WorldStream::open(const std::string& d, VoxelWorld& w, std::vector<uint8_t>& extra, size_t brickCap, size_t fineCap, size_t pageCap) {
     world = &w; dir = d; creating = false;
     FILE* f = fopen((dir + "/index.bin").c_str(), "rb");
     if (!f) return false;
@@ -355,16 +540,19 @@ bool WorldStream::open(const std::string& d, VoxelWorld& w, std::vector<uint8_t>
     if (ok) {
         std::vector<int> yc(hdr[6]);
         ok = rd(f, yc.data(), yc.size());
-        w.init(ivec3((int)hdr[1], (int)hdr[2], (int)hdr[3]), brickCap, fineCap, hdr[4] + 4096);
+        w.init(ivec3((int)hdr[1], (int)hdr[2], (int)hdr[3]), brickCap, fineCap, pageCap);
         layout(yc);
         ok = ok && regions.size() == hdr[5];
         for (auto& R : regions) {
-            uint64_t rec[5];
-            ok = ok && rd(f, rec, 5);
+            uint64_t rec[7];
+            ok = ok && rd(f, rec, 7);
             R.offset = rec[0]; R.bytes = rec[1]; R.nNormal = (uint32_t)rec[2]; R.nFine = (uint32_t)rec[3]; R.nPages = (uint32_t)rec[4];
+            R.farOffset = rec[5]; R.farBytes = rec[6];
+            R.state = Distant;
         }
-        w.pagesUsed = hdr[4];
-        ok = ok && rd(f, w.coarse.data(), w.coarse.size()) && rd(f, w.pages.data(), w.pagesUsed * 512) && rd(f, w.pageCell.data(), w.pagesUsed);
+        std::vector<uint8_t> raw;
+        ok = ok && readPacked(f, raw) && raw.size() == w.coarse.size() * 4;
+        if (ok) memcpy(w.coarse.data(), raw.data(), raw.size());
         extra.resize(hdr[7]);
         ok = ok && rd(f, extra.data(), extra.size());
         std::fill(w.coarseLive.begin(), w.coarseLive.end(), (uint8_t)0);
@@ -373,7 +561,11 @@ bool WorldStream::open(const std::string& d, VoxelWorld& w, std::vector<uint8_t>
     }
     fclose(f);
     if (!ok) return false;
-    for (size_t r = 0; r < regions.size(); ++r) std::remove((dir + "/overlay_" + std::to_string(r) + ".bin").c_str());
+    std::error_code ec;
+    for (auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        std::string n = e.path().filename().string();
+        if (n.rfind("overlay_", 0) == 0) std::filesystem::remove(e.path(), ec);
+    }
     worker = std::thread([this]() { workerLoop(); });
     return true;
 }
@@ -390,6 +582,7 @@ void WorldStream::workerLoop() {
         Region& R = regions[r];
         if (R.state == Loading) readRegion(r);
         else if (R.state == Leaving) prepareLeave(r);
+        else if (R.state == FarLoading) readFar(r);
         std::lock_guard<std::mutex> lk(qMutex);
         doneList.push_back(r);
     }
@@ -402,6 +595,8 @@ void WorldStream::post(int r) {
 
 void WorldStream::loadAround(vec3 cam) {
     std::vector<std::pair<float, int>> order;
+    for (size_t r = 0; r < regions.size(); ++r)
+        if (regions[r].state == Distant && farDistanceTo(regions[r], cam) < cfg.farRadius && pagesFree() >= (size_t)regions[r].nPages + 4096) promote((int)r);
     for (size_t r = 0; r < regions.size(); ++r) {
         float d = distanceTo(regions[r], cam);
         if (d < cfg.loadRadius && regions[r].state == Unloaded) order.push_back({ d, (int)r });
@@ -413,11 +608,15 @@ void WorldStream::loadAround(vec3 cam) {
 bool WorldStream::settled(vec3 cam) const {
     float farthest = 0;
     for (const Region& R : regions) {
-        if (R.state != Loaded && R.state != Unloaded) return false;
+        if (!resting(R.state)) return false;
         if (R.state == Loaded) farthest = std::max(farthest, distanceTo(R, cam));
     }
     if (farthest > cfg.loadRadius + cfg.unloadMargin) return false;        // something far away is still to be dropped
     for (const Region& R : regions) {
+        if (R.state == Distant) {
+            if (farDistanceTo(R, cam) < cfg.farRadius && pagesFree() >= (size_t)R.nPages + 4096) return false;
+            continue;
+        }
         if (R.state != Unloaded || distanceTo(R, cam) >= cfg.loadRadius) continue;
         if (R.nNormal + R.nFine == 0 && !R.overlay) return false;
         std::lock_guard<std::mutex> lk(world->allocMutex);
@@ -436,12 +635,40 @@ void WorldStream::update(vec3 cam) {
             if (R.failed) { R.failed = false; R.state = Unloaded; }
             else R.state = Uploading;
         } else if (R.state == Leaving) R.state = Unflipping;
+        else if (R.state == FarLoading) R.state = FarPlacing;
     }
-    size_t bytes = cfg.uploadBytes;
-    int flips = cfg.flipPages;
+    const float share = glm::mix(1.f, cfg.leanShare, glm::clamp((lastFrameMs - cfg.easyMs) / std::max(cfg.heavyMs - cfg.easyMs, 0.1f), 0.f, 1.f));
+    size_t bytes = std::max<size_t>((size_t)(cfg.uploadBytes * share), 256u << 10);
+    int flips = std::max(16, (int)(cfg.flipPages * share)), farBudget = std::max(8, (int)(cfg.farPages * share));
     bool busy = false;
-    for (size_t r = 0; r < regions.size(); ++r) {
+    // The island has thousands of regions and nearly all of them are far away and at rest. Most frames look only
+    // at the columns within reach of the camera; every 64th frame, and for as long as anything is found out
+    // there (after the camera jumped), all of them.
+    const float reach = cfg.farRadius + cfg.farMargin + 64.f, rs = REGION_CELLS * COARSE_VOX * VOXEL_SIZE;
+    const int wx0 = std::max(0, (int)std::floor((cam.x - reach) / rs)), wx1 = std::min(rdim.x - 1, (int)std::floor((cam.x + reach) / rs));
+    const int wz0 = std::max(0, (int)std::floor((cam.z - reach) / rs)), wz1 = std::min(rdim.z - 1, (int)std::floor((cam.z + reach) / rs));
+    static const bool scanEverything = getenv("VX_SCAN_ALL") != nullptr;     // for comparison: look at every region every frame
+    const bool all = scanEverything || scanAll > 0 || (scanFrame++ & 63u) == 0;
+    scan.clear();
+    if (all) { scan.resize(regions.size()); for (size_t i = 0; i < regions.size(); ++i) scan[i] = (int)i; }
+    else for (int z = wz0; z <= wz1; ++z) for (int y = 0; y < rdim.y; ++y) for (int x = wx0; x <= wx1; ++x) scan.push_back(regionIndex(x, y, z));
+    bool outside = false;
+    if (all) {
+        for (int z = 0; z < rdim.z; ++z) for (int y = 0; y < rdim.y; ++y) for (int x = 0; x < rdim.x; ++x) {
+            if (x >= wx0 && x <= wx1 && z >= wz0 && z <= wz1) continue;
+            const Region& Q = regions[regionIndex(x, y, z)];
+            if (Q.state != Distant && !(Q.state == Unloaded && Q.overlay)) { outside = true; break; }
+        }
+        scanAll = outside ? 2 : std::max(scanAll - 1, 0);
+    }
+    for (int r : scan) {
         Region& R = regions[r];
+        if (R.state == Distant || R.state == Unloaded || R.state == Loaded) continue;
+        if (R.state == FarPlacing) {
+            size_t before = R.farAt;
+            placeFar(R, std::max(farBudget, 1));
+            farBudget -= (int)(R.farAt - before);
+        }
         if (R.state == Uploading) {
             while (R.runAt < R.runs.size() && bytes > 0) {
                 auto run = R.runs[R.runAt];
@@ -459,18 +686,34 @@ void WorldStream::update(vec3 cam) {
             flips -= (int)(R.flipAt - before);
             if (R.flipAt >= R.flipPage.size()) { if (R.state == Flipping) finishLoad((int)r); else finishLeave((int)r); }
         }
-        if (R.state != Loaded && R.state != Unloaded) busy = true;
+        if (!resting(R.state)) busy = true;
+    }
+
+    // What costs nothing is done at once: land far behind gives up its pages, and regions that have none
+    // (open sea, solid rock) count as far the moment they come within reach.
+    int want = -1, farthest = -1, wantFar = -1, demotes = 0;
+    for (int r : scan) {
+        Region& R = regions[r];
+        if (R.state == Loaded) {
+            R.dist = distanceTo(R, cam);
+            if (farthest < 0 || R.dist > regions[farthest].dist) farthest = (int)r;
+            continue;
+        }
+        if (R.state != Distant && R.state != Unloaded) continue;
+        R.farDist = farDistanceTo(R, cam);
+        if (R.state == Unloaded && R.farDist > cfg.farRadius + cfg.farMargin && !R.overlay && (R.nPages == 0 || demotes < 2)) { demotes += R.nPages != 0; demote((int)r); continue; }
+        if (R.state == Distant) {
+            if (R.farDist >= cfg.farRadius) continue;
+            if (R.nPages == 0) R.state = Unloaded;
+            else { if (wantFar < 0 || R.farDist < regions[wantFar].farDist) wantFar = (int)r; }
+        }
+        if (R.farDist >= cfg.loadRadius) continue;
+        R.dist = distanceTo(R, cam);
+        if (R.dist < cfg.loadRadius && (want < 0 || R.dist < regions[want].dist)) want = (int)r;
     }
     if (busy) return;
 
     // nothing in flight: start the most useful next step
-    int want = -1, farthest = -1;
-    for (size_t r = 0; r < regions.size(); ++r) {
-        Region& R = regions[r];
-        R.dist = distanceTo(R, cam);
-        if (R.state == Unloaded && R.dist < cfg.loadRadius && (want < 0 || R.dist < regions[want].dist)) want = (int)r;
-        if (R.state == Loaded && (farthest < 0 || R.dist > regions[farthest].dist)) farthest = (int)r;
-    }
     auto leave = [&](int r) {
         Region& R = regions[r];
         bool edited = false;
@@ -483,13 +726,36 @@ void WorldStream::update(vec3 cam) {
         R.state = Leaving;
         post(r);
     };
+    auto bringPages = [&](int r) {
+        Region& R = regions[r];
+        // The page pool is full (a far radius too wide for it, or very dense land): the furthest land in far
+        // form goes back to its distant form to make room, as long as it lies well beyond the one wanted.
+        for (int guard = 0; guard < 64 && pagesFree() < (size_t)R.nPages + 4096; ++guard) {
+            int out = -1;
+            for (size_t i = 0; i < regions.size(); ++i) {
+                Region& Q = regions[i];
+                if (Q.state != Unloaded || Q.overlay || Q.nPages == 0) continue;
+                if (out < 0 || Q.farDist > regions[out].farDist) out = (int)i;
+            }
+            if (out < 0 || regions[out].farDist < R.farDist + 30.f) break;
+            demote(out);
+        }
+        if (pagesFree() < (size_t)R.nPages + 4096) return false;
+        R.state = FarLoading;
+        post(r);
+        return true;
+    };
     if (farthest >= 0 && regions[farthest].dist > cfg.loadRadius + cfg.unloadMargin) { leave(farthest); return; }
     if (want >= 0) {
         Region& R = regions[want];
-        if (R.nNormal + R.nFine == 0 && !R.overlay) { finishLoad(want); return; }
-        bool room;
-        { std::lock_guard<std::mutex> lk(w.allocMutex); room = w.brickFree.freeCount >= (size_t)R.nNormal + 30000 && w.fineFree.freeCount >= R.nFine; }
-        if (room) { R.state = Loading; post(want); }
-        else if (farthest >= 0 && regions[farthest].dist > R.dist + 8.f) leave(farthest);
+        if (R.state == Distant) { if (bringPages(want)) return; }
+        else if (R.nNormal + R.nFine == 0 && !R.overlay) { finishLoad(want); return; }
+        else {
+            bool room;
+            { std::lock_guard<std::mutex> lk(w.allocMutex); room = w.brickFree.freeCount >= (size_t)R.nNormal + 30000 && w.fineFree.freeCount >= R.nFine; }
+            if (room) { R.state = Loading; post(want); return; }
+            if (farthest >= 0 && regions[farthest].dist > R.dist + 8.f) { leave(farthest); return; }
+        }
     }
+    if (wantFar >= 0) bringPages(wantFar);
 }

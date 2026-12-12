@@ -79,13 +79,17 @@ int main(int argc, char** argv) {
     WorldStream stream;
     LightStore lightStore;
     std::string cache = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(worldgen::kVersion);
+    if (worldgen::landRegions() != 64) cache += "_r" + std::to_string(worldgen::landRegions());
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
     stream.cfg.loadRadius = opt.loadRadius;
+    stream.cfg.farRadius = std::max(opt.farRadius, opt.loadRadius + 32.f);
+    if (getenv("VX_FIXED_UPLOAD")) stream.cfg.easyMs = stream.cfg.heavyMs = 1e9f;     // test switch: full paging budget every frame
+    size_t pageCap = (size_t)opt.poolPages * 1000;
     double t0 = now();
     auto openWorld = [&]() {
         std::vector<uint8_t> extra;
-        return WorldStream::exists(cache) && stream.open(cache, world, extra, brickCap, fineCap) && world.dim == worldgen::demoWorldSize() &&
+        return WorldStream::exists(cache) && stream.open(cache, world, extra, brickCap, fineCap, pageCap) && world.dim == worldgen::demoWorldSize() &&
                worldgen::deserializeInfo(extra, info) && lightStore.open(cache + "/light.bin", world.dim / LIGHT_CELL);
     };
     if (opt.regen || !openWorld()) {
@@ -212,7 +216,13 @@ int main(int argc, char** argv) {
             int w = std::max(160, (int)(opt.renderW * game.renderScale + 0.5f)), h = std::max(90, (int)(opt.renderH * game.renderScale + 0.5f));
             if (w != renderer.renderW || h != renderer.renderH) renderer.resizeRender(w, h);
         }
+        double tu0 = now();
         renderer.syncWorldEdits(world);
+        double tu1 = now();
+        renderer.lastUploadMs = (tu1 - tu0) * 1000; renderer.statUploadMs += renderer.lastUploadMs;
+        renderer.statUploadWorst = std::max(renderer.statUploadWorst, renderer.lastUploadMs);
+        if (renderer.lastUploadMs > 0.05) ++renderer.statUploadFrames;
+        ++renderer.statUploadN;
 
         FrameParams fp = game.frameParams((float)renderer.renderW / (float)renderer.renderH);
         if (opt.painted && opt.hasSun) {

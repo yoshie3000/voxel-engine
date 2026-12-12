@@ -328,6 +328,21 @@ void Game::carve(vec3 pos) {
     destruction.checkAround(pos, (float)rv);
 }
 
+// Nobody on foot can cross deep water: the sea and the middle of the great lakes. A ford, a moat or a river
+// can be waded (up to about chest height). `p` is where the feet would be; the bed may lie lower still.
+static bool tooDeep(const VoxelWorld& w, vec3 p) {
+    const int kDeep = 56;        // 1.4 m
+    ivec3 v = ivec3(floor(p * VOXELS_PER_METER));
+    if (!matWater(w.get(v.x, v.y + 12, v.z))) return false;          // not even knee-deep here
+    if (matWater(w.get(v.x, v.y + kDeep, v.z))) return true;
+    for (int d = 1; d <= kDeep; ++d) {                               // the bed drops away: how far below the surface is it?
+        uint8_t m = w.get(v.x, v.y - d, v.z);
+        if (m && !matWater(m)) return false;
+        if (matWater(w.get(v.x, v.y - d + kDeep, v.z))) return true;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 void Game::moveActor(Actor& a, float dt) {
     const ActorDef& def = defs[a.kind];
@@ -352,6 +367,7 @@ void Game::moveActor(Actor& a, float dt) {
                 if (o2 > overlap) { if (axis == 0) a.vel.x *= 0.5f; else a.vel.z *= 0.5f; continue; }
                 overlap = o2; wedged = o2 > 0;
             } else if (bodyBlocked(*world, np, def.radius, def.height)) { if (axis == 0) a.vel.x *= 0.5f; else a.vel.z *= 0.5f; continue; }
+            if (!def.flying && !def.swims && tooDeep(*world, np) && !tooDeep(*world, a.pos)) { if (axis == 0) a.vel.x = 0; else a.vel.z = 0; continue; }
             a.pos = np;
         }
     }
@@ -1100,6 +1116,7 @@ void Game::update(float dt) {
     if (length(camPos - streamPos) > 30.f) jumpTo(camPos);
     streamPos = camPos; streamPosValid = true;
     const double hT2 = glfwGetTime();
+    stream->lastFrameMs = dt * 1000.f;
     stream->update(camPos);
     const double hT3 = glfwGetTime();
     light->recenter(camPos);
@@ -1209,6 +1226,8 @@ FrameParams Game::frameParams(float aspect) {
     p.proj = perspective(radians(fov), aspect, 0.05f, 400.f);
     p.view = lookAt(camPos, camPos + camFwd, UP);
     p.camPos = camPos;
+    p.seaY = info ? info->seaY : 0.f;
+    p.viewDist = opt.viewDist;
     lastViewProj = p.proj * p.view;
     {
         const SunShadowMap& F = sunMaps[sunFront];

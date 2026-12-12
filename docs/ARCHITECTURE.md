@@ -30,14 +30,24 @@ Foliage is the largest share of the stored bricks.
 
 ## Paging (`WorldStream`)
 
-The land is far larger than what fits in memory at full detail (about 27 million bricks, 15 GB), so only the
-surroundings of the camera are held in full.
+The land is far larger than what fits in memory at full detail, so only the surroundings of the camera are
+held in full, in three tiers: full detail near the camera, 20 cm blocks further out, 1.6 m cells beyond.
 
 * The land is cut into **regions**: columns of 16 x 16 coarse cells (25.6 m), each in two layers (what lies deep
   under the land, and the rest). A region's bricks are stored together in `regions.bin`.
-* Pages stay in memory for the whole land. Where a region is not loaded its page entries are in **far form**:
-  each brick is one solid material (the commonest in it) or empty. Distant hills, walls and tree crowns are
-  therefore still there, at 20 cm instead of 2.5 cm, and cost nothing but their pages.
+* Within `--far` (170 m) of the camera a region that is not loaded holds its pages in **far form**:
+  each brick is one solid material (the commonest in it) or empty. Hills, walls and tree crowns are
+  therefore still there, at 20 cm instead of 2.5 cm, and cost nothing but their pages (`far.bin`, read in the
+  background; the page pool is `--pages`, in thousands).
+* Beyond that a region is **distant**: it has no pages at all. Each of its coarse cells is one material or
+  empty (with a flag that tells the ray marcher not to leap over its neighbours), so far land is drawn in
+  1.6 m steps behind the fog. This form is part of `index.bin` and is all that is in memory for most of the
+  island.
+* All world files are written in zstd-compressed chunks (bricks pack about 5.6 to 1). Page records name their
+  coarse cell, not a page slot, because slots are handed out as regions come and go.
+* The generator builds the land in strips and keeps only a few rows of regions at full detail at a time, so
+  building needs no more memory than playing does.
+* Past the edge of the grid the shader carries the sea on to the horizon (`uSeaY`).
 * `WorldStream::update` keeps the regions within `--radius` (66 m) of the camera loaded. A worker thread reads a
   region into free slots of the fixed brick pool (`--pool`, in thousands of bricks); the main thread sends the
   bricks to the GPU a few megabytes per frame and then switches the region's page entries, 192 pages per frame.

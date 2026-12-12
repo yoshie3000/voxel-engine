@@ -14,9 +14,14 @@ Three rules drive the design:
 ![Cave mouth](docs/cave_mouth.png)
 ![Crystal grotto](docs/crystal_grotto.png)
 
-The demo is a 435 m x 435 m land, 112 m from its deepest cave to the sky (17408 x 4480 x 17408 voxels, about
-27 million stored bricks, paged from disk around the hero), and **every seed gives a different one**: `--seed N`
-decides where everything lies, how the ground rolls and what grows on it.
+The demo is an island of 1.9 square kilometers (ten times the earlier 435 m land) in a 1638 m x 1638 m sea,
+112 m from its deepest cave to the sky (65536 x 4480 x 65536 voxels, paged from disk around the hero), and
+**every seed gives a different one**: `--seed N` decides the shoreline, where everything lies, how the hills
+roll and what grows on them. Lakes lie in the open country and drain to the sea by streams; a head lake feeds
+the river to the castle moat. A beach runs all round the island. Rivers, moats and lake shores can be waded,
+but water deeper than a hero's chest (the sea beyond the shelf, the middle of the great lakes) cannot be crossed.
+The strongholds lie far from the town: several hundred meters to the cave hill, the best part of a kilometer
+to the castle.
 Six things are in every land, placed by the generator where they fit:
 
 * **The town:** a walled town with a gatehouse, a market square, an inn, a chapel, a smithy and cottages. The
