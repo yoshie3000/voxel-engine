@@ -114,6 +114,16 @@ int main(int argc, char** argv) {
         if (road.size() > 2) { info.botCaveRoute = road; info.spawn.x = road[0].x; info.spawn.z = road[0].z; opt.hasSpawn = true; printf("[test] walking the road over pass %d, %zu waypoints\n", atoi(e), road.size()); }
         else printf("[test] this land has no pass %d\n", atoi(e));
     }
+    // VX_BOT_LINE="x0,z0,x1,z1": the test walker goes straight from one point to the other (to check what stops it).
+    if (const char* e = getenv("VX_BOT_LINE")) {
+        float x0, z0, x1, z1;
+        if (sscanf(e, "%f,%f,%f,%f", &x0, &z0, &x1, &z1) == 4) {
+            info.botCaveRoute.clear();
+            for (int i = 0; i <= 8; i++) info.botCaveRoute.push_back(vec3(x0 + (x1 - x0) * i / 8.f, 0, z0 + (z1 - z0) * i / 8.f));
+            info.spawn.x = x0; info.spawn.z = z0; opt.hasSpawn = true;
+            printf("[test] walking straight from (%.0f, %.0f) to (%.0f, %.0f)\n", x0, z0, x1, z1);
+        }
+    }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.skipWorldUploads = opt.painted;
     renderer.uploadWorld(world);
