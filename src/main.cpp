@@ -45,6 +45,7 @@ static std::string findShaderDir(const char* argv0) {
 int main(int argc, char** argv) {
     Options opt;
     if (!opt.parse(argc, argv)) return 0;
+    if (opt.sites) { worldgen::printSites(opt.seed); return 0; }
     if (!opt.map.empty()) {
         bool ok = worldgen::writeMap(opt.seed, opt.map);
         printf(ok ? "wrote %s\n" : "could not write %s\n", opt.map.c_str());
@@ -79,11 +80,19 @@ int main(int argc, char** argv) {
     WorldStream stream;
     LightStore lightStore;
     std::string cache = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(worldgen::kVersion);
-    if (worldgen::landRegions() != 64) cache += "_r" + std::to_string(worldgen::landRegions());
+    if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
     stream.cfg.loadRadius = opt.loadRadius;
     stream.cfg.farRadius = std::max(opt.farRadius, opt.loadRadius + 32.f);
+    // tuning switches for the paging budgets (see WorldStream::Config): megabytes of bricks, pages switched and far pages
+    // brought in per light frame, and the frame times between which the budgets shrink to VX_LEAN of that
+    if (const char* e = getenv("VX_UPLOAD_MB")) stream.cfg.uploadBytes = (size_t)(atof(e) * 1048576.0);
+    if (const char* e = getenv("VX_FLIP_PAGES")) stream.cfg.flipPages = atoi(e);
+    if (const char* e = getenv("VX_FAR_PAGES")) stream.cfg.farPages = atoi(e);
+    if (const char* e = getenv("VX_EASY_MS")) stream.cfg.easyMs = (float)atof(e);
+    if (const char* e = getenv("VX_HEAVY_MS")) stream.cfg.heavyMs = (float)atof(e);
+    if (const char* e = getenv("VX_LEAN")) stream.cfg.leanShare = (float)atof(e);
     if (getenv("VX_FIXED_UPLOAD")) stream.cfg.easyMs = stream.cfg.heavyMs = 1e9f;     // test switch: full paging budget every frame
     size_t pageCap = (size_t)opt.poolPages * 1000;
     double t0 = now();
@@ -107,6 +116,23 @@ int main(int argc, char** argv) {
         std::remove((old + ".vxw").c_str());
     }
     if (opt.hasSpawn) { info.spawn.x = opt.spawnX; info.spawn.z = opt.spawnZ; info.spawnYaw = radians(opt.spawnYaw); }
+    // VX_BOT_PASS=n: the test walker (--bot) starts at the foot of pass n and follows its road over the crest and down.
+    if (const char* e = getenv("VX_BOT_PASS")) {
+        std::vector<vec3> road;
+        for (const vec3& q : info.passRoads) if ((int)q.y == atoi(e)) road.push_back(vec3(q.x, 0, q.z));
+        if (road.size() > 2) { info.botCaveRoute = road; info.spawn.x = road[0].x; info.spawn.z = road[0].z; opt.hasSpawn = true; printf("[test] walking the road over pass %d, %zu waypoints\n", atoi(e), road.size()); }
+        else printf("[test] this land has no pass %d\n", atoi(e));
+    }
+    // VX_BOT_LINE="x0,z0,x1,z1": the test walker goes straight from one point to the other (to check what stops it).
+    if (const char* e = getenv("VX_BOT_LINE")) {
+        float x0, z0, x1, z1;
+        if (sscanf(e, "%f,%f,%f,%f", &x0, &z0, &x1, &z1) == 4) {
+            info.botCaveRoute.clear();
+            for (int i = 0; i <= 8; i++) info.botCaveRoute.push_back(vec3(x0 + (x1 - x0) * i / 8.f, 0, z0 + (z1 - z0) * i / 8.f));
+            info.spawn.x = x0; info.spawn.z = z0; opt.hasSpawn = true;
+            printf("[test] walking straight from (%.0f, %.0f) to (%.0f, %.0f)\n", x0, z0, x1, z1);
+        }
+    }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.skipWorldUploads = opt.painted;
     renderer.uploadWorld(world);

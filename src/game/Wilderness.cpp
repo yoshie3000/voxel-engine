@@ -4,6 +4,7 @@
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/Travel.h"
+#include "world/SitePlan.h"
 #include <cstdio>
 
 using namespace glm;
@@ -44,7 +45,7 @@ void Game::updateTravel(float dt) {
     if (hx < 0) return;
     const int terrain = info->hexes[hx] & 15, danger = info->hexes[hx] >> 4;
     const bool town = inTown(focus, 6.f);
-    const bool abroad = !town && (heroTier & 7) == 0;
+    const bool abroad = !town && (heroTier & 7) == 0 && siteNow < 0;
     if (!cam) {
         if (town != wasInTown) {
             wasInTown = town;
@@ -151,6 +152,13 @@ void Game::drawTravelHud(int fbW, int fbH, float s) {
     if (info->hexes.empty() || !opt.enemies) return;
     char b[96];
     const int day = dayNumber, hour = (int)dayHours, minute = (int)(std::fmod(dayHours, 1.f) * 6.f) * 10;
+    if (siteNow >= 0 && !overrideCam && !flyMode) {                       // inside a site: its name and its danger
+        const SiteInfo& si = info->sites[(size_t)siteNow];
+        snprintf(b, sizeof(b), "%s  %s   DAY %d  %02d:%02d", si.name, worldgen::dangerName(si.danger), day, hour, minute);
+        static const vec4 dcol[4] = { vec4(0.55f, 1, 0.55f, 0.9f), vec4(1, 0.95f, 0.45f, 0.9f), vec4(1, 0.65f, 0.3f, 0.9f), vec4(1, 0.4f, 0.35f, 0.95f) };
+        r->hudText(fbW - Renderer::textWidth(b, s * 1.2f) - 10 * s, 8 * s, s * 1.2f, b, dcol[si.danger & 3]);
+        return;
+    }
     if (hudTown) snprintf(b, sizeof(b), "THE TOWN  SAFE   DAY %d  %02d:%02d", day, hour, minute);
     else if (!hudAbroad) snprintf(b, sizeof(b), "DAY %d  %02d:%02d", day, hour, minute);
     else snprintf(b, sizeof(b), "%s  %s   DAY %d  %02d:%02d", rpg::terrainName(hudTerrain), rpg::dangerName(hudDanger), day, hour, minute);

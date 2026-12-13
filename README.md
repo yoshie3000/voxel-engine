@@ -14,14 +14,31 @@ Three rules drive the design:
 ![Cave mouth](docs/cave_mouth.png)
 ![Crystal grotto](docs/crystal_grotto.png)
 
-The demo is an island of 1.9 square kilometers (ten times the earlier 435 m land) in a 1638 m x 1638 m sea,
-112 m from its deepest cave to the sky (65536 x 4480 x 65536 voxels, paged from disk around the hero), and
+The demo is an island of 3.8 square kilometers (twenty times the earlier 435 m land) in a 2355 m x 2355 m sea,
+144 m from its deepest cave to the sky (94208 x 5760 x 94208 voxels, paged from disk around the hero), and
 **every seed gives a different one**: `--seed N` decides the shoreline, where everything lies, how the hills
 roll and what grows on them. Lakes lie in the open country and drain to the sea by streams; a head lake feeds
 the river to the castle moat. A beach runs all round the island. Rivers, moats and lake shores can be waded,
 but water deeper than a hero's chest (the sea beyond the shelf, the middle of the great lakes) cannot be crossed.
 The strongholds lie far from the town: several hundred meters to the cave hill, the best part of a kilometer
 to the castle.
+
+**Mountain ranges** cross the island: a great range some 50 m high with the dwarven gate in its flank, and four
+to six lesser ones, each with side ridges, standing a valley's width apart. Snow lies on their tops. A wall of
+crags runs round every range part of the way up, and nobody climbs it: the ways into and through the mountains
+are the **passes**, one to three over each range. A pass is a valley that climbs to a saddle a third of the
+height of the crest and comes down the other side; a road runs over each and joins the roads of the low country
+at both ends. From the saddle the high ground above the crags is open to anyone who leaves the road.
+
+Two kinds of country lie in large stretches of their own:
+
+* **Swamps**, three to five of them, most beside a lake: ground level with the water, pools and winding creeks
+  to wade (nowhere deeper than a hero's chest), reed beds, lily pads, peat hummocks with marsh grass and bog
+  cotton, and trees of their own on arching roots with beards of moss, among dead trees and half-sunk trunks.
+  A road that must cross one runs on a causeway.
+* **Deep forests**, three to five, up to half a kilometer across: old trees twice the height of those in the
+  open woods with trunks over a meter thick, young poles between them, a shut canopy of dark leaves, and under
+  it leaf mould, moss, ferns everywhere, fallen trunks and mossy boulders, with hardly a blade of grass.
 Six things are in every land, placed by the generator where they fit:
 
 * **The town:** a walled town with a gatehouse, a market square, an inn, a chapel, a smithy and cottages. The
@@ -37,7 +54,7 @@ Six things are in every land, placed by the generator where they fit:
   a crypt and a guard room; a second stair to a landing, a pillared chapel of bones and a prison; a third to a
   vestibule and the deep hall, where a troll sits on a hoard among glowing runes.
 
-* **Towers to climb:** eight to eleven of them, a track leading to each door. Round watchtowers with a beacon on
+* **Towers to climb:** about two dozen of them, a track leading to each door. Round watchtowers with a beacon on
   the battlements, square keeps, and wizards' spires with a crystal in the room under the roof. Every floor is
   a room; flights of wooden steps change sides from floor to floor up to the roof.
 * **The dwarven city under the mountain.** A gate in a cliff, a pillared gate hall, and a great stair of 150
@@ -107,7 +124,7 @@ the size of the brick pool in thousands).
 ## Checking the 60 fps target
 
 ```sh
-./build/voxelgame --benchmark              # 100 s camera flight: forest, caves, castle, river, lake, dungeon, dwarven city
+./build/voxelgame --benchmark              # 125 s camera flight: forest, caves, castle, river, lake, dungeon, dwarven city, deep forest, swamp, mountain pass
 ./build/voxelgame --benchmark --fullscreen
 ./build/voxelgame --benchmark --res 1920x1080
 ```
@@ -182,7 +199,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full description. In sh
 
 ```sh
 ./build/voxelgame --bot                    # the hero plays itself: walks the path, fights, enters the cave
-./build/voxelgame --bot dungeon --hero priest   # in at the abbey door and down through all three dungeon levels
+./build/voxelgame --bot dungeon --hero priest   # in at the abbey door and through the rolled dungeon to its objective room
+./build/voxelgame --bot tower              # down the stair of the first tower with rooms under it, to their far end
+./build/voxelgame --seed 7 --sites         # the dungeon, the caves and the towers of a seed as the dice fell (docs/SITES.md)
 ./build/voxelgame --bot city               # in at the dwarven gate, down the great stair, over the bridge to the forges
 ./build/voxelgame --gallery                # every hero and creature in a row, standing still
 ./build/voxelgame --screenshot out.png --cam 13,13.6,9,40,-12 --no-hud    # positions depend on the seed: see --map

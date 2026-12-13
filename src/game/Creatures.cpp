@@ -130,7 +130,10 @@ void Game::updateEncounters(float dt) {
         if (st.creature < 0) {
             int count = 0;
             const uint32_t h = noise::hash3i((int)i, (int)opt.seed, es.tier, 9157u);
-            if (town) {                                                  // townsfolk, and the watch at the gate
+            if (es.flags & ES_ROOM) {                                    // a rolled room of a site: its die decides (Sites.cpp)
+                if (spotRoom.size() != spots.size()) initSites();
+                st.creature = roomCreature((int)i, h, count);
+            } else if (town) {                                           // townsfolk, and the watch at the gate
                 st.creature = rpg::creatureByName(es.tier >= 2 ? "GUARD" : "PEASANT");
                 count = es.tier >= 2 ? 1 : 1 + (int)(h & 1u);
             } else {
@@ -171,7 +174,8 @@ void Game::updateEncounters(float dt) {
                     p.y = g;
                     if (bodyBlocked(*world, p, d0.radius, d0.height) || inWater(*world, p + vec3(0, 0.5f, 0))) continue;
                 }
-                spawnCreature(kind, p, (int)i);
+                Actor& fresh = spawnCreature(kind, p, (int)i);
+                if (es.flags & ES_ROOM) dressRoomActor(fresh, (int)i, k);
                 ++made; ++live;
                 break;
             }

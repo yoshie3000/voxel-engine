@@ -28,18 +28,49 @@ enum : uint8_t { ES_WATER = 1,       // water within a few meters (swimmers)
                  ES_FIRE = 8,        // a forge or open fire nearby
                  ES_AIR = 16 };      // pos is a roost in the air, not a floor
 
+enum : uint8_t { ES_ROOM = 32 };    // the place is a room of a rolled site: what it holds is decided by the room (WorldInfo::rooms)
+
+// An adventuring site rolled by the rules (world/SitePlan.h): its name, how large and how dangerous it is.
+struct SiteInfo {
+    char name[48];
+    glm::vec3 pos;                 // the way in, meters
+    uint8_t kind;                  // ES_DUNGEON, ES_CAVE or ES_TOWER
+    uint8_t size, type, danger;    // SiteSize, SiteType, SiteDanger
+    uint16_t firstRoom, rooms;     // its rooms in WorldInfo::rooms
+    int16_t boss, levels;          // the room with the highest roll (index into WorldInfo::rooms); how many levels or floors
+};
+// One room of a site: where it is, what its die showed and where its creatures stand.
+struct RoomInfo {
+    glm::vec3 pos;                 // the middle of the floor
+    glm::vec2 half;                // half size along x and z
+    float height;
+    glm::vec3 feature;             // the trap's plate, the pit, the pool or the chest
+    glm::vec2 featureHalf;         // pits and pools: half size along x and z (0: the room has no such thing)
+    glm::vec3 chest;               // where its treasure lies (treasure rooms and the site's objective)
+    int32_t spot, spot2;           // encounter spots: the room's own, and one for minions or a guard (-1: none)
+    int16_t tier;                  // how deep or how high: decides how strong its creatures are
+    uint8_t site, type, a, b, roll, flags;   // RoomType, the two detail d6, the d10; flags: RF_
+};
+enum : uint8_t { RF_OBJECTIVE = 1, RF_CAVE = 2, RF_ENTRANCE = 4, RF_FLOOR = 8 /* a tower's floor */ };
+
 struct WorldInfo {
     glm::vec3 spawn{16, 14, 12};          // meters
     glm::vec3 caveEntrance{54, 12, 40};
     std::vector<LightSource> lights;
     std::vector<glm::vec3> goblinSpawns, archerSpawns, trollSpawns, batSpawns;
     std::vector<EncounterSpot> encounters;      // where creatures are met, with how deep each place lies
+    std::vector<SiteInfo> sites;                // the dungeon, the caves and the towers as the dice made them
+    std::vector<RoomInfo> rooms;
     glm::vec3 castle{118, 12.3f, 38};     // centre of the castle yard
     float spawnYaw = 0.6f;                // the hero looks down the path
     glm::vec3 abbeyDoor{29.2f, 14, 114};  // just outside the abbey's west door
     std::vector<glm::vec3> botCaveRoute, botDungeonRoute;      // waypoints for --bot (y unused)
+    std::vector<glm::vec3> botTowerRoute;                      // --bot tower: down the stair of the first tower with rooms under it, to their far end
     std::vector<glm::vec3> botCityRoute;                       // --bot city: in at the dwarven gate, down the great stair, over the bridge
     std::vector<glm::vec3> benchCity;                          // camera route through the dwarven city
+    // camera routes through the wild country: under the trees of a deep forest, across a swamp, over a mountain pass
+    std::vector<glm::vec3> benchDeep, benchSwamp, benchPass;
+    std::vector<glm::vec3> passRoads;                          // the roads over the passes, as waypoints; y = which pass (see VX_BOT_PASS)
     std::vector<glm::vec3> benchForest, benchCastle, benchSouth;   // camera routes for --benchmark
     int benchCaveStart = 0, benchDungeonStart = 0;             // index of the first point underground
     // The walled town where the hero starts (spawn lies in its square). townHalf = 0: this land has none.
@@ -70,10 +101,11 @@ enum : uint8_t { HT_GRASSLAND = 0, HT_FOREST, HT_SWAMP, HT_RIVER, HT_MOUNTAIN, H
 enum : uint8_t { HD_SAFE = 0, HD_UNSAFE, HD_RISKY, HD_DEADLY };
 
 namespace worldgen {
-constexpr int kVersion = 20;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 23;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
-int landRegions();                 // regions along one side of the grid (58 unless VX_REGIONS says otherwise)
+constexpr int kFullRegions = 92;   // regions (25.6 m) along one side of the full grid
+int landRegions();                 // regions along one side of the grid (kFullRegions unless VX_REGIONS says otherwise)
 // The voxel grid reaches this far below the generator's y = 0 (see WorldGen.cpp). Multiple of 64.
 constexpr int kLiftVox = 2560;
 // Generates the world for a seed into a directory (index.bin, regions.bin, light.bin; see WorldStream.h): the
@@ -84,6 +116,8 @@ bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int thread
 // The spawn lists, routes and lights that go with a generated world (stored in its index).
 std::vector<uint8_t> serializeInfo(const WorldInfo& info);
 bool deserializeInfo(const std::vector<uint8_t>& data, WorldInfo& info);
+// Prints the sites a seed gives (name, size, danger, every room and what its die showed) without generating voxels.
+void printSites(uint32_t seed);
 // Writes a top-down map of the land a seed gives (24-bit BMP, 5 pixels per meter) without generating voxels.
 bool writeMap(uint32_t seed, const std::string& path);
 }
