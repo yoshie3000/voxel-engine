@@ -45,3 +45,7 @@ fine bricks (the old one held 146 thousand) and 4% more bricks in all.
   in it is fixed to the screen.
 
 `--look classic` turns all three off and gives the colours of the earlier versions on the same buildings.
+
+## Frame rate
+
+Mac mini M4, 13 Dec, seed 1337, fullscreen `--benchmark`, three alternated runs each: main f0980f5 averaged 102.6 fps with a 1% low of 56.3 and 8.07 ms of world tracing; this branch (55df1c6) 103.0 fps, 56.6 and 8.06 ms; `--look classic` 103.1 / 56.6. Every section is within run-to-run noise (castle 1% low 54.0-54.5 on main, 54.3-54.5 here; forest 56.4-57.6 and 56.6-56.8). The look costs nothing measurable, and the 1% low stays under 60 exactly as on main. The full island built in 4437 s: 470.9M bricks (64 thousand more than v23), 2.95M of them fine (79 thousand more), 36.6 GB. No shader errors or warnings on the Apple driver.
