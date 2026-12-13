@@ -68,6 +68,9 @@ struct WorldInfo {
     std::vector<glm::vec3> botTowerRoute;                      // --bot tower: down the stair of the first tower with rooms under it, to their far end
     std::vector<glm::vec3> botCityRoute;                       // --bot city: in at the dwarven gate, down the great stair, over the bridge
     std::vector<glm::vec3> benchCity;                          // camera route through the dwarven city
+    // camera routes through the wild country: under the trees of a deep forest, across a swamp, over a mountain pass
+    std::vector<glm::vec3> benchDeep, benchSwamp, benchPass;
+    std::vector<glm::vec3> passRoads;                          // the roads over the passes, as waypoints; y = which pass (see VX_BOT_PASS)
     std::vector<glm::vec3> benchForest, benchCastle, benchSouth;   // camera routes for --benchmark
     int benchCaveStart = 0, benchDungeonStart = 0;             // index of the first point underground
     // The walled town where the hero starts (spawn lies in its square). townHalf = 0: this land has none.
@@ -98,10 +101,11 @@ enum : uint8_t { HT_GRASSLAND = 0, HT_FOREST, HT_SWAMP, HT_RIVER, HT_MOUNTAIN, H
 enum : uint8_t { HD_SAFE = 0, HD_UNSAFE, HD_RISKY, HD_DEADLY };
 
 namespace worldgen {
-constexpr int kVersion = 21;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 23;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
-int landRegions();                 // regions along one side of the grid (58 unless VX_REGIONS says otherwise)
+constexpr int kFullRegions = 92;   // regions (25.6 m) along one side of the full grid
+int landRegions();                 // regions along one side of the grid (kFullRegions unless VX_REGIONS says otherwise)
 // The voxel grid reaches this far below the generator's y = 0 (see WorldGen.cpp). Multiple of 64.
 constexpr int kLiftVox = 2560;
 // Generates the world for a seed into a directory (index.bin, regions.bin, light.bin; see WorldStream.h): the

@@ -26,6 +26,10 @@ static void noteUpload(const char* what, size_t bytes) {
     }
 }
 
+// VX_UPLOADS: time, calls and bytes per kind of buffer within one syncWorldEdits, printed for the slow ones
+static struct PutStat { double ms; size_t calls, bytes; } gPut[5];
+static const bool gPutTrace = getenv("VX_UPLOADS") != nullptr;
+
 static std::string readFile(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) { fprintf(stderr, "cannot open %s\n", path.c_str()); return ""; }
@@ -205,7 +209,10 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     coarseDim = world.cdim;
     worldDim = vec3(world.dim);
     if (skipWorldUploads) return;
-    makeTbo(coarseBuf, coarseTex, world.coarse.size() * 4, world.coarse.data());
+    // four cells to a texel (see coarseAt in common.glsl); the grid's x size is a multiple of 16, so nothing is left over
+    makeTbo(coarseBuf, coarseTex, world.coarse.size() * 4, world.coarse.data(), GL_RGBA32UI);
+    { GLint maxTexels = 0; glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
+      if (world.coarse.size() / 4 > (size_t)maxTexels) fprintf(stderr, "WARNING: the land (%zu coarse cells) is larger than this GPU can address (%d texels of four)\n", world.coarse.size(), maxTexels); }
     pageCapacity = world.pageCap;
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
     if (world.pagesUsed > 1) glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pagesUsed * 512 * 4), world.pages.data());
@@ -220,6 +227,7 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
 void Renderer::syncWorldEdits(VoxelWorld& world) {
     if (skipWorldUploads) { world.clearDirty(); return; }
     if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.dirtyCoarse.empty() && world.uploadRuns.empty()) return;
+    const double tSync = glfwGetTime();
     noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + world.dirtyCoarse.size() * 4 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
     // whole runs of bricks from regions that are loading
@@ -284,12 +292,15 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         glBindBuffer(GL_TEXTURE_BUFFER, coarseBuf);
         glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.coarse.size() * 4), world.coarse.data());
     } else if (!world.dirtyCoarse.empty()) {
-        // Single cells, sent in runs along x. Rows are not joined: on the island a row of the grid is 4 KB, and
-        // joining them made megabytes of upload out of one region giving up its pages.
+        // Single cells, sent in runs. A call costs about 25 microseconds on the M4 whatever its size, and a region
+        // that gains or gives up its pages touches a few cells in each of hundreds of rows, so runs are joined
+        // along x and over the few rows of height between them (one call per z row of a region instead of one per
+        // row of cells). They are not joined across z: that made megabytes of upload out of one region.
         uniq(world.dirtyCoarse);
         upBuf = coarseBuf;
         const std::vector<uint32_t>& dc = world.dirtyCoarse;
-        const uint32_t gap = 256u;
+        static const int gapRows = getenv("VX_COARSE_GAP") ? atoi(getenv("VX_COARSE_GAP")) : 6;
+        const uint32_t gap = 256u + (uint32_t)(gapRows * coarseDim.x);
         for (size_t i = 0; i < dc.size();) {
             size_t j = i;
             while (j + 1 < dc.size() && dc[j + 1] - dc[j] <= gap) ++j;
@@ -299,12 +310,27 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         }
     }
     world.clearDirty();
+    if (gPutTrace) {
+        double all = (glfwGetTime() - tSync) * 1000;
+        if (all > 3.0) {
+            static const char* nm[5] = { "bricks", "masks", "fine", "pages", "coarse" };
+            printf("[upload] t=%.1f s, %.1f ms:", glfwGetTime(), all);
+            for (int i = 0; i < 5; ++i) if (gPut[i].calls) printf(" %s %.1f ms in %zu calls, %.0f KB;", nm[i], gPut[i].ms, gPut[i].calls, gPut[i].bytes / 1024.0);
+            printf("\n");
+        }
+        for (PutStat& q : gPut) q = PutStat{};
+    }
 }
 
 void Renderer::put(size_t dst, size_t n, const void* data) {
     if (!n) return;
+    double t0 = gPutTrace ? glfwGetTime() : 0;
     glBindBuffer(GL_TEXTURE_BUFFER, upBuf);
     glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)dst, (GLsizeiptr)n, data);
+    if (gPutTrace) {
+        PutStat& p = gPut[upBuf == maskBuf ? 1 : (upBuf == fineBuf ? 2 : (upBuf == pageBuf ? 3 : (upBuf == coarseBuf ? 4 : 0)))];
+        p.ms += (glfwGetTime() - t0) * 1000; p.calls++; p.bytes += n;
+    }
 }
 
 void Renderer::uploadLightVolume(const LightVolume& lv) {
