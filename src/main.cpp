@@ -84,6 +84,14 @@ int main(int argc, char** argv) {
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
     stream.cfg.loadRadius = opt.loadRadius;
     stream.cfg.farRadius = std::max(opt.farRadius, opt.loadRadius + 32.f);
+    // tuning switches for the paging budgets (see WorldStream::Config): megabytes of bricks, pages switched and far pages
+    // brought in per light frame, and the frame times between which the budgets shrink to VX_LEAN of that
+    if (const char* e = getenv("VX_UPLOAD_MB")) stream.cfg.uploadBytes = (size_t)(atof(e) * 1048576.0);
+    if (const char* e = getenv("VX_FLIP_PAGES")) stream.cfg.flipPages = atoi(e);
+    if (const char* e = getenv("VX_FAR_PAGES")) stream.cfg.farPages = atoi(e);
+    if (const char* e = getenv("VX_EASY_MS")) stream.cfg.easyMs = (float)atof(e);
+    if (const char* e = getenv("VX_HEAVY_MS")) stream.cfg.heavyMs = (float)atof(e);
+    if (const char* e = getenv("VX_LEAN")) stream.cfg.leanShare = (float)atof(e);
     if (getenv("VX_FIXED_UPLOAD")) stream.cfg.easyMs = stream.cfg.heavyMs = 1e9f;     // test switch: full paging budget every frame
     size_t pageCap = (size_t)opt.poolPages * 1000;
     double t0 = now();
