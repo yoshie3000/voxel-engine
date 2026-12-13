@@ -161,6 +161,7 @@ vec3 exitNormal(vec3 tm, vec3 sgn, out float te) {
 }
 
 float hash31(ivec3 p);
+bool cellSet(uvec2 mask, ivec3 c) { int bit = c.x + c.y * 4 + c.z * 16; return (((bit < 32) ? (mask.x >> uint(bit)) : (mask.y >> uint(bit - 32))) & 1u) != 0u; }
 bool swayMat(uint m) { return ((uSwayBits[m >> 5] >> (m & 31u)) & 1u) != 0u; }
 bool leafMat(uint m) { return ((uLeafBits[m >> 5] >> (m & 31u)) & 1u) != 0u; }
 // A voxel next to the one a ray is at: nearly always in the same brick, bv, whose first voxel is bmin.
@@ -267,7 +268,16 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         if ((mk.z | mk.w) != 0u && t < uSwayFar && !anyHit) {
             soff = windOffset(b);
             blown = soff.x != 0 || soff.z != 0;
-            if (blown) { mlo |= mk.z; mhi |= mk.w; }
+            if (blown) {
+                // The cells its foliage can stand in now: the brick's occupied cells carried one cell downwind
+                // (an offset of one or two voxels never carries further), kept to cells near foliage (mk.zw).
+                uint xl = mlo, xh = mhi;
+                if (soff.x > 0) { xl |= (mlo << 1) & 0xEEEEEEEEu; xh |= (mhi << 1) & 0xEEEEEEEEu; }
+                else if (soff.x < 0) { xl |= (mlo >> 1) & 0x77777777u; xh |= (mhi >> 1) & 0x77777777u; }
+                if (soff.z > 0) { uint nh = (xh << 16) | (xl >> 16); xl |= xl << 16; xh |= nh; }
+                else if (soff.z < 0) { uint nl = (xl >> 16) | (xh << 16); xh |= xh >> 16; xl |= nl; }
+                mlo |= xl & mk.z; mhi |= xh & mk.w;
+            }
         }
 #endif
         ivec3 cell = (v - bmin) >> 1;
@@ -330,17 +340,24 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                 for (int j = 0; j < 4; ++j) {
                     ivec3 l = vv - bmin;
                     int idx = l.x + l.y * 8 + l.z * 64;
-                    uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
 #ifndef NO_SWAY
                     if (blown) {
-                        // what does not move is where it always is; what moves is seen where the wind has put it
+                        // What does not move is where it always is; what moves is seen where the wind has put it.
+                        // The brick's own mask (mk.xy) says where there is anything to read at all.
+                        uint m = cellSet(mk.xy, l >> 1) ? (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u : 0u;
                         if (m != 0u && !blownVoxel(m, vv, bv, bmin)) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
-                        ivec3 sv = vv - soff;
-                        uint ms = voxelNear(sv, bv, bmin);
+                        ivec3 sv = vv - soff, sl = sv - bmin;
+                        uint ms = 0u;
+                        if (any(lessThan(sl, ivec3(0))) || any(greaterThan(sl, ivec3(7)))) ms = voxelAt(sv);
+                        else if (cellSet(mk.xy, sl >> 1)) { int si = sl.x + sl.y * 8 + sl.z * 64; ms = (brickWord(bv, si >> 2) >> uint((si & 3) * 8)) & 255u; }
                         if (ms != 0u && blownVoxel(ms, sv, bv, bmin)) { h.t = tq; h.n = nq; h.mat = ms; h.voxel = sv; gSwayOff = soff; return true; }
-                    } else
+                    } else {
 #endif
+                    uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
                     if (m != 0u) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
+#ifndef NO_SWAY
+                    }
+#endif
                     if (tNext.x < tNext.y && tNext.x < tNext.z) { vv.x += istep.x; tq = tNext.x; tNext.x += tDelta.x; nq = vec3(-sgn.x, 0.0, 0.0); }
                     else if (tNext.y < tNext.z) { vv.y += istep.y; tq = tNext.y; tNext.y += tDelta.y; nq = vec3(0.0, -sgn.y, 0.0); }
                     else { vv.z += istep.z; tq = tNext.z; tNext.z += tDelta.z; nq = vec3(0.0, 0.0, -sgn.z); }
