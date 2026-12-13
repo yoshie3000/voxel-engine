@@ -39,7 +39,7 @@ static void gothic(std::array<Material, 256>& m) {
     mute(Hay, HayDark, 0.60f, 0.78f, glm::vec3(1));
     mute(Reed, LilyPad, 0.66f, 0.76f, glm::vec3(1)); mute(Mud, Sand, 0.7f, 0.8f, cold);
     mute(Birch, BirchMark, 0.8f, 0.85f, cold); mute(Blossom, Ivy, 0.6f, 0.72f, glm::vec3(1));
-    mute(Heather, StandingStoneDark, 0.5f, 0.62f, cold);       // the moor
+    mute(Heather, StandingStoneDark, 0.36f, 0.56f, cold);       // the moor
     mute(DungeonStone, DungeonFloorDark, 0.85f, 0.88f, cold);
     mute(DwarfStone, DwarfJoint, 0.85f, 0.9f, glm::vec3(1)); mute(Basalt, BasaltDark, 0.9f, 0.9f, glm::vec3(1));
     mute(MageStone, MageStoneDark, 0.8f, 0.85f, cold);

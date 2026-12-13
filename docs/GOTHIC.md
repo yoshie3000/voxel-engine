@@ -24,6 +24,10 @@ over the door, buttresses, lancets and a spire 22 m high, the wall towers and th
 the gate has a pointed arch, there is a pillory on the square, a gibbet outside the gate and a wayside shrine at
 the fork of the castle road.
 
+Beyond the town: the castle keep has lancet windows of stained glass, the lone towers of the land wear slate hats
+instead of red tiles, the graveyard has a stone mausoleum and a lychgate, and the fisher's hut by the lake has a
+steep thatched roof.
+
 Roofs are sampled at whole voxels on purpose. A slope sampled at 1.25 cm turns every brick of a roof into a fine
 brick, and the town would not fit the pool of fine bricks (520 thousand). As built, the town holds 223 thousand
 fine bricks (the old one held 146 thousand) and 4% more bricks in all.
@@ -31,7 +35,8 @@ fine bricks (the old one held 146 thousand) and 4% more bricks in all.
 ## Colours and mood (`--look gothic`, the default, or `--look classic`)
 
 * `gothic()` in `src/world/Materials.cpp` recolours the land: everything that grows or is built is pulled
-  toward grey, darkened and cooled; thatch is old and grey, tiles are oxblood, water is steel-dark. Heroes,
+  toward grey, darkened and cooled; thatch is old and grey, tiles are oxblood, heather is dull.
+* Water loses its teal and reflects a grey sky (`uMood` in `shaders/common.glsl` and `trace.frag`). Heroes,
   creatures, flames and everything that glows keep their colours.
 * `Game::frameParams` greys and dims the sky, the horizon and the sun a little and thickens the mist.
   This sits on top of whatever `Sky.cpp` computes, so the day/night cycle (and weather) work unchanged.

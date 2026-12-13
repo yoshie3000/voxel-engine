@@ -2008,6 +2008,7 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
         const vec2 gy = gPlan.graveyard - vec2(143.f, 49.f);    // authored around (143, 49)
         auto F = [&](float x, float z) { return vec2(x, z) + gy; };
         for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) {
+            if (i == 3 && (j == 1 || j == 2)) continue;          // the mausoleum stands here
             if (rng.f() < 0.18f) continue;
             float x = gy.x + 138.8f + i * 2.7f + rng.range(-0.3f, 0.3f), z = gy.y + 44.f + j * 3.3f + rng.range(-0.3f, 0.3f);
             addPrim(P_GRAVE, ground(x, z), vec3(0), rng.range(6.5f, 9.5f), rng.range(20.f, 32.f), 0, 0, rng.next() & ~1u);
@@ -2022,6 +2023,29 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
                 addPrim(P_FENCE, ground(p0.x, p0.y), ground(p1.x, p1.y), 0, 0, 0, 0, rng.next());
             }
         };
+        {   // a mausoleum among the graves: dressed stone under a steep slate roof, a pointed door toward the gate, a cold light inside
+            vec2 mc = F(147.0f, 49.0f);
+            float my = terrainHeight(mc.x, mc.y);
+            auto M = [&](float x, float y, float z) { return round(vec3(mc.x + x, my + y, mc.y + z) * VPM); };
+            addPrim(P_BOXM, M(-1.4f, -0.8f, -1.3f), M(1.4f, 2.6f, 1.3f), 0, 0, 0, BS_MASON, rng.next());
+            addPrim(P_AIR, M(-1.1f, 0.05f, -1.0f), M(1.1f, 2.4f, 1.0f), 0, 0, 0, 0, rng.next());
+            addPrim(P_BOXM, M(-1.1f, -0.1f, -1.0f), M(1.1f, 0.05f, 1.0f), 0, 0, 0, BS_PAVED, rng.next());
+            addPrim(P_AIR, M(-1.45f, 0.05f, -0.45f), M(-1.05f, 1.1f, 0.45f), 0, 0, 0, 0, rng.next());
+            addPrim(P_AIR, M(-1.45f, 1.1f, -0.45f), M(-1.05f, 1.9f, 0.45f), 0, 0, 0, 3, rng.next());
+            addPrim(P_BOXM, M(-1.5f, 0.05f, 0.45f), M(-1.42f, 1.8f, 0.62f), 0, 0, Mat::Iron, BS_GRID, rng.next());      // the iron gate, ajar
+            addPrim(P_GABLE, M(-1.6f, 2.6f, -1.5f), M(1.6f, 2.6f + 1.5f * 1.5f, 1.5f), 8, 2, Mat::Slate, (uint8_t)(1 | (5 << 1)), rng.next());
+            addPrim(P_BOXM, M(0.1f, 0.05f, -0.4f), M(0.95f, 0.8f, 0.4f), 0, 0, 0, BS_COFFIN, rng.next());
+            addPrim(P_BOXM, M(-1.52f, 4.0f, -0.03f), M(-1.46f, 5.5f, 0.03f), 0, 0, Mat::Iron, BS_PLAIN, rng.next());     // a cross on the gable
+            addPrim(P_BOXM, M(-1.52f, 4.9f, -0.3f), M(-1.46f, 4.97f, 0.3f), 0, 0, Mat::Iron, BS_PLAIN, rng.next());
+            info.lights.push_back({ vec3(mc.x - 0.3f, my + 1.6f, mc.y), vec3(0.5f, 0.9f, 0.8f) });
+        }
+        {   // the lychgate in the gap of the fence: two posts under a little slate roof
+            vec2 g0 = F(137, 47), g1 = F(137, 51);
+            float gy0 = std::max(terrainHeight(g0.x, g0.y), terrainHeight(g1.x, g1.y));
+            for (vec2 g : { g0, g1 }) addPrim(P_BEAM, vec3(g.x, gy0 - 0.8f, g.y) * VPM, vec3(g.x, gy0 + 2.3f, g.y) * VPM, 3.4f, 3.4f, Mat::Timber, 0, rng.next());
+            addPrim(P_BEAM, vec3(g0.x, gy0 + 2.25f, g0.y) * VPM, vec3(g1.x, gy0 + 2.25f, g1.y) * VPM, 3.f, 3.f, Mat::Timber, 0, rng.next());
+            addPrim(P_GABLE, round(vec3(g0.x - 0.9f, gy0 + 2.3f, g0.y - 0.4f) * VPM), round(vec3(g0.x + 0.9f, gy0 + 2.3f + 1.2f, g1.y + 0.4f) * VPM), 6, 2, Mat::Slate, (uint8_t)(0 | (6 << 1)), rng.next());
+        }
         fence(F(137, 42), F(149, 42)); fence(F(149, 42), F(149, 56)); fence(F(149, 56), F(137, 56)); fence(F(137, 56), F(137, 51)); fence(F(137, 47), F(137, 42));
         vec2 t1 = F(147.3f, 43.8f), t2 = F(139.f, 54.6f), lp = F(136.4f, 46.6f);
         makeDeadTree(rng, t1.x, t1.y, terrainHeight(t1.x, t1.y));
@@ -2030,7 +2054,7 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
         addPrim(P_LAMP, vec3(lp.x, lh, lp.y) * VPM, vec3(0), 0, 80, 0, 0, (rng.next() & ~3u) | 2u);
         info.lights.push_back({ vec3(lp.x, lh + 1.7f, lp.y + 0.3f), vec3(1.2f, 1.6f, 1.4f) });
     }
-    printf("  set pieces: %zu primitives in all\n", gPrims.size());
+    printf("  set pieces: %zu primitives in all (paddock at %.0f, %.0f, graveyard at %.0f, %.0f)\n", gPrims.size(), gPlan.paddock.x, gPlan.paddock.y, gPlan.graveyard.x, gPlan.graveyard.y);
 }
 
 // ---------------------------------------------------------------------------
@@ -2098,10 +2122,10 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
     for (int row = 0; row < 2; ++row) {
         float wy = row ? 390.f : 236.f;
         for (int k = -1; k <= 1; ++k) {
-            box(BS_WINDOW, 0, 60, wy, k * 100.f - 11, 63, wy + 56, k * 100.f + 11);
-            box(BS_WINDOW, 0, 397, wy, k * 100.f - 11, 400, wy + 56, k * 100.f + 11);
-            box(BS_WINDOW, 0, 230 + k * 100.f - 11, wy, -170, 230 + k * 100.f + 11, wy + 56, -167);
-            box(BS_WINDOW, 0, 230 + k * 100.f - 11, wy, 167, 230 + k * 100.f + 11, wy + 56, 170);
+            box(BS_LANCET, 0, 60, wy, k * 100.f - 11, 63, wy + 56, k * 100.f + 11);
+            box(BS_LANCET, 0, 397, wy, k * 100.f - 11, 400, wy + 56, k * 100.f + 11);
+            box(BS_LANCET, 0, 230 + k * 100.f - 11, wy, -170, 230 + k * 100.f + 11, wy + 56, -167);
+            box(BS_LANCET, 0, 230 + k * 100.f - 11, wy, 167, 230 + k * 100.f + 11, wy + 56, 170);
         }
     }
     for (int i = 0; i < 4; ++i) {                                            // corner turrets
@@ -2262,7 +2286,10 @@ void buildSouth(WorldInfo& info, uint32_t seed) {
         hb(P_AIR, 0, 0, 1.5f, 0.05f, -0.45f, 1.75f, 1.8f, 0.45f);                 // door toward the jetty
         hb(P_BOXM, BS_PLANKS_X, Mat::Plank, -1.55f, 0.0f, -1.25f, 1.55f, 0.05f, 1.25f);
         hb(P_BOXM, BS_WINDOW, 0, -0.35f, 0.9f, -1.42f, 0.35f, 1.6f, -1.36f);
-        addPrim(P_ROOF, vec3(hx, hy + 2.1f, hz) * VPM, vec3(0), 2.5f * VPM, 1.5f * VPM, Mat::Thatch, 1, rng.next());
+        {   // a steep thatched roof, its boarded gables toward the water and the land
+            vec3 ra = round(vec3(hx - 2.1f, hy + 2.1f, hz - 1.8f) * VPM), rb = round(vec3(hx + 2.1f, hy + 2.1f + 1.8f * 1.25f, hz + 1.8f) * VPM);
+            addPrim(P_GABLE, ra, rb, 14, 4, Mat::Thatch, (uint8_t)(1 | (6 << 1)), rng.next());
+        }
         hb(P_BOXM, BS_CRATE, 0, 1.9f, 0.0f, 1.0f, 2.5f, 0.6f, 1.6f);
         addPrim(P_CYLM, vec3(hx + js * 2.2f, hy, hz - 1.3f) * VPM, vec3(0), 11, 34, Mat::Plank, CS_BARREL, rng.next());
         info.lights.push_back({ vec3(hx, hy + 1.5f, hz), vec3(1.6f, 1.0f, 0.4f) });
