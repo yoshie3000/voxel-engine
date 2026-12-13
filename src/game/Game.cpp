@@ -1305,7 +1305,8 @@ FrameParams Game::frameParams(float aspect) {
         p.cloudCover = w.cover; p.cloudDrift = w.cloudDrift; p.cloudShade = 0.92f;
         p.rain = w.rain; p.wet = w.wet; p.flash = w.flash; p.bolt = w.bolt; p.boltDir = w.boltDir; p.boltShape = w.boltShape;
         p.windDir = w.windDir; p.wind = w.gust; p.windPhase = w.swayPhase;
-        p.windSway = opt.sway ? 0.35f + 2.2f * w.gust : 0.f;
+        p.windSway = opt.sway ? 0.35f + 2.2f * w.gust : 0.f; p.swayFar = opt.swayRange;
+        if (!opt.cloudShadows) p.cloudShade = 0;
     }
     // rain and low cloud thicken the air
     p.fogDensity = mix(0.03f, 0.0032f * (1.f + 0.4f * smoothstep(0.45f, 0.95f, wx.s.cover) + 1.4f * wx.s.rain), sky);

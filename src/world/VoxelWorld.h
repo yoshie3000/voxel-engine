@@ -101,6 +101,8 @@ public:
     size_t fineCount() const { return fineBits.size() / FINE_WORDS; }
     bool fineBit(uint32_t f, int x, int y, int z) const { int i = x + y * 16 + z * 256; return (fineBits[(size_t)f * FINE_WORDS + (i >> 5)] >> (i & 31)) & 1u; }
     void updateBrickMask(uint32_t brick);
+    // Which foliage gets cells to be blown into: bit 0 rooted (grass), bit 1 hanging (leaves). Set before a world is loaded.
+    static int swayClasses;
     // Worker threads (lighting, shadows, support analysis) read the arrays while the game edits voxels.
     // The pools never move; edits only need free slots.
     void reserveForEdits() {}

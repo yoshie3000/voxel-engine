@@ -170,12 +170,12 @@ uint voxelNear(ivec3 v, uint bv, ivec3 bmin) {
     int i = l.x + l.y * 8 + l.z * 64;
     return (brickWord(bv, i >> 2) >> uint((i & 3) * 8)) & 255u;
 }
-// Does the foliage voxel m at v give way to the wind? Leaves do. Grass does from its third voxel up: the two
-// nearest the ground are the root the blade bends from (and turf never moves).
+// Does the foliage voxel m at v give way to the wind? Leaves do. Grass does above its lowest voxel: that one
+// is the root the blade bends from (the ground it stands in is soil, which never moves).
 bool blownVoxel(uint m, ivec3 v, uint bv, ivec3 bmin) {
     if (!swayMat(m)) return false;
     if (leafMat(m)) return true;
-    return swayMat(voxelNear(v - ivec3(0, 1, 0), bv, bmin)) && swayMat(voxelNear(v - ivec3(0, 2, 0), bv, bmin));
+    return swayMat(voxelNear(v - ivec3(0, 1, 0), bv, bmin));
 }
 // How far (whole voxels) the foliage of brick b stands downwind at this moment. Gusts cross the land as waves;
 // every clump of bricks answers a little out of step with its neighbours.
@@ -263,11 +263,13 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         // cells they may have been blown into are walked too.
         ivec3 soff = ivec3(0);
         bool blown = false;
+#ifndef NO_SWAY
         if ((mk.z | mk.w) != 0u && t < uSwayFar && !anyHit) {
             soff = windOffset(b);
             blown = soff.x != 0 || soff.z != 0;
             if (blown) { mlo |= mk.z; mhi |= mk.w; }
         }
+#endif
         ivec3 cell = (v - bmin) >> 1;
         vec3 tNextC = (vec3(bmin + cell * 2) + stp * 2.0 - ro) * inv;
         vec3 tDeltaC = tDelta * 2.0;
@@ -329,6 +331,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                     ivec3 l = vv - bmin;
                     int idx = l.x + l.y * 8 + l.z * 64;
                     uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
+#ifndef NO_SWAY
                     if (blown) {
                         // what does not move is where it always is; what moves is seen where the wind has put it
                         if (m != 0u && !blownVoxel(m, vv, bv, bmin)) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
@@ -336,6 +339,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                         uint ms = voxelNear(sv, bv, bmin);
                         if (ms != 0u && blownVoxel(ms, sv, bv, bmin)) { h.t = tq; h.n = nq; h.mat = ms; h.voxel = sv; gSwayOff = soff; return true; }
                     } else
+#endif
                     if (m != 0u) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
                     if (tNext.x < tNext.y && tNext.x < tNext.z) { vv.x += istep.x; tq = tNext.x; tNext.x += tDelta.x; nq = vec3(-sgn.x, 0.0, 0.0); }
                     else if (tNext.y < tNext.z) { vv.y += istep.y; tq = tNext.y; tNext.y += tDelta.y; nq = vec3(0.0, -sgn.y, 0.0); }

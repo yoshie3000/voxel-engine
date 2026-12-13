@@ -53,7 +53,7 @@ static GLuint compileStage(GLenum type, const std::string& src, const char* name
 }
 
 GLuint Renderer::compile(const std::string& vsName, const std::string& fsName, bool withCommon, bool noWorld) {
-    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "") + (noWorld ? "#define NO_WORLD\n" : "") + (getenv("VX_NOFINE") ? "#define NO_FINE\n" : "");
+    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "") + (noWorld ? "#define NO_WORLD\n" : "") + (getenv("VX_NOFINE") ? "#define NO_FINE\n" : "") + (swayClasses ? "" : "#define NO_SWAY\n");
     std::string common = withCommon ? readFile(shaderDir + "/common.glsl") : "";
     std::string vs = header + readFile(shaderDir + "/" + vsName);
     std::string fs = header + common + "\n#line 1\n" + readFile(shaderDir + "/" + fsName);
@@ -542,7 +542,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
         static GLuint any[8], leaf[8]; static bool made = false;
         if (!made) {
             made = true;
-            for (int m = 0; m < 256; ++m) { int c = matSway((uint8_t)m); if (c) any[m >> 5] |= 1u << (m & 31); if (c == 2) leaf[m >> 5] |= 1u << (m & 31); }
+            for (int m = 0; m < 256; ++m) { int c = matSway((uint8_t)m); if (c && !((swayClasses >> (c - 1)) & 1)) c = 0; if (c) any[m >> 5] |= 1u << (m & 31); if (c == 2) leaf[m >> 5] |= 1u << (m & 31); }
         }
         glUniform1uiv(U(prog, "uSwayBits"), 8, any); glUniform1uiv(U(prog, "uLeafBits"), 8, leaf);
     }
@@ -684,7 +684,7 @@ void Renderer::drawRain() {
     const float slant = 1.5f + 7.f * cur.wind;
     glUniform3f(U(progRain, "uFall"), cur.windDir.x * slant, -9.5f, cur.windDir.y * slant);
     glUniform1f(U(progRain, "uTime"), cur.time);
-    const int drops = (int)(cur.rain * 14000.f);
+    const int drops = (int)(cur.rain * (float)rainDrops);
     glUniform1f(U(progRain, "uCount"), (float)drops);
     glUniform1f(U(progRain, "uPixel"), 2.f / (cur.proj[1][1] * (float)renderH));
     glUniform3fv(U(progRain, "uRainColor"), 1, value_ptr(cur.horizonColor * 1.5f + cur.skyColor * 0.4f + vec3(0.01f)));
