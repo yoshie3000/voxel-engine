@@ -638,6 +638,7 @@ void Renderer::endFrame(int fbW, int fbH) {
         glUniform1i(U(progPost, "uScene"), 0);
         glUniform1f(U(progPost, "uExposure"), cur.exposure);
         glUniform1f(U(progPost, "uDamage"), cur.damage);
+        glUniform1f(U(progPost, "uMood"), cur.mood);
         glBindVertexArray(vaoEmpty);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }

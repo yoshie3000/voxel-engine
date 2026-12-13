@@ -32,6 +32,7 @@ struct FrameParams {
     float seaY = 0;                // meters: beyond the grid the sea goes on to the horizon at this height (0 = none)
     float exposure = 1.0f;
     float damage = 0.0f;
+    float mood = 0.0f;           // 1 = the gothic colour grade in the post pass
     float time = 0;
     int aoMode = 1;                    // 0 off, 1 edge neighbours (4 lookups), 2 edges and corners (8 lookups)
     int shadowMode = 1;                // 0 off, 1 sun shadow map, 2 map with traced edges, 3 fully traced

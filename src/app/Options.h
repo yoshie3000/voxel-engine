@@ -41,6 +41,7 @@ struct Options {
     float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze
     float farRadius = 170.f;                   // meters around the camera drawn in 20 cm blocks; beyond, in 1.6 m blocks
     int poolPages = 420;                       // thousands of pages held in memory (and on the GPU)
+    int look = 1;                              // --look gothic (default) or classic: the colours and the mood, not the buildings
     float startHour = -1, dayMinutes = -1;     // --time, --day-minutes (below zero: the default for the kind of run)
 
     bool parse(int argc, char** argv) {
@@ -91,6 +92,7 @@ struct Options {
             else if (a == "--renderer") { std::string r = next(); painted = r == "painted"; }
             else if (a == "--paint-radius") { sscanf(next(), "%f,%f", &paintNear, &paintFar); }
             else if (a == "--sun") { hasSun = true; sscanf(next(), "%f,%f", &sunAz, &sunEl); }
+            else if (a == "--look") { std::string l = next(); look = l == "classic" ? 0 : 1; }
             else if (a == "--time") startHour = (float)atof(next());
             else if (a == "--day-minutes") dayMinutes = (float)atof(next());
             else {
@@ -114,6 +116,7 @@ struct Options {
                        "  --pool N           room for N thousand bricks in memory and on the GPU (default 3400, about 1.8 GB each)\n"
                        "  --paint-bench SEC  the camera turns on the spot, then flies a 60 m circle, SEC seconds in all; frame rates are printed\n"
                        "  --spawn X,Z,YAW    test hook: the hero starts on the ground at X,Z (meters) facing YAW degrees\n"
+                       "  --look NAME        gothic (default: muted colours, cold light, mist) or classic (the bright colours of before)\n"
                        "  --renderer NAME    voxel (default: ray traced cubes) or painted (look test: smooth meshes, brush strokes,\n"
                        "                     leaf cards, light shafts; built once around the start, does not follow edits yet)\n"
                        "  --paint-radius N,F painted renderer: meters meshed at 5 cm and at 20 cm around the start (default 48,150)\n"

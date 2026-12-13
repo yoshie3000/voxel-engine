@@ -4,7 +4,7 @@ out vec4 oColor;
 uniform sampler2D uScene;
 uniform sampler2D uShafts;
 uniform vec2 uRes;
-uniform float uExposure, uDamage;
+uniform float uExposure, uDamage, uMood;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
     vec2 px = 1.0 / uRes;
@@ -19,6 +19,13 @@ void main() {
     c *= uExposure;
     c = aces(c);
     c = pow(c, vec3(1.0 / 2.2));
+    {   // the gothic grade: less colour, cold shadows under warm lights, a harder curve
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        vec3 g = mix(vec3(l), c, 0.80);
+        g *= mix(vec3(0.90, 0.97, 1.07), vec3(1.05, 1.0, 0.92), smoothstep(0.12, 0.7, l));
+        g = mix(g, g * g * (3.0 - 2.0 * g), 0.35);
+        c = mix(c, g, uMood);
+    }
     vec2 q = vUV - 0.5;
     float v = dot(q, q);
     c *= 1.0 - 0.35 * v;
