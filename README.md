@@ -182,7 +182,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full description. In sh
 
 ```sh
 ./build/voxelgame --bot                    # the hero plays itself: walks the path, fights, enters the cave
-./build/voxelgame --bot dungeon --hero priest   # in at the abbey door and down through all three dungeon levels
+./build/voxelgame --bot dungeon --hero priest   # in at the abbey door and through the rolled dungeon to its objective room
+./build/voxelgame --bot tower              # down the stair of the first tower with rooms under it, to their far end
+./build/voxelgame --seed 7 --sites         # the dungeon, the caves and the towers of a seed as the dice fell (docs/SITES.md)
 ./build/voxelgame --bot city               # in at the dwarven gate, down the great stair, over the bridge to the forges
 ./build/voxelgame --gallery                # every hero and creature in a row, standing still
 ./build/voxelgame --screenshot out.png --cam 13,13.6,9,40,-12 --no-hud    # positions depend on the seed: see --map

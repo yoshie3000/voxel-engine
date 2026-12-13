@@ -46,6 +46,11 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     {
         auto pr = [](const char* n, const std::vector<vec3>& v) { if (!v.empty()) printf(" %s (%.1f %.1f %.1f)", n, v[0].x, v[0].y, v[0].z); };
         printf("[game] spawn (%.1f %.1f %.1f)", info->spawn.x, info->spawn.y, info->spawn.z);
+        if (getenv("VX_ROUTE")) {
+            const std::vector<vec3>& rt = opt.botRoute == 3 ? info->botTowerRoute : opt.botRoute == 1 ? info->botDungeonRoute : info->botCaveRoute;
+            for (size_t i = 0; i < rt.size(); ++i) printf("[route] %zu (%.1f %.1f %.1f)\n", i, rt[i].x, rt[i].y, rt[i].z);
+            for (size_t i = 0; i < info->rooms.size(); ++i) { const RoomInfo& q = info->rooms[i]; printf("[room] %zu spot %d/%d tier %d site %d type %d pos (%.1f %.1f %.1f) half (%.1f %.1f) h %.1f\n", i, q.spot, q.spot2, q.tier, q.site, q.type, q.pos.x, q.pos.y, q.pos.z, q.half.x, q.half.y, q.height); }
+        }
         pr("goblin", info->goblinSpawns); pr("archer", info->archerSpawns); pr("troll", info->trollSpawns); pr("bat", info->batSpawns);
         printf(" (%zu goblins, %zu archers, %zu bats)", info->goblinSpawns.size(), info->archerSpawns.size(), info->batSpawns.size());
         printf("\n");
@@ -144,6 +149,13 @@ void Game::respawnPlayer() {
         float g;
         if (groundHeight(*world, player.pos, 0.2f, 1.f, 4.f, g)) player.pos.y = g;
         player.visualY = player.pos.y; player.yaw = camYaw = 1.57f;
+    }
+    if (opt.bot && opt.botRoute == 3 && info->botTowerRoute.size() > 1) {     // the tower run starts on the ground floor, by the stair down
+        player.pos = info->botTowerRoute[0];
+        float g;
+        if (groundHeight(*world, player.pos + vec3(0, 0.5f, 0), 0.2f, 0.5f, 2.f, g)) player.pos.y = g;
+        vec3 d = info->botTowerRoute[1] - info->botTowerRoute[0];
+        player.visualY = player.pos.y; player.yaw = camYaw = std::atan2(d.x, d.z);
     }
     if (opt.bot && opt.botRoute == 2 && info->botCityRoute.size() > 1) {      // the city run starts in front of the dwarven gate
         player.pos = info->botCityRoute[0];
@@ -595,7 +607,7 @@ void Game::updatePlayer(float dt) {
 void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
     // The routes follow the land the seed produced: the path into the caves and down to the troll's lair, or with
     // --bot dungeon in at the abbey door, down the stair in the chancel and through all three levels to the deep hall.
-    const std::vector<vec3>& routeV = opt.botRoute == 2 ? info->botCityRoute : opt.botRoute == 1 ? info->botDungeonRoute : info->botCaveRoute;
+    const std::vector<vec3>& routeV = opt.botRoute == 3 ? info->botTowerRoute : opt.botRoute == 2 ? info->botCityRoute : opt.botRoute == 1 ? info->botDungeonRoute : info->botCaveRoute;
     const vec3* route = routeV.data();
     const int nRoute = (int)routeV.size();
     Actor& p = player;
@@ -605,6 +617,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         // leave alone what leaves the hero alone: townsfolk, gentle creatures and bands that did not turn hostile
         if (e.spot >= 0 && e.spot < (int)info->encounters.size() && info->encounters[e.spot].site == ES_TOWN) continue;
         if (!e.provoked && !e.aware) { const rpg::Creature* c = rpg::creatureOf(e.kind); if (e.friendly || (c && (c->traits & rpg::TR_PEACEFUL))) continue; }
+        if (botSkipFliersT > 0 && defs[e.kind].flying && e.pos.y - p.pos.y > 2.0f) continue;      // shot at it long enough: walk on
         float d = distance(e.pos, p.pos);
         if (d < best && (e.aware || d < 9.f)) {
             if (d > 3.f) {      // only chase what can be seen: rock in the way means there is no straight path either
@@ -616,6 +629,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         }
     }
     lmb = rmb = fire = false;
+    botSkipFliersT = std::max(0.f, botSkipFliersT - 1.f / 90.f);
     vec3 goal;
     if (tgt) {
         goal = tgt->pos;
@@ -624,6 +638,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         camPitch = std::asin(clamp(normalize(aim).y, -0.9f, 0.9f));
         float reach = defs[AK_PLAYER].meleeRange + defs[tgt->kind].radius - 0.5f;
         bool overhead = defs[tgt->kind].flying && tgt->pos.y - p.pos.y > 2.0f;      // out of the sword's reach: shoot it
+        if (overhead && (botOverT += 1.f / 90.f) > 6.f) { botOverT = 0; botSkipFliersT = 15.f; }
         if (overhead || (botBlockedT > 1.5f && best > 2.5f)) { rmb = std::fmod(time, 1.2f) < 0.9f; goal = p.pos; }   // cannot get there: shoot
         else if (best < reach) { lmb = std::fmod(time, 0.5f) < 0.25f; goal = p.pos; }
         else if (best > 7.f && fireCooldown <= 0) fire = true;
@@ -633,7 +648,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
             goal = route[botWaypoint];
             auto flat = [&](int i) { return length(vec2(route[i].x - p.pos.x, route[i].z - p.pos.z)); };
             // a fight can carry the player past a waypoint (down a ledge, say): carry on from the nearer one
-            if (flat(botWaypoint) < (opt.botRoute == 1 ? 0.9f : 1.6f) || (opt.botRoute == 0 && botWaypoint + 1 < nRoute && flat(botWaypoint + 1) < flat(botWaypoint))) ++botWaypoint;
+            if (flat(botWaypoint) < (opt.botRoute == 1 || opt.botRoute == 3 ? 0.9f : 1.6f) || (opt.botRoute == 0 && botWaypoint + 1 < nRoute && flat(botWaypoint + 1) < flat(botWaypoint) && (route[botWaypoint + 1].y == route[0].y || std::fabs(route[botWaypoint + 1].y - p.pos.y) < 1.0f))) ++botWaypoint;   // not a point on the level below
             if (botWaypoint < nRoute) goal = route[botWaypoint];
         } else goal = p.pos;
         vec3 d = goal - p.pos;
@@ -649,7 +664,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         botHop = still && length(d) > 0.5f;
         botBlockedT = (still && length(d) > 0.5f && botBlockedT < 6.f) ? botBlockedT + 0.5f : 0.f;   // blocked on the way to something; after a volley, try walking again
         botRouteT = (!tgt && still && length(d) > 0.5f) ? botRouteT + 0.5f : 0.f;
-        if (botRouteT > 4.f && opt.botRoute == 1 && botWaypoint > 0) {
+        if (botRouteT > 4.f && (opt.botRoute == 1 || opt.botRoute == 3) && botWaypoint > 0) {
             // A fight can pull the bot off a route that runs under itself. It is a test harness: put it back on the route.
             vec3 at = route[botWaypoint - 1];
             for (float y = 14.5f; y > 1.f; y -= 0.5f) {
@@ -660,6 +675,15 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
             printf("[bot] rejoined the route at waypoint %d\n", botWaypoint - 1);
             botRouteT = 0;
         } else if (botRouteT > 4.f && botWaypoint + 1 < nRoute) { ++botWaypoint; botRouteT = 0; }   // this waypoint cannot be reached from here
+        if (getenv("VX_ROUTE") && !tgt && botRouteT > 1.4f && botRouteT < 2.1f) {
+            printf("[probe] at (%.2f %.2f %.2f) wp %d goal (%.1f %.1f %.1f)\n", p.pos.x, p.pos.y, p.pos.z, botWaypoint, goal.x, goal.y, goal.z);
+            vec3 dir = length(d) > 0.01f ? normalize(d) : vec3(1, 0, 0);
+            for (float t = 0.25f; t <= 3.01f; t += 0.25f) {
+                vec3 q = p.pos + dir * t; float g = -1; bool ok = groundHeight(*world, q + vec3(0, 1.0f, 0), 0.2f, 0.5f, 4.f, g);
+                ivec3 v = ivec3(floor((vec3(q.x, g + 0.2f, q.z)) * VOXELS_PER_METER));
+                printf("[probe]   %.2f m: ground %s %.2f blocked %d mat %d\n", t, ok ? "y" : "n", g, ok ? (int)bodyBlocked(*world, vec3(q.x, g, q.z), 0.3f, 1.8f) : -1, ok ? (int)world->get(v.x, v.y, v.z) : -1);
+            }
+        }
         botLastPos = p.pos; botStuckT = 0;
     }
     if (botHop && p.onGround) { jump = true; botHop = false; }
@@ -1102,7 +1126,7 @@ void Game::update(float dt) {
         }
     }
 
-    if (!opt.gallery && !choosing && !sheetOpen && !packOpen) { updateEncounters(dt); updateTravel(dt); updateAilments(dt); }
+    if (!opt.gallery && !choosing && !sheetOpen && !packOpen) { updateEncounters(dt); updateTravel(dt); updateSites(dt); updateAilments(dt); }
     // fixed-size simulation steps
     float remaining = dt;
     while (remaining > 1e-5f) {

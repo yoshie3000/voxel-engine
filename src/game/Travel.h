@@ -57,7 +57,19 @@ struct Encounter {
 // (a creature above level 3, a storm, a landmark) are rolled again; false if nothing came of it.
 bool rollEncounter(int terrain, Rng& d, int chaMod, Encounter& out);
 
-// For the checks in tests/stats_test.cpp.
+// Inside a dungeon, a cave or a tower the same check is made by crawling rounds instead of hours: every third
+// round where the site is unsafe, every second where it is risky, every round where it is deadly. A round of
+// exploring lasts kCrawlRound seconds here (the rules count a round as one turn of everyone at the table).
+// What wanders in comes from the d100 table of the kind of site.
+enum SiteTable : uint8_t { SI_CAVE = 0, SI_TOMB, SI_TUNNELS, SI_RUINS, SI_COUNT };                       // == ST_ in SitePlan.h
+constexpr float kCrawlRound = 20.f;
+inline int crawlRounds(int danger) { return checkHours(danger); }
+bool rollSiteEncounter(int siteType, Rng& d, int chaMod, Encounter& out);
+// A trap by the danger of its site: the check to avoid it and its damage dice (1d6, 2d8, 3d10).
+struct TrapRule { int dc, dice, sides; };
+TrapRule trapRule(int danger, bool deadly);
+
+// For the checks in tests/stats_test.cpp. Tables TE_COUNT and up are the site tables (TE_COUNT + SI_).
 int tableLines(int terrain);
 bool tableLine(int terrain, int i, int& lo, int& hi, const char*& a, const char*& b);
 

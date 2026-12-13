@@ -22,6 +22,7 @@ struct Options {
     uint32_t seed = 1337;
     std::string screenshot; int screenshotFrame = 3;
     std::string map;                       // --map: write a top-down map of the seed's land and exit
+    bool sites = false;                    // --sites: print the dungeon, the caves and the towers the seed gives, room by room, and exit
     bool hasCam = false; CamPose cam;
     int shadowMode = 1;
     int aoMode = 1;
@@ -57,6 +58,7 @@ struct Options {
             else if (a == "--seed") seed = (uint32_t)atoi(next());
             else if (a == "--screenshot") screenshot = next();
             else if (a == "--map") map = next();
+            else if (a == "--sites") sites = true;
             else if (a == "--frame") screenshotFrame = atoi(next());
             else if (a == "--cam") { hasCam = true; fly = true; sscanf(next(), "%f,%f,%f,%f,%f", &cam.pos.x, &cam.pos.y, &cam.pos.z, &cam.yaw, &cam.pitch); cam.yaw = glm::radians(cam.yaw); cam.pitch = glm::radians(cam.pitch); }
             else if (a == "--fly") fly = true;
@@ -66,7 +68,7 @@ struct Options {
             else if (a == "--ao") { std::string m = next(); aoMode = m == "off" ? 0 : m == "full" ? 2 : 1; }
             else if (a == "--no-enemies") enemies = false;
             else if (a == "--no-hud") hud = false;
-            else if (a == "--bot") { bot = true; if (i + 1 < argc && argv[i + 1][0] != '-') { std::string r = next(); botRoute = r == "dungeon" ? 1 : r == "city" ? 2 : 0; } }
+            else if (a == "--bot") { bot = true; if (i + 1 < argc && argv[i + 1][0] != '-') { std::string r = next(); botRoute = r == "dungeon" ? 1 : r == "city" ? 2 : r == "tower" ? 3 : 0; } }
             else if (a == "--chop") chop = true;
             else if (a == "--gallery") gallery = true;
             else if (a == "--choose") choose = true;
@@ -102,6 +104,7 @@ struct Options {
                        "  --seed N           world seed (default 1337): every seed gives a different land, always with the castle,\n"
                        "                     the abbey over its dungeon and the cave system somewhere in it\n"
                        "  --map f.bmp        write a top-down map of the land the seed gives and exit (no window, takes seconds)\n"
+                       "  --sites            print the dungeon, the caves and the towers the seed gives, as the dice fell, and exit\n"
                        "  --regen            regenerate the world even if a cached one exists\n"
                        "  --radius M         meters around the camera kept at full detail (default 66); further land is drawn in 20 cm blocks\n"
                        "  --view M           meters a ray travels before the land is lost in the haze (default 640)\n"
@@ -133,8 +136,9 @@ struct Options {
                        "  --new-heroes       roll four fresh characters instead of loading heroes.sav (the selection screen sets their level, 1 to 5)\n"
                        "  --level N          this run only: the heroes start at level N (nothing is saved)\n"
                        "  --sheet            start with the character sheet open\n"
-                       "  --bot [dungeon]    the hero plays itself (automated gameplay test / attract mode): the path into the caves,\n"
-                       "                     or with \"dungeon\" in at the abbey door and down through all three levels\n"
+                       "  --bot [route]      the hero plays itself (automated gameplay test / attract mode): the path into the caves and on\n"
+                       "                     to their objective chamber, or \"dungeon\" (in at the abbey door, to the dungeon's objective\n"
+                       "                     room), \"tower\" (down into the rooms under a tower) or \"city\" (the dwarven city)\n"
                        "  --chop             the knight walks to the nearest tree and fells it (destruction test)\n");
                 return false;
             }

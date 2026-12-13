@@ -13,6 +13,8 @@ void buildTowers(WorldInfo& info, uint32_t seed) {
         int F = t.floors;
         while (F > 2 && t.baseY + F * FH + (t.kind == 2 ? 8.f : 2.f) > 45.f) --F;
         const float H = F * FH;
+        std::vector<vec3> floorSpots;                          // two places on every floor where creatures have room to stand (u, y, v)
+        float inner = 4.f;
         const int flights = t.kind == 2 ? F - 1 : F;          // the spire ends in a roofed room, the others on an open roof
         // where the flights go: a strip on the -v side for even floors, on the +v side for odd ones
         float s0, s1;                                          // the strip, as |v|
@@ -42,7 +44,8 @@ void buildTowers(WorldInfo& info, uint32_t seed) {
                 else { k.crate(-3.9f, y, 1.6f, 0.4f); k.crate(-3.9f, y, 0.75f, 0.3f); k.box(BS_HAY, 0, -4.4f, y, -2.6f, -3.2f, y + 0.5f, -0.9f); }
             }
             for (int f = 0; f < F; ++f) k.sconce(-I + 0.15f, f * FH + 1.6f, (f & 1) ? -2.6f : 2.6f);
-            for (int f = 0; f < F; ++f) { k.spot(1.2f, f * FH, 0, f + 1, ES_TOWER, 0); k.spot(-2.2f, f * FH, (f & 1) ? 1.4f : -1.4f, f + 1, ES_TOWER, 0); }
+            for (int f = 0; f < F; ++f) { floorSpots.push_back(vec3(1.2f, f * FH, f == 0 ? -1.6f : 0.f)); floorSpots.push_back(vec3(-2.2f, f * FH, (f & 1) ? 1.4f : -1.4f)); }
+            inner = I;
             k.spot(0, H, 0, F + 1, ES_TOWER, ES_HIGH);
             k.brazier(-3.6f, H, (F & 1) ? -3.6f : 3.6f, 0.5f, 1.1f);
         } else {
@@ -69,7 +72,8 @@ void buildTowers(WorldInfo& info, uint32_t seed) {
             s0 = 0.65f; s1 = 1.75f;
             const float d = Ri * 0.69f;
             for (int f = 0; f < F; ++f) k.sconce(-d, f * FH + 1.6f, (f & 1) ? -d : d);
-            for (int f = 0; f < F; ++f) { k.spot(0, f * FH, ((f & 1) ? -1.f : 1.f) * (Ri - 1.2f), f + 1, ES_TOWER, 0); k.spot(-(Ri - 0.9f), f * FH, 0, f + 1, ES_TOWER, 0); }
+            for (int f = 0; f < F; ++f) { floorSpots.push_back(vec3(0, f * FH, ((f & 1) ? -1.f : 1.f) * (Ri - 1.2f))); floorSpots.push_back(vec3(-(Ri - 0.9f), f * FH, 0)); }
+            inner = Ri;
             if (mage) {
                 for (int f = 0; f < F - 1; ++f) k.box(BS_SHELF, 0, -Ri + 0.12f, f * FH, -0.6f, -Ri + 0.5f, f * FH + 2.1f, 0.6f);
                 // the top room: a crystal on a pedestal, shelves, a desk
@@ -94,5 +98,8 @@ void buildTowers(WorldInfo& info, uint32_t seed) {
             k.air(-RUN, y + FH - 0.3f, va, RUN - 0.3f, y + FH + 0.05f, vb);
             k.stairs(-RUN, y, va, RUN, y + FH, vb, (f & 1) ? 1 : 0, 3);
         }
+        // The tower is a site rolled by the rules: the dice that fell on it are its floors, the others are rooms dug under it.
+        const int rolled = buildTowerSite(k, info, seed, (int)(&t - gPlan.towers.data()), t, F, FH, inner, floorSpots);
+        for (int f = rolled; f < F; ++f) for (int j = 0; j < 2; ++j) { vec3 q = floorSpots[(size_t)(f * 2 + j)]; k.spot(q.x, q.y, q.z, f + 1, ES_TOWER, 0); }
     }
 }

@@ -1,0 +1,678 @@
+// Included in WorldGen.cpp. The dungeon under the abbey, the caves under their hill and the towers, built from
+// the sites the dice gave (world/SitePlan.h): rooms and arched passages of dungeon stone with flights of steps
+// between the levels, each room dressed for what its die showed; the records the game reads (WorldInfo::sites,
+// rooms and their encounter spots); and the routes of the automated player and the benchmark through them.
+
+using worldgen::SiteLayout; using worldgen::SiteRoom; using worldgen::SiteLink; using worldgen::SiteSpec;
+using worldgen::RT_EMPTY; using worldgen::RT_TRAP; using worldgen::RT_MINOR; using worldgen::RT_SOLO; using worldgen::RT_NPC;
+using worldgen::RT_MOB; using worldgen::RT_MAJOR; using worldgen::RT_TREASURE; using worldgen::RT_BOSS;
+
+// A site as it was built: its layout, where its sheet lies in the world, and which RoomInfo each room became.
+struct BuiltSite {
+    SiteLayout L;
+    int site = -1;                 // index into WorldInfo::sites
+    std::vector<int> room;         // RoomInfo index of each layout room
+    vec2 origin{0}; int dir = 0;   // the sheet's frame (Kit::frame)
+    float yw = 0;                  // added to y1 for positions in the world (a tower's kit stands on the tower's foot)
+    float y1 = 0;                  // floor of the first level dug into the ground, meters
+    int first = 0;                 // tower floors come before this room
+    bool cave = false;
+};
+std::vector<BuiltSite> gBuilt;
+int gAbbeyBuilt = -1, gCaveBuilt = -1;
+
+int detailOf(const SiteRoom& r, int column) { return worldgen::detailIndex(r.type, column, column ? r.b : r.a); }
+
+int addSite(WorldInfo& info, const SiteLayout& L, int kind, vec3 pos) {
+    SiteInfo s{};
+    snprintf(s.name, sizeof(s.name), "%s", L.name.c_str());
+    s.pos = pos; s.kind = (uint8_t)kind; s.size = (uint8_t)L.size; s.type = (uint8_t)L.type; s.danger = (uint8_t)L.danger;
+    s.firstRoom = (uint16_t)info.rooms.size(); s.rooms = (uint16_t)L.rooms.size();
+    s.boss = (int16_t)(info.rooms.size() + (size_t)L.boss); s.levels = (int16_t)L.levels;
+    info.sites.push_back(s);
+    return (int)info.sites.size() - 1;
+}
+// pos: the middle of the floor (meters); half along world x and z. Adds the room's encounter spots.
+int addRoom(WorldInfo& info, int site, const SiteRoom& r, vec3 pos, vec2 half, float height, int tier, int spotSite, int flags) {
+    RoomInfo ri{};
+    ri.pos = pos; ri.half = half; ri.height = height; ri.feature = pos; ri.featureHalf = vec2(0); ri.chest = pos;
+    ri.tier = (int16_t)tier; ri.site = (uint8_t)site; ri.type = (uint8_t)r.type; ri.a = (uint8_t)r.a; ri.b = (uint8_t)r.b; ri.roll = (uint8_t)r.roll;
+    ri.flags = (uint8_t)(flags | (r.objective ? RF_OBJECTIVE : 0));
+    const uint8_t sf = (uint8_t)(ES_ROOM | (height >= 3.4f ? ES_HIGH : 0) | (half.x * half.y >= 20.f ? ES_LARGE : 0));
+    ri.spot = (int32_t)info.encounters.size();
+    info.encounters.push_back({ pos + vec3(0, 0.05f, 0), (int16_t)tier, (uint8_t)spotSite, sf });
+    ri.spot2 = -1;
+    if (r.type == RT_BOSS) {
+        ri.spot2 = (int32_t)info.encounters.size();
+        const bool wideX = half.x >= half.y;
+        info.encounters.push_back({ pos + vec3(wideX ? half.x * 0.45f : 0.f, 0.05f, wideX ? 0.f : half.y * 0.45f), (int16_t)tier, (uint8_t)spotSite, sf });
+    }
+    info.rooms.push_back(ri);
+    return (int)info.rooms.size() - 1;
+}
+
+// ---------------------------------------------------------------------------
+// Rooms and passages of dungeon stone
+// ---------------------------------------------------------------------------
+// What is worked out for a room before anything is built: which wall is its back wall, where its doors are,
+// and the pit or pool in its floor.
+struct RoomPlan {
+    vec2 F{1, 0}, S{0, 1};         // toward the back wall, and sideways (sheet axes)
+    float hf = 3, hs = 3;          // half size along F and S
+    std::vector<vec2> doors;       // where passages leave, relative to the centre (sheet axes)
+    std::vector<std::pair<vec2, vec2>> lanes;   // the ways from the doors to the middle of the room, to be kept clear
+    bool pit = false, water = false;
+    float pitDepth = 0, pa0 = 0, pa1 = 0, pb = 0;      // the pit: from pa0 to pa1 along F, pb to either side along S
+};
+// Where a passage's line leaves the room.
+vec2 doorOf(const SiteRoom& r, const std::vector<vec2>& line, bool fromStart) {
+    const int n = (int)line.size();
+    for (int i = 0; i + 1 < n; ++i) {
+        vec2 p = fromStart ? line[(size_t)i] : line[(size_t)(n - 1 - i)], q = fromStart ? line[(size_t)(i + 1)] : line[(size_t)(n - 2 - i)];
+        vec2 d = q - p; float len = length(d);
+        if (len < 1e-3f) continue;
+        d /= len;
+        // the far end of this stretch outside the room: it leaves somewhere on the way
+        vec2 o = abs(q - r.c) - r.half;
+        if (std::max(o.x, o.y) <= 0.f) continue;
+        float t = 0;
+        for (int ax = 0; ax < 2; ++ax) if (std::fabs(d[ax]) > 0.5f) t = (d[ax] > 0 ? r.c[ax] + r.half[ax] - p[ax] : p[ax] - (r.c[ax] - r.half[ax]));
+        return p + d * clamp(t, 0.f, len) - r.c;
+    }
+    return vec2(0);
+}
+float segDist2(vec2 p, vec2 a, vec2 b) {
+    vec2 ab = b - a; float t = clamp(dot(p - a, ab) / std::max(dot(ab, ab), 1e-6f), 0.f, 1.f);
+    return length(p - (a + ab * t));
+}
+
+RoomPlan planRoom(const SiteLayout& L, int idx) {
+    const SiteRoom& r = L.rooms[(size_t)idx];
+    RoomPlan rp;
+    for (const SiteLink& l : L.links) {
+        if (l.line.size() < 2 || (l.a != idx && l.b != idx)) continue;
+        if (L.rooms[(size_t)l.a].floor || L.rooms[(size_t)l.b].floor) continue;        // the stair from a tower comes down inside the room
+        vec2 door = doorOf(r, l.line, l.a == idx);
+        rp.doors.push_back(door);
+        // the line from the door to the middle of the room, by way of a turn inside the room if it has one
+        const int m = (int)l.line.size();
+        vec2 prev = vec2(0);
+        for (int j = 1; j < m; ++j) {
+            vec2 q = (l.a == idx ? l.line[(size_t)j] : l.line[(size_t)(m - 1 - j)]) - r.c;
+            vec2 o = abs(q) - r.half;
+            if (std::max(o.x, o.y) > 0.f) { rp.lanes.push_back({ prev, door }); break; }
+            rp.lanes.push_back({ prev, q }); prev = q;
+        }
+    }
+    // the back wall: a side without a door, by preference the one facing the first door
+    static const vec2 sides[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    int best = 0; float bestScore = -1e9f;
+    for (int s = 0; s < 4; ++s) {
+        float score = 0;
+        for (size_t d = 0; d < rp.doors.size(); ++d) {
+            vec2 n = rp.doors[d] / std::max(length(rp.doors[d]), 1e-3f);
+            float along = dot(n, sides[s]);
+            if (along > 0.7f) score -= 100.f;                    // a door in this wall
+            if (d == 0) score -= along * 10.f;                   // opposite the first door is best
+        }
+        score += (sides[s].x != 0 ? r.half.x : r.half.y) * 0.5f; // the long way of the room
+        if (score > bestScore) { bestScore = score; best = s; }
+    }
+    rp.F = sides[best]; rp.S = vec2(-rp.F.y, rp.F.x);
+    rp.hf = rp.F.x != 0 ? r.half.x : r.half.y; rp.hs = rp.F.x != 0 ? r.half.y : r.half.x;
+    // a pit (a fall) or a pool (drowning) against the back wall, if no door opens there
+    const int d = detailOf(r, 0);
+    const bool fallShort = r.type == RT_MINOR && d == 0, fallLong = r.type == RT_MAJOR && d == 0, pool = r.type == RT_MAJOR && d == 4;
+    if ((fallShort || fallLong || pool) && bestScore > -50.f) {
+        rp.pit = true; rp.water = pool;
+        rp.pitDepth = fallLong ? 2.8f : (pool ? 1.4f : 1.6f);
+        rp.pa1 = rp.hf - 0.6f; rp.pa0 = std::max(1.3f, rp.pa1 - 2.6f);
+        rp.pb = std::min(rp.hs - 0.8f, 3.f);
+        // no pit where a way through the room passes
+        for (const auto& l : rp.lanes) for (int j = 0; j <= 8; ++j) {
+            vec2 q = mix(l.first, l.second, j / 8.f);
+            float a = dot(q, rp.F), b = dot(q, rp.S);
+            if (a > rp.pa0 - 1.1f && std::fabs(b) < rp.pb + 1.1f) rp.pit = false;
+        }
+    }
+    return rp;
+}
+
+// Furniture and litter of one room, placed in the room's own terms: a toward the back wall, b sideways.
+struct Dress {
+    Kit& k; const SiteRoom& r; const RoomPlan& rp; float y;
+    vec2 P(float a, float b) const { return r.c + rp.F * a + rp.S * b; }
+    // true if the spot is in a doorway's way, in the pit, or outside the room
+    bool taken(float a, float b, float rad) const {
+        if (std::fabs(a) > rp.hf - rad - 0.1f || std::fabs(b) > rp.hs - rad - 0.1f) return true;
+        vec2 q = rp.F * a + rp.S * b;
+        for (const auto& l : rp.lanes) if (segDist2(q, l.first, l.second) < 1.25f + rad) return true;
+        if (rp.pit && a > rp.pa0 - rad - 0.2f && a < rp.pa1 + rad + 0.2f && std::fabs(b) < rp.pb + rad + 0.2f) return true;
+        return false;
+    }
+    void box(int style, uint8_t mat, float a0, float y0, float b0, float a1, float y1, float b1) {
+        vec2 p = P(a0, b0), q = P(a1, b1);
+        k.box(style, mat, p.x, y + y0, p.y, q.x, y + y1, q.y);
+    }
+    void air(float a0, float y0, float b0, float a1, float y1, float b1) { vec2 p = P(a0, b0), q = P(a1, b1); k.air(p.x, y + y0, p.y, q.x, y + y1, q.y); }
+    vec3 W(float a, float yy, float b) const { vec2 p = P(a, b); return k.W(p.x, y + yy, p.y); }
+    vec3 M(float a, float yy, float b) const { vec2 p = P(a, b); return k.M(p.x, y + yy, p.y); }
+    void light(float a, float yy, float b, vec3 col) { k.info.lights.push_back({ M(a, yy, b), col }); }
+    void pillar(float a, float b, float h, float R = 0.34f) { vec2 p = P(a, b); k.cyl(CS_DPILLAR, 0, p.x, y, p.y, R, h); }
+    void sconce(float a, float yy, float b, float s = 1.f) { vec2 p = P(a, b); k.sconce(p.x, y + yy, p.y, s); }
+    void barrel(float a, float b) { vec2 p = P(a, b); k.barrel(p.x, y, p.y); }
+    void crate(float a, float b, float s, float yy = 0) { vec2 p = P(a, b); k.crate(p.x, y + yy, p.y, s); }
+    void coffin(float a, float b, bool alongF, uint8_t cross = 0) { float la = alongF ? 1.1f : 0.45f, lb = alongF ? 0.45f : 1.1f; box(BS_COFFIN, cross, a - la, 0, b - lb, a + la, 0.8f, b + lb); }
+    void rubble(float a, float b, float rad, uint8_t mat, float yy = 0) {
+        addPrim(P_ROCK, W(a, yy + rad * 0.35f, b), vec3(rad * k.rng.range(0.9f, 1.4f), rad * k.rng.range(0.5f, 0.8f), rad * k.rng.range(0.8f, 1.3f)) * VPM, 0, 0, mat, 0, k.rng.next());
+    }
+    void skull(float a, float b, float yy = 0) { addPrim(P_SKULL, W(a, yy + 0.09f, b), vec3(0), k.rng.range(4.f, 5.f), 0, Mat::Bone, 0, k.rng.next()); }
+    void bone(float a, float b, float yy = 0) {
+        float an = k.rng.f() * 6.28f, L = k.rng.range(0.25f, 0.5f);
+        vec3 p = W(a, yy + 0.03f, b);
+        addPrim(P_BONE, p, p + vec3(std::cos(an), 0, std::sin(an)) * (L * VPM), k.rng.range(0.8f, 1.3f), 0, Mat::Bone, 0, k.rng.next());
+    }
+    void web(float a, float yy, float b, vec2 into) {
+        vec3 n = normalize(vec3(k.U.x * into.x + k.V.x * into.y, 0.4f, k.U.y * into.x + k.V.y * into.y));
+        Prim p{ P_WEB, W(a, yy, b), n, k.rng.range(14.f, 24.f), 0, Mat::Cobweb, 0, k.rng.next() }; finishPrim(p); gPrims.push_back(p);
+    }
+    void fire(float a, float b, float yy = 0) {
+        addPrim(P_CAMPFIRE, W(a, yy, b), vec3(0), 0, 0, 0, 0, k.rng.next());
+        light(a, yy + 0.5f, b, vec3(3.0f, 1.5f, 0.45f));
+    }
+    void rune(float a0, float b0, float a1, float b1, uint8_t mat = Mat::RuneGlow) { box(BS_PLAIN, mat, a0, -0.05f, b0, a1, 0, b1); }
+    void ring(float a, float b, float rad, uint8_t mat) {
+        int n = std::max(10, (int)(rad * 8.f));
+        for (int i = 0; i < n; ++i) { float an = i * 6.2832f / n; float ra = a + std::cos(an) * rad, rb = b + std::sin(an) * rad; rune(ra - 0.12f, rb - 0.12f, ra + 0.12f, rb + 0.12f, mat); }
+    }
+    // a chest with its lid thrown back and a heap of coin; returns where it stands
+    vec3 chest(float a, float b, bool hoard) {
+        box(BS_CRATE, 0, a - 0.4f, 0, b - 0.3f, a + 0.4f, 0.5f, b + 0.3f);
+        box(BS_PLAIN, Mat::Brass, a - 0.42f, 0.2f, b - 0.1f, a + 0.42f, 0.28f, b + 0.1f);
+        box(BS_PLAIN, Mat::Gold, a - 0.34f, 0.5f, b - 0.24f, a + 0.34f, 0.56f, b + 0.24f);
+        box(BS_PLAIN, Mat::Gem, a - 0.08f, 0.56f, b - 0.08f, a + 0.08f, 0.62f, b + 0.08f);
+        if (hoard) {
+            addPrim(P_ROCK, W(a - 0.3f, 0.12f, b + 1.1f), vec3(0.9f, 0.3f, 0.7f) * VPM, 0, 0, Mat::Gold, 0, k.rng.next());
+            addPrim(P_ROCK, W(a - 0.5f, 0.08f, b - 1.0f), vec3(0.5f, 0.2f, 0.5f) * VPM, 0, 0, Mat::Gold, 0, k.rng.next());
+        }
+        light(a - 0.6f, 1.1f, b, vec3(1.5f, 1.1f, 0.35f) * (hoard ? 1.f : 0.6f));
+        return M(a, 0, b);
+    }
+    // somewhere against a wall that is neither in a doorway nor in the pit; false if the room has no such place
+    bool wallSpot(float rad, float& a, float& b, int salt) const {
+        const float cand[8][2] = { { rp.hf - rad - 0.3f, rp.hs - rad - 0.5f }, { rp.hf - rad - 0.3f, -(rp.hs - rad - 0.5f) }, { -(rp.hf - rad - 0.3f), rp.hs - rad - 0.5f },
+                                   { -(rp.hf - rad - 0.3f), -(rp.hs - rad - 0.5f) }, { 0.4f, rp.hs - rad - 0.3f }, { 0.4f, -(rp.hs - rad - 0.3f) }, { rp.hf - rad - 0.3f, 0 }, { -(rp.hf - rad - 0.3f), 0 } };
+        for (int i = 0; i < 8; ++i) { int c = (i + salt) % 8; if (!taken(cand[c][0], cand[c][1], rad)) { a = cand[c][0]; b = cand[c][1]; return true; } }
+        return false;
+    }
+};
+
+// Builds the rooms of a site that are dug into the ground (those from bs.first on) and the passages between them,
+// in the frame the Kit is set to, and records them in the world's lists. tier0: the tier of the first level.
+void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotSite, uint32_t seed) {
+    const SiteLayout& L = bs.L;
+    const float T = 0.4f, CH = 2.6f, drop = 3.4f;
+    const int n = (int)L.rooms.size();
+    auto yOf = [&](const SiteRoom& r) { return bs.y1 + r.y; };
+    std::vector<RoomPlan> plans((size_t)n);
+    for (int i = bs.first; i < n; ++i) plans[(size_t)i] = planRoom(L, i);
+    // the stretches of passage: level ones, and flights of steps
+    struct Run { vec2 a, b; float y, ylo, yhi; bool stair, alongU; vec2 d; };
+    std::vector<Run> runs;
+    for (const SiteLink& l : L.links) {
+        if (l.a < bs.first || l.b < bs.first || l.line.size() < 2) continue;
+        const float ya = yOf(L.rooms[(size_t)l.a]), yb = yOf(L.rooms[(size_t)l.b]);
+        for (size_t s = 0; s + 1 < l.line.size(); ++s) {
+            vec2 p = l.line[s], q = l.line[s + 1];
+            float len = length(q - p);
+            if (len < 1e-3f) continue;
+            vec2 d = (q - p) / len;
+            const bool alongU = std::fabs(d.x) > 0.5f;
+            auto add = [&](vec2 from, vec2 to, float y, bool stair) {
+                Run r; r.d = d; r.alongU = alongU; r.stair = stair; r.y = y; r.ylo = yb; r.yhi = ya;
+                vec2 lo = min(from, to), hi = max(from, to);
+                if (alongU) { lo.y -= 1.f; hi.y += 1.f; } else { lo.x -= 1.f; hi.x += 1.f; }
+                r.a = lo; r.b = hi;
+                runs.push_back(r);
+            };
+            if ((int)s != l.stairSeg) add(p - d, q + d, l.stairSeg >= 0 && (int)s > l.stairSeg ? yb : ya, false);
+            else {
+                add(p - d, p + d * l.stair0, ya, false);
+                add(p + d * l.stair0, p + d * l.stair1, ya, true);
+                add(p + d * l.stair1, q + d, yb, false);
+            }
+        }
+    }
+    // 1: the stone everything is cut from
+    for (int i = bs.first; i < n; ++i) {
+        const SiteRoom& r = L.rooms[(size_t)i]; const RoomPlan& rp = plans[(size_t)i]; const float y = yOf(r);
+        k.box(BS_DUNGEON, 0, r.c.x - r.half.x - T, y - T, r.c.y - r.half.y - T, r.c.x + r.half.x + T, y + r.height + T, r.c.y + r.half.y + T);
+        if (rp.pit) { Dress d{ k, r, rp, y }; d.box(BS_DUNGEON, 0, rp.pa0 - T, -rp.pitDepth - T, -rp.pb - T, rp.pa1 + T, -0.2f, rp.pb + T); }
+    }
+    for (const Run& r : runs) {
+        if (r.stair) k.box(BS_DUNGEON, 0, r.a.x - T, r.ylo - T, r.a.y - T, r.b.x + T, r.yhi + CH + T, r.b.y + T);
+        else k.box(BS_DUNGEON, 0, r.a.x - T, r.y - T, r.a.y - T, r.b.x + T, r.y + CH + T, r.b.y + T);
+    }
+    // 2: floors
+    for (int i = bs.first; i < n; ++i) { const SiteRoom& r = L.rooms[(size_t)i]; const float y = yOf(r); k.box(BS_DFLOOR, 0, r.c.x - r.half.x, y - 0.2f, r.c.y - r.half.y, r.c.x + r.half.x, y, r.c.y + r.half.y); }
+    for (const Run& r : runs) if (!r.stair) k.box(BS_DFLOOR, 0, r.a.x, r.y - 0.2f, r.a.y, r.b.x, r.y, r.b.y);
+    // 3: the hollows
+    for (int i = bs.first; i < n; ++i) { const SiteRoom& r = L.rooms[(size_t)i]; const float y = yOf(r); k.air(r.c.x - r.half.x, y, r.c.y - r.half.y, r.c.x + r.half.x, y + r.height, r.c.y + r.half.y); }
+    for (const Run& r : runs) {
+        if (r.stair) k.air(r.a.x, r.ylo, r.a.y, r.b.x, r.yhi + CH, r.b.y);
+        else k.air(r.a.x, r.y, r.a.y, r.b.x, r.y + CH, r.b.y, r.alongU ? 1 : 2);
+    }
+    // 4: steps, pits and pools
+    for (const Run& r : runs) if (r.stair) {
+        int dir = r.alongU ? (r.d.x > 0 ? 1 : 0) : (r.d.y > 0 ? 3 : 2);        // the steps rise toward the upper room
+        k.stairs(r.a.x, r.ylo, r.a.y, r.b.x, r.yhi, r.b.y, dir, 1);
+        vec2 top = (r.a + r.b) * 0.5f - r.d * (drop * 0.75f - 0.6f), side = vec2(-r.d.y, r.d.x) * 0.94f;
+        k.sconce(top.x + side.x, r.yhi + 1.5f, top.y + side.y, 0.6f);
+    }
+    for (int i = bs.first; i < n; ++i) {
+        const SiteRoom& r = L.rooms[(size_t)i]; const RoomPlan& rp = plans[(size_t)i];
+        if (!rp.pit) continue;
+        Dress d{ k, r, rp, yOf(r) };
+        d.air(rp.pa0, -rp.pitDepth, -rp.pb, rp.pa1, 0.02f, rp.pb);
+        if (rp.water) d.box(BS_PLAIN, Mat::Water0, rp.pa0, -rp.pitDepth, -rp.pb, rp.pa1, -0.2f, rp.pb);
+        // the way out: steps along the back of the pit, rising toward -b
+        const float run = rp.pitDepth * 1.5f;
+        vec2 p = d.P(rp.pa1 - 0.75f, -rp.pb), q = d.P(rp.pa1, -rp.pb + run), rise = -rp.S;
+        k.stairs(p.x, d.y - rp.pitDepth, p.y, q.x, d.y, q.y, rise.x > 0.5f ? 0 : (rise.x < -0.5f ? 1 : (rise.y > 0.5f ? 2 : 3)), 1);
+    }
+    // 5: what stands in the rooms, and the records the game reads
+    const bool swapAxes = std::fabs(k.U.x) < 0.5f;
+    const bool tomb = L.type == worldgen::ST_TOMB;
+    for (int i = bs.first; i < n; ++i) {
+        const SiteRoom& r = L.rooms[(size_t)i]; const RoomPlan& rp = plans[(size_t)i];
+        const float y = yOf(r), hf = rp.hf, hs = rp.hs, H = r.height;
+        Dress d{ k, r, rp, y };
+        noise::Rng& rng = k.rng;
+        const int tier = tier0 + r.level - 1;
+        const int ri = addRoom(info, bs.site, r, k.M(r.c.x, y, r.c.y), swapAxes ? vec2(r.half.y, r.half.x) : r.half, H, tier, spotSite, i == bs.first && bs.first == 0 ? RF_ENTRANCE : 0);
+        bs.room[(size_t)i] = ri;
+        RoomInfo& out = info.rooms[(size_t)ri];
+        int da = detailOf(r, 0); const int db = detailOf(r, 1);
+        // a fall or a pool that found no place in this room becomes the next thing on its table
+        if (!rp.pit && r.type == RT_MINOR && da == 0) { da = 2; out.a = 4; }
+        if (!rp.pit && r.type == RT_MAJOR && (da == 0 || da == 4)) { da = 1; out.a = 3; }
+        // every room: light on the back wall, cobwebs under the ceiling, a little fallen stone
+        d.sconce(hf - 0.25f, 1.3f, hs * 0.5f); d.sconce(hf - 0.25f, 1.3f, -hs * 0.5f, 0.8f);
+        if (hf >= 5.f) { d.sconce(-0.5f, 1.3f, hs - 0.25f, 0.8f); d.sconce(-0.5f, 1.3f, -hs + 0.25f, 0.8f); }
+        d.web(hf - 0.4f, H - 0.4f, hs - 0.4f, vec2(-rp.F.x - rp.S.x, -rp.F.y - rp.S.y)); d.web(-hf + 0.4f, H - 0.4f, -hs + 0.4f, vec2(rp.F.x + rp.S.x, rp.F.y + rp.S.y));
+        for (int j = 0; j < 5; ++j) { float a = rng.range(-hf + 0.5f, hf - 0.5f), b = rng.range(-hs + 0.5f, hs - 0.5f); if (!d.taken(a, b, 0.3f)) d.rubble(a, b, rng.range(0.07f, 0.18f), Mat::DungeonStone); }
+        if (hf >= 4.5f && hs >= 4.f && r.type != RT_BOSS) for (int j = 0; j < 4; ++j) { float a = (j & 1 ? 1.f : -1.f) * (hf - 1.5f), b = (j & 2 ? 1.f : -1.f) * (hs - 1.5f); if (!d.taken(a, b, 0.4f)) d.pillar(a, b, H); }
+        if (tomb && (r.type == RT_EMPTY || r.type == RT_SOLO || r.type == RT_TRAP)) {
+            for (int j = 0; j < 3; ++j) for (int sg = -1; sg <= 1; sg += 2) { float a = -hf * 0.5f + j * hf * 0.5f, b = sg * (hs - 0.9f); if (!d.taken(a, b, 0.9f)) d.coffin(a, b, true, j == 1 && sg > 0 ? (uint8_t)Mat::Gold : (uint8_t)0); }
+        }
+        float wa = 0, wb = 0;
+        switch (r.type) {
+        case RT_EMPTY: {
+            for (int j = 0; j < 3; ++j) { float a = rng.range(-hf + 0.6f, hf - 0.6f), b = rng.range(-hs + 0.6f, hs - 0.6f); if (!d.taken(a, b, 0.3f)) { if (j) d.bone(a, b); else d.skull(a, b); } }
+            if (d.wallSpot(0.45f, wa, wb, i)) { d.crate(wa, wb, 0.35f); if (!d.taken(wa - 0.9f, wb, 0.35f)) d.barrel(wa - 0.9f, wb); }
+            break;
+        }
+        case RT_TRAP: {
+            // the tell: a plate a finger's breadth proud of the floor where the ways through the room cross
+            d.box(BS_PLAIN, Mat::DungeonFloorDark, -0.6f, 0, -0.6f, 0.6f, 0.025f, 0.6f);
+            if (db == 3) d.ring(0, 0, 0.9f, Mat::ArcaneGlow);                              // magical
+            if (db == 1) { d.box(BS_PLAIN, Mat::Slime, -0.25f, 0.025f, -0.25f, 0.25f, 0.05f, 0.25f); }   // toxic
+            for (int j = 0; j < 4; ++j) { float a = rng.range(-1.8f, 1.8f), b = rng.range(-1.8f, 1.8f); if (std::max(std::fabs(a), std::fabs(b)) > 0.8f && !d.taken(a, b, 0.2f)) d.bone(a, b); }
+            d.skull(0.9f, -0.8f);
+            out.feature = d.M(0, 0, 0); out.featureHalf = vec2(0.6f);
+            break;
+        }
+        case RT_MINOR: {
+            if (da == 1) {                                                                  // a barrier, long since forced
+                d.box(BS_GRID, Mat::Iron, 0.9f, 0, -hs, 1.f, H, -1.3f); d.box(BS_GRID, Mat::Iron, 0.9f, 0, 1.3f, 1.f, H, hs);
+                d.box(BS_GRID, Mat::Iron, 1.0f, 0, 1.2f, 2.2f, 2.2f, 1.3f);                 // the gate, swung open
+            } else if (da == 2) {                                                           // dense rubble
+                for (int j = 0; j < 26; ++j) { float a = rng.range(-hf + 0.5f, hf - 0.5f), b = rng.range(-hs + 0.5f, hs - 0.5f); if (!d.taken(a, b, 0.35f)) d.rubble(a, b, rng.range(0.2f, 0.42f), (j & 3) ? Mat::DungeonStone : Mat::DungeonStoneDark); }
+                for (int j = 0; j < 14; ++j) { float a = rng.range(-hf + 0.4f, hf - 0.4f), b = rng.range(-hs + 0.4f, hs - 0.4f); d.rubble(a, b, rng.range(0.05f, 0.1f), Mat::DungeonStoneLight); }
+            } else if (da == 3) {                                                           // collapsing walls: heaps under the back wall, props
+                for (int j = 0; j < 12; ++j) { float a = hf - rng.range(0.3f, 1.3f), b = rng.range(-hs + 0.5f, hs - 0.5f); if (!d.taken(a, b, 0.3f)) d.rubble(a, b, rng.range(0.2f, 0.45f), Mat::DungeonStone); }
+                for (int sg = -1; sg <= 1; sg += 2) if (!d.taken(hf - 1.6f, sg * hs * 0.4f, 0.2f)) k.beam(Mat::PlankDark, d.W(hf - 1.6f, 0, sg * hs * 0.4f), d.W(hf - 0.5f, H - 0.3f, sg * hs * 0.4f), 0.09f);
+            } else if (da == 4) {                                                           // enfeebling magic
+                d.ring(0, 0, std::min(hf, hs) - 1.f, Mat::ArcaneGlow);
+                d.light(0, 0.8f, 0, vec3(0.9f, 0.3f, 1.6f));
+            }
+            if (rp.pit) for (int j = 0; j < 3; ++j) d.bone(rng.range(rp.pa0 + 0.2f, rp.pa1 - 1.f), rng.range(-rp.pb + 0.3f, rp.pb - 0.3f), -rp.pitDepth);
+            break;
+        }
+        case RT_SOLO: {
+            if (d.wallSpot(0.9f, wa, wb, i)) { d.box(BS_HAY, 0, wa - 0.8f, 0, wb - 0.6f, wa + 0.8f, 0.2f, wb + 0.6f); d.skull(wa + 0.2f, wb, 0.2f); }
+            for (int j = 0; j < 9; ++j) { float a = rng.range(-hf + 0.5f, hf - 0.5f), b = rng.range(-hs + 0.5f, hs - 0.5f); if (!d.taken(a, b, 0.2f)) { if (j % 3 == 0) d.skull(a, b); else d.bone(a, b); } }
+            break;
+        }
+        case RT_NPC: {
+            if (da == 1) {                                                                  // a captive: a cell of iron bars in a back corner
+                float sg = d.taken(hf - 1.2f, hs - 1.2f, 1.1f) ? -1.f : 1.f;
+                if (!d.taken(hf - 1.2f, sg * (hs - 1.2f), 1.1f)) {
+                    const float c0 = sg * (hs - 2.4f);
+                    d.box(BS_GRID, Mat::Iron, hf - 2.4f, 0, c0, hf - 2.3f, H, sg * (hs - 1.2f));     // the bars toward the room; the gap by the wall is the door, standing open
+                    d.box(BS_GRID, Mat::Iron, hf - 2.3f, 0, c0, hf, H, c0 + sg * 0.1f);
+                    d.box(BS_HAY, 0, hf - 1.9f, 0, sg * (hs - 0.9f), hf - 0.3f, 0.12f, sg * (hs - 0.2f));
+                    addPrim(P_BEAM, d.W(hf - 0.1f, 1.6f, sg * (hs - 1.2f)), d.W(hf - 0.25f, 0.6f, sg * (hs - 1.2f)), 1.3f, 1.3f, Mat::Chain, 1, rng.next());
+                }
+            } else if (da == 0) {                                                           // hiding: behind stacked crates
+                if (d.wallSpot(0.5f, wa, wb, i)) { d.crate(wa, wb, 0.4f); d.crate(wa, wb, 0.3f, 0.8f); if (!d.taken(wa - 1.f, wb, 0.4f)) d.crate(wa - 1.f, wb, 0.4f); if (!d.taken(wa - 1.9f, wb, 0.4f)) d.barrel(wa - 1.9f, wb); }
+            } else {                                                                        // wounded, or rivals at rest: a fire and a bedroll
+                if (d.wallSpot(0.7f, wa, wb, i)) { d.fire(wa, wb); float ba = wa - (wa > 0 ? 1.3f : -1.3f); if (!d.taken(ba, wb, 0.5f)) d.box(BS_HAY, 0, ba - 0.4f, 0, wb - 0.9f, ba + 0.4f, 0.1f, wb + 0.9f); }
+                if (da == 3 && d.wallSpot(0.4f, wa, wb, i + 3)) { d.crate(wa, wb, 0.3f); }
+            }
+            break;
+        }
+        case RT_MOB: {                                                                      // a guard room: table, benches, stores, a fire
+            const float ta = std::min(hf - 1.7f, 2.6f);                                     // the middle of the table
+            if (!d.taken(ta, 0, 0.7f)) {
+                d.box(BS_PLANKS_X, Mat::Plank, ta - 0.6f, 0.72f, -1.5f, ta + 0.6f, 0.8f, 1.5f);
+                for (int j = 0; j < 4; ++j) { float a = ta + (j & 1 ? 0.5f : -0.5f), b = j & 2 ? 1.4f : -1.4f; d.box(BS_PLAIN, Mat::PlankDark, a - 0.05f, 0, b - 0.05f, a + 0.05f, 0.72f, b + 0.05f); }
+                d.box(BS_PLANKS_X, Mat::Plank, ta + 0.9f, 0.4f, -1.3f, ta + 1.2f, 0.46f, 1.3f);
+                for (int sg = -1; sg <= 1; sg += 2) d.box(BS_PLAIN, Mat::PlankDark, ta + 1.f, 0, sg * 1.2f - 0.05f, ta + 1.1f, 0.4f, sg * 1.2f + 0.05f);
+                d.box(BS_PLAIN, Mat::Brass, ta - 0.1f, 0.8f, 0.2f, ta + 0.1f, 0.98f, 0.4f); d.box(BS_PLAIN, Mat::Bone, ta - 0.2f, 0.8f, -0.6f, ta + 0.1f, 0.84f, -0.3f);
+            }
+            for (int j = 0; j < 3; ++j) if (d.wallSpot(0.45f, wa, wb, i + j * 3)) { if (j == 1) d.crate(wa, wb, 0.35f); else d.barrel(wa, wb); }
+            if (!d.taken(-hf + 1.2f, hs - 1.2f, 0.6f)) d.fire(-hf + 1.2f, hs - 1.2f); else if (!d.taken(-hf + 1.2f, -hs + 1.2f, 0.6f)) d.fire(-hf + 1.2f, -hs + 1.2f);
+            if (!d.taken(hf - 0.2f, 0, 0.2f)) {                                             // spears in a rack on the back wall
+                for (int j = 0; j < 5; ++j) d.box(BS_PLAIN, j & 1 ? Mat::Steel : Mat::SteelDark, hf - 0.16f, 0.5f, -0.5f + j * 0.22f, hf - 0.1f, 2.f, -0.44f + j * 0.22f);
+                d.box(BS_PLANKS_Z, Mat::Plank, hf - 0.2f, 0.9f, -0.6f, hf - 0.02f, 1.f, 0.6f);
+            }
+            break;
+        }
+        case RT_MAJOR: {
+            if (da == 1) {                                                                  // toxic vapors: slime on the floor, a sick light
+                for (int j = 0; j < 7; ++j) { float a = rng.range(-hf + 0.8f, hf - 0.8f), b = rng.range(-hs + 0.8f, hs - 0.8f), s = rng.range(0.4f, 0.9f); d.box(BS_PLAIN, Mat::Slime, a - s, -0.04f, b - s * 0.7f, a + s, 0, b + s * 0.7f); }
+                d.light(0, 1.2f, 0, vec3(0.5f, 1.5f, 0.25f)); d.light(hf * 0.5f, 0.6f, -hs * 0.5f, vec3(0.3f, 0.9f, 0.15f));
+            } else if (da == 2) {                                                           // entrapping terrain: webs across the room, mire underfoot
+                for (int j = 0; j < 8; ++j) { float a = rng.range(-hf + 0.6f, hf - 0.6f), b = rng.range(-hs + 0.6f, hs - 0.6f); d.web(a, rng.range(0.9f, 2.1f), b, vec2(rng.range(-1.f, 1.f), rng.range(-1.f, 1.f))); }
+                for (int j = 0; j < 5; ++j) { float a = rng.range(-hf + 0.8f, hf - 0.8f), b = rng.range(-hs + 0.8f, hs - 0.8f), s = rng.range(0.5f, 1.f); d.box(BS_PLAIN, Mat::Mud, a - s, -0.04f, b - s, a + s, 0, b + s); }
+            } else if (da == 3) {                                                           // antimagic zone
+                d.ring(0, 0, std::min(hf, hs) - 0.8f, Mat::RuneGlow); d.ring(0, 0, std::min(hf, hs) * 0.45f, Mat::RuneGlow);
+                d.light(0, 0.8f, 0, vec3(0.2f, 1.f, 0.65f));
+            }
+            if (rp.pit && !rp.water) for (int j = 0; j < 6; ++j) {
+                float a = rng.range(rp.pa0 + 0.2f, rp.pa1 - 1.f), b = rng.range(-rp.pb + 0.3f, rp.pb - 0.3f);
+                if (j < 3) { vec3 base = d.W(a, -rp.pitDepth, b); addPrim(P_SPIKE, base, base + vec3(0, rng.range(0.4f, 0.7f) * VPM, 0), 0.09f * VPM, 0.6f, Mat::Iron, 0, rng.next()); }
+                else if (j == 3) d.skull(a, b, -rp.pitDepth); else d.bone(a, b, -rp.pitDepth);
+            }
+            break;
+        }
+        case RT_TREASURE: {
+            const float ca = rp.pit ? -hf + 1.f : hf - 0.9f;
+            float cb = 0; if (d.taken(ca, cb, 0.5f)) cb = hs * 0.5f; if (d.taken(ca, cb, 0.5f)) cb = -hs * 0.5f;
+            if (detailOf(r, 0) == 0) {                                                      // hidden: behind a stack of old crates
+                if (!d.taken(ca - 1.1f, cb, 0.45f)) { d.crate(ca - 1.1f, cb, 0.45f); d.crate(ca - 1.1f, cb + 0.95f, 0.4f); d.crate(ca - 1.1f, cb - 0.95f, 0.4f); }
+            }
+            if (detailOf(r, 0) == 2) d.box(BS_PLAIN, Mat::Brass, ca - 0.9f, 0, cb - 0.6f, ca + 0.5f, 0.025f, cb + 0.6f);     // trapped: the chest stands on a plate
+            if (detailOf(r, 0) == 3) { d.ring(ca, cb, 1.6f, Mat::ArcaneGlow); d.light(ca - 0.8f, 0.7f, cb, vec3(0.9f, 0.3f, 1.6f)); }
+            d.chest(ca, cb, r.objective);
+            out.chest = d.M(ca - (ca > 0 ? 0.9f : -0.9f), 0, cb);                          // in front of it: where the hero stands to take it
+            break;
+        }
+        case RT_BOSS: default: break;
+        }
+        if (r.type == RT_BOSS) {                                                            // a hall: pillars in two rows, a dais and a throne, braziers, banners
+            const int np = std::max(2, (int)(hf / 2.6f));
+            for (int j = 0; j < np; ++j) for (int sg = -1; sg <= 1; sg += 2) { float a = -hf + 2.f + j * (2.f * hf - 5.f) / std::max(1, np - 1), b = sg * (hs - 1.6f); if (!d.taken(a, b, 0.5f)) d.pillar(a, b, H, 0.5f); }
+            d.rune(-hf + 1.f, -0.06f, hf - 2.4f, 0.06f); d.ring(0, 0, std::min(hf, hs) * 0.55f, Mat::RuneGlow);
+            d.light(0, 0.8f, 0, vec3(0.2f, 1.f, 0.65f));
+            bool daisOk = true;                                                             // no dais where a door opens beside it
+            for (vec2 dr : rp.doors) if (dot(dr, rp.F) > hf - 3.4f) daisOk = false;
+            const float dy = daisOk ? 0.35f : 0.f;
+            if (daisOk) d.box(BS_DFLOOR, 0, hf - 2.4f, 0, -std::min(hs - 0.6f, 4.f), hf, 0.35f, std::min(hs - 0.6f, 4.f));
+            d.box(BS_DUNGEON, 0, hf - 1.4f, dy, -0.8f, hf - 0.3f, dy + 0.6f, 0.8f);
+            d.box(BS_DUNGEON, 0, hf - 0.65f, dy + 0.6f, -0.8f, hf - 0.3f, dy + 2.85f, 0.8f);
+            d.box(BS_PLAIN, Mat::DungeonStoneDark, hf - 1.4f, dy, -1.0f, hf - 0.3f, dy + 1.1f, -0.75f); d.box(BS_PLAIN, Mat::DungeonStoneDark, hf - 1.4f, dy, 0.75f, hf - 0.3f, dy + 1.1f, 1.0f);
+            d.box(BS_PLAIN, Mat::RuneGlow, hf - 0.7f, dy + 2.15f, -0.1f, hf - 0.65f, dy + 2.55f, 0.1f);
+            for (int sg = -1; sg <= 1; sg += 2) { if (!d.taken(hf - 1.4f, sg * 2.6f, 0.5f)) d.fire(hf - 1.4f, sg * 2.6f, dy); d.box(BS_BANNER, Mat::ClothPurpleDark, hf - 0.1f, 2.2f, sg * 2.2f - 0.6f, hf - 0.05f, H - 0.3f, sg * 2.2f + 0.6f); }
+            for (int j = 0; j < 14; ++j) { float a = rng.range(-hf + 0.6f, hf - 2.6f), b = rng.range(-hs + 0.6f, hs - 0.6f); if (!d.taken(a, b, 0.2f)) { if (j % 4 == 0) d.skull(a, b); else d.bone(a, b); } }
+        }
+        if (r.objective) {                                                                  // what the site is entered for: a hoard
+            if (r.type == RT_BOSS) {
+                const float ca = hf - 1.2f, cb = -std::min(hs - 1.4f, 3.4f);
+                bool raised = true;
+                for (vec2 dr : rp.doors) if (dot(dr, rp.F) > hf - 3.4f) raised = false;
+                const float cy = raised ? 0.35f : 0.f;
+                d.box(BS_CRATE, 0, ca - 0.4f, cy, cb - 0.3f, ca + 0.4f, cy + 0.5f, cb + 0.3f);
+                d.box(BS_PLAIN, Mat::Gold, ca - 0.34f, cy + 0.5f, cb - 0.24f, ca + 0.34f, cy + 0.56f, cb + 0.24f);
+                addPrim(P_ROCK, d.W(ca - 0.2f, cy + 0.15f, cb - 1.0f), vec3(1.1f, 0.4f, 0.8f) * VPM, 0, 0, Mat::Gold, 0, rng.next());
+                d.light(ca - 0.8f, cy + 1.1f, cb, vec3(1.5f, 1.1f, 0.35f));
+                out.chest = d.M(ca - 0.9f, cy, cb);
+            } else if (r.type != RT_TREASURE) {
+                float ca = rp.pit ? -hf + 1.f : hf - 0.9f, cb = hs * 0.5f;
+                if (d.taken(ca, cb, 0.5f)) cb = -cb;
+                if (!d.taken(ca, cb, 0.5f)) { d.chest(ca, cb, true); out.chest = d.M(ca - (ca > 0 ? 0.9f : -0.9f), 0, cb); }
+                else out.chest = d.M(0, 0, 0);
+            }
+        }
+        if (rp.pit) {
+            out.feature = d.M((rp.pa0 + rp.pa1) * 0.5f, 0, 0);
+            vec2 h = abs(rp.F * ((rp.pa1 - rp.pa0) * 0.5f) + rp.S * rp.pb);
+            out.featureHalf = swapAxes ? vec2(h.y, h.x) : h;
+        }
+        (void)seed;
+    }
+    // light along the passages
+    for (const Run& r : runs) {
+        if (r.stair) continue;
+        float len = r.alongU ? r.b.x - r.a.x : r.b.y - r.a.y;
+        if (len < 9.f) continue;
+        vec2 c = (r.a + r.b) * 0.5f;
+        if (r.alongU) k.sconce(c.x, r.y + 1.4f, c.y - 0.94f, 0.6f); else k.sconce(c.x - 0.94f, r.y + 1.4f, c.y, 0.6f);
+    }
+}
+
+// The way from one room of a built site to another, in the world: points on the floor along the passages.
+void sitePath(const BuiltSite& bs, int from, int to, std::vector<vec3>& out) {
+    std::vector<int> rooms = bs.L.path(from, to);
+    vec2 U = worldgen::Plan::dirVec(bs.dir), V(-U.y, U.x);
+    auto world = [&](vec2 q, float y) { vec2 w = bs.cave ? gPlan.caveToWorld(q) : bs.origin + U * q.x + V * q.y; return vec3(w.x, y, w.y); };
+    auto floorY = [&](const SiteRoom& r) { return bs.cave ? kCaveY + r.y - 0.55f * r.height : bs.y1 + bs.yw + r.y; };
+    for (size_t i = 0; i + 1 < rooms.size(); ++i) {
+        const int a = rooms[i], b = rooms[i + 1];
+        for (const SiteLink& l : bs.L.links) {
+            if (!((l.a == a && l.b == b) || (l.a == b && l.b == a)) || l.line.size() < 2) continue;
+            const float ya = floorY(bs.L.rooms[(size_t)l.a]), yb = floorY(bs.L.rooms[(size_t)l.b]);
+            std::vector<vec3> pts;
+            for (size_t s = 0; s < l.line.size(); ++s) {
+                float y = l.stairSeg < 0 ? (bs.cave ? mix(ya, yb, l.line.size() > 1 ? (float)s / (float)(l.line.size() - 1) : 0.f) : ya) : ((int)s > l.stairSeg ? yb : ya);
+                pts.push_back(world(l.line[s], y));
+                if ((int)s == l.stairSeg) {
+                    vec2 d = normalize(l.line[s + 1] - l.line[s]);
+                    pts.push_back(world(l.line[s] + d * l.stair0, ya));
+                    pts.push_back(world(l.line[s] + d * l.stair1, yb));
+                }
+            }
+            if (l.a != a) std::reverse(pts.begin(), pts.end());
+            // long stretches get points in between, so a walker that is pushed aside finds its way back
+            for (size_t p = 0; p < pts.size(); ++p) {
+                if (!out.empty() && distance(out.back(), pts[p]) < 0.05f) continue;
+                if (!out.empty() && p > 0) { float len = distance(out.back(), pts[p]); int nseg = (int)(len / 7.f); vec3 from3 = out.back(); for (int q = 1; q <= nseg; ++q) out.push_back(mix(from3, pts[p], (float)q / (float)(nseg + 1))); }
+                out.push_back(pts[p]);
+            }
+            break;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The dungeon under the abbey
+// ---------------------------------------------------------------------------
+SiteSpec abbeySpec() {
+    SiteSpec s;
+    s.kind = worldgen::SK_DUNGEON;
+    s.lo = vec2(-26, -16); s.hi = vec2(48, 23);                // the footprint the plan keeps free under and east of the abbey
+    s.lo1 = vec2(-26, -7); s.hi1 = vec2(17, 20);               // the first level lies close under the ground: only where the plan allows
+    s.entry = vec2(-3.5f, 0); s.entryHalf = vec2(4.5f, 4.f);   // the hall at the foot of the stair from the abbey floor
+    s.keepOut.push_back({ vec2(0.6f, -1.8f), vec2(8.4f, 1.8f) });   // that stair
+    s.drop = 3.4f; s.topHeight = 3.f;
+    s.nameMask = worldgen::nameMaskFor(s.kind);
+    // a dungeon is a tomb or a ruin: the type die is rolled until it shows one of them (3, or 5-6)
+    return s;
+}
+SiteLayout rollAbbey(uint32_t seed) {
+    SiteSpec s = abbeySpec();
+    s.type = (noise::hash3i((int)seed, 3, 5, 0xD6u) % 3u) == 0 ? worldgen::ST_TOMB : worldgen::ST_RUINS;
+    if (const char* e = getenv("VX_SITE_SIZE")) s.size = clamp(atoi(e), 0, 2);
+    return worldgen::rollSite(seed, 1, s);
+}
+void buildAbbeyDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng) {
+    BuiltSite bs;
+    bs.L = rollAbbey(seed);
+    bs.origin = kAbbey; bs.dir = 0; bs.y1 = kDun1; bs.first = 0;
+    bs.room.assign(bs.L.rooms.size(), -1);
+    bs.site = addSite(info, bs.L, ES_DUNGEON, vec3(kAbbey.x + 8.f, kAbbeyY, kAbbey.y));
+    Kit k(info, rng);
+    k.frame(kAbbey, 0, 0.f);
+    // the stair from the abbey floor down to the first hall
+    const float T = 0.4f, ay = kAbbeyY;
+    k.box(BS_DUNGEON, 0, 1.0f - T, kDun1 - T, -1 - T, 7.9f + T, ay, 1 + T);
+    buildSiteRooms(k, info, bs, 1, ES_DUNGEON, seed);
+    k.air(1.0f, kDun1, -1, 7.9f, ay + 3.2f, 1);
+    k.stairs(1.0f, kDun1, -1, 7.9f, ay, 1, 0, 1);
+    // a low wall round the stairwell in the abbey floor (open at the top of the steps)
+    k.box(BS_MASON, 0, 0.6f, ay, -1.4f, 7.2f, ay + 0.55f, -1.0f); k.box(BS_MASON, 0, 0.6f, ay, 1.0f, 7.2f, ay + 0.55f, 1.4f); k.box(BS_MASON, 0, 0.6f, ay, -1.4f, 1.0f, ay + 0.55f, 1.4f);
+    k.sconce(4.f, kDun1 + 3.6f, -0.94f, 0.6f);
+    gAbbeyBuilt = (int)gBuilt.size();
+    gBuilt.push_back(bs);
+    printf("  the abbey's dungeon: %s (%s %s, %s): %zu rooms on %d levels\n", bs.L.name.c_str(), worldgen::sizeName(bs.L.size), worldgen::typeName(bs.L.type), worldgen::dangerName(bs.L.danger), bs.L.rooms.size(), bs.L.levels);
+}
+
+// ---------------------------------------------------------------------------
+// The caves
+// ---------------------------------------------------------------------------
+void registerCaves(WorldInfo& info) {
+    if (gCaveLayout.rooms.empty()) return;
+    BuiltSite bs;
+    bs.L = gCaveLayout; bs.cave = true; bs.first = 0;
+    bs.room.assign(bs.L.rooms.size(), -1);
+    bs.site = addSite(info, bs.L, ES_CAVE, vec3(kEntrance.x, kEntrance.y, kEntrance.z));
+    for (size_t i = 0; i < bs.L.rooms.size(); ++i) {
+        const SiteRoom& r = bs.L.rooms[i];
+        vec3 c = caveW(r.c.x, kCaveY + r.y, r.c.y);
+        const float floor = c.y - 0.55f * r.height;
+        bs.room[i] = addRoom(info, bs.site, r, vec3(c.x, floor + 0.25f, c.z), vec2(std::max(r.half.x, r.half.y)), r.height * 1.55f, r.level, ES_CAVE, RF_CAVE | (i == 0 ? RF_ENTRANCE : 0));
+    }
+    for (size_t i = 0; i < bs.L.rooms.size(); ++i) {                 // a fall or a pool that found no place becomes the next thing on its table
+        const SiteRoom& r = bs.L.rooms[i]; RoomInfo& out = info.rooms[(size_t)bs.room[i]];
+        const int d = detailOf(r, 0);
+        bool pit = false;
+        for (const CavePit& p : gCavePits) if (p.room == (int)i) { pit = true; out.feature = p.c; out.featureHalf = vec2(p.water ? 2.3f : 1.9f); }
+        if (!pit && r.type == RT_MINOR && d == 0) out.a = 4;
+        if (!pit && r.type == RT_MAJOR && (d == 0 || d == 4)) out.a = 3;
+    }
+    gCaveBuilt = (int)gBuilt.size();
+    gBuilt.push_back(bs);
+    printf("  the caves: %s (%s, %s): %zu chambers on %d levels\n", bs.L.name.c_str(), worldgen::sizeName(bs.L.size), worldgen::dangerName(bs.L.danger), bs.L.rooms.size(), bs.L.levels);
+}
+
+// ---------------------------------------------------------------------------
+// Towers: the dice that fall on the tower are its floors, the rest are rooms under it
+// ---------------------------------------------------------------------------
+const float kUnderY = -5.4f;       // the first level under a tower: 27 steps down from the ground floor
+int gBlockWhy[8] = {0};
+bool towerLandBlocked(const worldgen::TowerSite& t, vec2 w, float rad) {
+    const worldgen::Plan& P = gPlan;
+    if (getenv("VX_SITE_DEBUG")) {
+        if (P.island > 0 && P.coast(w.x, w.y) < 30.f) ++gBlockWhy[0];
+        if (P.riverDist(w) < 9.f + rad || P.lakeDist(w.x, w.y) < 9.f + rad) ++gBlockWhy[1];
+        if (P.castleBox(w.x, w.y) < 20.f + rad || P.townBox(w.x, w.y) < 10.f + rad) ++gBlockWhy[2];
+        if (length(w - P.hill) < 62.f) ++gBlockWhy[3];
+        if (terrainHeight(w.x, w.y) < t.baseY - 1.2f) ++gBlockWhy[4];
+        for (const worldgen::TowerSite& o : P.towers) if (&o != &t && length(w - o.c) < 34.f) ++gBlockWhy[5];
+        ++gBlockWhy[7];
+    }
+    if (w.x < 3.f + rad || w.y < 3.f + rad || w.x > P.sizeX - 3.f - rad || w.y > P.sizeZ - 3.f - rad) return true;
+    if (P.island > 0 && P.coast(w.x, w.y) < 30.f) return true;
+    if (P.riverDist(w) < 9.f + rad || P.lakeDist(w.x, w.y) < 9.f + rad) return true;
+    if (P.castleBox(w.x, w.y) < 20.f + rad || P.townBox(w.x, w.y) < 10.f + rad) return true;
+    if (length(w - P.hill) < 62.f) return true;
+    { vec2 d = w - P.abbey; if (d.x > -32.f - rad && d.x < 54.f + rad && d.y > -22.f - rad && d.y < 29.f + rad) return true; }
+    if (P.city) { vec2 uv = P.worldToCity(w); if (uv.x > -40.f - rad && uv.x < worldgen::kCityLen + 12.f && std::fabs(uv.y) < worldgen::kCityHalf + 12.f + rad) return true; }
+    for (const worldgen::TowerSite& o : P.towers) if (&o != &t && length(w - o.c) < 34.f) return true;
+    // the ground must not fall away: the rooms lie only a few meters under the tower's foot
+    if (terrainHeight(w.x, w.y) < t.baseY - 1.9f) return true;
+    return false;
+}
+SiteLayout rollTower(uint32_t seed, int index, const worldgen::TowerSite& t, int floors) {
+    SiteSpec s;
+    s.kind = worldgen::SK_TOWER; s.type = worldgen::ST_RUINS;
+    s.towerFloors = floors;
+    const float Ri = t.kind == 1 ? 4.6f : (t.kind == 2 ? 3.5f : 4.3f);
+    s.towerHalf = vec2(Ri);
+    s.lo = vec2(-26, -26); s.hi = vec2(26, 26);
+    s.entry = vec2(-9.5f, 1.f); s.entryHalf = vec2(4.f, 3.5f);   // the room at the foot of the stair from the ground floor
+    s.keepOut.push_back({ vec2(-5.5f, -0.4f), vec2(3.f, 2.4f) });
+    s.drop = 3.4f; s.topHeight = 2.8f;
+    s.nameMask = worldgen::nameMaskFor(s.kind);
+    vec2 U = worldgen::Plan::dirVec(t.dir), V(-U.y, U.x), c = t.c;
+    const worldgen::TowerSite* tp = &t;
+    s.blocked = [=](vec2 q, float rad) { return towerLandBlocked(*tp, c + U * q.x + V * q.y, rad); };
+    if (const char* e = getenv("VX_SITE_SIZE")) s.size = clamp(atoi(e), 0, 2);
+    return worldgen::rollSite(seed, 16u + (uint32_t)index, s);
+}
+// Called by buildTowers for each tower once its walls and floors stand. F: its floors; Ri: half the width inside.
+int buildTowerSite(Kit& k, WorldInfo& info, uint32_t seed, int index, const worldgen::TowerSite& t, int F, float FH, float Ri, const std::vector<vec3>& floorSpots) {
+    BuiltSite bs;
+    bs.L = rollTower(seed, index, t, F);
+    if (bs.L.rooms.empty()) {                                   // no room under this tower for what the dice asked: its floors alone
+        SiteSpec s; s.kind = worldgen::SK_TOWER; s.type = worldgen::ST_RUINS; s.size = worldgen::SZ_SMALL; s.towerFloors = 5; s.towerHalf = vec2(Ri); s.nameMask = worldgen::nameMaskFor(s.kind);
+        bs.L = worldgen::rollSite(seed, 16u + (uint32_t)index, s);
+        bs.L.rooms.resize((size_t)std::min(F, 5)); bs.L.links.resize(bs.L.rooms.size() - 1);
+        bs.L.boss = std::min(bs.L.boss, (int)bs.L.rooms.size() - 1);
+        for (size_t i = 0; i < bs.L.rooms.size(); ++i) bs.L.rooms[i].objective = (int)i == bs.L.boss;
+    }
+    bs.origin = t.c; bs.dir = t.dir; bs.first = std::min(F, (int)bs.L.rooms.size());
+    bs.y1 = kUnderY; bs.yw = t.baseY;                           // the kit's frame stands on the tower's foot
+    bs.room.assign(bs.L.rooms.size(), -1);
+    bs.L.levels += bs.first;
+    bs.site = addSite(info, bs.L, ES_TOWER, k.M(Ri + 1.5f, 0, 0));
+    // the floors
+    for (int f = 0; f < bs.first; ++f) {
+        const SiteRoom& r = bs.L.rooms[(size_t)f];
+        vec3 a = floorSpots[(size_t)(f * 2)], b = floorSpots[(size_t)(f * 2 + 1)];
+        const int ri = addRoom(info, bs.site, r, k.M(0, f * FH, 0), vec2(Ri), FH - 0.3f, f + 1, ES_TOWER, RF_FLOOR | (f == 0 ? RF_ENTRANCE : 0));
+        bs.room[(size_t)f] = ri;
+        RoomInfo& out = info.rooms[(size_t)ri];
+        // creatures stand where the tower's furniture leaves room, not in the stairwell
+        info.encounters[(size_t)out.spot].pos = k.M(a.x, a.y + 0.05f, a.z);
+        if (out.spot2 >= 0) info.encounters[(size_t)out.spot2].pos = k.M(b.x, b.y + 0.05f, b.z);
+        out.feature = k.M(b.x, b.y, b.z); out.featureHalf = vec2(0.5f);
+        out.chest = k.M(b.x, b.y, b.z);
+        if (r.type == RT_TRAP) k.box(BS_PLAIN, Mat::Iron, b.x - 0.5f, b.y, b.z - 0.5f, b.x + 0.5f, b.y + 0.025f, b.z + 0.5f);
+        if (r.type == RT_TREASURE || r.objective) {
+            k.crate(b.x, b.y, b.z, 0.3f);
+            k.box(BS_PLAIN, Mat::Gold, b.x - 0.24f, b.y + 0.6f, b.z - 0.24f, b.x + 0.24f, b.y + 0.66f, b.z + 0.24f);
+            k.light(b.x, b.y + 1.2f, b.z, vec3(1.5f, 1.1f, 0.35f) * 0.5f);
+        }
+    }
+    // the rooms below, and the stair down to them from the ground floor
+    if (bs.first < (int)bs.L.rooms.size()) {
+        const float T = 0.4f, top = 2.6f, foot = top + kUnderY * 1.5f;          // -5.5
+        k.box(BS_DUNGEON, 0, foot - T, kUnderY - T, -T, top + 0.2f, -0.3f, 2.f + T);
+        buildSiteRooms(k, info, bs, 2, ES_DUNGEON, seed);
+        k.air(foot, kUnderY, 0, top, -0.3f, 2.f);
+        k.air(-1.4f, -0.4f, 0, top, 0.02f, 2.f);                                  // the opening in the ground floor
+        k.stairs(foot, kUnderY, 0, top, 0, 2.f, 0, 1);
+        k.sconce(-3.f, kUnderY + 3.f, 0.06f, 0.6f);
+        if (info.botTowerRoute.empty()) {                                         // --bot tower: the first tower with rooms below it
+            int goal = bs.L.boss >= bs.first ? bs.L.boss : bs.first;
+            if (bs.L.boss < bs.first) for (int i = bs.first; i < (int)bs.L.rooms.size(); ++i) if (bs.L.rooms[(size_t)i].reach > bs.L.rooms[(size_t)goal].reach) goal = i;
+            std::vector<vec3>& rt = info.botTowerRoute;
+            rt.push_back(k.M(std::min(3.5f, Ri - 0.5f), 0, 1.f)); rt.push_back(k.M(2.3f, 0, 1.f)); rt.push_back(k.M(foot + 0.3f, kUnderY, 1.f));
+            const vec3 hall = k.M(bs.L.rooms[(size_t)bs.first].c.x, kUnderY, bs.L.rooms[(size_t)bs.first].c.y);
+            rt.push_back(hall);
+            const size_t n0 = rt.size();
+            sitePath(bs, bs.first, goal, rt);
+            if (rt.size() > n0 && distance(rt[n0], hall) > 0.2f && distance(rt[n0], hall) > 12.f) printf("  tower route: frames disagree (%.1f %.1f %.1f) vs (%.1f %.1f %.1f)\n", rt[n0].x, rt[n0].y, rt[n0].z, hall.x, hall.y, hall.z);
+        }
+    }
+    gBuilt.push_back(bs);
+    return bs.first;
+}
+// How many floors a tower is built with (it may not reach above the top of the grid).
+int towerFloorsBuilt(const worldgen::TowerSite& t) {
+    int F = t.floors;
+    while (F > 2 && t.baseY + F * 3.6f + (t.kind == 2 ? 8.f : 2.f) > 45.f) --F;
+    return F;
+}

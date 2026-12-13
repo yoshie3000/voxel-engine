@@ -226,6 +226,7 @@ bool Game::castSpell(int sp) {
     if (penance[sp]) { snprintf(b, sizeof(b), "%s: YOUR GOD ASKS %d GP IN PENANCE", in.name, c.sacrifice(sp)); message = b; messageT = 1.5f; return false; }
     if (lostT[sp] > 0) { snprintf(b, sizeof(b), "%s IS LOST UNTIL YOU HAVE RESTED (%d S)", in.name, (int)std::ceil(lostT[sp])); message = b; messageT = 1.2f; return false; }
     if (readyT[sp] > 0) return false;
+    if (antimagic()) { message = "NO MAGIC ANSWERS IN THIS PLACE"; messageT = 1.2f; return false; }
     // what the spell needs before the words are spoken
     Actor* foe = nullptr; vec3 place = p.pos;
     if (sp == rpg::SP_SMITE || sp == rpg::SP_HOLD_PERSON) {
