@@ -292,12 +292,15 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         glBindBuffer(GL_TEXTURE_BUFFER, coarseBuf);
         glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.coarse.size() * 4), world.coarse.data());
     } else if (!world.dirtyCoarse.empty()) {
-        // Single cells, sent in runs along x. Rows are not joined: on the island a row of the grid is 4 KB, and
-        // joining them made megabytes of upload out of one region giving up its pages.
+        // Single cells, sent in runs. A call costs about 25 microseconds on the M4 whatever its size, and a region
+        // that gains or gives up its pages touches a few cells in each of hundreds of rows, so runs are joined
+        // along x and over the few rows of height between them (one call per z row of a region instead of one per
+        // row of cells). They are not joined across z: that made megabytes of upload out of one region.
         uniq(world.dirtyCoarse);
         upBuf = coarseBuf;
         const std::vector<uint32_t>& dc = world.dirtyCoarse;
-        const uint32_t gap = 256u;
+        static const int gapRows = getenv("VX_COARSE_GAP") ? atoi(getenv("VX_COARSE_GAP")) : 6;
+        const uint32_t gap = 256u + (uint32_t)(gapRows * coarseDim.x);
         for (size_t i = 0; i < dc.size();) {
             size_t j = i;
             while (j + 1 < dc.size() && dc[j + 1] - dc[j] <= gap) ++j;
