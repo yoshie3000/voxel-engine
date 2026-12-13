@@ -59,5 +59,13 @@ struct Material {
 };
 
 const std::array<Material, 256>& materials();
+// How a material answers the wind: 0 not at all, 1 rooted (grass, reeds, heather: the two voxels nearest the
+// ground stay put), 2 hanging (leaves, needles, blossom: the whole spray moves).
+inline int matSway(uint8_t m) {
+    using namespace Mat;
+    if ((m >= Grass0 && m <= FlowerWhite) || m == Fern || m == FernLight || m == Reed || m == ReedHead || m == Heather || m == HeatherDark || m == MarshGrass) return 1;
+    if ((m >= Leaf0 && m <= Needle1) || m == Blossom || m == Fruit) return 2;
+    return 0;
+}
 inline bool matWater(uint8_t m) { return m >= Mat::Water0 && m <= Mat::Water7; }
 inline bool matSolid(uint8_t m) { return m != 0 && (materials()[m].flags & MF_SOLID); }

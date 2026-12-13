@@ -37,6 +37,9 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
         dayHours = o.startHour >= 0 ? std::fmod(o.startHour, 24.f) : (still ? 12.f : 8.f);
         const float minutes = o.dayMinutes >= 0 ? o.dayMinutes : (still ? 0.f : 24.f);
         dayRate = minutes > 0 ? 24.f / (minutes * 60.f) : 0.f;
+        // The weather runs by itself in play; pictures and measurements keep the fair sky of the earlier versions.
+        const int fixedWx = o.weather.empty() ? (still ? (int)weather::Fair : -1) : weather::byName(o.weather.c_str());
+        wx.start(o.seed, fixedWx);
         updateSky(0);
         resetSunMaps(start);
         if (dayRate > 0) r->setSunMap(sunFront ^ 1, sunMaps[sunFront]);     // the second map's texture, made now and not in the middle of play
@@ -1288,7 +1291,7 @@ FrameParams Game::frameParams(float aspect) {
         p.sunCenter = F.center; p.sunReach = (float)F.reach();
         if (sunBack && sunFade > 0) { p.sunFade = smoothstep(0.f, 1.f, sunFade); p.sunDirB = B.s; p.sunCenterB = B.center; }
         p.sunColor = skyNow.sunColor; p.skyColor = skyNow.sky; p.horizonColor = skyNow.horizon;
-        p.orbDir = skyNow.orbDir; p.orbColor = skyNow.orbColor; p.cloudColor = skyNow.cloud; p.stars = skyNow.night;
+        p.orbDir = skyNow.orbDir; p.orbColor = skyNow.orbColor; p.cloudColor = skyNow.cloud; p.stars = skyNow.stars;
     }
     p.lightMin = light->validMin; p.lightMax = light->validMax; p.lightDeep = light->deep;
     p.variant = variant; p.time = time; p.shadowMode = shadowMode; p.aoMode = aoMode; p.debugMode = debugMode;
@@ -1297,7 +1300,15 @@ FrameParams Game::frameParams(float aspect) {
     float sky = smoothstep(0.f, 0.4f, L.a);
     const float daySky = sky * skyNow.daylight;      // how much daylight reaches the camera: none in a cave, none at night
     p.fogColor = mix(vec3(0.004f, 0.005f, 0.007f), p.horizonColor * 1.35f, sky);
-    p.fogDensity = mix(0.03f, 0.0032f, sky);
+    {
+        const weather::State& w = wx.s;
+        p.cloudCover = w.cover; p.cloudDrift = w.cloudDrift; p.cloudShade = 0.92f;
+        p.rain = w.rain; p.wet = w.wet; p.flash = w.flash; p.bolt = w.bolt; p.boltDir = w.boltDir; p.boltShape = w.boltShape;
+        p.windDir = w.windDir; p.wind = w.gust; p.windPhase = w.swayPhase;
+        p.windSway = opt.sway ? 0.35f + 2.2f * w.gust : 0.f;
+    }
+    // rain and low cloud thicken the air
+    p.fogDensity = mix(0.03f, 0.0032f * (1.f + 0.4f * smoothstep(0.45f, 0.95f, wx.s.cover) + 1.4f * wx.s.rain), sky);
     p.damage = player.alive ? clamp(player.hurtT * 4.f + (1.f - player.hp / defs[AK_PLAYER].maxHp) * 0.5f, 0.f, 1.f) : 1.f;
     // dynamic lights: lantern, fireballs, explosion flashes
     heroLights(p, daySky);
@@ -1509,6 +1520,7 @@ void Game::drawEntities() {
         inst.push_back({ vec4(p.pos, p.size * k), vec4(p.color, p.emissive * k) });
     }
     r->drawParticles(inst);
+    r->drawRain();
 }
 
 void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& status) {

@@ -2,6 +2,7 @@
 // encounters hex by hex, putting what was rolled into the world, and the peace of the walled town.
 // The rules themselves (how often, the tables, distance, activity, reaction) are in Travel.cpp.
 #include "game/Game.h"
+#include <cstring>
 #include "game/GameUtil.h"
 #include "game/Travel.h"
 #include "world/SitePlan.h"
@@ -150,7 +151,9 @@ void Game::updateTravel(float dt) {
 // Country, danger and the hour, top right.
 void Game::drawTravelHud(int fbW, int fbH, float s) {
     if (info->hexes.empty() || !opt.enemies) return;
-    char b[96];
+    char b[128];
+    static const char* wxName[] = { "CLEAR", "FAIR", "OVERCAST", "RAIN", "STORM" };
+    auto sky = [&]() { size_t n = strlen(b); snprintf(b + n, sizeof(b) - n, "   %s", wx.s.rain > 0.3f ? (wx.kind == weather::Storm ? "STORM" : "RAIN") : wxName[wx.kind == weather::Rain || wx.kind == weather::Storm ? (int)weather::Overcast : wx.kind]); };
     const int day = dayNumber, hour = (int)dayHours, minute = (int)(std::fmod(dayHours, 1.f) * 6.f) * 10;
     if (siteNow >= 0 && !overrideCam && !flyMode) {                       // inside a site: its name and its danger
         const SiteInfo& si = info->sites[(size_t)siteNow];
@@ -163,5 +166,6 @@ void Game::drawTravelHud(int fbW, int fbH, float s) {
     else if (!hudAbroad) snprintf(b, sizeof(b), "DAY %d  %02d:%02d", day, hour, minute);
     else snprintf(b, sizeof(b), "%s  %s   DAY %d  %02d:%02d", rpg::terrainName(hudTerrain), rpg::dangerName(hudDanger), day, hour, minute);
     static const vec4 col[4] = { vec4(0.55f, 1, 0.55f, 0.9f), vec4(1, 0.95f, 0.45f, 0.9f), vec4(1, 0.65f, 0.3f, 0.9f), vec4(1, 0.4f, 0.35f, 0.95f) };
+    sky();
     r->hudText(fbW - Renderer::textWidth(b, s * 1.2f) - 10 * s, 8 * s, s * 1.2f, b, hudAbroad || hudTown ? col[hudDanger & 3] : vec4(0.85f, 0.85f, 0.85f, 0.8f));
 }

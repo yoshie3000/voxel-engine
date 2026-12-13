@@ -41,6 +41,8 @@ struct Options {
     float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze
     float farRadius = 170.f;                   // meters around the camera drawn in 20 cm blocks; beyond, in 1.6 m blocks
     int poolPages = 420;                       // thousands of pages held in memory (and on the GPU)
+    std::string weather;                       // --weather: empty = the default for the kind of run
+    bool sway = true;                          // --no-sway: grass and leaves stand still in the ray tracer
     float startHour = -1, dayMinutes = -1;     // --time, --day-minutes (below zero: the default for the kind of run)
 
     bool parse(int argc, char** argv) {
@@ -93,6 +95,8 @@ struct Options {
             else if (a == "--sun") { hasSun = true; sscanf(next(), "%f,%f", &sunAz, &sunEl); }
             else if (a == "--time") startHour = (float)atof(next());
             else if (a == "--day-minutes") dayMinutes = (float)atof(next());
+            else if (a == "--weather") weather = next();
+            else if (a == "--no-sway") sway = false;
             else {
                 printf("Voxel engine demo\n"
                        "  --res WxH          internal ray tracing resolution (default 2560x1440)\n"
@@ -125,6 +129,9 @@ struct Options {
                        "  --time H           the hour of the day the run starts at, 0 to 24 (default 8; benchmarks and screenshots: 12)\n"
                        "  --day-minutes M    minutes of real time a day and its night last (default 24; 0 stops the clock, as benchmarks\n"
                        "                     and screenshots do unless told otherwise)\n"
+                       "  --weather KIND     auto (the weather changes by itself: the default in play), or clear, fair, overcast, rain,\n"
+                       "                     storm to hold one (benchmarks and screenshots hold fair unless told otherwise)\n"
+                       "  --no-sway          grass and leaves stand still in the wind (ray tracer; for cost comparisons)\n"
                        "  --fly              start in free camera mode\n"
                        "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"
                        "  --screenshot f.png [--frame N]   render N frames, save a PNG and exit\n"

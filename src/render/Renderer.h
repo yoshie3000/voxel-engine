@@ -19,6 +19,8 @@
 struct DynLight { glm::vec3 pos; float radius; glm::vec3 color; float soft = 1.f; };   // meters
 struct ParticleInst { glm::vec4 posSize; glm::vec4 color; };
 
+float cloudLevel(float cover);     // the level of the cloud noise at which cloud begins, for a share of sky covered
+
 struct FrameParams {
     glm::mat4 view{1}, proj{1};
     glm::vec3 camPos{0};
@@ -45,6 +47,14 @@ struct FrameParams {
     glm::vec3 orbColor{2.8f, 2.5f, 2.1f};
     glm::vec3 cloudColor{1.0f};        // clouds are tinted by the hour
     float stars = 0;                   // 0 by day, 1 in the dead of night
+    // Weather (game/Weather.h). The defaults are the scattered clouds and the still air of the earlier versions.
+    float cloudCover = 0.37f;          // share of the sky that is cloud
+    glm::vec2 cloudDrift{0};           // how far the cloud layer has travelled (cloud uv)
+    float cloudShade = 0;              // share of the sun a cloud takes from the land under it (0: no cloud shadows)
+    float rain = 0, wet = 0;           // rain falling 0-1; how wet the land is 0-1
+    float flash = 0, bolt = 0, boltShape = 0; glm::vec2 boltDir{1, 0};      // lightning
+    glm::vec2 windDir{1, 0}; float windSway = 0, windPhase = 0, wind = 0;   // sway: voxels at the height of a gust (0: off)
+    float swayFar = 26.f;              // meters from the camera within which the ray tracer moves grass and leaves
     glm::ivec3 lightMin{0}, lightMax{0}; float lightDeep = 0;   // cells of the light volume window that hold data; see Lighting.h
     int debugMode = 0;
     int variant = 0;
@@ -84,6 +94,7 @@ public:
     void drawMeshDepth(int mesh, const glm::mat4& model);   // depth only; follow with drawMesh
     void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
     void drawParticles(const std::vector<ParticleInst>& parts);
+    void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
     void endFrame(int fbW, int fbH);                               // post + start HUD
 
     void hudRect(float x, float y, float w, float h, glm::vec4 color);
@@ -108,7 +119,7 @@ private:
     void createBrickBuffers(const VoxelWorld& world, size_t brickCapacity);
     std::string shaderDir;
     GLuint progTrace = 0, progEntity = 0, progParticle = 0, progPost = 0, progHud = 0;
-    GLuint progDepth = 0;
+    GLuint progDepth = 0, progRain = 0, cloudTex = 0;
     GLuint fbo = 0, colorTex = 0, depthTex = 0;
     GLuint vaoEmpty = 0;
     GLuint coarseBuf = 0, coarseTex = 0, pageBuf = 0, pageTex = 0;

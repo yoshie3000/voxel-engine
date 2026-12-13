@@ -49,3 +49,7 @@ add_custom_command(TARGET voxelgame POST_BUILD
 add_executable(voxel_stats_test tests/stats_test.cpp src/game/Stats.cpp src/game/Bestiary.cpp src/game/Travel.cpp src/game/Gear.cpp src/world/SitePlan.cpp)
 target_include_directories(voxel_stats_test PRIVATE src)
 target_link_libraries(voxel_stats_test PRIVATE glm::glm)
+# The weather has none either.
+add_executable(voxel_weather_test tests/weather_test.cpp src/game/Weather.cpp)
+target_include_directories(voxel_weather_test PRIVATE src)
+target_link_libraries(voxel_weather_test PRIVATE glm::glm)

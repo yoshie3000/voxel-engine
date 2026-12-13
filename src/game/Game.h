@@ -11,6 +11,7 @@
 #include "game/Stats.h"
 #include "game/Travel.h"
 #include "game/Fire.h"
+#include "game/Weather.h"
 #include "render/Renderer.h"
 #include "world/Lighting.h"
 #include "world/SunShadow.h"
@@ -261,7 +262,10 @@ private:
     // Day and night (Sky.cpp).
     float dayHours = 12.f, dayRate = 0;  // the hour of the day, and game hours that pass in a second (0: the clock stands)
     int dayNumber = 1;
-    struct Sky { glm::vec3 orbDir{0, 1, 0}, sunColor{2.8f, 2.5f, 2.1f}, orbColor{2.8f, 2.5f, 2.1f}, sky{0.30f, 0.50f, 0.95f}, horizon{0.5f, 0.6f, 0.7f}, cloud{1.f}; float daylight = 1, night = 0; } skyNow;
+    struct Sky { glm::vec3 orbDir{0, 1, 0}, sunColor{2.8f, 2.5f, 2.1f}, orbColor{2.8f, 2.5f, 2.1f}, sky{0.30f, 0.50f, 0.95f}, horizon{0.5f, 0.6f, 0.7f}, cloud{1.f}; float daylight = 1, night = 0, stars = 0; } skyNow;
+    weather::Sim wx;                    // the weather (Weather.h); Sky.cpp turns it into light
+    void updateWeather(float dt);
+    void rainSplashes(float dt);
     glm::vec3 orbDirection(float hours) const;
     glm::vec3 lightDirection(float hours) const;
     void updateSky(float dt);
