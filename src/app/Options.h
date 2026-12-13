@@ -42,7 +42,7 @@ struct Options {
     float farRadius = 170.f;                   // meters around the camera drawn in 20 cm blocks; beyond, in 1.6 m blocks
     int poolPages = 420;                       // thousands of pages held in memory (and on the GPU)
     std::string weather;                       // --weather: empty = the default for the kind of run
-    int sway = 3; float swayRange = 26.f;      // --sway: what the wind moves in the ray tracer (bit 0 grass, bit 1 leaves), --sway-range
+    int sway = 3; float swayRange = 14.f;      // --sway: what the wind moves in the ray tracer (bit 0 grass, bit 1 leaves), --sway-range
     bool cloudShadows = true; int rainDrops = 9000;
     float startHour = -1, dayMinutes = -1;     // --time, --day-minutes (below zero: the default for the kind of run)
 
@@ -137,7 +137,7 @@ struct Options {
                        "  --weather KIND     auto (the weather changes by itself: the default in play), or clear, fair, overcast, rain,\n"
                        "                     storm to hold one (benchmarks and screenshots hold fair unless told otherwise)\n"
                        "  --sway WHAT        what the wind moves in the ray tracer: all (default), leaves, grass, off (--no-sway)\n"
-                       "  --sway-range M     meters from the camera within which it does (default 26)\n"
+                       "  --sway-range M     meters from the camera within which it does (default 14)\n"
                        "  --no-cloud-shadows clouds do not shade the land; --rain-drops N: streaks in the heaviest rain (default 9000)\n"
                        "  --fly              start in free camera mode\n"
                        "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"

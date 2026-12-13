@@ -54,7 +54,7 @@ struct FrameParams {
     float rain = 0, wet = 0;           // rain falling 0-1; how wet the land is 0-1
     float flash = 0, bolt = 0, boltShape = 0; glm::vec2 boltDir{1, 0};      // lightning
     glm::vec2 windDir{1, 0}; float windSway = 0, windPhase = 0, wind = 0;   // sway: voxels at the height of a gust (0: off)
-    float swayFar = 26.f;              // meters from the camera within which the ray tracer moves grass and leaves
+    float swayFar = 14.f;              // meters from the camera within which the ray tracer moves grass and leaves
     glm::ivec3 lightMin{0}, lightMax{0}; float lightDeep = 0;   // cells of the light volume window that hold data; see Lighting.h
     int debugMode = 0;
     int variant = 0;

@@ -181,9 +181,11 @@ bool blownVoxel(uint m, ivec3 v, uint bv, ivec3 bmin) {
 // How far (whole voxels) the foliage of brick b stands downwind at this moment. Gusts cross the land as waves;
 // every clump of bricks answers a little out of step with its neighbours.
 ivec3 windOffset(ivec3 b) {
-    float r = hash31(b >> 1);          // clumps of 40 cm keep step, so little is lost where a brick ends
-    float ph = dot(vec2(b.xz), uWind.xy) * 0.33 + float(b.y) * 0.21 + r * 1.8 - uWind.w;
-    float g = 0.5 + 0.5 * sin(ph) + 0.22 * sin(ph * 2.7 + r * 6.0);
+    // no hash and no sine: a ray that skims a meadow or crosses a crown asks this for every brick it enters
+    ivec3 c = b >> 1;                  // clumps of 40 cm keep step, so little is lost where a brick ends
+    float ph = dot(vec2(b.xz), uWind.xy) * 0.0525 + float(b.y) * 0.033 + float((c.x * 5 + c.y * 3 + c.z * 7) & 7) * 0.036 - uWind.w * 0.15915;
+    float w = abs(fract(ph) * 2.0 - 1.0);
+    float g = w * w * (3.3 - 2.2 * w);
     vec2 o = uWind.xy * min(uWind.z * (0.22 + 0.78 * g), 2.0);
     return ivec3(int(floor(o.x + 0.5)), 0, int(floor(o.y + 0.5)));
 }
