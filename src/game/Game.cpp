@@ -1294,10 +1294,11 @@ FrameParams Game::frameParams(float aspect) {
     if (gothic) {                                    // the gothic mood: a paler sun under a greyer, heavier sky
         auto grey = [](vec3 c, float keep, float gain) { return mix(vec3(dot(c, vec3(0.2126f, 0.7152f, 0.0722f))), c, keep) * gain; };
         const vec3 cold(0.90f, 0.97f, 1.06f);
-        p.skyColor = grey(p.skyColor, 0.42f, 0.62f) * cold;
-        p.horizonColor = grey(p.horizonColor, 0.25f, 0.58f) * cold;
-        p.sunColor = grey(p.sunColor, 0.8f, 0.82f);
-        p.cloudColor = grey(p.cloudColor, 0.7f, 0.62f);
+        const float d = skyNow.daylight;             // the night is dark enough as it is: it keeps its moon
+        p.skyColor = mix(p.skyColor, grey(p.skyColor, 0.42f, 0.62f) * cold, d);
+        p.horizonColor = mix(p.horizonColor, grey(p.horizonColor, 0.25f, 0.58f) * cold, d);
+        p.sunColor = mix(p.sunColor, grey(p.sunColor, 0.8f, 0.82f), d);
+        p.cloudColor = mix(p.cloudColor, grey(p.cloudColor, 0.7f, 0.62f), d);
         p.mood = 1.f;
     }
     p.lightMin = light->validMin; p.lightMax = light->validMax; p.lightDeep = light->deep;

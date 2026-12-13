@@ -15,7 +15,7 @@ void main() {
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
         vec3 g = mix(vec3(l), c, 0.80);
         g *= mix(vec3(0.90, 0.97, 1.07), vec3(1.05, 1.0, 0.92), smoothstep(0.12, 0.7, l));
-        g = mix(g, g * g * (3.0 - 2.0 * g), 0.35);
+        g = mix(g, g * g * (3.0 - 2.0 * g), 0.22 * smoothstep(0.0, 0.25, l));    // the curve leaves the deepest shadows alone
         c = mix(c, g, uMood);
     }
     vec2 q = vUV - 0.5;
