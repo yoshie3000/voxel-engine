@@ -42,8 +42,11 @@ else()
   target_compile_options(voxelgame PRIVATE -Wall -Wno-unused-parameter -Wno-unused-variable -O3)
 endif()
 
-add_custom_command(TARGET voxelgame POST_BUILD
+# Shaders are read from beside the binary at run time. Copied on every build, not only when the binary
+# relinks: a change to a shader alone must reach the build folder too.
+add_custom_target(copy_shaders ALL
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/shaders $<TARGET_FILE_DIR:voxelgame>/shaders)
+add_dependencies(copy_shaders voxelgame)
 
 # The character rules have no dependencies, so their checks build and run without a window.
 add_executable(voxel_stats_test tests/stats_test.cpp src/game/Stats.cpp src/game/Bestiary.cpp src/game/Travel.cpp src/game/Gear.cpp src/world/SitePlan.cpp)
