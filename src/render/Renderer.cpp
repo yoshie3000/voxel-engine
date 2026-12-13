@@ -26,6 +26,10 @@ static void noteUpload(const char* what, size_t bytes) {
     }
 }
 
+// VX_UPLOADS: time, calls and bytes per kind of buffer within one syncWorldEdits, printed for the slow ones
+static struct PutStat { double ms; size_t calls, bytes; } gPut[5];
+static const bool gPutTrace = getenv("VX_UPLOADS") != nullptr;
+
 static std::string readFile(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) { fprintf(stderr, "cannot open %s\n", path.c_str()); return ""; }
@@ -223,6 +227,7 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
 void Renderer::syncWorldEdits(VoxelWorld& world) {
     if (skipWorldUploads) { world.clearDirty(); return; }
     if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.dirtyCoarse.empty() && world.uploadRuns.empty()) return;
+    const double tSync = glfwGetTime();
     noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + world.dirtyCoarse.size() * 4 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
     // whole runs of bricks from regions that are loading
@@ -302,12 +307,27 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
         }
     }
     world.clearDirty();
+    if (gPutTrace) {
+        double all = (glfwGetTime() - tSync) * 1000;
+        if (all > 3.0) {
+            static const char* nm[5] = { "bricks", "masks", "fine", "pages", "coarse" };
+            printf("[upload] t=%.1f s, %.1f ms:", glfwGetTime(), all);
+            for (int i = 0; i < 5; ++i) if (gPut[i].calls) printf(" %s %.1f ms in %zu calls, %.0f KB;", nm[i], gPut[i].ms, gPut[i].calls, gPut[i].bytes / 1024.0);
+            printf("\n");
+        }
+        for (PutStat& q : gPut) q = PutStat{};
+    }
 }
 
 void Renderer::put(size_t dst, size_t n, const void* data) {
     if (!n) return;
+    double t0 = gPutTrace ? glfwGetTime() : 0;
     glBindBuffer(GL_TEXTURE_BUFFER, upBuf);
     glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)dst, (GLsizeiptr)n, data);
+    if (gPutTrace) {
+        PutStat& p = gPut[upBuf == maskBuf ? 1 : (upBuf == fineBuf ? 2 : (upBuf == pageBuf ? 3 : (upBuf == coarseBuf ? 4 : 0)))];
+        p.ms += (glfwGetTime() - t0) * 1000; p.calls++; p.bytes += n;
+    }
 }
 
 void Renderer::uploadLightVolume(const LightVolume& lv) {
