@@ -281,6 +281,7 @@ bricks[]  512 bytes per brick      material id per voxel (0 = air)</code></pre>
 <h2>The clock</h2>
 <ul>
   <li>A day and its night last 24 minutes of real time (<code>--day-minutes M</code>; 0 stops the clock). A new game starts at 08:00.</li>
+  <li>The weather changes every few minutes: clear, fair, overcast, rain, storm. Clouds shade the land, rain stays out of caves and roofed places, storms bring lightning, and the wind moves grass and leaves. It does not change the rules.</li>
   <li>Sunrise 06:00, noon 12:00, sunset 18:00. The moon is always full and opposite the sun.</li>
   <li>Sky, horizon, clouds, fog and sunlight change colour by the hour. Stars come out at night.</li>
   <li>Benchmarks and screenshots keep the clock at noon so their numbers compare with older ones.</li>
@@ -849,6 +850,7 @@ cmake --build build -j
 <tr><td>L</td><td>Light a torch or the lantern, or put it out</td></tr>
 <tr><td>H</td><td>Change hero</td></tr>
 <tr><td>[ and ]</td><td>Turn the clock back and forward</td></tr>
+<tr><td>K</td><td>Hold the next kind of weather: clear, fair, overcast, rain, storm, then as it comes again</td></tr>
 <tr><td>Tab</td><td>Free camera</td></tr>
 <tr><td>F1 / F3</td><td>Help / engine statistics</td></tr>
 <tr><td>F4</td><td>Debug view: traversal steps, normals, light volume</td></tr>
@@ -867,6 +869,7 @@ cmake --build build -j
 <tr><td><code>--new-heroes</code>, <code>--level N</code>, <code>--sheet</code></td><td>Fresh characters, a test run at level N, open the sheet at start</td></tr>
 <tr><td><code>--renderer painted</code></td><td>The painted renderer. <code>--paint-radius N,F</code> sets its rings</td></tr>
 <tr><td><code>--time H</code>, <code>--day-minutes M</code></td><td>Start hour, and real minutes per day (0 stops the clock)</td></tr>
+<tr><td><code>--weather KIND</code>, <code>--no-sway</code></td><td>Hold one kind of weather (auto, clear, fair, overcast, rain, storm); keep foliage still in the wind</td></tr>
 <tr><td><code>--fullscreen</code>, <code>--res WxH</code>, <code>--window WxH</code></td><td>Display and internal resolution</td></tr>
 <tr><td><code>--shadows map|edges|traced|off</code>, <code>--ao fast|full|off</code></td><td>Shadow and occlusion modes</td></tr>
 <tr><td><code>--radius M</code>, <code>--pool N</code></td><td>Paging distance, brick pool in thousands</td></tr>
