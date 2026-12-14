@@ -4,8 +4,8 @@ layout(location = 0) out vec4 oColor;
 // For the temporal pass. rg: how far this point moved on the screen since the last frame (uv). b: how far from the
 // eye it was then, a: how far it is now (meters along the view; both negative for meshes, so land and figures never pass for each other).
 layout(location = 1) out vec4 oVel;
-uniform mat4 uViewProjNJ;    // this frame without the sub-pixel shift
-uniform mat4 uPrevViewProj;  // the last frame, likewise
+uniform mat4 uRelNow;        // this frame without the sub-pixel shift, for points given relative to the camera (meters)
+uniform mat4 uRelPrev;       // the last frame, likewise (relative to this frame's camera)
 uniform mat4 uInvViewProj;
 uniform mat4 uViewProj;
 uniform vec3 uFogColor;
@@ -128,8 +128,8 @@ void main() {
     oColor = vec4(col, 1.0);
     gl_FragDepth = depth;
     {   // the land stands still: its motion on the screen is the camera's. The sky is taken as very far away.
-        vec3 wp = hit ? (ro + rd * h.t) / 40.0 : ro / 40.0 + rd * 4000.0;
-        vec4 c0 = uViewProjNJ * vec4(wp, 1.0), c1 = uPrevViewProj * vec4(wp, 1.0);
+        vec3 wp = hit ? ((ro - uCamPos) + rd * h.t) / 40.0 : rd * 4000.0;
+        vec4 c0 = uRelNow * vec4(wp, 1.0), c1 = uRelPrev * vec4(wp, 1.0);
         oVel = vec4(c1.w > 1e-4 ? (c0.xy / c0.w - c1.xy / c1.w) * 0.5 : vec2(8.0), c1.w, c0.w);
     }
 }

@@ -163,9 +163,10 @@ private:
     int histCur = 0, taaFrame = 0;
     bool historyValid = false, taaActive = false, taaSharp = false;
     float camTravel = 0;
-    glm::vec2 jitter{0};
+    glm::vec2 jitter{0}; glm::mat4 jitterShift{1};
     glm::mat4 viewProjNJ{1}, prevViewProj{1};      // this frame and the last, without the shift
     glm::vec3 prevCam{0};
+    glm::dmat4 prevProjRot{1}, nextProjRot{1}; glm::dvec3 prevCamD{0};     // the last frame's projection and rotation, and where its camera stood
     // where each mesh was drawn last frame, by mesh and by how many times it had been drawn in the frame
     std::vector<std::vector<glm::mat4>> prevModels, curModels;
     glm::mat4 prevModelFor(int mesh, const glm::mat4& model);

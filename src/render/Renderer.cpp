@@ -640,12 +640,12 @@ void Renderer::beginFrame(const FrameParams& p) {
         jitter = vec2(halton(k, 2) - 0.5f, halton(k, 3) - 0.5f);
         mat4 shift(1.f);
         shift[3][0] = 2.f * jitter.x / (float)renderW; shift[3][1] = 2.f * jitter.y / (float)renderH;
-        viewProj = shift * viewProjNJ;
+        viewProj = shift * viewProjNJ; jitterShift = shift;
         vec3 moved = p.camPos - prevCam;
         if (dot(moved, moved) > 25.f) historyValid = false;      // a jump (respawn, benchmark route): nothing to carry over
         if (!historyValid) prevViewProj = viewProjNJ;
         camTravel = historyValid ? length(moved) : 0.f;
-    } else { jitter = vec2(0); prevViewProj = viewProjNJ; }
+    } else { jitter = vec2(0); prevViewProj = viewProjNJ; jitterShift = mat4(1.f); }
     prevModels.swap(curModels);
     for (auto& v : curModels) v.clear();
     // read back an old timer query (non-blocking)
@@ -680,11 +680,24 @@ void Renderer::beginFrame(const FrameParams& p) {
     glDepthMask(GL_TRUE);
     bindWorldTextures();
     setCommonUniforms(progTrace, p);
-    mat4 inv = inverse(viewProj);
+    // Rays are built around the camera, not around the world's origin: a kilometre or two from it a float holds a
+    // position to a tenth of a millimetre, and an inverse matrix that carries the camera's position loses more. The
+    // error was the same every frame and nobody saw it; with rays shifted by fractions of a pixel it is not, and on
+    // the full island it smeared the still picture sideways.
+    const mat4 viewRot = mat4(mat3(p.view));
+    const glm::dmat4 projD = glm::dmat4(jitterShift) * glm::dmat4(p.proj);      // the projection with this frame's shift
+    mat4 inv = mat4(inverse(projD * glm::dmat4(viewRot)));
     glUniformMatrix4fv(U(progTrace, "uInvViewProj"), 1, GL_FALSE, value_ptr(inv));
+    {   // the same for the motion of the land: this frame and the last, both as seen from this frame's camera position
+        const mat4 nowRel = p.proj * viewRot;
+        if (!historyValid || !taaActive) { prevProjRot = glm::dmat4(p.proj) * glm::dmat4(viewRot); prevCamD = glm::dvec3(p.camPos); }
+        const mat4 prevRel = mat4(prevProjRot * glm::translate(glm::dmat4(1.0), glm::dvec3(p.camPos) - prevCamD));
+        glUniformMatrix4fv(U(progTrace, "uRelNow"), 1, GL_FALSE, value_ptr(nowRel));
+        glUniformMatrix4fv(U(progTrace, "uRelPrev"), 1, GL_FALSE, value_ptr(prevRel));
+        nextProjRot = glm::dmat4(p.proj) * glm::dmat4(viewRot);
+    }
     glUniform1i(U(progTrace, "uDebug"), p.debugMode);
-    glUniformMatrix4fv(U(progTrace, "uViewProjNJ"), 1, GL_FALSE, value_ptr(viewProjNJ));
-    glUniformMatrix4fv(U(progTrace, "uPrevViewProj"), 1, GL_FALSE, value_ptr(prevViewProj));
+
     glBindVertexArray(vaoEmpty);
     if (painted) painted->drawWorld(p, viewProj, fbo, renderW, renderH, vaoEmpty);
     else glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -810,6 +823,7 @@ void Renderer::endFrame(int fbW, int fbH) {
         glActiveTexture(GL_TEXTURE0);
         histCur = dst; historyValid = true;
         prevViewProj = viewProjNJ; prevCam = cur.camPos;
+        prevProjRot = nextProjRot; prevCamD = glm::dvec3(cur.camPos);
         scene = histTex[histCur]; sceneW = outW; sceneH = outH;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
