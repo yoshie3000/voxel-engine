@@ -36,7 +36,7 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
-    bool taa = true; float scale = 1.0f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
+    bool taa = true; int taaQuality = 0; float scale = 1.0f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
     float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze
@@ -95,6 +95,7 @@ struct Options {
             else if (a == "--paint-bench") { paintBench = (float)atof(next()); }
             else if (a == "--taa") { std::string r = next(); taa = r != "off"; }
             else if (a == "--scale") { scale = (float)atof(next()); if (scale < 0.3f) scale = 0.3f; if (scale > 1.f) scale = 1.f; }
+            else if (a == "--taa-quality") taaQuality = atoi(next());
             else if (a == "--sharpen") sharpen = (float)atof(next());
             else if (a == "--renderer") { std::string r = next(); painted = r == "painted"; }
             else if (a == "--paint-radius") { sscanf(next(), "%f,%f", &paintNear, &paintFar); }

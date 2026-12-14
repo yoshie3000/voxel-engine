@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
     }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.skipWorldUploads = opt.painted;
-    renderer.taa = opt.taa && !opt.painted; renderer.sharpen = opt.sharpen;
+    renderer.taa = opt.taa && !opt.painted; renderer.sharpen = opt.sharpen; renderer.taaQuality = opt.taaQuality;
     renderer.setOutputSize(opt.renderW, opt.renderH);
     renderer.uploadWorld(world);
     stream.loadAround(start);

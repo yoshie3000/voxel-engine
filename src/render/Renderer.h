@@ -72,6 +72,7 @@ public:
     // Off (or with the painted renderer): one ray per pixel of the traced size, stretched to the window, as before.
     bool taa = true;
     float taaBlend = 0.12f, sharpen = 0.25f;
+    int taaQuality = 0;            // 1: nine rays per pixel in the pass instead of five (see taa.frag)
     int outW = 0, outH = 0;
     void setOutputSize(int w, int h);
     void resetHistory() { historyValid = false; }

@@ -38,23 +38,26 @@ vec3 history(vec2 uv) {
     return max(s.rgb / s.a, vec3(0.0));
 }
 
+uniform int uQuality;        // 0: five rays around the pixel and its own motion. 1: nine rays, motion of the nearest thing among them
+
 void main() {
     // where this pixel's point lies among this frame's rays
     vec2 inPos = vUV * uInSize + uJitter;
     ivec2 ic = ivec2(floor(inPos));
     ivec2 hi = ivec2(uInSize) - 1;
-    float sharp = 2.3 * (uOutSize.x / uInSize.x) * (uOutSize.x / uInSize.x);
+    float sharp = 3.6 * (uOutSize.x / uInSize.x) * (uOutSize.x / uInSize.x);
     vec3 sum = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0), lo = vec3(1e9), up = vec3(-1e9);
-    float wsum = 0.0, wbest = 0.0;
+    float wsum = 0.0, wbest = 0.0, n = 0.0;
     float dNear = 2.0; ivec2 nearAt = ic;
     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+        if (uQuality == 0 && x != 0 && y != 0) continue;
         ivec2 q = clamp(ic + ivec2(x, y), ivec2(0), hi);
         vec3 c = squash(texelFetch(uCur, q, 0).rgb);
         vec2 d = (vec2(ic + ivec2(x, y)) + 0.5) - inPos;
         float w = exp(-sharp * dot(d, d));
         sum += c * w; wsum += w; wbest = max(wbest, w);
-        m1 += c; m2 += c * c; lo = min(lo, c); up = max(up, c);
-        if (x == 0 || y == 0) {      // motion is taken from whatever is nearest the eye around here, so edges of moving things keep their history
+        m1 += c; m2 += c * c; lo = min(lo, c); up = max(up, c); n += 1.0;
+        if (uQuality != 0 && (x == 0 || y == 0)) {      // edges of moving things keep their history
             float z = texelFetch(uDepth, q, 0).r;
             if (z < dNear) { dNear = z; nearAt = q; }
         }
@@ -65,9 +68,12 @@ void main() {
     bool lost = uReset > 0.5 || any(lessThan(prevUV, vec2(0.0))) || any(greaterThan(prevUV, vec2(1.0)));
     vec3 outc = cur;
     if (!lost) {
-        vec3 mean = m1 / 9.0, dev = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
         vec3 h = history(prevUV);
-        h = clamp(h, max(lo, mean - 1.25 * dev), min(up, mean + 1.25 * dev));
+        if (uQuality != 0) {
+            vec3 mean = m1 / n, dev = sqrt(max(m2 / n - mean * mean, vec3(0.0)));
+            lo = max(lo, mean - 1.25 * dev); up = min(up, mean + 1.25 * dev);
+        }
+        h = clamp(h, lo, up);
         // a ray that fell right on this pixel counts in full, one half a traced pixel away hardly at all;
         // fast motion on the screen takes more from the new frame, since the history there is re-sampled every frame
         float speed = length(vel * uOutSize);

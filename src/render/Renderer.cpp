@@ -798,6 +798,7 @@ void Renderer::endFrame(int fbW, int fbH) {
         glUniform2f(U(progTaa, "uJitter"), jitter.x, jitter.y);
         glUniform1f(U(progTaa, "uReset"), historyValid ? 0.f : 1.f);
         glUniform1f(U(progTaa, "uBlend"), taaBlend);
+        glUniform1i(U(progTaa, "uQuality"), taaQuality);
         glBindVertexArray(vaoEmpty);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glActiveTexture(GL_TEXTURE0);
