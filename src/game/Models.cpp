@@ -338,6 +338,19 @@ void trollSculpt(Renderer& r, ActorDef& d) {
     });
     for (float a = -2.2f; a <= 2.21f; a += 0.55f) torso.ellipsoid(vec3(24 + 15.2f * std::sin(a), P + 3.5f, 16.8f + 12.4f * std::cos(a)), vec3(1.4f), Iron);
     torso.ellipsoid(vec3(24, P + 13, 31.0f), vec3(1.6f, 1.2f, 0.8f), TrollDark);                       // navel
+    for (float sx : { -1.f, 1.f }) {                                                                   // skulls hung from the belt, as on the older troll
+        const vec3 c(24 + sx * 8.5f, P + 0.5f, 28.4f);
+        torso.ellipsoid(c, vec3(2.6f, 2.8f, 2.4f), Bone);
+        torso.ellipsoid(c + vec3(-1.0f, 0.5f, 2.1f), vec3(0.7f, 0.8f, 0.5f), Black); torso.ellipsoid(c + vec3(1.0f, 0.5f, 2.1f), vec3(0.7f, 0.8f, 0.5f), Black);
+        torso.ellipsoid(c + vec3(0, -1.9f, 1.4f), vec3(1.5f, 0.9f, 1.2f), BoneDark);
+        torso.limb(c + vec3(0, 2.6f, 0), c + vec3(0, 4.4f, -0.6f), 0.5f, 0.5f, Rope);
+    }
+    torso.paintAt([=](vec3 p, uint8_t c) -> uint8_t {                                                  // old scars across chest and belly
+        if (c != TrollSkin || p.z < 16) return c;
+        const float s1 = std::abs((p.y - (P + 31)) - (p.x - 24) * 0.55f), s2 = std::abs((p.y - (P + 16)) + (p.x - 30) * 0.8f);
+        if ((s1 < 0.55f && std::abs(p.x - 24) < 9) || (s2 < 0.5f && std::abs(p.x - 30) < 5)) return SkinPale;
+        return c;
+    });
     VoxelModel head(26, 24, 26, vec3(13, 0, 12));
     head.ellipsoid(vec3(13, 10.5f, 11.5f), vec3(9.6f, 9.0f, 9.6f), TrollSkin);
     head.ellipsoid(vec3(13, 6.0f, 15.5f), vec3(8.6f, 5.4f, 7.6f), TrollSkin);                          // jaw
@@ -685,6 +698,17 @@ void goblinSculpt(Renderer& r, ActorDef& d) {
         if (c == GoblinSkin && noise::hash3i((int)(p.x * 0.9f), (int)(p.y * 0.9f), (int)(p.z * 0.9f), 44) % 11 == 0) return GoblinDark;   // warts
         return c;
     });
+    torso.paintAt([=](vec3 p, uint8_t c) -> uint8_t {                                     // a laced leather jerkin, open down the front, as the older goblin wore
+        if (c != GoblinSkin && c != GoblinDark) return c;
+        const float ax = std::abs(p.x - 11);
+        if (p.y < P + 6.8f || p.y > P + 14.6f - ax * 0.12f) return c;
+        if (p.z > 8 && ax < 1.5f) return c;                                               // the gap of the lacing
+        if (p.z > 8 && ax < 2.1f) return LeatherDark;                                     // its edges
+        if (p.z > 8 && ax < 3.4f && std::fmod(p.y, 2.0f) < 0.45f) return Bone;            // toggles
+        return std::fmod(p.y + ax * 0.3f, 2.6f) < 0.4f ? (uint8_t)LeatherDark : (uint8_t)Leather;
+    });
+    torso.ellipsoid(vec3(17.0f, P + 0.4f, 12.6f), vec3(1.9f, 2.0f, 1.6f), LeatherDark);  // belt pouch
+    torso.ellipsoid(vec3(17.0f, P + 1.4f, 14.0f), vec3(0.6f, 0.5f, 0.4f), Bone);
     torso.ellipsoid(vec3(11, P + 2.0f, 15.0f), vec3(1.3f, 1.2f, 0.7f), Iron);            // buckle
     torso.limb(vec3(5.0f, P + 15.5f, 11.6f), vec3(16.6f, P + 2.5f, 13.6f), 0.8f, 0.8f, LeatherDark);   // strap across the chest
     torso.limb(vec3(5.0f, P + 15.5f, 3.2f), vec3(16.6f, P + 2.5f, 2.6f), 0.8f, 0.8f, LeatherDark);
