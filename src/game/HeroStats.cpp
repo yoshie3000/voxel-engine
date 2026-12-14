@@ -63,6 +63,7 @@ void Game::applySheet() {
     defs[AK_PLAYER].maxHp = sheet().maxHp * rpg::kHpScale;
     defs[AK_PLAYER].speed = heroDefs[hero].speed * sheet().speedScale();
     fireCooldownMax = cd[hero] * sheet().cooldownScale();
+    seatDef[hero] = defs[AK_PLAYER];
     buildBar();
 }
 
@@ -78,6 +79,7 @@ bool Game::heroStrikes(Actor& e, rpg::Action act, bool backstab, vec3 from, floa
     if (blessed) { boon.attack += magic.holyBonus; boon.damage += magic.holyBonus; }
     if (act == rpg::ACT_MELEE && magic.cleanseT > 0) boon.dieSides = f.undead ? 6 : 4;
     if (inDark) boon.edge -= 1;                         // a blow struck blind: the worse of two dice
+    combat.quiet = false;
     rpg::Roll roll = sheet().strike(act, backstab, f.armor, dice, boon);
     if (roll.miss && magic.luck > 0) { --magic.luck; roll = sheet().strike(act, backstab, f.armor, dice, boon); rollNote("LUCK: THE ROLL IS MADE AGAIN", vec3(0.75f, 0.7f, 1.0f)); }
     if (magic.hiddenT > 0) magic.hiddenT = 0.01f;       // the blow gives the thief away
@@ -119,6 +121,7 @@ float Game::defendRoll(int foeKind) {
         burst(at, 24, vec3(0.7f, 0.8f, 1.0f), 3.f, 4.f, 0.025f, 0.5f);
         return 0;
     }
+    combat.quiet = false;
     rpg::Roll roll = rpg::foeAttack(foeKind, heroArmor(), dice, foeWhich, foeExtra, magic.glowT > 0 ? 1 : 0);
     if (roll.miss) {
         snprintf(b, sizeof(b), "%s  D20 %d%+d = %d VS AC %d  MISS", name, roll.d20, roll.total - roll.d20, roll.total, roll.need);

@@ -31,6 +31,7 @@ struct Options {
     int debug = 0, variant = 0;
     int botRoute = 0;                      // 0 = forest and caves, 1 = abbey and dungeon
     bool hasIgnite = false, hasSmash = false; glm::vec3 ignite{0}, smash{0};   // test hooks: start a fire / hammer a spot
+    bool party = false, cutaway = true;    // --party: all four heroes, fights in turns; --no-cutaway: the fight camera stays under roofs
     int hero = -1; bool choose = false;    // --hero picks one and skips the selection screen
     bool newHeroes = false, sheet = false; int level = 0;    // character statistics: see the help text
     int poolBricks = 3400, poolFine = 520;     // thousands of bricks held in memory (and on the GPU); poolFine of them for 1.25 cm structures
@@ -78,6 +79,8 @@ struct Options {
             else if (a == "--chop") chop = true;
             else if (a == "--gallery") gallery = true;
             else if (a == "--choose") choose = true;
+            else if (a == "--party") party = true;
+            else if (a == "--no-cutaway") cutaway = false;
             else if (a == "--hero") { std::string h = next(); hero = h == "wizard" ? 1 : h == "thief" ? 2 : h == "priest" ? 3 : 0; }
             else if (a == "--new-heroes") newHeroes = true;
             else if (a == "--sheet") sheet = true;
@@ -153,6 +156,9 @@ struct Options {
                        "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
                        "  --no-enemies, --no-hud\n"
                        "  --hero NAME        knight, wizard, thief or priest: start as that hero without the selection screen\n"
+                       "  --party            full party: all four heroes set out, the others follow the one you lead, and a fight is\n"
+                       "                     fought in turns in the order of an initiative roll, seen from above (T on the selection screen)\n"
+                       "  --no-cutaway       the camera of a fight in turns does not look through roofs and tree tops, it stays under them\n"
                        "  --new-heroes       roll four fresh characters instead of loading heroes.sav (the selection screen sets their level, 1 to 5)\n"
                        "  --level N          this run only: the heroes start at level N (nothing is saved)\n"
                        "  --sheet            start with the character sheet open\n"

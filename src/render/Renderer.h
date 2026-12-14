@@ -57,6 +57,9 @@ struct FrameParams {
     glm::vec2 windDir{1, 0}; float windSway = 0, windPhase = 0, wind = 0;   // sway: voxels at the height of a gust (0: off)
     float swayFar = 14.f;              // meters from the camera within which the ray tracer moves grass and leaves
     glm::ivec3 lightMin{0}, lightMax{0}; float lightDeep = 0;   // cells of the light volume window that hold data; see Lighting.h
+    // A fight seen from above: within `cut.w` meters of (cut.x, cut.z) nothing above the height cut.y is drawn,
+    // so the camera looks through roofs, cave ceilings and tree tops (w = 0: off).
+    glm::vec4 cut{0};
     int debugMode = 0;
     int variant = 0;
     std::vector<DynLight> lights;

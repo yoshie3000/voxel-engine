@@ -222,6 +222,17 @@ private:
 };
 
 // All four characters, one per hero, kept between runs in a small text file.
+// The order of turns in a fight. Everyone at the table makes a Dexterity check, the foes one check together
+// with the best Dexterity modifier among them. The highest result takes the first turn and the turns then go
+// round the table: the heroes sit in seats 0 to 3, the foes in seat 4 (kFoeSeat). A tie goes to the lower seat.
+constexpr int kSeats = 5, kFoeSeat = 4;
+struct Initiative {
+    int d20[kSeats] = {}, total[kSeats] = {};
+    int first = 0;
+    std::vector<int> order;             // the seats in the order they act, absent ones left out
+};
+Initiative rollInitiative(const int dexMod[4], const bool present[4], const bool advantage[4], int foeDexMod, Rng& rng);
+
 struct Party {
     Sheet sheet[CLASS_COUNT];
     void create(Rng& rng) { for (int c = 0; c < CLASS_COUNT; ++c) sheet[c].create(c, rng); }

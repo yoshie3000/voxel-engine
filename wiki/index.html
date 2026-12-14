@@ -30,6 +30,7 @@
     <ul>
       <li><a href="#rules">Stats, levels and treasure</a></li>
       <li><a href="#combat">Dice combat and spells</a></li>
+      <li><a href="#party">Full party and fights in turns</a></li>
       <li><a href="#gear">Gear, light and darkness</a></li>
       <li><a href="#travel">Travel and encounters</a></li>
       <li><a href="#softened">Where the rules were bent</a></li>
@@ -85,6 +86,7 @@
 <tr><td>Smooth, sculpted heroes and creatures for the painted renderer</td><td><span class="tag wip">in progress, draft PR 10</span></td><td><a href="#painted">Painted renderer</a></td></tr>
 <tr><td>Character sheets, levels, talents, treasure for experience</td><td><span class="tag done">on main</span></td><td><a href="#rules">Stats, levels and treasure</a></td></tr>
 <tr><td>d20 combat, hot bar, 19 spells</td><td><span class="tag done">on main</span></td><td><a href="#combat">Dice combat and spells</a></td></tr>
+<tr><td>Full party of four, fights in turns by initiative, camera from above</td><td><span class="tag wip">open PR</span></td><td><a href="#party">Full party and fights in turns</a></td></tr>
 <tr><td>Gear slots, backpack, market, torches, darkness, resting</td><td><span class="tag done">on main</span></td><td><a href="#gear">Gear, light and darkness</a></td></tr>
 <tr><td>Hex travel with random encounters, safe town, creatures by depth</td><td><span class="tag done">on main</span></td><td><a href="#travel">Travel and encounters</a></td></tr>
 </tbody></table></div>
@@ -567,6 +569,47 @@ bricks[]  512 bytes per brick      material id per voxel (0 = air)</code></pre>
 </section>
 
 <!-- ============================================================ GEAR -->
+<section class="page" id="party">
+<h1>Full party and fights in turns</h1>
+<p class="lede">All four heroes can set out together. You lead one and the others follow. When a fight begins the action stops and is played in turns, in the order of an initiative roll, seen from above.</p>
+
+<figure><img src="img/party.jpg" alt="The four heroes seen from above in a fight, with the order of turns across the top of the screen"><figcaption>A fight in turns. The bar at the top is the order of turns with each initiative roll; the yellow corners mark the foe the hero will act on.</figcaption></figure>
+
+<h2>The party</h2>
+<ul>
+  <li><kbd>T</kbd> on the selection screen switches between one hero and the full party (<code>--party</code>). The hero in front leads.</li>
+  <li>The others walk where the leader walked, a few steps behind. <kbd>H</kbd> hands the lead to the next hero.</li>
+  <li>Each hero keeps their own sheet, pack, purse, arrows and spells. Treasure gives its experience to all four; a night's rest heals everyone.</li>
+  <li>Alone, the game is as before: one hero, fights in real time.</li>
+</ul>
+
+<h2>A fight</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Rule</th><th>In the game</th></tr></thead>
+<tbody>
+<tr><td>Everyone makes a Dexterity check; the GM rolls once for the monsters with their best modifier. The highest goes first, then turns go round the table</td><td>The seats are knight, wizard, thief, priest, then the foes. The order and the rolls stay on screen</td></tr>
+<tr><td>Whoever surprises the other side takes one turn before initiative</td><td>A blow against a creature that has not seen the party is that hero's surprise turn, and the three others follow. Creatures in ambush get one turn when the party walks into them</td></tr>
+<tr><td>A turn is one action and a move of near, or two moves</td><td>9 m with the action, 18 m without. The action is the hero's usual left click, right click or hot bar key, with the same dice, against the marked foe</td></tr>
+<tr><td>The monsters act on the GM's turn</td><td>All foes move at once, each at the nearest hero in sight, and strike as many blows as their statistics give them</td></tr>
+<tr><td>At 0 hit points a hero is dying: d4 + Constitution rounds, a d20 each turn (20: up with 1 hit point), first aid on Intelligence 15</td><td>As written, with <kbd>M</kbd> for first aid. Healing wakes a fallen hero</td></tr>
+</tbody></table></div>
+<p>A fight is won when no foe in it stands. It breaks off after three rounds without a blow or a spell. If all four heroes are down, <kbd>R</kbd> raises the party at the start.</p>
+
+<h2>The camera</h2>
+<p>The camera rises behind the fight and looks down at about 55 degrees. It moves out by itself until the hero and the marked foe, or on the foes' turn the whole fight, are in the picture; <kbd>-</kbd> and <kbd>=</kbd> set how close it starts.</p>
+<p>Most fights are under a roof, so the ray tracer cuts the picture open: within about one and a half camera distances of the fight, every primary ray starts at a level plane just above the tallest fighter's head instead of at the camera. Roofs, cave ceilings and tree tops above that plane are not drawn, and solid rock or masonry that the plane passes through shows as a dark fill in its own colour. Light and shadow are untouched, so a cave stays dark. The cost is one ray and plane test per pixel.</p>
+
+<h2>How it is built</h2>
+<p>The rest of the game knows one hero. Party mode keeps it that way: the three heroes who are not being played wait in seats, each with a body, spell timers and ailments, and whoever is to act or to be struck is swapped into the one played slot. So blows, spells, dice and creature tricks written for one hero serve all four. The code is <code>src/game/PartyMode.cpp</code>; the initiative roll is in <code>Stats.cpp</code> and has a test.</p>
+
+<h2>Departures from the rules</h2>
+<ul>
+  <li>Death is softened: after a fight every fallen hero stands up with 1 hit point, the dead included.</li>
+  <li>Stun, sleep and paralysis cost the next turn. Ties in initiative go to the hero.</li>
+  <li>Morale is not in yet. Hunger and foraging are counted for the leader only.</li>
+</ul>
+</section>
+
 <section class="page" id="gear">
 <h1>Gear, light and darkness</h1>
 <p class="lede">What a hero can carry, how long a torch burns, and what happens when the light goes out all follow the rule set.</p>
@@ -921,6 +964,7 @@ cmake --build build -j
 <tr><td>10 Dec</td><td>Painted renderer for the land, following the camera and edits</td><td>PR 8</td></tr>
 <tr><td>10 Dec</td><td>Smooth sculpted heroes and creatures for the painted renderer</td><td>PR 10 <span class="tag wip">draft</span></td></tr>
 <tr><td>13 Dec</td><td>The gothic look: timber-framed town, slate roofs, church with a spire, muted colours and mist</td><td>PR 21 <span class="tag wip">open</span></td></tr>
+<tr><td>14 Dec</td><td>Full party of four, fights in turns by initiative, camera from above that looks through roofs</td><td><span class="tag wip">open PR</span></td></tr>
 </tbody></table></div>
 
 <h2>Open items</h2>
