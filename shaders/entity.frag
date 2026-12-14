@@ -34,7 +34,7 @@ void main() {
             vec3 env = mix(uHorizonColor * 0.55, uSkyColor, smoothstep(-0.25, 0.5, rr.y)) * gSky;
             float fres = 0.35 + 0.65 * pow(1.0 - max(dot(nj, v), 0.0), 4.0);
             col = col * 0.5 + albedo * env * fres * 1.5;
-            col += albedo * uSunColor * (gVis * 2.2 * pow(max(dot(nj, normalize(gSunDir + v)), 0.0), 48.0));
+            col += albedo * uSunColor * (gVis * 5.0 * pow(max(dot(nj, normalize(gSunDir + v)), 0.0), 28.0));
             for (int i = 0; i < uNumLights; ++i) {       // and the torch beside it
                 vec3 d = uLightPos[i].xyz - p;
                 float dist = length(d), r = uLightPos[i].w;
@@ -45,11 +45,11 @@ void main() {
         } else if ((mf & 40) == 32) {
             // Skin, fur and cloth: sides turned a little from the sun are not cut off dark
             float d = dot(n, gSunDir);
-            col += albedo * uSunColor * (0.10 * gSky * smoothstep(-0.6, 0.0, d) * (1.0 - smoothstep(0.0, 0.1, d)));
+            col += albedo * uSunColor * (0.22 * gSky * smoothstep(-0.6, 0.0, d) * (1.0 - smoothstep(0.0, 0.1, d)));
         }
         // a rim of sky light on faces seen at a slant
-        float rim = pow(1.0 - facing, 3.0);
-        col += albedo * mix(uHorizonColor, uSkyColor, 0.5) * (gSky * rim * 0.55);
+        float rim = pow(1.0 - facing, 2.0);
+        col += (albedo * 0.7 + 0.06) * mix(uHorizonColor, uSkyColor, 0.5) * (gSky * rim * 1.3);
     }
     col = mix(col, uTint.rgb, uTint.a);
     float fog = 1.0 - exp(-length(p - uCamPos) * uFogDensity);
