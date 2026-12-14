@@ -675,6 +675,7 @@ void Renderer::beginFrame(const FrameParams& p) {
         camTravel = historyValid ? length(moved) : 0.f;
     } else { jitter = vec2(0); prevViewProj = viewProjNJ; jitterShift = mat4(1.f); }
     prevModels.swap(curModels);
+    prevBends.swap(curBends); for (auto& v : curBends) v.clear();
     for (auto& v : curModels) v.clear();
     // read back an old timer query (non-blocking)
     int qi = queryFrame % 4;
@@ -746,17 +747,32 @@ void Renderer::beginFrame(const FrameParams& p) {
     glUseProgram(progEntity);
 }
 
+glm::mat4 Renderer::bendNext(float jointY, float angle) {
+    if (!bendLimbs || painted) return mat4(1.f);
+    nextBend = glm::vec2(jointY, angle);
+    return glm::translate(mat4(1.f), vec3(0, jointY, 0)) * glm::rotate(mat4(1.f), -angle, vec3(1, 0, 0)) * glm::translate(mat4(1.f), vec3(0, -jointY, 0));
+}
+
 void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
+    const glm::vec2 bend = nextBend; nextBend = glm::vec2(0);
     if (painted && mesh >= 0 && mesh < (int)meshes.size() && meshes[mesh].paintedBody >= 0) { painted->drawBody(meshes[mesh].paintedBody, model); frameTris += 0; return; }
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
     if (cur.variant & 2048) { drawMeshDepth(mesh, model); return; }   // cost experiment: geometry only, nothing shaded
     const mat4 before = taaActive ? prevModelFor(mesh, model) : model;
+    float bendBefore = bend.y;
+    if (taaActive) {                               // the same matching as prevModelFor: n-th drawing of this mesh
+        if ((size_t)mesh >= curBends.size()) curBends.resize(mesh + 1);
+        size_t n = curBends[mesh].size();
+        curBends[mesh].push_back(bend.y);
+        if ((size_t)mesh < prevBends.size() && n < prevBends[mesh].size()) bendBefore = prevBends[mesh][n];
+    }
     if (drawCoarse && meshes[mesh].lod >= 0) mesh = meshes[mesh].lod;
     glUseProgram(progEntity);
     glUniform1f(U(progEntity, "uVoxelsPerMeter"), meshes[mesh].voxelsPerMeter);
     glUniformMatrix4fv(U(progEntity, "uModel"), 1, GL_FALSE, value_ptr(model));
     glUniformMatrix4fv(U(progEntity, "uPrevModel"), 1, GL_FALSE, value_ptr(before));
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(tint));
+    glUniform4f(U(progEntity, "uBend"), bend.x, bend.y, bend.x != 0.f ? std::fabs(bend.x) * 0.22f : 0.f, bendBefore);
     glBindVertexArray(meshes[mesh].vao);
     glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
     statTris += meshes[mesh].count / 3; frameTris += meshes[mesh].count / 3;
@@ -770,6 +786,7 @@ void Renderer::warmMesh(int mesh) {
     glUniformMatrix4fv(U(progEntity, "uModel"), 1, GL_FALSE, value_ptr(none));
     glUniformMatrix4fv(U(progEntity, "uPrevModel"), 1, GL_FALSE, value_ptr(none));
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(vec4(0)));
+    glUniform4f(U(progEntity, "uBend"), 0, 0, 0, 0);
     glBindVertexArray(meshes[mesh].vao);
     glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
 }

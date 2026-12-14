@@ -1073,7 +1073,8 @@ void Game::updateCamera(float dt) {
     const float fpK = ease(fpBlend) * (1.f - lieK);
     float wantDist = (aiming ? 1.6f : 2.9f) + 1.8f * lieK, wantFov = mix(aiming ? 46.f : 62.f, aiming ? 50.f : 68.f, fpK);
     fov += (wantFov - fov) * std::min(1.f, dt * 9.f);
-    vec3 f = dirFrom(camYaw, mix(camPitch, std::min(camPitch, -0.55f), lieK));
+    static const float orbit = getenv("VX_CAM_ORBIT") ? (float)atof(getenv("VX_CAM_ORBIT")) : 0.f;   // test: look at the hero from the side
+    vec3 f = dirFrom(camYaw + orbit, mix(camPitch, std::min(camPitch, -0.55f), lieK));
     vec3 rt = normalize(cross(f, UP));
     vec3 pivot = vec3(player.pos.x, player.visualY, player.pos.z) + vec3(0, mix(1.55f, 0.8f, lieK), 0) - yawDir(player.yaw) * (0.8f * lieK);
     vec3 shoulder = pivot + rt * ((aiming ? 0.62f : 0.5f) * (1.f - lieK));
@@ -1471,31 +1472,47 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     vec4 tint(1.f, 0.15f, 0.1f, clamp(a.hurtT * 2.4f, 0.f, 0.6f));
     if (!a.alive) tint = vec4(0.02f, 0.02f, 0.02f, clamp((a.deathT - 0.9f) / 0.7f, 0.f, 0.85f));
 
+    // Knees and elbows. The leg that swings forward lifts its foot; arms hang a little bent and more so at a run.
+    const float cw = std::cos(a.walkPhase);
+    float kneeR = -1.0f * m * std::max(0.f, cw), kneeL = -1.0f * m * std::max(0.f, -cw);
+    float elbR = 0.22f + 0.3f * m, elbL = 0.22f + 0.3f * m;
+    if (a.attackT >= 0) { elbR = 0.12f; if (H == HERO_THIEF && a.attackSide <= 0) elbL = 0.12f; }
+    if (H == HERO_WIZARD) elbR = 0.5f;
+    if (H == HERO_PRIEST) elbL = mix(elbL, 0.9f, a.block);
+    if (bowDrawn) { elbL = 0; elbR = 1.3f; }
+    if (!a.alive) kneeR = kneeL = 0;
+    if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
     mat4 torso = body * translate(mat4(1), vec3(0, d.legLen, 0)) * rotX(lean) * rotY(twist);
     r->drawMesh(d.torso, torso, tint);
     if (!ownEyes) r->drawMesh(d.head, torso * translate(mat4(1), vec3(0, d.neckY - d.legLen, 0)) * rotX(headPitch - lean * 0.5f), tint);
     mat4 aR = torso * translate(mat4(1), vec3(-d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armR) * rotZ(spreadR);
     mat4 aL = torso * translate(mat4(1), vec3(d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armL) * rotZ(spreadL);
+    // what the hand holds follows the forearm, and keeps the angle it had on a straight arm
+    const mat4 foreR = r->bendNext(-d.armLen * 0.5f, elbR);
     r->drawMesh(d.arm, aR, tint);
+    const mat4 foreL = r->bendNext(-d.armLen * 0.5f, elbL);
     r->drawMesh(d.arm, aL, tint);
-    if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, aR * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponA), tint);
+    aR = aR * foreR; aL = aL * foreL;
+    if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, aR * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponA + elbR), tint);
     if (d.offItem >= 0 && !bowDrawn) {
         if (H == HERO_PRIEST) {                  // strapped to the forearm: at the side when lowered, facing forward when raised
             float b = a.block;
-            mat4 restore = rotZ(-spreadL) * fwd(-armL);
+            mat4 restore = rotX(elbL) * rotZ(-spreadL) * fwd(-armL);
             mat4 sh = aL * translate(mat4(1), vec3(0, -d.armLen * 0.62f, 0)) * restore
                     * translate(mat4(1), vec3((1.f - b) * 5.f * VOXEL_SIZE, 0, b * 5.f * VOXEL_SIZE)) * rotY((1.f - b) * 1.5708f);
             r->drawMesh(d.offItem, sh, tint);
-        } else r->drawMesh(d.offItem, aL * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponL), tint);
+        } else r->drawMesh(d.offItem, aL * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponL + elbL), tint);
     }
     if (d.offhand >= 0 && (H != HERO_THIEF || bowDrawn)) {
         // keep the bow upright in the world regardless of the arm angle
         mat4 hand = aL * translate(mat4(1), vec3(0, -d.armLen, 0));
-        mat4 up = bowDrawn ? rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f) : rotZ(-spreadL) * fwd(-armL) * rotX(0.5f) * rotZ(0.25f);
+        mat4 up = rotX(elbL) * (bowDrawn ? rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f) : rotZ(-spreadL) * fwd(-armL) * rotX(0.5f) * rotZ(0.25f));
         r->drawMesh(d.offhand, hand * up, tint);
     }
-    r->drawMesh(d.leg, body * translate(mat4(1), vec3(-d.hipX, d.legLen, 0)) * fwd(legSwing), tint);
-    r->drawMesh(d.leg, body * translate(mat4(1), vec3(d.hipX, d.legLen, 0)) * fwd(-legSwing), tint);
+    r->bendNext(-d.legLen * 0.5f, kneeR);
+    r->drawMesh(d.leg, body * translate(mat4(1), vec3(-d.hipX, d.legLen, 0)) * fwd(legSwing + 0.3f * -kneeR), tint);
+    r->bendNext(-d.legLen * 0.5f, kneeL);
+    r->drawMesh(d.leg, body * translate(mat4(1), vec3(d.hipX, d.legLen, 0)) * fwd(-legSwing + 0.3f * -kneeL), tint);
 }
 
 void Game::drawBat(const Actor& a) {

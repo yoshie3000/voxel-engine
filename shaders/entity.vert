@@ -5,6 +5,7 @@ uniform mat4 uViewProj;
 uniform mat4 uViewProjNJ;     // without the sub-pixel shift of the temporal pass
 uniform mat4 uPrevViewProj;
 uniform mat4 uPrevModel;      // where this mesh stood in the last frame
+uniform vec4 uBend;           // a limb's joint: height of the joint (m, below the pivot), angle forward now, half the blend height, angle last frame
 out vec4 vClipNow;
 out vec4 vClipPrev;
 out vec3 vWorld;
@@ -15,14 +16,25 @@ flat out vec3 vNormalL;
 flat out uint vMat;
 const vec3 kN[6] = vec3[6](vec3(1,0,0), vec3(-1,0,0), vec3(0,1,0), vec3(0,-1,0), vec3(0,0,1), vec3(0,0,-1));
 void main() {
-    vec4 w = uModel * vec4(aPos, 1.0);
+    vec3 lp = aPos, lpPrev = aPos, ln = kN[aData.x];
+    if (uBend.z > 0.0) {
+        // below the joint the limb turns about it; across the joint the turn grows smoothly, so knee and elbow stay closed
+        float t = smoothstep(uBend.x + uBend.z, uBend.x - uBend.z, aPos.y);
+        vec2 q = vec2(aPos.y - uBend.x, aPos.z);
+        float a = -uBend.y * t, c = cos(a), s = sin(a);
+        lp = vec3(aPos.x, uBend.x + q.x * c - q.y * s, q.x * s + q.y * c);
+        ln = vec3(ln.x, ln.y * c - ln.z * s, ln.y * s + ln.z * c);
+        a = -uBend.w * t; c = cos(a); s = sin(a);
+        lpPrev = vec3(aPos.x, uBend.x + q.x * c - q.y * s, q.x * s + q.y * c);
+    }
+    vec4 w = uModel * vec4(lp, 1.0);
     vWorld = w.xyz;
     vLocal = aPos;
     vNormalL = kN[aData.x];
-    vNormalW = normalize(mat3(uModel) * vNormalL);
+    vNormalW = normalize(mat3(uModel) * ln);
     vMat = aData.y;
     vAO = float(aData.z) / 3.0;
     gl_Position = uViewProj * w;
     vClipNow = uViewProjNJ * w;
-    vClipPrev = uPrevViewProj * (uPrevModel * vec4(aPos, 1.0));
+    vClipPrev = uPrevViewProj * (uPrevModel * vec4(lpPrev, 1.0));
 }

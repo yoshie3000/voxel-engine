@@ -120,6 +120,10 @@ public:
     void freeMesh(int mesh);
     void drawMeshDepth(int mesh, const glm::mat4& model);   // depth only; follow with drawMesh
     void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
+    // The next drawMesh bends its mesh forward by `angle` at `jointY` meters (negative: below the pivot), like a knee
+    // or an elbow. Returns the transform of the part below the joint, for what hangs from it.
+    glm::mat4 bendNext(float jointY, float angle);
+    bool bendLimbs = true;
     void drawParticles(const std::vector<ParticleInst>& parts);
     void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
     void endFrame(int fbW, int fbH);                               // post + start HUD
@@ -184,4 +188,6 @@ private:
     // where each mesh was drawn last frame, by mesh and by how many times it had been drawn in the frame
     std::vector<std::vector<glm::mat4>> prevModels, curModels;
     glm::mat4 prevModelFor(int mesh, const glm::mat4& model);
+    std::vector<std::vector<float>> prevBends, curBends;
+    glm::vec2 nextBend = glm::vec2(0);      // joint height and angle for the next drawMesh only
 };
