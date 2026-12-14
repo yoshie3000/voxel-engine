@@ -38,7 +38,7 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
-    float bloom = 0.6f; float shafts = 0.5f; bool softSun = true; int lightShadows = 2;      // --light-shadows N
+    float bloom = 0.6f; float shafts = 0.f; bool softSun = true; int lightShadows = 2;      // --light-shadows N
     bool taa = true; int taaQuality = 1; float scale = 0.f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
@@ -141,7 +141,7 @@ struct Options {
                        "  --paint-bench SEC  the camera turns on the spot, then flies a 60 m circle, SEC seconds in all; frame rates are printed\n"
                        "  --spawn X,Z,YAW    test hook: the hero starts on the ground at X,Z (meters) facing YAW degrees\n"
                        "  --look NAME        gothic (default: muted colours, cold light, mist) or classic (the bright colours of before)\n"
-                       "  --shafts F         light shafts: how strongly sunlit air shows against shaded air (default 0.5, 0 = none; needs --taa on)\n"
+                       "  --shafts F         light shafts: how strongly sunlit air shows against shaded air (default 0 = none, try 0.5; costs about 5 fps; needs --taa on)\n"
                        "  --bloom F          glow around lit windows, flames and other things brighter than white (default 0.6, 0 = none)\n"
                        "  --sun-edges M      soft (default: sun shadows widen with the distance from what casts them) or hard\n"
                        "  --light-shadows N  how many of the nearest carried lights and fires cast shadows (default 2, 0 = none)\n"

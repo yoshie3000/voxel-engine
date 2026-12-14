@@ -14,14 +14,13 @@ vec3 aces(vec3 x) {
 void main() {
     vec3 glow = uBloom > 0.0 ? texture(uBloomTex, vUV).rgb * uBloom : vec3(0.0);
     vec3 c = texture(uScene, vUV).rgb * uExposure;
-    c = aces(c);
+    c = aces(c + glow);                             // the glow is light added to the picture before it is fitted to the screen
     if (uSharpen > 0.0) {       // on tone-mapped values, and never beyond the neighbours' range: no halos
         vec3 n0 = aces(texture(uScene, vUV + vec2(uTexel.x, 0.0)).rgb * uExposure), n1 = aces(texture(uScene, vUV - vec2(uTexel.x, 0.0)).rgb * uExposure);
         vec3 n2 = aces(texture(uScene, vUV + vec2(0.0, uTexel.y)).rgb * uExposure), n3 = aces(texture(uScene, vUV - vec2(0.0, uTexel.y)).rgb * uExposure);
         vec3 lo = min(c, min(min(n0, n1), min(n2, n3))), hi = max(c, max(max(n0, n1), max(n2, n3)));
         c = clamp(c + uSharpen * (4.0 * c - n0 - n1 - n2 - n3), lo, hi);
     }
-    c = 1.0 - (1.0 - c) * (1.0 - aces(glow));       // the glow is laid over the picture like light over light: it cannot darken or clip
     c = pow(c, vec3(1.0 / 2.2));
     {   // the gothic grade: less colour, cold shadows under warm lights, a harder curve
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));

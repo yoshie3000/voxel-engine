@@ -137,10 +137,10 @@ void main() {
         }
         gSunDir = uSunDir;
         float toSun = max(dot(rd, uSunDir), 0.0);
-        float air = 1.0 - exp(-tEnd * uFogDensity * 2.5);
+        float air = min(1.0 - exp(-tEnd * uFogDensity * 2.5), 0.25);
         acc /= 6.0;
         // Open air and full shade stay as they are: the light shows only where lit and shaded air lie along the same line of sight.
-        col += uSunColor * (uShafts * air * (acc * (1.0 - acc) * 8.0) * (0.05 + 0.95 * toSun * toSun * toSun * toSun) * (uCloud.w > 0.0 ? cloudShade(ro) : 1.0));
+        col += uSunColor * (uShafts * air * (acc * (1.0 - acc) * 2.0) * (0.05 + 0.95 * toSun * toSun * toSun * toSun) * (uCloud.w > 0.0 ? cloudShade(ro) : 1.0));
     }
     if (uDebug == 1) {
         float s = float(h.steps) / 128.0;
