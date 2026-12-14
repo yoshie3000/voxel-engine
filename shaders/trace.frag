@@ -10,6 +10,7 @@ uniform mat4 uInvViewProj;
 uniform mat4 uViewProj;
 uniform vec3 uFogColor;
 uniform float uFogDensity;   // per voxel
+uniform float uShafts;       // 0: the air is lit evenly. Else: how strongly sunlit air shows against shaded air
 uniform int uDebug;
 uniform int uSeaMat;
 uniform vec4 uCut;           // voxels: a fight seen from above looks through whatever stands higher than y within w of (x, z); w = 0: off
@@ -120,6 +121,26 @@ void main() {
         if (uDebug == 3) { float sky; vec3 bl = sampleLightVolume(p + n * 9.0, sky); col = bl + vec3(sky) * 0.3; }
     } else {
         col = skyColor(rd);
+    }
+    if (uShafts > 0.0 && uSunMapOn != 0 && (uVariant & 512) == 0) {
+        // Light in the air: six looks at the sun map along the first 60 m of the view ray tell how much of that air
+        // the sun reaches. Where they fall along the ray changes every frame; the temporal pass evens that out.
+        float tEnd = min(hit ? h.t : 2400.0, 2400.0);
+        float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uTime * 37.0);
+        vec2 isz = 1.0 / vec2(textureSize(uSunMap, 0));
+        float acc = 0.0;
+        for (int i = 0; i < 6; ++i) {
+            vec3 q = ro + rd * (tEnd * (float(i) + j) / 6.0);
+            vec2 tc = (vec2(dot(q, uSunMapU), dot(q, uSunMapV)) - uSunMapParams.xy) * uSunMapParams.w;
+            vec2 off = abs(tc - uSunWindow.xy);
+            if (max(off.x, off.y) < uSunWindow.z) acc += step(uSunMapParams.z - dot(q, uSunDir) - 1.5, texture(uSunMap, tc * isz).r);
+        }
+        gSunDir = uSunDir;
+        float toSun = max(dot(rd, uSunDir), 0.0);
+        float air = 1.0 - exp(-tEnd * uFogDensity * 2.5);
+        acc /= 6.0;
+        // Open air and full shade stay as they are: the light shows only where lit and shaded air lie along the same line of sight.
+        col += uSunColor * (uShafts * air * (acc * (1.0 - acc) * 8.0) * (0.05 + 0.95 * toSun * toSun * toSun * toSun) * (uCloud.w > 0.0 ? cloudShade(ro) : 1.0));
     }
     if (uDebug == 1) {
         float s = float(h.steps) / 128.0;

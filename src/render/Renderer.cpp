@@ -641,6 +641,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform3fv(U(prog, "uFogColor"), 1, value_ptr(p.fogColor));
     glUniform1f(U(prog, "uMood"), p.mood);
     glUniform1f(U(prog, "uFogDensity"), p.fogDensity / VOXELS_PER_METER);
+    glUniform1f(U(prog, "uShafts"), taaActive ? shafts : 0.f);     // the looks are scattered by lot, which only the temporal pass evens out
     glUniformMatrix4fv(U(prog, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
 }
 
