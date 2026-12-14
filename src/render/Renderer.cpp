@@ -623,7 +623,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uShadowLights"), lightShadows);
     if (nl) { glUniform4fv(U(prog, "uLightPos"), nl, value_ptr(lp[0])); glUniform4fv(U(prog, "uLightCol"), nl, value_ptr(lc[0])); }
     vec4 oc[16];
-    int no = std::min((int)p.occluders.size(), 16);
+    int no = std::min((int)p.occluders.size(), std::min(figureShadows, 16));
     vec3 ot[16];
     for (int i = 0; i < no; ++i) {
         oc[i] = p.occluders[i] * VOXELS_PER_METER;
