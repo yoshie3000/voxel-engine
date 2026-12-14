@@ -73,6 +73,8 @@ int main(int argc, char** argv) {
     printf("OpenGL %s on %s\n", glGetString(GL_VERSION), glGetString(GL_RENDERER));
 
     Renderer renderer;
+    renderer.swayClasses = opt.sway; renderer.rainDrops = opt.rainDrops;
+    VoxelWorld::swayClasses = opt.sway;
     if (!renderer.init(opt.renderW, opt.renderH, findShaderDir(argv[0]))) { fprintf(stderr, "Renderer init failed\n"); return 1; }
 
     // ---- world: open the cached one or generate it ----

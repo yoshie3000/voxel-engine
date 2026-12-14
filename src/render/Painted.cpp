@@ -1145,6 +1145,11 @@ void PaintedWorld::setLook(GLuint prog, const FrameParams& p, const mat4& viewPr
     glUniform3fv(U(prog, "uCloudColor"), 1, value_ptr(p.cloudColor));
     glUniform1f(U(prog, "uStars"), p.stars);
     glUniform4fv(U(prog, "uMist"), 1, value_ptr(mist));
+    glUniform1i(U(prog, "uCloudTex"), 12);          // the renderer's cloud layer, bound by the caller
+    glUniform4f(U(prog, "uCloud"), p.cloudDrift.x, p.cloudDrift.y, cloudLevel(p.cloudCover), p.cloudShade);
+    glUniform4f(U(prog, "uWeather"), p.rain, p.wet, p.flash, 0.f);
+    glUniform4f(U(prog, "uBolt"), p.boltDir.x, p.boltShape, p.boltDir.y, p.bolt);
+    glUniform4f(U(prog, "uWind"), p.windDir.x, p.windDir.y, p.wind, p.windPhase);
     glUniform1i(U(prog, "uNumLights"), nl);
     if (nl) { glUniform4fv(U(prog, "uLightPos"), nl, value_ptr(lp[0])); glUniform4fv(U(prog, "uLightCol"), nl, value_ptr(lc[0])); }
 }

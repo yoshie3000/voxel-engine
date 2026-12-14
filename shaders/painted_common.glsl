@@ -15,6 +15,18 @@ uniform vec3 uLightMin, uLightMax, uLightDim;
 uniform float uLightDeep;
 uniform vec3 uOrbDir, uOrbColor, uCloudColor;
 uniform float uStars;
+// Weather: the cloud layer (its shadow lies on the land), rain's wetness, lightning; see shaders/common.glsl.
+uniform sampler2D uCloudTex;
+uniform vec4 uCloud;                 // xy: drift, z: noise level where cloud begins, w: share of the sun a cloud takes
+uniform vec4 uWeather;               // x: rain, y: wetness, z: flash
+uniform vec4 uBolt;                  // xz: bearing, y: shape, w: brightness
+float cloudShade(vec3 p) {
+    if (uCloud.w <= 0.0) return 1.0;
+    vec2 q = p.xz + uSunDir.xz * (400.0 / max(uSunDir.y, 0.2));
+    float n = textureLod(uCloudTex, (q * 0.0055 + uCloud.xy) * 0.125, 0.0).r;
+    return 1.0 - uCloud.w * smoothstep(uCloud.z, uCloud.z + 0.26, n);
+}
+float wetDark(float sky) { return 1.0 - uWeather.y * 0.38 * smoothstep(0.35, 0.8, sky); }
 uniform vec4 uMist;                  // x: height of the ground mist's top (m), y: 1 / its thickness, z: how much thicker than the air above
 
 float sunShadow1(vec3 p) {

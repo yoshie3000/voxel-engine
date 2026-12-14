@@ -159,6 +159,7 @@ and `F4` cycles to a traversal-cost heat map.
 | G | Forage for a ration, once a day |
 | Tab | Free camera (W A S D, Q/E down/up, Shift fast) |
 | [ and ] | Turn the clock back and forward |
+| K | Hold the next kind of weather: clear, fair, overcast, rain, storm, then as it comes again (see docs/WEATHER.md) |
 | F1 / F3 | Help / engine statistics |
 | F4 | Debug view: traversal steps, normals, light volume |
 | F5 / F6 | Sun shadow mode (map, map plus rays, rays, off) / ambient occlusion (fast, full, off) |

@@ -7,7 +7,7 @@ uniform usamplerBuffer uBricks0;
 uniform usamplerBuffer uBricks1;
 uniform usamplerBuffer uBricks2;
 uniform usamplerBuffer uBricks3;
-uniform usamplerBuffer uMasks;    // one RG texel per brick: 4x4x4 mask of 2-voxel cells
+uniform usamplerBuffer uMasks;    // one RGBA texel per brick: rg = 4x4x4 mask of 2-voxel cells, ba = the cells foliage may be blown into (0: no foliage)
 uniform uint uFineStart;          // bricks [uFineStart, uFineStart + uFineCount) have a fine brick, in that order
 uniform uint uFineCount;
 uniform usamplerBuffer uFine;     // fine bricks: 16x16x16 occupancy bits of half-size voxels, 32 texels each
@@ -57,6 +57,18 @@ uniform vec3 uLightMin;          // the light volume is a window too: first and 
 uniform vec3 uLightMax;
 uniform vec3 uLightDim;          // its size in cells (it is addressed modulo this),
 uniform float uLightDeep;        // and the height (cells) below which land outside the window is dark instead of open to the sky
+// Weather (src/game/Weather.h). Clouds are one layer: the sky shows it and the ground lies in its shadow.
+uniform sampler2D uCloudTex;     // tiling cloud noise
+uniform vec4 uCloud;             // xy: how far the layer has drifted (cloud uv), z: noise level where cloud begins, w: share of the sun a cloud takes
+uniform vec4 uWeather;           // x: rain 0-1, y: how wet the land is 0-1, z: lightning flash, w: unused
+uniform vec4 uBolt;              // xz: bearing of a lightning bolt (unit), y: its shape, w: brightness (0: none)
+// Wind: grass and leaves near the camera are drawn a voxel or two downwind as the gusts pass. xy: direction,
+// z: strength in voxels at the height of a gust, w: phase of the gust waves. uSwayFar: how far (voxels) rays look for it.
+uniform vec4 uWind;
+uniform float uSwayFar;
+uniform uint uSwayBits[8];       // materials the wind moves, one bit each
+uniform uint uLeafBits[8];       // of those, the hanging ones (leaves); the rest are rooted (grass)
+ivec3 gSwayOff = ivec3(0);       // the last primary hit was on foliage drawn this far from where it grows
 int gShadowPath = 0;
 vec3 gSunDir = vec3(0.0, 1.0, 0.0);   // the light direction this pixel is lit from, see pickSun
 bool gSunB = false;
@@ -149,6 +161,36 @@ vec3 exitNormal(vec3 tm, vec3 sgn, out float te) {
     te = tm.z; return vec3(0.0, 0.0, -sgn.z);
 }
 
+float hash31(ivec3 p);
+bool cellSet(uvec2 mask, ivec3 c) { int bit = c.x + c.y * 4 + c.z * 16; return (((bit < 32) ? (mask.x >> uint(bit)) : (mask.y >> uint(bit - 32))) & 1u) != 0u; }
+bool swayMat(uint m) { return ((uSwayBits[m >> 5] >> (m & 31u)) & 1u) != 0u; }
+bool leafMat(uint m) { return ((uLeafBits[m >> 5] >> (m & 31u)) & 1u) != 0u; }
+// A voxel next to the one a ray is at: nearly always in the same brick, bv, whose first voxel is bmin.
+uint voxelNear(ivec3 v, uint bv, ivec3 bmin) {
+    ivec3 l = v - bmin;
+    if (any(lessThan(l, ivec3(0))) || any(greaterThan(l, ivec3(7)))) return voxelAt(v);
+    int i = l.x + l.y * 8 + l.z * 64;
+    return (brickWord(bv, i >> 2) >> uint((i & 3) * 8)) & 255u;
+}
+// Does the foliage voxel m at v give way to the wind? Leaves do. Grass does above its lowest voxel: that one
+// is the root the blade bends from (the ground it stands in is soil, which never moves).
+bool blownVoxel(uint m, ivec3 v, uint bv, ivec3 bmin) {
+    if (!swayMat(m)) return false;
+    if (leafMat(m)) return true;
+    return swayMat(voxelNear(v - ivec3(0, 1, 0), bv, bmin));
+}
+// How far (whole voxels) the foliage of brick b stands downwind at this moment. Gusts cross the land as waves;
+// every clump of bricks answers a little out of step with its neighbours.
+ivec3 windOffset(ivec3 b) {
+    // no hash and no sine: a ray that skims a meadow or crosses a crown asks this for every brick it enters
+    ivec3 c = b >> 1;                  // clumps of 40 cm keep step, so little is lost where a brick ends
+    float ph = dot(vec2(b.xz), uWind.xy) * 0.0525 + float(b.y) * 0.033 + float((c.x * 5 + c.y * 3 + c.z * 7) & 7) * 0.036 - uWind.w * 0.15915;
+    float w = abs(fract(ph) * 2.0 - 1.0);
+    float g = w * w * (3.3 - 2.2 * w);
+    vec2 o = uWind.xy * min(uWind.z * (0.22 + 0.78 * g), 2.0);
+    return ivec3(int(floor(o.x + 0.5)), 0, int(floor(o.y + 0.5)));
+}
+
 // One ray through the three-level grid: coarse cells (64 voxels), bricks (8), voxels.
 // ro in voxel units. Returns true on hit.
 bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit h) {
@@ -218,9 +260,29 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         // Inside the brick: DDA over the 4x4x4 mask of 2-voxel cells, descending to
         // voxels only where the mask is set. Shadow rays (anyHit) stop at the mask level.
         ivec3 bmin = b << 3;
-        uvec2 mk = texelFetch(uMasks, int(bv)).rg;
+        uvec4 mk = texelFetch(uMasks, int(bv));
         uint fineIdx = bv - uFineStart;
         uint mlo = mk.x, mhi = mk.y;
+        // Foliage in the wind: the brick's grass and leaves are drawn soff voxels from where they grow, so the
+        // cells they may have been blown into are walked too.
+        ivec3 soff = ivec3(0);
+        bool blown = false;
+#ifndef NO_SWAY
+        if ((mk.z | mk.w) != 0u && t < uSwayFar && !anyHit) {
+            soff = windOffset(b);
+            blown = soff.x != 0 || soff.z != 0;
+            if (blown) {
+                // The cells its foliage can stand in now: the brick's occupied cells carried one cell downwind
+                // (an offset of one or two voxels never carries further), kept to cells near foliage (mk.zw).
+                uint xl = mlo, xh = mhi;
+                if (soff.x > 0) { xl |= (mlo << 1) & 0xEEEEEEEEu; xh |= (mhi << 1) & 0xEEEEEEEEu; }
+                else if (soff.x < 0) { xl |= (mlo >> 1) & 0x77777777u; xh |= (mhi >> 1) & 0x77777777u; }
+                if (soff.z > 0) { uint nh = (xh << 16) | (xl >> 16); xl |= xl << 16; xh |= nh; }
+                else if (soff.z < 0) { uint nl = (xl >> 16) | (xh << 16); xh |= xh >> 16; xl |= nl; }
+                mlo |= xl & mk.z; mhi |= xh & mk.w;
+            }
+        }
+#endif
         ivec3 cell = (v - bmin) >> 1;
         vec3 tNextC = (vec3(bmin + cell * 2) + stp * 2.0 - ro) * inv;
         vec3 tDeltaC = tDelta * 2.0;
@@ -281,8 +343,24 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                 for (int j = 0; j < 4; ++j) {
                     ivec3 l = vv - bmin;
                     int idx = l.x + l.y * 8 + l.z * 64;
+#ifndef NO_SWAY
+                    if (blown) {
+                        // What does not move is where it always is; what moves is seen where the wind has put it.
+                        // The brick's own mask (mk.xy) says where there is anything to read at all.
+                        uint m = cellSet(mk.xy, l >> 1) ? (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u : 0u;
+                        if (m != 0u && !blownVoxel(m, vv, bv, bmin)) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
+                        ivec3 sv = vv - soff, sl = sv - bmin;
+                        uint ms = 0u;
+                        if (any(lessThan(sl, ivec3(0))) || any(greaterThan(sl, ivec3(7)))) ms = voxelAt(sv);
+                        else if (cellSet(mk.xy, sl >> 1)) { int si = sl.x + sl.y * 8 + sl.z * 64; ms = (brickWord(bv, si >> 2) >> uint((si & 3) * 8)) & 255u; }
+                        if (ms != 0u && blownVoxel(ms, sv, bv, bmin)) { h.t = tq; h.n = nq; h.mat = ms; h.voxel = sv; gSwayOff = soff; return true; }
+                    } else {
+#endif
                     uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
                     if (m != 0u) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
+#ifndef NO_SWAY
+                    }
+#endif
                     if (tNext.x < tNext.y && tNext.x < tNext.z) { vv.x += istep.x; tq = tNext.x; tNext.x += tDelta.x; nq = vec3(-sgn.x, 0.0, 0.0); }
                     else if (tNext.y < tNext.z) { vv.y += istep.y; tq = tNext.y; tNext.y += tDelta.y; nq = vec3(0.0, -sgn.y, 0.0); }
                     else { vv.z += istep.z; tq = tNext.z; tNext.z += tDelta.z; nq = vec3(0.0, 0.0, -sgn.z); }
@@ -398,12 +476,25 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
 #endif
 }
 
+// The cloud layer hangs 400 m up; a cloud uv is 2.2 / 400 m. The sky looks at it from below and the ground lies
+// in its shadow, so a shadow on the land is the shadow of a cloud that can be seen.
+float cloudAt(vec2 uv) {
+    float n = textureLod(uCloudTex, uv * 0.125, 0.0).r;
+    return smoothstep(uCloud.z, uCloud.z + 0.26, n);
+}
+float cloudShade(vec3 pVox) {
+    vec2 q = pVox.xz * 0.025 + gSunDir.xz * (400.0 / max(gSunDir.y, 0.2));
+    return 1.0 - uCloud.w * cloudAt(q * 0.0055 + uCloud.xy);
+}
+
 vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     float sky;
     pickSun();
     vec3 block = sampleLightVolume(pVox + n * 9.0, sky);
     float ndl = max(dot(n, gSunDir), 0.0);
     float vis = sunVisibility(pVox, n, sky);
+    if (vis > 0.0 && uCloud.w > 0.0) vis *= cloudShade(pVox);
+    albedo *= 1.0 - uWeather.y * 0.38 * smoothstep(0.35, 0.8, sky);       // rain darkens what it reaches
     vec3 amb = mix(uHorizonColor, uSkyColor, n.y * 0.5 + 0.5) * sky;
     vec3 bounce = uSunColor * vec3(0.05, 0.06, 0.03) * sky * (0.6 - 0.4 * n.y);
     vec3 light = uSunColor * ndl * vis + (amb + bounce + block) * ao;
@@ -448,12 +539,23 @@ vec3 skyColor(vec3 rd) {
     float disc = pow(s, 700.0) * 5.0;
     if (uStars > 0.5) disc = smoothstep(0.99955, 0.9997, s) * 9.0;      // the moon: a sharp small disc
     if (rd.y > 0.02) {
-        vec2 uv = rd.xz / (rd.y + 0.12) * 1.3 + uTime * 0.004;
-        float n = vnoise(uv) * 0.55 + vnoise(uv * 2.3 + 3.1) * 0.3 + vnoise(uv * 5.1 + 9.7) * 0.15;
-        float cov = smoothstep(0.52, 0.78, n) * smoothstep(0.02, 0.2, rd.y);
-        vec3 cloud = mix(vec3(0.62, 0.68, 0.78), vec3(1.25, 1.2, 1.12), smoothstep(0.5, 0.95, n + s * 0.15)) * uCloudColor;
+        vec2 uv = rd.xz / (rd.y + 0.12) * 2.2 + uCamPos.xz * (0.025 * 0.0055) + uCloud.xy;
+        float n = textureLod(uCloudTex, uv * 0.125, 0.0).r;
+        float cov = smoothstep(uCloud.z, uCloud.z + 0.26, n) * smoothstep(0.02, 0.2, rd.y);
+        // thick cloud is dark underneath; the thin edges stay bright, more so toward the sun
+        float body = smoothstep(uCloud.z + 0.10, uCloud.z + 0.75, n);
+        vec3 cloud = mix(vec3(1.25, 1.2, 1.12), vec3(0.62, 0.68, 0.78), body * (1.0 - 0.5 * pow(s, 6.0))) * uCloudColor;
         c = mix(c, cloud, cov * 0.9);
         disc *= 1.0 - cov * 0.9;
+    }
+    if (uBolt.w > 0.0 && rd.y > -0.02 && rd.y < 0.44) {       // lightning: a jagged line from the cloud base to the ground
+        vec2 hd = normalize(rd.xz + vec2(1e-5));
+        if (dot(hd, uBolt.xz) > 0.6) {
+            float k = rd.y * 30.0 + uBolt.y;
+            float path = ((vnoise(vec2(k, uBolt.y)) - 0.5) * 0.11 + (vnoise(vec2(k * 3.7, uBolt.y + 3.0)) - 0.5) * 0.035) * (0.25 + rd.y * 3.0);
+            float d = abs(hd.x * uBolt.z - hd.y * uBolt.x - path);
+            c += vec3(2.6, 2.8, 3.6) * uBolt.w * (smoothstep(0.0032, 0.0008, d) * 7.0 + 0.004 / (d + 0.012)) * smoothstep(0.44, 0.36, rd.y);
+        }
     }
     c += uOrbColor * disc;
     return c;

@@ -15,7 +15,8 @@ void main() {
     vec3 alb = vCol * lin(t.rgb) * (0.85 + 0.5 * (b.r - 0.5));
     float sky;
     vec3 block = lightVolume(p, sky);
-    float sh = sunShadow(p + n * 0.05, 2.5) * sunGate(sky);
+    float sh = sunShadow(p + n * 0.05, 2.5) * sunGate(sky) * cloudShade(p);
+    alb *= wetDark(sky);
     float lit = smoothstep(-0.6, 0.5, dot(n, uSunDir)) * sh;
     // paint the light in two tones, the edge between them broken by the strokes
     lit = mix(lit, smoothstep(0.30, 0.60, lit + (b.g - 0.5) * 0.30), 0.5);

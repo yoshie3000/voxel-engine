@@ -42,6 +42,9 @@ struct Options {
     float farRadius = 170.f;                   // meters around the camera drawn in 20 cm blocks; beyond, in 1.6 m blocks
     int poolPages = 420;                       // thousands of pages held in memory (and on the GPU)
     int look = 1;                              // --look gothic (default) or classic: the colours and the mood, not the buildings
+    std::string weather;                       // --weather: empty = the default for the kind of run
+    int sway = 3; float swayRange = 14.f;      // --sway: what the wind moves in the ray tracer (bit 0 grass, bit 1 leaves), --sway-range
+    bool cloudShadows = true; int rainDrops = 9000;
     float startHour = -1, dayMinutes = -1;     // --time, --day-minutes (below zero: the default for the kind of run)
 
     bool parse(int argc, char** argv) {
@@ -95,6 +98,12 @@ struct Options {
             else if (a == "--look") { std::string l = next(); look = l == "classic" ? 0 : 1; }
             else if (a == "--time") startHour = (float)atof(next());
             else if (a == "--day-minutes") dayMinutes = (float)atof(next());
+            else if (a == "--weather") weather = next();
+            else if (a == "--no-sway") sway = 0;
+            else if (a == "--sway") { std::string m = next(); sway = m == "off" ? 0 : m == "leaves" ? 2 : m == "grass" ? 1 : 3; }
+            else if (a == "--sway-range") swayRange = (float)atof(next());
+            else if (a == "--no-cloud-shadows") cloudShadows = false;
+            else if (a == "--rain-drops") rainDrops = atoi(next());
             else {
                 printf("Voxel engine demo\n"
                        "  --res WxH          internal ray tracing resolution (default 2560x1440)\n"
@@ -128,6 +137,11 @@ struct Options {
                        "  --time H           the hour of the day the run starts at, 0 to 24 (default 8; benchmarks and screenshots: 12)\n"
                        "  --day-minutes M    minutes of real time a day and its night last (default 24; 0 stops the clock, as benchmarks\n"
                        "                     and screenshots do unless told otherwise)\n"
+                       "  --weather KIND     auto (the weather changes by itself: the default in play), or clear, fair, overcast, rain,\n"
+                       "                     storm to hold one (benchmarks and screenshots hold fair unless told otherwise)\n"
+                       "  --sway WHAT        what the wind moves in the ray tracer: all (default), leaves, grass, off (--no-sway)\n"
+                       "  --sway-range M     meters from the camera within which it does (default 14)\n"
+                       "  --no-cloud-shadows clouds do not shade the land; --rain-drops N: streaks in the heaviest rain (default 9000)\n"
                        "  --fly              start in free camera mode\n"
                        "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"
                        "  --screenshot f.png [--frame N]   render N frames, save a PNG and exit\n"
