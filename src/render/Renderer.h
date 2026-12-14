@@ -19,6 +19,8 @@
 struct DynLight { glm::vec3 pos; float radius; glm::vec3 color; float soft = 1.f; };   // meters
 struct ParticleInst { glm::vec4 posSize; glm::vec4 color; };
 
+float cloudLevel(float cover);     // the level of the cloud noise at which cloud begins, for a share of sky covered
+
 struct FrameParams {
     glm::mat4 view{1}, proj{1};
     glm::vec3 camPos{0};
@@ -32,6 +34,7 @@ struct FrameParams {
     float seaY = 0;                // meters: beyond the grid the sea goes on to the horizon at this height (0 = none)
     float exposure = 1.0f;
     float damage = 0.0f;
+    float mood = 0.0f;           // 1 = the gothic colour grade in the post pass
     float time = 0;
     int aoMode = 1;                    // 0 off, 1 edge neighbours (4 lookups), 2 edges and corners (8 lookups)
     int shadowMode = 1;                // 0 off, 1 sun shadow map, 2 map with traced edges, 3 fully traced
@@ -45,6 +48,14 @@ struct FrameParams {
     glm::vec3 orbColor{2.8f, 2.5f, 2.1f};
     glm::vec3 cloudColor{1.0f};        // clouds are tinted by the hour
     float stars = 0;                   // 0 by day, 1 in the dead of night
+    // Weather (game/Weather.h). The defaults are the scattered clouds and the still air of the earlier versions.
+    float cloudCover = 0.37f;          // share of the sky that is cloud
+    glm::vec2 cloudDrift{0};           // how far the cloud layer has travelled (cloud uv)
+    float cloudShade = 0;              // share of the sun a cloud takes from the land under it (0: no cloud shadows)
+    float rain = 0, wet = 0;           // rain falling 0-1; how wet the land is 0-1
+    float flash = 0, bolt = 0, boltShape = 0; glm::vec2 boltDir{1, 0};      // lightning
+    glm::vec2 windDir{1, 0}; float windSway = 0, windPhase = 0, wind = 0;   // sway: voxels at the height of a gust (0: off)
+    float swayFar = 14.f;              // meters from the camera within which the ray tracer moves grass and leaves
     glm::ivec3 lightMin{0}, lightMax{0}; float lightDeep = 0;   // cells of the light volume window that hold data; see Lighting.h
     int debugMode = 0;
     int variant = 0;
@@ -75,6 +86,8 @@ public:
     int meshCount() const { return (int)meshes.size(); }
     void setLod(int mesh, int coarse) { if (mesh >= 0 && mesh < (int)meshes.size()) meshes[mesh].lod = coarse; }
     void warmMesh(int mesh);       // draws it as a point: makes the driver ready its buffers before the first real draw
+    int rainDrops = 9000;              // streaks in the heaviest rain
+    int swayClasses = 3;               // foliage the wind moves in the ray tracer: bit 0 grass, bit 1 leaves; 0 leaves the code out of the shader
     bool skipWorldUploads = false;     // the painted renderer does not trace: the voxel buffers stay off the GPU
     PaintedWorld* painted = nullptr;   // set: the land is drawn as painted meshes instead of traced (see Painted.h)
     bool drawCoarse = false;       // draw meshes that have a coarse version with it (set per creature, by distance)
@@ -84,6 +97,7 @@ public:
     void drawMeshDepth(int mesh, const glm::mat4& model);   // depth only; follow with drawMesh
     void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
     void drawParticles(const std::vector<ParticleInst>& parts);
+    void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
     void endFrame(int fbW, int fbH);                               // post + start HUD
 
     void hudRect(float x, float y, float w, float h, glm::vec4 color);
@@ -108,7 +122,7 @@ private:
     void createBrickBuffers(const VoxelWorld& world, size_t brickCapacity);
     std::string shaderDir;
     GLuint progTrace = 0, progEntity = 0, progParticle = 0, progPost = 0, progHud = 0;
-    GLuint progDepth = 0;
+    GLuint progDepth = 0, progRain = 0, cloudTex = 0;
     GLuint fbo = 0, colorTex = 0, depthTex = 0;
     GLuint vaoEmpty = 0;
     GLuint coarseBuf = 0, coarseTex = 0, pageBuf = 0, pageTex = 0;

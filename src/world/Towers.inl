@@ -54,7 +54,7 @@ void buildTowers(WorldInfo& info, uint32_t seed) {
             if (mage) {
                 k.cyl(CS_MAGE, 0, 0, -2.5f, 0, R, H + 2.8f);
                 k.cyl(CS_MAGE, 0, 0, (F - 1) * FH - 0.6f, 0, R + 0.7f, FH + 0.9f);              // the top room stands out over the shaft
-                addPrim(P_ROOF, k.W(0, H + 0.3f, 0), vec3(0), (R + 1.5f) * VPM, 7.2f * VPM, Mat::RoofTile, 0, rng.next());
+                addPrim(P_ROOF, k.W(0, H + 0.3f, 0), vec3(0), (R + 1.1f) * VPM, 9.6f * VPM, Mat::Slate, 2, rng.next());
             } else {
                 addPrim(P_TOWER, k.W(0, -2.5f, 0), vec3(48, 12, 0), R * VPM, (H + 2.5f) * VPM, 0, 0, rng.next());
             }

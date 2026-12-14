@@ -41,8 +41,12 @@ Two kinds of country lie in large stretches of their own:
   it leaf mould, moss, ferns everywhere, fallen trunks and mossy boulders, with hardly a blade of grass.
 Six things are in every land, placed by the generator where they fit:
 
-* **The town:** a walled town with a gatehouse, a market square, an inn, a chapel, a smithy and cottages. The
-  hero starts here, and nothing hostile comes inside the walls.
+* **The town:** a walled town in the manner of old German towns: timber-framed houses with their gables to the
+  street and upper storeys that jut out, steep slate roofs, an inn, a church with lancet windows and a spire, a
+  smithy, a market square with a pillory, slate hats on the wall towers and a gibbet outside the gate. The hero
+  starts here, and nothing hostile comes inside the walls. The whole world is drawn in a gothic mood (muted
+  colours, cold light, mist); `--look classic` gives the bright colours of the earlier versions. See
+  docs/GOTHIC.md.
 
 * **The castle:** curtain wall, corner towers, gatehouse, a keep with a furnished hall, a yard with a well, market
   stall and stable. It stands in a moat fed by a river whose water visibly flows; a road with lamp posts leads over a
@@ -155,6 +159,7 @@ and `F4` cycles to a traversal-cost heat map.
 | G | Forage for a ration, once a day |
 | Tab | Free camera (W A S D, Q/E down/up, Shift fast) |
 | [ and ] | Turn the clock back and forward |
+| K | Hold the next kind of weather: clear, fair, overcast, rain, storm, then as it comes again (see docs/WEATHER.md) |
 | F1 / F3 | Help / engine statistics |
 | F4 | Debug view: traversal steps, normals, light volume |
 | F5 / F6 | Sun shadow mode (map, map plus rays, rays, off) / ambient occlusion (fast, full, off) |

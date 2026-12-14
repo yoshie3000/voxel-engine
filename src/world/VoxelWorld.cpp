@@ -179,17 +179,25 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
     }
 }
 
+int VoxelWorld::swayClasses = 3;
+
 void VoxelWorld::updateBrickMask(uint32_t b) {
+    static const struct SwayTable { uint8_t v[256]; SwayTable() { for (int i = 0; i < 256; ++i) { int c = matSway((uint8_t)i); v[i] = (uint8_t)(c && ((swayClasses >> (c - 1)) & 1)); } } } sway;
     const uint8_t* p = &bricks[(size_t)b * 512];
-    uint32_t lo = 0, hi = 0;
+    uint64_t occ = 0, blown = 0;
     for (int i = 0; i < 512; ++i) {
         if (!p[i]) continue;
-        int x = i & 7, y = (i >> 3) & 7, z = i >> 6;
-        int bit = (x >> 1) + (y >> 1) * 4 + (z >> 1) * 16;
-        if (bit < 32) lo |= 1u << bit; else hi |= 1u << (bit - 32);
+        int x = (i & 7) >> 1, y = ((i >> 3) & 7) >> 1, z = i >> 7;
+        occ |= 1ull << (x + y * 4 + z * 16);
+        if (!sway.v[p[i]]) continue;
+        for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {
+            int nx = x + dx, nz = z + dz;
+            if (nx >= 0 && nx < 4 && nz >= 0 && nz < 4) blown |= 1ull << (nx + y * 4 + nz * 16);
+        }
     }
     uint32_t* mk = &masks[(size_t)b * MASK_WORDS];
-    mk[0] = lo; mk[1] = hi;
+    mk[0] = (uint32_t)occ; mk[1] = (uint32_t)(occ >> 32);
+    mk[2] = (uint32_t)blown; mk[3] = (uint32_t)(blown >> 32);
 }
 
 int VoxelWorld::brickSolidCount(int bx, int by, int bz) const {

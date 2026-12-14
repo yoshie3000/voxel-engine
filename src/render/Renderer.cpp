@@ -53,7 +53,7 @@ static GLuint compileStage(GLenum type, const std::string& src, const char* name
 }
 
 GLuint Renderer::compile(const std::string& vsName, const std::string& fsName, bool withCommon, bool noWorld) {
-    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "") + (noWorld ? "#define NO_WORLD\n" : "") + (getenv("VX_NOFINE") ? "#define NO_FINE\n" : "");
+    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "") + (noWorld ? "#define NO_WORLD\n" : "") + (getenv("VX_NOFINE") ? "#define NO_FINE\n" : "") + (swayClasses ? "" : "#define NO_SWAY\n");
     std::string common = withCommon ? readFile(shaderDir + "/common.glsl") : "";
     std::string vs = header + readFile(shaderDir + "/" + vsName);
     std::string fs = header + common + "\n#line 1\n" + readFile(shaderDir + "/" + fsName);
@@ -76,6 +76,8 @@ GLuint Renderer::compile(const std::string& vsName, const std::string& fsName, b
 
 static GLint U(GLuint p, const char* n) { return glGetUniformLocation(p, n); }
 
+float cloudLevel(float cover) { return 0.86f - 1.02f * cover; }
+
 bool Renderer::init(int w, int h, const std::string& dir) {
     shaderDir = dir;
     gpuName = (const char*)glGetString(GL_RENDERER);
@@ -90,6 +92,40 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     progDepth = compile("entity.vert", "depth.frag", false);
     progParticle = compile("particle.vert", "particle.frag", true, true);
     progPost = compile("fullscreen.vert", "post.frag", false);
+    progRain = compile("rain.vert", "rain.frag", false);
+    {   // The cloud layer: four octaves of value noise that tile, stretched to the full range. The sky and the
+        // cloud shadows on the land read the same texture, so a shadow belongs to a cloud that can be seen.
+        const int N = 256;
+        std::vector<float> f((size_t)N * N, 0.f);
+        auto lat = [](int x, int y, int period, uint32_t salt) {
+            uint32_t h = (uint32_t)((x % period + period) % period) * 0x8da6b343u ^ (uint32_t)((y % period + period) % period) * 0xd8163841u ^ salt * 0xcb1ab31fu;
+            h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+            return (float)(h & 0xFFFFu) / 65535.f;
+        };
+        const int per[4] = { 8, 16, 32, 64 }; const float wgt[4] = { 0.52f, 0.27f, 0.14f, 0.07f };
+        float lo = 1e9f, hi = -1e9f;
+        for (int y = 0; y < N; ++y) for (int x = 0; x < N; ++x) {
+            float v = 0;
+            for (int o = 0; o < 4; ++o) {
+                float fx = (float)x * per[o] / N, fy = (float)y * per[o] / N;
+                int ix = (int)fx, iy = (int)fy;
+                float tx = fx - ix, ty = fy - iy;
+                tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+                float a = lat(ix, iy, per[o], o), b = lat(ix + 1, iy, per[o], o), c = lat(ix, iy + 1, per[o], o), d = lat(ix + 1, iy + 1, per[o], o);
+                v += wgt[o] * ((a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty);
+            }
+            f[(size_t)y * N + x] = v; lo = std::min(lo, v); hi = std::max(hi, v);
+        }
+        std::vector<uint8_t> px((size_t)N * N);
+        for (size_t i = 0; i < px.size(); ++i) px[i] = (uint8_t)(255.f * (f[i] - lo) / (hi - lo) + 0.5f);
+        glGenTextures(1, &cloudTex);
+        glBindTexture(GL_TEXTURE_2D, cloudTex);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, N, N, 0, GL_RED, GL_UNSIGNED_BYTE, px.data());
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    }
     progHud = compile("hud.vert", "hud.frag", false);
     if (!progTrace || !progEntity || !progParticle || !progPost || !progHud) return false;
 
@@ -217,7 +253,7 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
     if (world.pagesUsed > 1) glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pagesUsed * 512 * 4), world.pages.data());
     createBrickBuffers(world, world.brickCap);
-    makeTbo(maskBuf, maskTex, brickCapacity * 8, nullptr, GL_RG32UI);
+    makeTbo(maskBuf, maskTex, brickCapacity * 16, nullptr, GL_RGBA32UI);
     fineStart = world.fineStart; fineCount = (uint32_t)world.fineCount() - 1;
     makeTbo(fineBuf, fineTex, world.fineBits.size() * 4, nullptr, GL_RGBA32UI);
     gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * (512 + 8) + world.fineBits.size() * 4;
@@ -242,7 +278,7 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
             at += cnt;
         }
         upBuf = maskBuf;
-        put((GLintptr)((size_t)b * 8), (GLsizeiptr)((size_t)n * 8), &world.masks[(size_t)b * 2]);
+        put((GLintptr)((size_t)b * 16), (GLsizeiptr)((size_t)n * 16), &world.masks[(size_t)b * 4]);
         if (b + n > world.fineStart) {
             uint32_t f0 = world.fineOf(std::max(b, world.fineStart)), f1 = world.fineOf(b + n - 1);
             upBuf = fineBuf;
@@ -269,7 +305,7 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
     for (size_t i = 0; i < db.size();) {
         size_t j = i;
         while (j + 1 < db.size() && db[j + 1] - db[j] <= 256) ++j;
-        put((GLintptr)((size_t)db[i] * 8), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 8), &world.masks[(size_t)db[i] * 2]);
+        put((GLintptr)((size_t)db[i] * 16), (GLsizeiptr)((size_t)(db[j] - db[i] + 1) * 16), &world.masks[(size_t)db[i] * 4]);
         i = j + 1;
     }
     if (!world.dirtyFine.empty()) {
@@ -460,6 +496,7 @@ void Renderer::bindWorldTextures() {
     glActiveTexture(GL_TEXTURE9); glBindTexture(GL_TEXTURE_2D, sunTex[cur.sunWhich & 1]);
     glActiveTexture(GL_TEXTURE11); glBindTexture(GL_TEXTURE_2D, sunTex[(cur.sunWhich & 1) ^ (cur.sunFade > 0 ? 1 : 0)]);
     glActiveTexture(GL_TEXTURE10); glBindTexture(GL_TEXTURE_BUFFER, fineTex);
+    glActiveTexture(GL_TEXTURE12); glBindTexture(GL_TEXTURE_2D, cloudTex);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -495,6 +532,20 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform3fv(U(prog, "uCloudColor"), 1, value_ptr(p.cloudColor));
     glUniform3fv(U(prog, "uOrbColor"), 1, value_ptr(p.orbColor));
     glUniform1f(U(prog, "uStars"), p.stars);
+    glUniform1i(U(prog, "uCloudTex"), 12);
+    glUniform4f(U(prog, "uCloud"), p.cloudDrift.x, p.cloudDrift.y, cloudLevel(p.cloudCover), p.cloudShade);
+    glUniform4f(U(prog, "uWeather"), p.rain, p.wet, p.flash, 0.f);
+    glUniform4f(U(prog, "uBolt"), p.boltDir.x, p.boltShape, p.boltDir.y, p.bolt);
+    glUniform4f(U(prog, "uWind"), p.windDir.x, p.windDir.y, p.windSway, p.windPhase);
+    glUniform1f(U(prog, "uSwayFar"), p.windSway > 0 ? p.swayFar * VOXELS_PER_METER : 0.f);
+    {
+        static GLuint any[8], leaf[8]; static bool made = false;
+        if (!made) {
+            made = true;
+            for (int m = 0; m < 256; ++m) { int c = matSway((uint8_t)m); if (c && !((swayClasses >> (c - 1)) & 1)) c = 0; if (c) any[m >> 5] |= 1u << (m & 31); if (c == 2) leaf[m >> 5] |= 1u << (m & 31); }
+        }
+        glUniform1uiv(U(prog, "uSwayBits"), 8, any); glUniform1uiv(U(prog, "uLeafBits"), 8, leaf);
+    }
     glUniform3f(U(prog, "uLightMin"), (float)p.lightMin.x, (float)p.lightMin.y, (float)p.lightMin.z);
     glUniform3f(U(prog, "uLightMax"), (float)p.lightMax.x, (float)p.lightMax.y, (float)p.lightMax.z);
     glUniform3f(U(prog, "uLightDim"), (float)lightDim.x, (float)lightDim.y, (float)lightDim.z);
@@ -530,6 +581,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     vec3 camVox = p.camPos * VOXELS_PER_METER;
     glUniform3fv(U(prog, "uCamPos"), 1, value_ptr(camVox));
     glUniform3fv(U(prog, "uFogColor"), 1, value_ptr(p.fogColor));
+    glUniform1f(U(prog, "uMood"), p.mood);
     glUniform1f(U(prog, "uFogDensity"), p.fogDensity / VOXELS_PER_METER);
     glUniformMatrix4fv(U(prog, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
 }
@@ -625,6 +677,36 @@ void Renderer::drawParticles(const std::vector<ParticleInst>& parts) {
     glDrawArraysInstanced(GL_TRIANGLES, 0, 36, (GLsizei)parts.size());
 }
 
+void Renderer::drawRain() {
+    if (cur.rain <= 0.01f || !progRain) return;
+    glUseProgram(progRain);
+    glUniformMatrix4fv(U(progRain, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
+    glUniform3fv(U(progRain, "uCamPos"), 1, value_ptr(cur.camPos));
+    const float slant = 1.5f + 7.f * cur.wind;
+    glUniform3f(U(progRain, "uFall"), cur.windDir.x * slant, -9.5f, cur.windDir.y * slant);
+    glUniform1f(U(progRain, "uTime"), cur.time);
+    const int drops = (int)(cur.rain * (float)rainDrops);
+    glUniform1f(U(progRain, "uCount"), (float)drops);
+    glUniform1f(U(progRain, "uPixel"), 2.f / (cur.proj[1][1] * (float)renderH));
+    glUniform3fv(U(progRain, "uRainColor"), 1, value_ptr(cur.horizonColor * 1.5f + cur.skyColor * 0.4f + vec3(0.01f)));
+    glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_3D, lightTex);
+    glUniform1i(U(progRain, "uLight"), 6);
+    glUniform3f(U(progRain, "uLightMin"), (float)cur.lightMin.x, (float)cur.lightMin.y, (float)cur.lightMin.z);
+    glUniform3f(U(progRain, "uLightMax"), (float)cur.lightMax.x, (float)cur.lightMax.y, (float)cur.lightMax.z);
+    glUniform3f(U(progRain, "uLightDim"), (float)lightDim.x, (float)lightDim.y, (float)lightDim.z);
+    glUniform1f(U(progRain, "uLightDeep"), cur.lightDeep);
+    glActiveTexture(GL_TEXTURE0);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glBindVertexArray(vaoEmpty);
+    glDrawArrays(GL_TRIANGLES, 0, drops * 6);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glEnable(GL_CULL_FACE);
+}
+
 void Renderer::endFrame(int fbW, int fbH) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, fbW, fbH);
@@ -638,6 +720,7 @@ void Renderer::endFrame(int fbW, int fbH) {
         glUniform1i(U(progPost, "uScene"), 0);
         glUniform1f(U(progPost, "uExposure"), cur.exposure);
         glUniform1f(U(progPost, "uDamage"), cur.damage);
+        glUniform1f(U(progPost, "uMood"), cur.mood);
         glBindVertexArray(vaoEmpty);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }

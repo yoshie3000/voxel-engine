@@ -82,10 +82,12 @@ public:
     // Per coarse cell: 1 = its region is loaded at full detail and may be edited, 2 = edited since it was loaded.
     std::vector<uint8_t> coarseLive;
     std::vector<uint32_t> pageCell;     // coarse cell index of every page
-    // Two uint32 per brick: a 4x4x4 occupancy mask of 2x2x2-voxel cells (bit = x + y*4 + z*16).
+    // Four uint32 per brick. The first two: a 4x4x4 occupancy mask of 2x2x2-voxel cells (bit = x + y*4 + z*16).
     // Rays test it before touching voxel data, which makes sparse bricks (grass, leaves) cheap.
+    // The last two are zero unless the brick holds grass or leaves: then they mark the cells that foliage
+    // may be blown into (its own cells and their neighbours to the sides), see the wind in shaders/common.glsl.
     PoolBuf<uint32_t> masks;
-    static constexpr int MASK_WORDS = 2;
+    static constexpr int MASK_WORDS = 4;
     // Bricks with a fine brick sit together at [fineStart, fineStart + fineCount() - 1), in the order of their fine
     // bricks, so a ray knows from the brick index alone whether to descend (no extra data per brick on the GPU).
     uint32_t fineStart = 0;
@@ -99,6 +101,8 @@ public:
     size_t fineCount() const { return fineBits.size() / FINE_WORDS; }
     bool fineBit(uint32_t f, int x, int y, int z) const { int i = x + y * 16 + z * 256; return (fineBits[(size_t)f * FINE_WORDS + (i >> 5)] >> (i & 31)) & 1u; }
     void updateBrickMask(uint32_t brick);
+    // Which foliage gets cells to be blown into: bit 0 rooted (grass), bit 1 hanging (leaves). Set before a world is loaded.
+    static int swayClasses;
     // Worker threads (lighting, shadows, support analysis) read the arrays while the game edits voxels.
     // The pools never move; edits only need free slots.
     void reserveForEdits() {}

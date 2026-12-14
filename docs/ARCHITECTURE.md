@@ -129,6 +129,8 @@ the sun shadow ray 96. `--debug 1` (or F4) shows the iteration count per pixel.
 * Dynamic lights: up to eight unshadowed point lights (the hero's torch or lantern, a campfire, fireballs, explosions).
 * Character shadows: up to sixteen spheres tested analytically along the sun direction.
 * The sun and the moon move with the clock; the shadow map follows in steps (see `GEAR.md`).
+* Weather: one drifting cloud layer that the sky shows and whose shadow lies on the land, rain, lightning, and wind that
+  moves grass and leaves inside the ray traversal (see `WEATHER.md`).
 * Distance fog, a procedural sky with clouds, stars and a moon by night, eye adaptation between forest and cave, ACES tone mapping.
 
 ## Frame

@@ -66,7 +66,7 @@ static const Paint* paintTable() {
     set({ Dirt, DirtDark, Soil, Litter, Moss, LeafLitter, Mud, Peat }, K_FLOOR, C_SOLID);
     set({ Path, Gravel, Sand, Pebble, Clay, Cobble, CobbleDark }, K_PATH, C_SOLID);
     set({ Bark, BarkDark, Birch, BirchMark }, K_BARK, C_SOLID);
-    for (int i : { Bark, BarkDark, Birch, BirchMark, Wood, WoodRing, Plank, PlankDark, TorchWood }) t[i].wood = true;
+    for (int i : { Bark, BarkDark, Birch, BirchMark, Wood, WoodRing, Plank, PlankDark, TorchWood, Timber, TimberLight }) t[i].wood = true;
     set({ Stone, StoneDark, StoneLight, CaveRock, CaveRockDark, CaveWet, Limestone, LimestoneDark, StandingStone, StandingStoneDark, Basalt, BasaltDark }, K_ROCK, C_SOLID);
     for (int i = Water0; i <= Water7; ++i) { t[i].kind = K_WATER; t[i].cls = C_SOLID; }
     set({ Grass0, Grass1, Grass2, Grass3, GrassDry, FlowerRed, FlowerYellow, FlowerBlue, FlowerWhite, Fern, FernLight, Reed, ReedHead,
@@ -1145,6 +1145,11 @@ void PaintedWorld::setLook(GLuint prog, const FrameParams& p, const mat4& viewPr
     glUniform3fv(U(prog, "uCloudColor"), 1, value_ptr(p.cloudColor));
     glUniform1f(U(prog, "uStars"), p.stars);
     glUniform4fv(U(prog, "uMist"), 1, value_ptr(mist));
+    glUniform1i(U(prog, "uCloudTex"), 12);          // the renderer's cloud layer, bound by the caller
+    glUniform4f(U(prog, "uCloud"), p.cloudDrift.x, p.cloudDrift.y, cloudLevel(p.cloudCover), p.cloudShade);
+    glUniform4f(U(prog, "uWeather"), p.rain, p.wet, p.flash, 0.f);
+    glUniform4f(U(prog, "uBolt"), p.boltDir.x, p.boltShape, p.boltDir.y, p.bolt);
+    glUniform4f(U(prog, "uWind"), p.windDir.x, p.windDir.y, p.wind, p.windPhase);
     glUniform1i(U(prog, "uNumLights"), nl);
     if (nl) { glUniform4fv(U(prog, "uLightPos"), nl, value_ptr(lp[0])); glUniform4fv(U(prog, "uLightCol"), nl, value_ptr(lc[0])); }
 }
@@ -1287,6 +1292,7 @@ void PaintedWorld::post(const FrameParams& p, const mat4& viewProj, GLuint color
     glUniform2f(U(progPost, "uRes"), (float)rw, (float)rh);
     glUniform1f(U(progPost, "uExposure"), p.exposure);
     glUniform1f(U(progPost, "uDamage"), p.damage);
+    glUniform1f(U(progPost, "uMood"), p.mood);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glActiveTexture(GL_TEXTURE0);
 }

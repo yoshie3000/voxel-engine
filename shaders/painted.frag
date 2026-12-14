@@ -25,7 +25,7 @@ void main() {
     if (vKind == 6 || vKind == 7) ndl = ndl * 0.5 + 0.45;      // leaves and grass let light through
     // the shadow edge follows the strokes instead of the geometry
     vec3 sp = p + n * 0.04 + vec3(b.b - 0.5, 0.0, b.g - 0.5) * 0.10;
-    float sh = sunShadow(sp, 2.5);
+    float sh = sunShadow(sp, 2.5) * cloudShade(p);
     float lit = smoothstep(-0.05, 0.40, ndl + (b.b - 0.5) * 0.35) * sh;
     lit = mix(lit, smoothstep(0.30, 0.62, lit), 0.65);
     // the vertex's fourth byte: 0 to 63 is how open the place is, above that how strongly the material glows
@@ -38,6 +38,7 @@ void main() {
     vec3 amb = (mix(uAmbGround, uAmbSky, n.y * 0.5 + 0.5) * sky + block) * ao;
     // lamplight reaches as far as the strokes carry it: its edge is broken like the sun's shadow edge
     vec3 lamp = pointLights(sp, n) * ao;
+    alb *= wetDark(sky);
     vec3 col = alb * (amb + uSunColor * lit * sunGate(sky) * (0.75 + 0.25 * open_) + lamp) + vCol * glow * 5.0;
     if (vKind == 3 && sky < 0.6) col += caveSheen(p, n, b.g) * (1.0 - sky / 0.6);      // cave rock is damp: it catches the lamp
     if (gloss > 0.0) {

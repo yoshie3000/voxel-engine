@@ -92,7 +92,7 @@
 <h2>The land</h2>
 <p>Every seed gives a different land (<code>--seed N</code>, default 1337), and six places are in every one of them:</p>
 <ul>
-  <li><strong>The town.</strong> Walled, 48 m square, with a gatehouse, market square, inn, chapel, smithy, stable and about twenty cottages. The hero starts here and nothing hostile comes inside.</li>
+  <li><strong>The town.</strong> Walled, 48 m square, built like an old German town: timber-framed houses with their gables to the street and upper floors that jut out, steep slate roofs, an inn, a church with stained glass and a 22 m spire, a smithy, a stable, and a market square with a pillory. The hero starts here and nothing hostile comes inside.</li>
   <li><strong>The castle.</strong> Curtain wall, corner towers, a keep with a furnished hall, in a moat fed by a river whose water flows.</li>
   <li><strong>The cave system.</strong> A cave mouth in a rocky hill, tunnels, a hall with a light shaft, a crystal grotto and a troll's lair.</li>
   <li><strong>The ruined abbey</strong> and a three-level dungeon under it, ending in a deep hall where a troll sits on a hoard.</li>
@@ -104,6 +104,10 @@
 <div class="pair">
   <figure><img src="img/castle.jpg" alt="The castle in its moat seen from above"><figcaption>The castle and its moat.</figcaption></figure>
   <figure><img src="img/town.jpg" alt="The market square of the walled town"><figcaption>The market square where the hero starts.</figcaption></figure>
+<h3>The gothic look</h3>
+<p>The whole world is drawn in a gothic mood: black timber and slate, soot-dark stone, muted colours, cold light and mist, with candle-lit windows as the warm thing in the picture. The buildings are part of the generated world. The colours and the mood are a switch: <code>--look classic</code> gives the bright colours of the earlier versions on the same buildings. Heroes, creatures, flames and everything that glows keep their colours either way.</p>
+<figure><img src="img/church.jpg" alt="The church tower with a stained glass window, seen from the market square"><figcaption>The church on the square.</figcaption></figure>
+<figure><img src="img/castle_gothic.jpg" alt="The moated castle with slate roofs on its towers"><figcaption>The castle under its slate roofs.</figcaption></figure>
   <figure><img src="img/grotto.jpg" alt="Glowing crystals in a dark cave"><figcaption>The crystal grotto, lit only by what glows.</figcaption></figure>
   <figure><img src="img/dungeon_abbey.jpg" alt="Dungeon rooms and the abbey ruin above them"><figcaption>The abbey ruin and rooms of the dungeon under it.</figcaption></figure>
 </div>
@@ -281,6 +285,7 @@ bricks[]  512 bytes per brick      material id per voxel (0 = air)</code></pre>
 <h2>The clock</h2>
 <ul>
   <li>A day and its night last 24 minutes of real time (<code>--day-minutes M</code>; 0 stops the clock). A new game starts at 08:00.</li>
+  <li>The weather changes every few minutes: clear, fair, overcast, rain, storm. Clouds shade the land, rain stays out of caves and roofed places, storms bring lightning, and the wind moves grass and leaves. It does not change the rules.</li>
   <li>Sunrise 06:00, noon 12:00, sunset 18:00. The moon is always full and opposite the sun.</li>
   <li>Sky, horizon, clouds, fog and sunlight change colour by the hour. Stars come out at night.</li>
   <li>Benchmarks and screenshots keep the clock at noon so their numbers compare with older ones.</li>
@@ -849,6 +854,7 @@ cmake --build build -j
 <tr><td>L</td><td>Light a torch or the lantern, or put it out</td></tr>
 <tr><td>H</td><td>Change hero</td></tr>
 <tr><td>[ and ]</td><td>Turn the clock back and forward</td></tr>
+<tr><td>K</td><td>Hold the next kind of weather: clear, fair, overcast, rain, storm, then as it comes again</td></tr>
 <tr><td>Tab</td><td>Free camera</td></tr>
 <tr><td>F1 / F3</td><td>Help / engine statistics</td></tr>
 <tr><td>F4</td><td>Debug view: traversal steps, normals, light volume</td></tr>
@@ -866,7 +872,9 @@ cmake --build build -j
 <tr><td><code>--hero knight|wizard|thief|priest</code></td><td>Skip the selection screen</td></tr>
 <tr><td><code>--new-heroes</code>, <code>--level N</code>, <code>--sheet</code></td><td>Fresh characters, a test run at level N, open the sheet at start</td></tr>
 <tr><td><code>--renderer painted</code></td><td>The painted renderer. <code>--paint-radius N,F</code> sets its rings</td></tr>
+<tr><td><code>--look gothic|classic</code></td><td>The colours and the mood: gothic (default) is muted, cold and misty; classic is the bright look of the earlier versions. The buildings are gothic either way</td></tr>
 <tr><td><code>--time H</code>, <code>--day-minutes M</code></td><td>Start hour, and real minutes per day (0 stops the clock)</td></tr>
+<tr><td><code>--weather KIND</code>, <code>--no-sway</code></td><td>Hold one kind of weather (auto, clear, fair, overcast, rain, storm); keep foliage still in the wind</td></tr>
 <tr><td><code>--fullscreen</code>, <code>--res WxH</code>, <code>--window WxH</code></td><td>Display and internal resolution</td></tr>
 <tr><td><code>--shadows map|edges|traced|off</code>, <code>--ao fast|full|off</code></td><td>Shadow and occlusion modes</td></tr>
 <tr><td><code>--radius M</code>, <code>--pool N</code></td><td>Paging distance, brick pool in thousands</td></tr>
@@ -911,6 +919,7 @@ cmake --build build -j
 <tr><td>10 Dec</td><td>Day and night, gear slots, backpack, torches, darkness</td><td>PR 9</td></tr>
 <tr><td>10 Dec</td><td>Painted renderer for the land, following the camera and edits</td><td>PR 8</td></tr>
 <tr><td>10 Dec</td><td>Smooth sculpted heroes and creatures for the painted renderer</td><td>PR 10 <span class="tag wip">draft</span></td></tr>
+<tr><td>13 Dec</td><td>The gothic look: timber-framed town, slate roofs, church with a spire, muted colours and mist</td><td>PR 21 <span class="tag wip">open</span></td></tr>
 </tbody></table></div>
 
 <h2>Open items</h2>
