@@ -87,10 +87,14 @@ void main() {
     // While the point moves across the screen its history is re-sampled every frame, which softens it a little each
     // time and lets colour creep sideways along edges. It then takes at least a fair share of every new ray and is
     // kept within the colours of the rays around it. At rest neither is needed, and thin things stay.
-    float moving = clamp(length(mv.rg * uOutSize) * 4.0, 0.0, 1.0);
+    // (Any motion counts, however slow: a camera drifting a hundredth of a pixel a frame re-samples just the same.)
+    float moving = step(0.002, length(mv.rg * uOutSize));
     float a = uBlend * mix(mix(0.1, 1.0, near), max(mix(0.1, 1.0, near), 0.75), moving);
     float depth = mv.a;
-    if (!holds) a = 1.0;         // what the history shows is gone from here: start again from this frame's ray
+    if (!holds) {                // what the history shows is gone from here: start again from this frame's rays,
+        a = 1.0;                 // blended between the four around the point so no blocks or teeth show at the traced size
+        cur = squash(texture(uCur, inPos / uInSize).rgb);
+    }
     else {
         if (moving > 0.0 || changing) {
             vec3 lo = cur, up = cur;
@@ -99,8 +103,7 @@ void main() {
             c = squash(texelFetch(uCur, clamp(ic - ivec2(1, 0), ivec2(0), top), 0).rgb); lo = min(lo, c); up = max(up, c);
             c = squash(texelFetch(uCur, clamp(ic + ivec2(0, 1), ivec2(0), top), 0).rgb); lo = min(lo, c); up = max(up, c);
             c = squash(texelFetch(uCur, clamp(ic - ivec2(0, 1), ivec2(0), top), 0).rgb); lo = min(lo, c); up = max(up, c);
-            float slack = changing ? 0.0 : (1.0 - moving) * 4.0;
-            h = clamp(h, lo - slack, up + slack);
+            h = clamp(h, lo, up);
         }
         if (changing) a = max(a, 0.5);
         // a pixel that holds any of a mesh's colour counts as mesh: when the mesh has gone, so has that colour

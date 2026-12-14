@@ -38,7 +38,7 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
-    bool taa = true; int taaQuality = 1; float scale = 1.0f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
+    bool taa = true; int taaQuality = 1; float scale = 0.f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
     float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze
@@ -137,8 +137,8 @@ struct Options {
                        "  --spawn X,Z,YAW    test hook: the hero starts on the ground at X,Z (meters) facing YAW degrees\n"
                        "  --look NAME        gothic (default: muted colours, cold light, mist) or classic (the bright colours of before)\n"
                        "  --taa on|off       temporal anti-aliasing: the picture is built from this frame's rays and the frames before (default on)\n"
-                       "  --scale F          share of the resolution that is traced each frame, 0.3 to 1 (F7/F8 in the game); with --taa on the\n"
-                       "                     picture is still built at the full resolution\n"
+                       "  --scale F          share of the resolution that is traced each frame, 0.3 to 1 (F7/F8 in the game). Default 0.75 with\n"
+                       "                     --taa on, where the picture is still built at the full resolution, and 1 without\n"
                        "  --sharpen F        edge contrast restored after the temporal pass (default 0.25, 0 = none)\n"
                        "  --renderer NAME    voxel (default: ray traced cubes) or painted (look test: smooth meshes, brush strokes,\n"
                        "                     leaf cards, light shafts; built once around the start, does not follow edits yet)\n"
