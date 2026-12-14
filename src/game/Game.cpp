@@ -1054,7 +1054,7 @@ void Game::updateCamera(float dt) {
     if (fpK > 0) {
         float eyeY = defs[player.kind].neckY + 0.1f + std::fabs(std::cos(player.walkPhase)) * 0.035f * std::min(player.moveAmount, 1.2f);
         if (player.rollT >= 0) eyeY *= 1.f - 0.45f * std::sin(clamp(player.rollT / 0.42f, 0.f, 1.f) * 3.14159f);     // the roll ducks the view
-        vec3 eye = vec3(player.pos.x, player.visualY + eyeY, player.pos.z) + yawDir(camYaw) * 0.12f;
+        vec3 eye = vec3(player.pos.x, player.visualY + eyeY, player.pos.z) + yawDir(camYaw) * 0.16f;
         camPos = mix(camPos, eye, fpK);
     }
 }
