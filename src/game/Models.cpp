@@ -444,6 +444,21 @@ void knightSculpt(Renderer& r, ActorDef& d, bool priest = false) {
     }
     torso.limb(vec3(22.0f, P + 6.5f, 12), vec3(23.2f, P - 9, 7.5f), 1.25f, 1.0f, LeatherDark);        // scabbard
     torso.ellipsoid(vec3(22.0f, P + 6.3f, 12), vec3(1.5f), Gold); torso.ellipsoid(vec3(23.2f, P - 9, 7.5f), vec3(1.2f), Gold);
+    if (!priest) {
+        // the knight's own gear, as on the older model: a quartered shield slung over the cape, and a quiver at the right hip
+        torso.ellipsoid(vec3(13, P + 13, 1.5f), vec3(6.0f, 7.4f, 0.9f), White);
+        torso.paintAt([=](vec3 p, uint8_t c) -> uint8_t {
+            if (c != White) return c;
+            const float e = length(vec2((p.x - 13) / 6.0f, (p.y - (P + 13)) / 7.4f));
+            if (e > 0.86f) return Gold;                                                     // rim
+            return (p.x < 13) != (p.y < P + 13) ? (uint8_t)ClothBlue : (uint8_t)White;
+        });
+        torso.ellipsoid(vec3(13, P + 13, 0.7f), vec3(1.3f, 1.3f, 0.7f), Gold);             // boss
+        torso.limb(vec3(4.2f, P + 7.5f, 10.5f), vec3(2.8f, P - 7, 7.5f), 1.5f, 1.3f, Leather);
+        torso.ellipsoid(vec3(4.2f, P + 7.5f, 10.5f), vec3(1.7f, 0.8f, 1.7f), LeatherDark);
+        for (vec2 o : { vec2(-0.6f, 0.3f), vec2(0.5f, -0.4f), vec2(0.2f, 0.7f) })
+            torso.limb(vec3(4.2f + o.x, P + 8.2f, 10.5f + o.y), vec3(4.4f + o.x, P + 11.2f, 10.8f + o.y), 0.3f, 0.6f, ArrowFletch);
+    }
 
     // head: a great helm with a pointed crown, eye slit, breaths, mail aventail and a plume
     VoxelModel head(14, 26, 16, vec3(7, 0, 7.5f));
@@ -489,7 +504,7 @@ void knightSculpt(Renderer& r, ActorDef& d, bool priest = false) {
         for (VoxelModel* m : { &leg, &torso, &head, &arm }) m->paintAt([](vec3, uint8_t c) -> uint8_t {
             return c == ClothRed || c == ClothBlue ? (uint8_t)Linen : c == ClothBlueDark ? (uint8_t)LinenDark : c;
         });
-        for (float a = 0; a < 6.283f; a += 0.16f) head.ellipsoid(vec3(7 + 5.6f * std::cos(a), 21.6f, 7.5f + 5.6f * std::sin(a)), vec3(0.75f, 0.6f, 0.75f), HolyGlow);
+        for (float a = 0; a < 6.283f; a += 0.16f) head.ellipsoid(vec3(7 + 4.8f * std::cos(a), 18.4f, 7.5f + 4.8f * std::sin(a)), vec3(0.75f, 0.6f, 0.75f), HolyGlow);     // just over the crown
     }
     d.leg = r.addMesh(leg.mesh()); d.torso = r.addMesh(torso.mesh()); d.head = r.addMesh(head.mesh()); d.arm = r.addMesh(arm.mesh());
     VoxelModel::buildRes = keep;

@@ -29,12 +29,14 @@ void main() {
         if ((mf & 24) == 16) {
             // Metal: every little cube is turned a touch its own way (the same on the model whatever it does), so plate
             // and mail glitter as they move; it shows the sky above and the ground below, and less of its own paint.
-            vec3 nj = normalize(n + (vec3(hash31(voxel), hash31(voxel + ivec3(17, 5, 3)), hash31(voxel + ivec3(2, 31, 11))) - 0.5) * 0.42);
+            // (the turn is drawn by lot per 2.5 cm of the model, also on finer figures: per finest cube it was glitter)
+            ivec3 cell = ivec3(floor(vLocal * 40.0 - vNormalL * 0.5));
+            vec3 nj = normalize(n + (vec3(hash31(cell), hash31(cell + ivec3(17, 5, 3)), hash31(cell + ivec3(2, 31, 11))) - 0.5) * 0.3);
             vec3 rr = reflect(-v, nj);
             vec3 env = mix(uHorizonColor * 0.55, uSkyColor, smoothstep(-0.25, 0.5, rr.y)) * gSky;
             float fres = 0.35 + 0.65 * pow(1.0 - max(dot(nj, v), 0.0), 4.0);
             col = col * 0.5 + albedo * env * fres * 1.5;
-            col += albedo * uSunColor * (gVis * 5.0 * pow(max(dot(nj, normalize(gSunDir + v)), 0.0), 28.0));
+            col += albedo * uSunColor * (gVis * 3.0 * pow(max(dot(nj, normalize(gSunDir + v)), 0.0), 28.0));
             for (int i = 0; i < uNumLights; ++i) {       // and the torch beside it
                 vec3 d = uLightPos[i].xyz - p;
                 float dist = length(d), r = uLightPos[i].w;
