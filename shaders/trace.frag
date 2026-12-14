@@ -7,6 +7,7 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;   // per voxel
 uniform int uDebug;
 uniform int uSeaMat;
+uniform vec4 uCut;           // voxels: a fight seen from above looks through whatever stands higher than y within w of (x, z); w = 0: off
 uniform float uViewDist;     // voxels: no land is traced beyond this, it has faded into the haze by then
 
 float cornerAO(bool s1, bool s2, bool c) {
@@ -60,6 +61,13 @@ void main() {
     vec4 b = uInvViewProj * vec4(ndc, 1.0, 1.0);
     vec3 rd = normalize(b.xyz / b.w - a.xyz / a.w);
     vec3 ro = uCamPos;
+    bool cutIn = false;
+    float tBase = 0.0;
+    if (uCut.w > 0.0 && ro.y > uCut.y && rd.y < -1e-3) {
+        float tc = (uCut.y - ro.y) / rd.y;
+        vec3 q = ro + rd * tc;
+        if (distance(q.xz, uCut.xz) < uCut.w) { ro = q; cutIn = true; tBase = tc; }
+    }
 
     Hit h;
     vec3 col;
@@ -96,8 +104,9 @@ void main() {
             col = mix(col, skyRefl * mix(vec3(0.62, 0.78, 0.85), vec3(0.6, 0.66, 0.7), uMood) * (0.25 + 0.75 * gSky), fres * (1.0 - 0.5 * shallow));
             col += uSunColor * pow(max(dot(rr, gSunDir), 0.0), 180.0) * gVis * 1.6;
         }
-        float fog = 1.0 - exp(-h.t * uFogDensity);
-        if (!gOpenSea) fog = max(fog, smoothstep(0.8, 1.0, h.t / uViewDist));
+        if (cutIn && h.t < 0.75 && dot(h.n, h.n) < 0.5) col = albedo * 0.16 * (0.4 + 0.6 * max(max(uSkyColor.r, uSkyColor.g), uSkyColor.b));     // rock, masonry or a tree top sliced by the cut: its own colour, dark and flat
+        float fog = 1.0 - exp(-(h.t + tBase) * uFogDensity);
+        if (!gOpenSea) fog = max(fog, smoothstep(0.8, 1.0, (h.t + tBase) / uViewDist));
         col = mix(col, uFogColor, fog);
         vec4 clip = uViewProj * vec4(p / 40.0, 1.0);
         depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 0.999999);

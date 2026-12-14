@@ -78,6 +78,9 @@ struct Actor {
     float sleepT = 0, heldT = 0;           // asleep until hurt; held fast while the caster keeps focus
     float dotT = 0, dotTick = 0;           // acid or burning oil: time left, and time to the next round's damage
     int dotDice = 0, dotSides = 0;
+    // a fight fought in turns (PartyMode.cpp)
+    bool engaged = false, turnDone = false;   // it is part of the fight; it has had its turn this round
+    float turnMoved = 0; int turnBlows = 0, turnTarget = -1, lostRounds = 0;
 };
 
 struct Projectile {
@@ -87,6 +90,7 @@ struct Projectile {
     float life, damage;
     int kind = AK_SKELETON, look = 0;      // who shot it (for the attack roll); 1 venom, 2 web, 3 dark bolt; the hero's: 4 force, 5 acid
     int spell = -1;                        // the hero's spell it carries (rpg::Spell), kOilFlask for the fighter's flask
+    int seat = -1;                         // a foe's missile in a fight in turns: the hero it was sent at
 };
 constexpr int kOilFlask = -2;
 
@@ -247,6 +251,73 @@ private:
     int webMesh = -1, spitMesh = -1, warmNext = 0;
     float fireCooldownMax = 2.5f;
     Actor player;
+    // Full party mode (PartyMode.cpp): all four heroes are in the land. One is played (`player`, `hero` and the
+    // state above are that one's); the others wait in their seats, follow the leader, and take their turns in a fight.
+    struct Seat {
+        Actor a; Magic magic; Ailments ail;
+        float lostT[rpg::SPELL_COUNT] = {}, readyT[rpg::SPELL_COUNT] = {}, skillT[SKILL_COUNT] = {}, castT = 0, fireCooldown = 0, sinceDamage = 10;
+        bool penance[rpg::SPELL_COUNT] = {};
+        float stuckT = 0, checkT = 0; glm::vec3 lastPos{0};
+    };
+    struct Down { bool dying = false, stable = false, dead = false, rolled = false; int rounds = 0; float riseT = 0; };   // a hero at 0 hit points
+    enum { TURN_FOES = HERO_COUNT };
+    struct Combat {
+        bool on = false, surprise = false;
+        int phase = 0;                         // 0 the call to arms, 1 a turn is being played, 2 the fight is over
+        std::vector<int> order; int turn = 0, round = 0;
+        int rolls[HERO_COUNT + 1] = {}, d20[HERO_COUNT + 1] = {};
+        float t = 0, turnT = 0, moved = 0, idleT = 0, foesT = 0;
+        bool acted = false, wantEnd = false, quiet = true; int quietRounds = 0;
+        glm::vec3 lastPos{0}, targetPos{0}; bool hasTarget = false;
+        int leaderWas = 0, foesAtStart = 0;
+        glm::vec3 focus{0}; float cutY = 0, zoom = 12.f, camK = 0, dist = 12.f;
+        float graceT = 0, provokedT = -10.f, partyStruckT = -10.f; bool foesAmbush = false;
+        std::string banner; float bannerT = 0;
+        int botStuck = 0; glm::vec3 botLast{0}; float botT = 0;
+    } combat;
+    bool partyOn = false;
+    Seat seats[HERO_COUNT]; Down down[HERO_COUNT]; ActorDef seatDef[HERO_COUNT];
+    int lightBearer = 0;
+    std::deque<glm::vec3> trail;             // where the leader has walked: the others come the same way
+    glm::vec3 aimPos{0}, aimFwd{0, 0, 1}; float aimYaw = 0;     // what the hero aims along: the camera's view, or in a fight the line to the target
+    Actor& heroActor(int h) { return h == hero ? player : seats[h].a; }
+    const Actor& heroActor(int h) const { return h == hero ? player : seats[h].a; }
+    Magic& magicOf(int h) { return h == hero ? magic : seats[h].magic; }
+    const Actor& lightActor() const { return partyOn ? heroActor(lightBearer) : player; }
+    bool heroUp(int h) const { return heroActor(h).alive && !down[h].dead; }
+    void calcSeatDef(int h);
+    void initParty();
+    void placeParty();                       // the others take their places behind the leader
+    void stow(int h); void unstow(int h);
+    void sitIn(int h, bool full);            // another hero becomes the one that is played
+    void nextLeader();
+    void updateFollowers(float dt);
+    void updateParty(float dt);              // once a frame: who is down, whether a fight begins
+    void tickSeat(Seat& s, float dt);
+    void shareXp(int xp);
+    void restParty();
+    bool healParty(const char* what, int hp, const std::string& dice, bool all);
+    void heroFalls();
+    bool foeCalm(const Actor& a) const;
+    bool foeReaches(const Actor& e);         // it can see one of the heroes, or stands right by one
+    void startCombat();
+    void endCombat(const char* why, bool wiped);
+    void rollInitiative();
+    void beginTurn();
+    void endTurn();
+    void roundEnds();
+    void combatStep(float dt);
+    void foesTurn(float dt);
+    void botCombat(glm::vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire);
+    Actor* combatTarget();
+    void nextTarget(int dir);
+    void firstAid();
+    void dotBite(Actor& e);
+    void combatCamera(float dt, glm::vec3 followPos, glm::vec3 followFwd);
+    void drawPartyHud(int fbW, int fbH, float s);
+    void drawParty();
+    void partyLights(FrameParams& p, float daySky);
+    glm::vec3 lightProbe() const { return combat.camK > 0.5f ? combat.focus + glm::vec3(0, 1.4f, 0) : camPos; }
     std::vector<Actor> enemies;
     std::vector<Projectile> projectiles;
     std::vector<Particle> particles;

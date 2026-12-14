@@ -278,6 +278,14 @@ int main(int argc, char** argv) {
                 renderer.screenshot(opt.screenshot + "_" + std::to_string(taken) + ".png", fbW, fbH);
                 if (++taken >= 12) break;
             }
+        } else if (const char* shots = getenv("VX_SHOTS")) {     // test hook: numbered pictures whenever the game asks for one (a fight in turns does)
+            static int taken = 0;
+            if (game.shotRequest > taken) {
+                glFinish();
+                const std::string name = std::string(shots) + "_" + std::to_string(taken) + ".png";
+                if (renderer.screenshot(name, fbW, fbH)) printf("wrote %s\n", name.c_str());
+                ++taken;
+            }
         } else if (!opt.screenshot.empty() && frameIndex >= opt.screenshotFrame) {
             glFinish();
             if (renderer.screenshot(opt.screenshot, fbW, fbH)) printf("wrote %s (%dx%d window, %dx%d internal)\n", opt.screenshot.c_str(), fbW, fbH, renderer.renderW, renderer.renderH);
