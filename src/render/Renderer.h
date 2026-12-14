@@ -163,7 +163,7 @@ private:
     FrameParams cur;
     glm::mat4 viewProj{1};
     // temporal pass
-    enum { kBloomLevels = 5 };
+    enum { kBloomLevels = 3 };
     GLuint progBloom = 0, bloomFbo[kBloomLevels] = {}, bloomTex[kBloomLevels] = {}; int bloomW[kBloomLevels] = {}, bloomH[kBloomLevels] = {};
     GLuint progTaa = 0, velTex = 0, histFbo[2] = {0, 0}, histTex[2] = {0, 0};
     int histCur = 0, taaFrame = 0;

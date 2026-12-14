@@ -1,6 +1,6 @@
 // Glow around what is brighter than the picture can show: lit windows, flames, spells, lightning, the sun on water.
 // The first pass keeps only that excess, at a quarter of the picture's size; each further pass halves it again, and
-// on the way back up every size is spread over the one above (added by blending). Four fetches a pass.
+// on the way back up every size is spread over the one above (added by blending). Four fetches a pass, five passes.
 in vec2 vUV;
 out vec4 oColor;
 uniform sampler2D uSrc;

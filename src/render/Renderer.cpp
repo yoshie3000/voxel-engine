@@ -188,7 +188,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
 void Renderer::setOutputSize(int w, int h) {
     if (w == outW && h == outH) return;
     outW = w; outH = h; historyValid = false;
-    for (int i = 0; i < kBloomLevels; ++i) {       // the glow: a quarter of the picture's size, then halved four times
+    for (int i = 0; i < kBloomLevels; ++i) {       // the glow: a quarter of the picture's size, then halved twice
         bloomW[i] = std::max(1, (w / 4) >> i); bloomH[i] = std::max(1, (h / 4) >> i);
         if (bloomTex[i]) glDeleteTextures(1, &bloomTex[i]);
         if (!bloomFbo[i]) glGenFramebuffers(1, &bloomFbo[i]);
