@@ -424,5 +424,38 @@ int main() {
         for (int t = RT_TRAP; t < RT_COUNT; ++t) for (int d = 1; d <= 6; ++d) CHECK(detailName(t, 0, d)[0] != 0);
         for (int e = 0; e < 300; ++e) { Rng r; r.s = 77u + (uint32_t)e * 2654435761u; Encounter enc; if (rollSiteEncounter(e % SI_COUNT, r, 0, enc)) { CHECK(enc.bands >= 1 && enc.band[0].count >= 1); } }
     }
+    {   // initiative: the highest check goes first, then round the table; the foes roll once, with their best modifier
+        using namespace rpg;
+        const int dex[4] = { 0, 1, 3, -1 };
+        const bool all[4] = { true, true, true, true }, noAdv[4] = { false, false, false, false };
+        int firsts[kSeats] = {};
+        for (int e = 0; e < 4000; ++e) {
+            Rng r; r.s = 991u + (uint32_t)e * 2654435761u;
+            Initiative in = rollInitiative(dex, all, noAdv, 2, r);
+            CHECK(in.order.size() == 5 && in.order[0] == in.first);
+            for (int k = 0; k < kSeats; ++k) {
+                CHECK(in.d20[k] >= 1 && in.d20[k] <= 20 && in.total[k] == in.d20[k] + (k < 4 ? dex[k] : 2));
+                CHECK(in.total[k] <= in.total[in.first]);
+                if (k < in.first) CHECK(in.total[k] < in.total[in.first]);          // a tie goes to the lower seat
+            }
+            for (size_t k = 1; k < in.order.size(); ++k) CHECK(in.order[k] == (in.order[k - 1] + 1) % kSeats);     // round the table
+            ++firsts[in.first];
+        }
+        CHECK(firsts[2] > firsts[0] && firsts[0] > firsts[3] && firsts[kFoeSeat] > firsts[3]);        // Dexterity tells
+        // a hero who is out of the fight has no turn; the best of two dice wins more often
+        const bool three[4] = { true, false, true, true }, adv[4] = { true, false, false, false };
+        const int flat[4] = { 0, 0, 0, 0 };
+        int plain = 0, lucky = 0;
+        for (int e = 0; e < 4000; ++e) {
+            Rng r; r.s = 5u + (uint32_t)e * 2654435761u;
+            Initiative in = rollInitiative(flat, three, noAdv, 0, r);
+            CHECK(in.order.size() == 4 && in.first != 1);
+            for (int seat : in.order) CHECK(seat != 1);
+            plain += in.first == 0;
+            Rng r2; r2.s = 5u + (uint32_t)e * 2654435761u;
+            lucky += rollInitiative(flat, three, adv, 0, r2).first == 0;
+        }
+        CHECK(lucky > plain + 200);
+    }
     return fails ? 1 : 0;
 }

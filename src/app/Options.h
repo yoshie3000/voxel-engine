@@ -24,12 +24,14 @@ struct Options {
     std::string map;                       // --map: write a top-down map of the seed's land and exit
     bool sites = false;                    // --sites: print the dungeon, the caves and the towers the seed gives, room by room, and exit
     bool hasCam = false; CamPose cam;
+    bool firstPerson = false;                  // --first-person: start seen through the hero's eyes (V switches in play)
     int shadowMode = 1;
     int aoMode = 1;
     bool fly = false, enemies = true, hud = true, bot = false, chop = false, gallery = false;
     int debug = 0, variant = 0;
     int botRoute = 0;                      // 0 = forest and caves, 1 = abbey and dungeon
     bool hasIgnite = false, hasSmash = false; glm::vec3 ignite{0}, smash{0};   // test hooks: start a fire / hammer a spot
+    bool party = false, cutaway = true;    // --party: all four heroes, fights in turns; --no-cutaway: the fight camera stays under roofs
     int hero = -1; bool choose = false;    // --hero picks one and skips the selection screen
     bool newHeroes = false, sheet = false; int level = 0;    // character statistics: see the help text
     int poolBricks = 3400, poolFine = 520;     // thousands of bricks held in memory (and on the GPU); poolFine of them for 1.25 cm structures
@@ -66,6 +68,7 @@ struct Options {
             else if (a == "--frame") screenshotFrame = atoi(next());
             else if (a == "--cam") { hasCam = true; fly = true; sscanf(next(), "%f,%f,%f,%f,%f", &cam.pos.x, &cam.pos.y, &cam.pos.z, &cam.yaw, &cam.pitch); cam.yaw = glm::radians(cam.yaw); cam.pitch = glm::radians(cam.pitch); }
             else if (a == "--fly") fly = true;
+            else if (a == "--first-person") firstPerson = true;
             else if (a == "--no-shadows") shadowMode = 0;
             else if (a == "--shadows") { std::string m = next(); shadowMode = m == "off" ? 0 : m == "edges" ? 2 : m == "traced" ? 3 : 1; }
             else if (a == "--no-ao") aoMode = 0;
@@ -76,6 +79,8 @@ struct Options {
             else if (a == "--chop") chop = true;
             else if (a == "--gallery") gallery = true;
             else if (a == "--choose") choose = true;
+            else if (a == "--party") party = true;
+            else if (a == "--no-cutaway") cutaway = false;
             else if (a == "--hero") { std::string h = next(); hero = h == "wizard" ? 1 : h == "thief" ? 2 : h == "priest" ? 3 : 0; }
             else if (a == "--new-heroes") newHeroes = true;
             else if (a == "--sheet") sheet = true;
@@ -143,6 +148,7 @@ struct Options {
                        "  --sway-range M     meters from the camera within which it does (default 14)\n"
                        "  --no-cloud-shadows clouds do not shade the land; --rain-drops N: streaks in the heaviest rain (default 9000)\n"
                        "  --fly              start in free camera mode\n"
+                       "  --first-person     start in the first person view (V switches between it and over the shoulder)\n"
                        "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"
                        "  --screenshot f.png [--frame N]   render N frames, save a PNG and exit\n"
                        "  --debug N          1 = traversal step heat map, 2 = normals, 3 = light volume\n"
@@ -150,6 +156,9 @@ struct Options {
                        "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
                        "  --no-enemies, --no-hud\n"
                        "  --hero NAME        knight, wizard, thief or priest: start as that hero without the selection screen\n"
+                       "  --party            full party: all four heroes set out, the others follow the one you lead, and a fight is\n"
+                       "                     fought in turns in the order of an initiative roll, seen from above (T on the selection screen)\n"
+                       "  --no-cutaway       the camera of a fight in turns does not look through roofs and tree tops, it stays under them\n"
                        "  --new-heroes       roll four fresh characters instead of loading heroes.sav (the selection screen sets their level, 1 to 5)\n"
                        "  --level N          this run only: the heroes start at level N (nothing is saved)\n"
                        "  --sheet            start with the character sheet open\n"

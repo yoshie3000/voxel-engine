@@ -28,6 +28,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     initGear();
     initCamp();
     setHero(o.hero >= 0 ? o.hero : HERO_KNIGHT);
+    initParty();
     choosing = o.choose || (o.hero < 0 && !o.benchmark && o.screenshot.empty() && !o.bot && !o.chop && !o.gallery && !o.fly && !o.hasCam);
     {
         double t0 = glfwGetTime();
@@ -60,6 +61,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     }
     flyCam = o.hasCam ? o.cam : CamPose{ info->spawn - yawDir(info->spawnYaw) * 5.8f + vec3(0, 4, 0), info->spawnYaw, -0.3f };
     if (o.hasCam) { camYaw = o.cam.yaw; camPitch = o.cam.pitch; }
+    firstPerson = o.firstPerson; fpBlend = firstPerson ? 1.f : 0.f;
     if (!o.benchmark && o.screenshot.empty()) {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
         if (glfwRawMouseMotionSupported()) glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
@@ -178,6 +180,7 @@ void Game::respawnPlayer() {
             printf("[start] hero at (%.1f %.1f %.1f): sky %.2f, baked light %.2f %.2f %.2f\n", q.x, q.y, q.z, L.a, L.r, L.g, L.b);
         }
     }
+    if (partyOn) placeParty();
 }
 
 // The camera has moved a long way at once (a respawn, a benchmark route, --cam): bring in the land around the
@@ -239,6 +242,10 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
         }
     }
     const rpg::Creature* being = &a == &player ? nullptr : rpg::creatureOf(a.kind);
+    if (partyOn && dmg > 0 && (&a != &player || foeKind != kNoRoll)) {       // blows are what a fight in turns is made of
+        combat.quiet = false;
+        if (!combat.on) { combat.provokedT = time; if (&a != &player && !a.aware) combat.partyStruckT = time; }
+    }
     a.hp -= dmg;
     a.hurtT = 0.25f;
     a.aware = true;
@@ -264,7 +271,8 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
             dropTreasure(a);
             if (a.spot >= 0 && a.spot < (int)spots.size() && --spots[a.spot].alive <= 0) spots[a.spot].cleared = true;
             if (a.kind == AK_TROLL) { trollSlain = true; message = "THE CAVE TROLL IS SLAIN!"; messageT = 6; }
-        } else { message = "YOU DIED - PRESS R TO RISE AGAIN"; messageT = 1e9f; }
+        } else if (partyOn) heroFalls();
+        else { message = "YOU DIED - PRESS R TO RISE AGAIN"; messageT = 1e9f; }
     }
 }
 
@@ -424,12 +432,27 @@ void Game::moveActor(Actor& a, float dt) {
 void Game::updatePlayer(float dt) {
     const ActorDef& def = defs[AK_PLAYER];
     Actor& p = player;
+    // What the hero aims along: the camera's view, or in a fight in turns the line to the marked foe.
+    const bool turn = combat.on;
+    aimPos = camPos; aimFwd = camFwd; aimYaw = camYaw;
+    if (turn) {
+        const vec3 eye = p.pos + vec3(0, 1.45f, 0);
+        aimYaw = p.yaw; aimFwd = yawDir(p.yaw);
+        if (Actor* t = combatTarget()) {
+            vec3 d = t->pos + vec3(0, defs[t->kind].height * 0.6f, 0) - eye;
+            if (length(d) > 0.05f) { aimFwd = normalize(d); aimYaw = std::atan2(d.x, d.z); }
+        }
+        aimPos = eye - aimFwd * 1.5f;
+    }
     bool lmb = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
     bool rmb = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
     if (!p.alive) {
         p.deathT += dt;
         p.vel.x *= 0.9f; p.vel.z *= 0.9f;
         moveActor(p, dt);
+        bool wiped = !combat.on;                 // in a party the others carry on; R is for when all four are down
+        if (partyOn) for (int h = 0; h < HERO_COUNT; ++h) wiped = wiped && !heroUp(h);
+        if (!wiped) { prevLmb = lmb; prevRmb = rmb; return; }
         if (keyPressed(GLFW_KEY_R) || (opt.bot && p.deathT > 3.f)) { vec3 at = p.pos; respawnPlayer(); if (opt.bot) { player.pos = at; player.visualY = at.y; ++botDeaths; } message.clear(); messageT = 0; }
         prevLmb = lmb; prevRmb = rmb;
         return;
@@ -452,6 +475,10 @@ void Game::updatePlayer(float dt) {
     if (opt.bot && !flyMode && !overrideCam) botInput(wish, lmb, rmb, jumpKey, fireKey);
     if (ail.pullT > 0) { vec3 to = ail.pullTo - p.pos; to.y = 0; if (length(to) > 0.8f) wish = normalize(to); jumpKey = false; }     // drawn by a song
     if (ail.stunT > 0) { wish = vec3(0); lmb = rmb = jumpKey = fireKey = false; }                                               // cannot move a limb
+    if (turn) {          // a turn: one action and a move of "near", or two moves and no action
+        if (combat.moved >= (combat.acted ? rpg::kNear : 2 * rpg::kNear)) wish = vec3(0);
+        if (combat.acted || combat.moved > rpg::kNear) { lmb = rmb = fireKey = false; prevRmb = false; if (p.attackT < 0) p.draw = 0; }
+    }
     if (opt.chop) {      // destruction test: stand in front of the nearest trunk and keep swinging
         if (!chopFound) {
             float best = 1e9f;
@@ -486,7 +513,7 @@ void Game::updatePlayer(float dt) {
     bool blocking = rmb && hero == HERO_PRIEST && !flyMode && !overrideCam && p.rollT < 0 && p.attackT < 0;
     p.block = approach(p.block, blocking ? 1.f : 0.f, dt * 9.f);
     if (hero == HERO_WIZARD && rmb && !prevRmb) fireKey = true;                  // the wizard's right hand casts the second spell on the bar
-    bool sprint = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS && !aiming;
+    bool sprint = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS && !aiming && !turn;
     float speed = def.speed * (aiming || blocking ? 0.5f : (sprint ? 1.5f : 1.f)) * (p.attackT >= 0 ? (hero == HERO_THIEF ? 0.8f : 0.45f) : 1.f) * (ail.slowT > 0 ? 0.45f : 1.f);
 
     // lava burns whoever stands on it
@@ -507,13 +534,14 @@ void Game::updatePlayer(float dt) {
         p.vel.z += (target.z - p.vel.z) * std::min(1.f, acc * dt);
         if (!flyMode && !overrideCam) {
             if (jumpKey && p.onGround) { p.vel.y = 6.2f; p.onGround = false; }
-            if ((keyPressed(GLFW_KEY_LEFT_CONTROL) || keyPressed(GLFW_KEY_C)) && p.onGround && p.cooldown <= 0) {
+            if ((keyPressed(GLFW_KEY_LEFT_CONTROL) || keyPressed(GLFW_KEY_C)) && p.onGround && p.cooldown <= 0 && !turn) {
                 p.rollT = 0; p.rollDir = moving ? wish : yawDir(p.yaw); p.attackT = -1; p.cooldown = 0.5f;
             }
         }
     }
     // facing
-    if (aiming || blocking || p.attackT >= 0) p.yaw = turnToward(p.yaw, camYaw, dt * 14.f);
+    if (fpView() && !opt.chop) p.yaw = turnToward(p.yaw, camYaw, dt * 20.f);       // in first person the body faces where you look
+    else if (aiming || blocking || p.attackT >= 0) p.yaw = turnToward(p.yaw, aimYaw, dt * 14.f);
     else if (moving) p.yaw = turnToward(p.yaw, std::atan2(wish.x, wish.z), dt * 12.f);
 
     p.cooldown = std::max(0.f, p.cooldown - dt);
@@ -523,6 +551,7 @@ void Game::updatePlayer(float dt) {
     // ---- melee ----
     if (canAct && lmb && (!prevLmb || hero == HERO_WIZARD || hero == HERO_THIEF) && !aiming && !blocking && p.attackT < 0 && p.cooldown <= 0) {
         p.attackT = 0; p.attackHitDone = false; p.attackSide = -p.attackSide;
+        if (turn) combat.acted = true;
     }
     if (p.attackT >= 0) {
         p.attackT += dt;
@@ -536,8 +565,11 @@ void Game::updatePlayer(float dt) {
                 castSpell(rpg::SP_MAGIC_MISSILE);
                 any = true;
             } else
+            // In a fight in turns one blow is one attack: it goes to the marked foe, or failing that to one foe in reach.
+            for (int pass = turn ? 0 : 1; pass < 2; ++pass)
             for (auto& e : enemies) {
                 if (!e.alive) continue;
+                if (turn && (any || (pass == 0 && (!combat.hasTarget || distance(e.pos, combat.targetPos) > 0.05f)))) continue;
                 vec3 d = e.pos - p.pos;
                 float dist = length(vec2(d.x, d.z));
                 if (dist > def.meleeRange + defs[e.kind].radius || std::fabs(d.y) > (defs[e.kind].flying ? 2.8f : 2.2f)) continue;
@@ -552,10 +584,10 @@ void Game::updatePlayer(float dt) {
             // The blade sweeps an arc and cuts what it meets: grass and leaves fall, wood is notched,
             // soil is scraped. Stone only throws sparks. Looking up or down aims the stroke.
             if (worldWritable && hero == HERO_PRIEST) {
-                float dy = clamp(camFwd.y, -0.85f, 0.45f), ch = std::sqrt(1.f - dy * dy);
+                float dy = clamp(aimFwd.y, -0.85f, 0.45f), ch = std::sqrt(1.f - dy * dy);
                 smash(p.pos + vec3(0, 1.15f, 0), vec3(std::sin(p.yaw) * ch, dy, std::cos(p.yaw) * ch));
             } else if (worldWritable && hero != HERO_WIZARD) {
-                float dy = opt.chop ? -0.12f : clamp(camFwd.y, -0.85f, 0.45f), ch = std::sqrt(1.f - dy * dy);
+                float dy = opt.chop ? -0.12f : clamp(aimFwd.y, -0.85f, 0.45f), ch = std::sqrt(1.f - dy * dy);
                 vec3 origin = p.pos + vec3(0, 1.15f, 0);
                 bool sparks = false;
                 for (int k = -3; k <= 3; ++k) {
@@ -577,31 +609,31 @@ void Game::updatePlayer(float dt) {
     if (aiming) p.draw = std::min(1.f, p.draw + dt / (hero == HERO_THIEF ? 0.36f : 0.55f));
     else {
         if (prevRmb && p.draw > 0.3f && canAct) {
-            vec3 aimDir = camFwd;
-            RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, 90.f, true);
-            vec3 target = h.hit ? h.pos : camPos + camFwd * 90.f;
+            vec3 aimDir = aimFwd;
+            RayHit h = world->raycast(aimPos + aimFwd * 1.5f, aimFwd, 90.f, true);
+            vec3 target = h.hit ? h.pos : aimPos + aimFwd * 90.f;
             for (auto& e : enemies) {   // prefer an enemy under the crosshair
                 if (!e.alive) continue;
                 vec3 c = e.pos + vec3(0, defs[e.kind].height * 0.6f, 0);
-                float along = dot(c - camPos, camFwd);
+                float along = dot(c - aimPos, aimFwd);
                 if (along < 1 || along > (h.hit ? h.t + 1.5f : 90.f)) continue;
-                if (length(c - (camPos + camFwd * along)) < defs[e.kind].radius + 0.35f) { target = camPos + camFwd * along; break; }
+                if (length(c - (aimPos + aimFwd * along)) < defs[e.kind].radius + 0.35f) { target = aimPos + aimFwd * along; break; }
             }
             vec3 origin = p.pos + vec3(0, 1.45f, 0) + yawDir(p.yaw) * 0.5f;
             float sp = 26.f + 20.f * p.draw;
             vec3 d = target - origin;
             float tt = length(d) / sp;
             d.y += 0.5f * 9.8f * tt * tt;      // compensate for drop
-            if (takeArrows(1)) fireArrow(origin, d, sp, 0.f, true);       // the dice are rolled when it arrives
+            if (takeArrows(1)) { fireArrow(origin, d, sp, 0.f, true); if (turn) combat.acted = true; }       // the dice are rolled when it arrives
         }
         p.draw = 0;
     }
     // ---- the hot bar: class abilities and spells ----
-    updateAbilities(dt, canAct, fireKey);
+    updateAbilities(dt, canAct && !(turn && (combat.acted || combat.moved > rpg::kNear)), fireKey);
     moveActor(p, dt);
     p.hurtT = std::max(0.f, p.hurtT - dt);
     sinceDamage += dt;
-    if (sinceDamage > 6.f) p.hp = std::min(def.maxHp, p.hp + dt * 4.f);
+    if (sinceDamage > 6.f && !turn) p.hp = std::min(def.maxHp, p.hp + dt * 4.f);
     prevLmb = lmb; prevRmb = rmb;
 }
 
@@ -613,6 +645,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
     const std::vector<vec3>& routeV = opt.botRoute == 3 ? info->botTowerRoute : opt.botRoute == 2 ? info->botCityRoute : opt.botRoute == 1 ? info->botDungeonRoute : info->botCaveRoute;
     const vec3* route = routeV.data();
     const int nRoute = (int)routeV.size();
+    if (combat.on) { botCombat(wish, lmb, rmb, jump, fire); prevLmb = prevLmb && lmb; return; }
     Actor& p = player;
     Actor* tgt = nullptr; float best = 16.f;
     for (auto& e : enemies) {
@@ -670,7 +703,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         if (botRouteT > 4.f && (opt.botRoute == 1 || opt.botRoute == 3) && botWaypoint > 0) {
             // A fight can pull the bot off a route that runs under itself. It is a test harness: put it back on the route.
             vec3 at = route[botWaypoint - 1];
-            for (float y = 14.5f; y > 1.f; y -= 0.5f) {
+            for (float y = p.pos.y + 3.f; y > p.pos.y - 3.f; y -= 0.5f) {      // (the land has been lifted since this was written for heights under 15 m)
                 float g;
                 vec3 q(at.x, y, at.z);
                 if (groundHeight(*world, q, 0.2f, 0.3f, 0.6f, g) && std::fabs(g - p.pos.y) < 1.6f && !bodyBlocked(*world, vec3(at.x, g, at.z), 0.3f, 1.8f)) { p.pos = vec3(at.x, g, at.z); p.visualY = g; break; }
@@ -903,9 +936,11 @@ static vec3 boltColor(const Projectile& p) { return p.look == 5 ? vec3(0.45f, 0.
 static int blastRule(const Projectile& p) { return p.spell == rpg::SP_FIREBALL ? 1 : (p.spell == kOilFlask ? 2 : 0); }
 
 void Game::updateProjectiles(float dt) {
+    const int keepSeat = hero;
     for (auto& p : projectiles) {
         p.life -= dt;
         if (p.stuck) continue;
+        if (combat.on) sitIn(!p.fromPlayer && p.seat >= 0 && heroUp(p.seat) ? p.seat : keepSeat, false);     // a foe's missile flies at the hero it was sent at
         if (p.type == 0) p.vel.y -= 9.8f * dt;
         if (p.type == 3) {                 // a creature's spittle, web or dark bolt: flies straight, harms only the hero
             vec3 st = p.vel * dt; float ln = length(st); vec3 dr = st / std::max(ln, 1e-6f);
@@ -977,6 +1012,7 @@ void Game::updateProjectiles(float dt) {
         }
         if (p.type == 1 && p.life <= 0 && !victim && !h.hit) explode(p.pos, p.damage, blastRule(p));
     }
+    if (partyOn) sitIn(keepSeat, false);
     projectiles.erase(std::remove_if(projectiles.begin(), projectiles.end(), [](const Projectile& p) { return p.life <= 0; }), projectiles.end());
 }
 
@@ -1032,7 +1068,10 @@ void Game::updateCamera(float dt) {
     // over-the-shoulder follow camera
     bool aiming = player.draw > 0;
     const float lieK = ease(camp.lie);        // over a sleeper the camera draws back and looks down at the camp
-    float wantDist = (aiming ? 1.6f : 2.9f) + 1.8f * lieK, wantFov = aiming ? 46.f : 62.f;
+    // first person (V): the view moves into the hero's eyes. Asleep, dead or in a party's fight it is the camera above again.
+    fpBlend = approach(fpBlend, firstPerson && player.alive && !(partyOn && combat.on) ? 1.f : 0.f, dt * 5.f);
+    const float fpK = ease(fpBlend) * (1.f - lieK);
+    float wantDist = (aiming ? 1.6f : 2.9f) + 1.8f * lieK, wantFov = mix(aiming ? 46.f : 62.f, aiming ? 50.f : 68.f, fpK);
     fov += (wantFov - fov) * std::min(1.f, dt * 9.f);
     vec3 f = dirFrom(camYaw, mix(camPitch, std::min(camPitch, -0.55f), lieK));
     vec3 rt = normalize(cross(f, UP));
@@ -1044,8 +1083,16 @@ void Game::updateCamera(float dt) {
     RayHit h = world->raycast(shoulder, -f, wantDist + 0.3f, true);
     float d = h.hit ? std::max(0.25f, h.t - 0.3f) : wantDist;
     camDist = d < camDist ? d : camDist + (d - camDist) * std::min(1.f, dt * 6.f);
-    camPos = shoulder - f * camDist;
-    camFwd = f;
+    vec3 follow = shoulder - f * camDist;
+    if (fpK > 0) {
+        float eyeY = defs[player.kind].neckY + 0.1f + std::fabs(std::cos(player.walkPhase)) * 0.035f * std::min(player.moveAmount, 1.2f);
+        if (player.rollT >= 0) eyeY *= 1.f - 0.45f * std::sin(clamp(player.rollT / 0.42f, 0.f, 1.f) * 3.14159f);     // the roll ducks the view
+        vec3 eye = vec3(player.pos.x, player.visualY + eyeY, player.pos.z) + yawDir(camYaw) * 0.16f;
+        follow = mix(follow, eye, fpK);
+    }
+    // a party's fight is seen from above whatever the view was; the fight camera rises from, and sinks back to, this one
+    if (partyOn && (combat.on || combat.camK > 0.001f)) combatCamera(dt, follow, f);
+    else { camPos = follow; camFwd = f; }
 }
 
 // ---------------------------------------------------------------------------
@@ -1061,6 +1108,11 @@ void Game::update(float dt) {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED); mouseCaptured = true; haveMouse = false; prevLmb = true;
     }
     if (keyPressed(GLFW_KEY_TAB)) { flyMode = !flyMode; if (flyMode) { flyCam.pos = camPos; flyCam.yaw = camYaw; flyCam.pitch = camPitch; } }
+    if (keyPressed(GLFW_KEY_V) && !choosing && !packOpen) {
+        firstPerson = !firstPerson;
+        const bool fight = partyOn && combat.on;       // the fight is seen from above: the choice holds from its end
+        message = firstPerson ? (fight ? "FIRST PERSON VIEW AFTER THE FIGHT" : "FIRST PERSON VIEW") : (fight ? "OVER THE SHOULDER VIEW AFTER THE FIGHT" : "OVER THE SHOULDER VIEW"); messageT = 1.5f;
+    }
     if (keyPressed(GLFW_KEY_F1)) helpT = helpT > 0 ? 0.f : 1e9f;
     if (keyPressed(GLFW_KEY_F3)) showDebug = !showDebug;
     if (keyPressed(GLFW_KEY_F4)) debugMode = (debugMode + 1) % 4;
@@ -1073,6 +1125,7 @@ void Game::update(float dt) {
         if (keyPressed(GLFW_KEY_RIGHT) || keyPressed(GLFW_KEY_D)) sel = (sel + 1) % HERO_COUNT;
         for (int k = 0; k < HERO_COUNT; ++k) if (keyPressed(GLFW_KEY_1 + k)) sel = k;
         if (sel != hero) { setHero(sel); chooseT = 0; }
+        if (keyPressed(GLFW_KEY_T)) partyOn = !partyOn;          // set out alone, or all four together
         // The level the hero sets out at: a hero who has not yet earned anything can be begun at any of the first five.
         if (sheet().untouched()) startPick = sheet().startLevel;
         int lv = startPick;
@@ -1092,12 +1145,12 @@ void Game::update(float dt) {
         bool click = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         if (keyPressed(GLFW_KEY_ENTER) || keyPressed(GLFW_KEY_SPACE) || keyPressed(GLFW_KEY_KP_ENTER) || (click && !prevLmb && mouseCaptured && chooseT > 0.3f)) {
             choosing = false; respawnPlayer(); helpT = 14; prevLmb = true;
-            message = std::string("THE ") + defs[AK_PLAYER].name + " SETS OUT"; messageT = 3;
+            message = std::string("THE ") + defs[AK_PLAYER].name + (partyOn ? " LEADS THE PARTY OUT" : " SETS OUT"); messageT = 3;
             if (!sheet().pending.empty()) { message += "  -  P: CHOOSE YOUR TALENTS AND SPELLS"; messageT = 6; }
         } else prevLmb = click;
-    } else if (keyPressed(GLFW_KEY_H) && !opt.gallery) {       // change hero where you stand
-        setHero((hero + 1) % HERO_COUNT);
-        message = defs[AK_PLAYER].name; messageT = 1.5f;
+    } else if (keyPressed(GLFW_KEY_H) && !opt.gallery) {       // change hero where you stand; in a party, the next one leads
+        if (partyOn) nextLeader();
+        else { setHero((hero + 1) % HERO_COUNT); message = defs[AK_PLAYER].name; messageT = 1.5f; }
     }
     {
         static const float scales[] = { 0.5f, 0.6f, 0.667f, 0.75f, 0.85f, 1.0f };
@@ -1129,13 +1182,19 @@ void Game::update(float dt) {
         }
     }
 
-    if (!opt.gallery && !choosing && !sheetOpen && !packOpen) { updateEncounters(dt); updateTravel(dt); updateSites(dt); updateAilments(dt); }
+    if (!opt.gallery && !choosing && !sheetOpen && !packOpen) {
+        // A fight in turns stops the land's clock: nothing new wanders in, and an ailment gnaws on its hero's own turns.
+        if (!combat.on) { updateEncounters(dt); updateTravel(dt); updateSites(dt); }
+        if (!combat.on || (combat.phase == 1 && combat.order[(size_t)combat.turn] != TURN_FOES)) updateAilments(dt);
+        if (partyOn) updateParty(dt);
+    }
     // fixed-size simulation steps
     float remaining = dt;
     while (remaining > 1e-5f) {
         float h = std::min(remaining, 1.f / 90.f);
         remaining -= h;
         if (opt.gallery || choosing || sheetOpen || packOpen) break;
+        if (combat.on) { combatStep(h); updateProjectiles(h); continue; }
         updatePlayer(h);
         for (auto& e : enemies) if (!e.removed) updateEnemy(e, h);
         // keep characters from overlapping
@@ -1154,6 +1213,7 @@ void Game::update(float dt) {
             separate(player, enemies[i]);
             for (size_t j = i + 1; j < enemies.size(); ++j) separate(enemies[i], enemies[j]);
         }
+        if (partyOn) updateFollowers(h);
         updateProjectiles(h);
     }
     enemies.erase(std::remove_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.removed; }), enemies.end());
@@ -1264,7 +1324,7 @@ void Game::update(float dt) {
     }
 
     // eye adaptation from the sky light at the camera
-    vec4 L = light->sample(camPos);
+    vec4 L = light->sample(lightProbe());
     float target = mix(2.6f, 1.0f, smoothstep(0.0f, 0.45f, L.a) * skyNow.daylight);
     exposure += (target - exposure) * std::min(1.f, dt * 1.6f);
     // VX_HITCH=ms prints where a slow update spent its time
@@ -1307,7 +1367,7 @@ FrameParams Game::frameParams(float aspect) {
     p.lightMin = light->validMin; p.lightMax = light->validMax; p.lightDeep = light->deep;
     p.variant = variant; p.time = time; p.shadowMode = shadowMode; p.aoMode = aoMode; p.debugMode = debugMode;
     p.exposure = exposure;
-    vec4 L = light->sample(camPos);
+    vec4 L = light->sample(lightProbe());
     float sky = smoothstep(0.f, 0.4f, L.a);
     const float daySky = sky * skyNow.daylight;      // how much daylight reaches the camera: none in a cave, none at night
     p.fogColor = mix(vec3(0.004f, 0.005f, 0.007f), p.horizonColor * (gothic ? 1.1f : 1.35f), sky);
@@ -1322,6 +1382,7 @@ FrameParams Game::frameParams(float aspect) {
     // rain and low cloud thicken the air (gothic: a standing mist to begin with)
     p.fogDensity = mix(0.03f, (gothic ? 0.0040f : 0.0032f) * (1.f + 0.4f * smoothstep(0.45f, 0.95f, wx.s.cover) + 1.4f * wx.s.rain), sky);
     p.damage = player.alive ? clamp(player.hurtT * 4.f + (1.f - player.hp / defs[AK_PLAYER].maxHp) * 0.5f, 0.f, 1.f) : 1.f;
+    if (combat.camK > 0.5f) p.damage *= 0.3f;        // seen from above, a wound does not redden the whole field
     // dynamic lights: lantern, fireballs, explosion flashes
     heroLights(p, daySky);
     if (magic.lightT > 0 && ail.darkT <= 0 && (magic.lightPlaced ? distance(magic.lightPos, camPos) < 60.f : (!overrideCam && !flyMode)))      // the light spell: brighter and wider than the lantern
@@ -1345,6 +1406,7 @@ FrameParams Game::frameParams(float aspect) {
     };
     if (!overrideCam || true) occ(player);
     for (auto& e : enemies) occ(e);
+    if (partyOn && !choosing) partyLights(p, daySky);
     return p;
 }
 
@@ -1355,6 +1417,8 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     if (d.body >= 0) { drawCreature(a, d); return; }
     if (d.flying) { drawBat(a); return; }
     const int H = d.hero;
+    const bool ownEyes = &a == &player && fpView();      // seen from the hero's own eyes: no head in the way, and no body while it rolls
+    if (ownEyes && a.rollT >= 0) return;
     float s = std::sin(a.walkPhase), m = std::min(a.moveAmount, 1.2f);
     float bob = std::fabs(std::cos(a.walkPhase)) * 0.035f * m;
     mat4 body = translate(mat4(1), vec3(a.pos.x, a.visualY + bob, a.pos.z)) * rotY(a.yaw);
@@ -1409,7 +1473,7 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
 
     mat4 torso = body * translate(mat4(1), vec3(0, d.legLen, 0)) * rotX(lean) * rotY(twist);
     r->drawMesh(d.torso, torso, tint);
-    r->drawMesh(d.head, torso * translate(mat4(1), vec3(0, d.neckY - d.legLen, 0)) * rotX(headPitch - lean * 0.5f), tint);
+    if (!ownEyes) r->drawMesh(d.head, torso * translate(mat4(1), vec3(0, d.neckY - d.legLen, 0)) * rotX(headPitch - lean * 0.5f), tint);
     mat4 aR = torso * translate(mat4(1), vec3(-d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armR) * rotZ(spreadR);
     mat4 aL = torso * translate(mat4(1), vec3(d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armL) * rotZ(spreadL);
     r->drawMesh(d.arm, aR, tint);
@@ -1471,6 +1535,7 @@ bool Game::inView(Actor& a) {
     float m = R * 2.2f;
     if (clip.w < -R || std::fabs(clip.x) > clip.w + m || std::fabs(clip.y) > clip.w + m) return false;
     if (time - a.seenT < 0.25f) return true;
+    if (combat.camK > 0.35f) { a.seenT = time; return true; }      // the fight camera looks through what is above the heads
     vec3 side = normalize(cross(c - camPos, UP) + vec3(1e-4f, 0, 0)) * (d.radius + 0.25f);
     const vec3 pts[6] = { c, a.pos + vec3(0, d.height + 0.15f, 0), a.pos + vec3(0, 0.25f, 0), c + side, c - side, a.pos + vec3(0, d.height * 0.8f, 0) + side * 0.5f };
     int n = time - a.seenT < 0.9f ? 6 : 3;      // a hidden one gets half the samples each frame
@@ -1509,7 +1574,7 @@ void Game::drawEntities() {
             drawActor(a, heroDefs[k]);
         }
     }
-    if (!choosing) { drawActor(player); drawGear(); drawCamp(); drawImages(); }
+    if (!choosing) { drawActor(player); if (partyOn) drawParty(); drawGear(); drawCamp(); drawImages(); }
     { double t0 = glfwGetTime(); int nv = 0; std::vector<Actor*> vis; for (auto& e : enemies) if (!e.removed && !(variant & 1024) && inView(e)) vis.push_back(&e);
       static double acc = 0, worst = 0; static int fr = 0; double dtv = (glfwGetTime() - t0) * 1000; acc += dtv; worst = std::max(worst, dtv); (void)nv;
       if (++fr % 120 == 0 && getenv("VX_UPLOADS")) { printf("[inview] %.3f ms avg, %.3f worst, %zu visible\n", acc / 120, worst, vis.size()); acc = worst = 0; }
@@ -1577,15 +1642,17 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         }
         r->hudText(cx - Renderer::textWidth(blurb[hero][0], s * 2) / 2, fbH * 0.865f, s * 2, blurb[hero][0], vec4(1, 1, 1, 0.95f));
         r->hudText(cx - Renderer::textWidth(blurb[hero][1], s * 1.5f) / 2, fbH * 0.865f + 24 * s, s * 1.5f, blurb[hero][1], vec4(0.8f, 0.9f, 1, 0.9f));
-        const char* how = "1 TO 4 OR LEFT / RIGHT: HERO   UP / DOWN: STARTING LEVEL   ENTER OR CLICK TO BEGIN";
+        const char* how = "1 TO 4 OR LEFT / RIGHT: HERO   UP / DOWN: STARTING LEVEL   T: ALONE OR FULL PARTY   ENTER OR CLICK TO BEGIN";
         r->hudText(cx - Renderer::textWidth(how, s * 1.6f) / 2, fbH * 0.865f + 44 * s, s * 1.6f, how, vec4(1, 0.85f, 0.4f, 0.9f));
+        const char* mode = partyOn ? "FULL PARTY: ALL FOUR SET OUT, THIS ONE LEADS. FIGHTS ARE FOUGHT IN TURNS" : "ALONE: ONE HERO, FIGHTS IN REAL TIME";
+        r->hudText(cx - Renderer::textWidth(mode, s * 1.8f) / 2, fbH * 0.15f, s * 1.8f, mode, partyOn ? vec4(0.6f, 1, 0.6f, 1) : vec4(0.8f, 0.9f, 1, 0.9f));
         drawHeroLine(fbW, fbH, s);
         return;
     }
 
     // crosshair
     float cx = fbW * 0.5f, cy = fbH * 0.5f;
-    if (!flyMode && player.alive) {
+    if (!flyMode && player.alive && combat.camK < 0.5f) {
         float g = (player.draw > 0 ? mix(10.f, 3.f, player.draw) : 5.f) * s, l = 4 * s;
         vec4 cc(1, 1, 1, 0.8f);
         r->hudRect(cx - g - l, cy - s * 0.5f, l, s, cc); r->hudRect(cx + g, cy - s * 0.5f, l, s, cc);
@@ -1614,6 +1681,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     if (!sheetOpen && !packOpen) drawBar(fbW, fbH, s);
     drawLightHud(fbW, fbH, s);
     drawCampHud(fbW, fbH, s);
+    if (partyOn && !sheetOpen && !packOpen) drawPartyHud(fbW, fbH, s);
     if (sheet().level >= rpg::kMaxLevel) snprintf(buf, sizeof(buf), "%s  LEVEL %d", defs[AK_PLAYER].name, sheet().level);
     else snprintf(buf, sizeof(buf), "%s  LEVEL %d  XP %d/%d", defs[AK_PLAYER].name, sheet().level, sheet().xp, sheet().xpToNext());
     r->hudText(bx, by - 12 * s, s * 1.2f, buf, vec4(1, 0.85f, 0.4f, 0.9f));
@@ -1627,7 +1695,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         float ms = s * 3;
         r->hudText(cx - Renderer::textWidth(message, ms) / 2, fbH * 0.3f, ms, message, vec4(1, 0.85f, 0.4f, 1));
     }
-    if (helpT > 0 && !packOpen && !sheetOpen) {
+    if (helpT > 0 && !packOpen && !sheetOpen && !combat.on) {
         const char* lines[] = {
             "WASD MOVE   MOUSE LOOK   SHIFT SPRINT   SPACE JUMP   CTRL/C DODGE ROLL",
             hero == HERO_WIZARD ? "HOLD LEFT CLICK MAGIC MISSILE   NUMBER KEYS CAST THE SPELLS BELOW (Q OR RIGHT CLICK = 2)   H CHANGE HERO" :
@@ -1636,7 +1704,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   1 OR Q OIL FLASK   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
             "L TORCH OR LANTERN   B BACKPACK   Z MAKE CAMP   G FORAGE   TAB FREE CAMERA   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
-            "P CHARACTER SHEET   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
+            "P CHARACTER SHEET   V FIRST PERSON / OVER THE SHOULDER   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
         };
         for (int i = 0; i < 5; ++i)

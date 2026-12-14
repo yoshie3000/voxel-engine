@@ -86,6 +86,10 @@ later without leaving the spot, and `--hero knight|wizard|thief|priest` skips th
 `Up` / `Down` on that screen sets the level a new hero starts at, 1 to 5, with the hit points, talents, spells
 and bonuses of that level: see [docs/CAMPING.md](docs/CAMPING.md), which also covers camping, hunger and foraging.
 
+`T` on the selection screen (or `--party`) sends out all four heroes as a party: you lead one, the others
+follow, and a fight stops the action and is played in turns, in the order of an initiative roll, seen from
+above. See [docs/PARTY.md](docs/PARTY.md).
+
 Every hero has a character sheet (`P`): six abilities, hit points, armor class, levels and talents, with
 attack rolls behind every blow. Creatures drop treasure, and treasure is what earns experience. See
 [docs/STATS.md](docs/STATS.md).
@@ -157,6 +161,7 @@ and `F4` cycles to a traversal-cost heat map.
 | B or I | Backpack: a grid of gear slots to drag things in and out of, the town's market, rest, campfire (see docs/GEAR.md) |
 | Z | Make camp: eat a ration and sleep eight hours (see docs/CAMPING.md) |
 | G | Forage for a ration, once a day |
+| V | Switch between the over-the-shoulder view and the first person view (a party's fight is always seen from above; the chosen view returns when it ends) |
 | Tab | Free camera (W A S D, Q/E down/up, Shift fast) |
 | [ and ] | Turn the clock back and forward |
 | K | Hold the next kind of weather: clear, fair, overcast, rain, storm, then as it comes again (see docs/WEATHER.md) |
@@ -166,6 +171,7 @@ and `F4` cycles to a traversal-cost heat map.
 | F7 / F8 | Lower / raise internal resolution |
 | F9 | Respawn enemies |
 | R | Respawn after death |
+| T (selection screen) | Set out alone or as the full party of four. In a party: H hands the lead to the next hero, fights are played in turns (E next foe, M first aid, Enter or F ends the turn, - and = zoom): see docs/PARTY.md |
 | Esc | Release the mouse, press again to quit |
 
 Enemies: goblins (melee), skeleton archers (ranged, lead their shots and arc their arrows) and a cave troll

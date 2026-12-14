@@ -48,8 +48,9 @@ void Game::initGear() {
 }
 
 vec3 Game::handPos() const {
-    vec3 f = yawDir(player.yaw);
-    return player.pos + vec3(0, 1.42f, 0) + f * 0.32f - cross(f, UP) * 0.36f;
+    const Actor& a = lightActor();          // in a party the light stays with whoever lit it
+    vec3 f = yawDir(a.yaw);
+    return a.pos + vec3(0, 1.42f, 0) + f * 0.32f - cross(f, UP) * 0.36f;
 }
 
 // Is there light to see by at a place? Under the open sky there always is, even at night; below ground
@@ -59,7 +60,7 @@ bool Game::litAt(vec3 p) const {
     if (L.a > 0.05f) return true;
     if (std::max(L.r, std::max(L.g, L.b)) > 0.03f) return true;          // torches on the walls, crystals, the glow of lava
     if (ail.darkT <= 0) {
-        if (lights.any() && distance(p, player.pos) <= rpg::lightReach(lights)) return true;
+        if (lights.any() && distance(p, lightActor().pos) <= rpg::lightReach(lights)) return true;
         if (magic.lightT > 0 && distance(p, magic.lightPlaced ? magic.lightPos : player.pos) <= rpg::kNear + 1.f) return true;
     }
     if (campfire.left > 0 && distance(p, campfire.pos) <= rpg::kNear) return true;
@@ -72,7 +73,7 @@ bool Game::litAt(vec3 p) const {
 void Game::heroLights(FrameParams& p, float daySky) {
     const float k = mix(1.0f, 0.25f, daySky);              // a flame does little under the sun
     const bool own = !overrideCam && !flyMode;
-    if (lights.any() && ail.darkT <= 0 && (own || distance(player.pos, camPos) < 60.f)) {
+    if (lights.any() && ail.darkT <= 0 && (own || distance(lightActor().pos, camPos) < 60.f)) {
         float flick = 0.9f + 0.07f * std::sin(time * 11.f) + 0.05f * std::sin(time * 23.7f + 1.3f);
         if (lights.lanternLit) p.lights.push_back({ handPos() + vec3(0, -0.15f, 0), 30.f, vec3(2.6f, 2.0f, 1.15f) * k * (0.97f + 0.03f * std::sin(time * 9.f)), 40.f });
         else p.lights.push_back({ handPos() + vec3(0, 0.35f, 0), 16.f, vec3(2.5f, 1.55f, 0.7f) * k * flick, 12.f });
@@ -82,16 +83,16 @@ void Game::heroLights(FrameParams& p, float daySky) {
 }
 
 void Game::drawGear() {
-    if (choosing || opt.gallery || !player.alive) return;
+    if (choosing || opt.gallery || !lightActor().alive) return;
     if (lights.any() && ail.darkT <= 0 && camp.lie < 0.3f) {
-        mat4 m = translate(mat4(1), handPos()) * rotate(mat4(1), player.yaw, vec3(0, 1, 0));
+        mat4 m = translate(mat4(1), handPos()) * rotate(mat4(1), lightActor().yaw, vec3(0, 1, 0));
         if (lights.lanternLit) r->drawMesh(lanternMesh, m);
         else r->drawMesh(torchMesh, m * rotate(mat4(1), 0.25f, vec3(1, 0, 0)));
     }
 }
 
 // The light key.
-void Game::pressLight(bool quiet) { lightEvent(rpg::toggleLight(sheet().pack, lights), quiet); }
+void Game::pressLight(bool quiet) { const bool was = lights.any(); lightEvent(rpg::toggleLight(sheet().pack, lights), quiet); if (!was) lightBearer = hero; }
 
 // What came of lighting something or putting it out: the words, the sparks.
 void Game::lightEvent(int ev, bool quiet) {
@@ -266,7 +267,7 @@ void Game::updateGear(float dt) {
         if (dark) { rollNote("TOTAL DARKNESS: YOUR ROLLS TAKE THE WORSE OF TWO DICE", kWarn); if (opt.bot) printf("[dark] total darkness at (%.0f %.0f %.0f)\n", player.pos.x, player.pos.y, player.pos.z); }
         else rollNote("YOU CAN SEE AGAIN", kPlain);
     }
-    if (inDark && opt.enemies && !heroSafe) {
+    if (inDark && opt.enemies && !heroSafe && !combat.on) {
         bool fight = false;
         for (auto& e : enemies) if (e.alive && e.aware && distance(e.pos, player.pos) < 32.f) { fight = true; break; }
         if (!fight) darkRoundT += dt;

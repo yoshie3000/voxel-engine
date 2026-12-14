@@ -57,6 +57,7 @@ void Game::rest() {
     rpg::Sheet& c = sheet();
     auto say = [&](const char* t) { message = t; messageT = 3.f; };
     if (!player.alive || camp.asleep) return;
+    if (combat.on) { say("NO REST IN A FIGHT"); return; }
     for (auto& e : enemies) if (e.alive && e.aware && distance(e.pos, player.pos) < 32.f) { say("NO REST WITH ENEMIES NEAR"); return; }
     const bool safe = inTown(player.pos, 0.f);
     const bool again = camp.rest.under() && distance(player.pos, camp.bed) <= rpg::kNear;
@@ -112,6 +113,7 @@ void Game::finishRest() {
     applySheet();
     player.hp = defs[AK_PLAYER].maxHp;
     ail = Ailments();
+    if (partyOn) restParty();
     for (int sp = 0; sp < rpg::SPELL_COUNT; ++sp) if (!penance[sp]) lostT[sp] = 0;
     message = camp.safe ? "YOU WAKE WITHIN THE WALLS. EVERY WOUND IS HEALED" : "YOU WAKE RESTED. EVERY WOUND IS HEALED"; messageT = 3.5f;
     burst(player.pos + vec3(0, 1.0f, 0), 40, vec3(0.7f, 0.9f, 1.0f), 2.f, 4.f, 0.03f, 1.f);
