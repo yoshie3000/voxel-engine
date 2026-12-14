@@ -1,7 +1,9 @@
 // World pass: exactly one primary ray per pixel through the brick grid.
 in vec2 vUV;
 layout(location = 0) out vec4 oColor;
-layout(location = 1) out vec2 oVel;      // how far this point moved on the screen since the last frame (uv), for the temporal pass
+// For the temporal pass. rg: how far this point moved on the screen since the last frame (uv). b: how far from the
+// eye it was then, a: how far it is now (meters along the view; both negative for meshes, so land and figures never pass for each other).
+layout(location = 1) out vec4 oVel;
 uniform mat4 uViewProjNJ;    // this frame without the sub-pixel shift
 uniform mat4 uPrevViewProj;  // the last frame, likewise
 uniform mat4 uInvViewProj;
@@ -119,6 +121,6 @@ void main() {
     {   // the land stands still: its motion on the screen is the camera's. The sky is taken as very far away.
         vec3 wp = hit ? (ro + rd * h.t) / 40.0 : ro / 40.0 + rd * 4000.0;
         vec4 c0 = uViewProjNJ * vec4(wp, 1.0), c1 = uPrevViewProj * vec4(wp, 1.0);
-        oVel = c1.w > 1e-4 ? (c0.xy / c0.w - c1.xy / c1.w) * 0.5 : vec2(8.0);
+        oVel = vec4(c1.w > 1e-4 ? (c0.xy / c0.w - c1.xy / c1.w) * 0.5 : vec2(8.0), c1.w, c0.w);
     }
 }

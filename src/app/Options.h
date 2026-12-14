@@ -36,7 +36,7 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
-    bool taa = true; int taaQuality = 0; float scale = 1.0f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
+    bool taa = true; int taaQuality = 1; float scale = 1.0f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
     float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze

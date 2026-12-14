@@ -53,7 +53,7 @@ static GLuint compileStage(GLenum type, const std::string& src, const char* name
 }
 
 GLuint Renderer::compile(const std::string& vsName, const std::string& fsName, bool withCommon, bool noWorld) {
-    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "") + (noWorld ? "#define NO_WORLD\n" : "") + (getenv("VX_NOFINE") ? "#define NO_FINE\n" : "") + (swayClasses ? "" : "#define NO_SWAY\n");
+    const std::string header = std::string("#version 410 core\n") + (oneBrickBuffer ? "#define ONE_BRICK_BUFFER\n" : "") + (noWorld ? "#define NO_WORLD\n" : "") + (getenv("VX_NOFINE") ? "#define NO_FINE\n" : "") + (swayClasses ? "" : "#define NO_SWAY\n") + (taaSharp ? "#define HIST_SHARP\n" : "");
     std::string common = withCommon ? readFile(shaderDir + "/common.glsl") : "";
     std::string vs = header + readFile(shaderDir + "/" + vsName);
     std::string fs = header + common + "\n#line 1\n" + readFile(shaderDir + "/" + fsName);
@@ -92,6 +92,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     progDepth = compile("entity.vert", "depth.frag", false);
     progParticle = compile("particle.vert", "particle.frag", true, true);
     progPost = compile("fullscreen.vert", "post.frag", false);
+    taaSharp = taaQuality != 0;
     progTaa = compile("fullscreen.vert", "taa.frag", false);
     progRain = compile("rain.vert", "rain.frag", false);
     {   // The cloud layer: four octaves of value noise that tile, stretched to the full range. The sky and the
@@ -221,7 +222,7 @@ void Renderer::resizeRender(int w, int h) {
     if (colorTex) { glDeleteTextures(1, &colorTex); glDeleteTextures(1, &depthTex); glDeleteTextures(1, &velTex); }
     glGenTextures(1, &velTex);
     glBindTexture(GL_TEXTURE_2D, velTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RG16F, w, h, 0, GL_RG, GL_HALF_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glGenTextures(1, &colorTex);
@@ -642,6 +643,7 @@ void Renderer::beginFrame(const FrameParams& p) {
         vec3 moved = p.camPos - prevCam;
         if (dot(moved, moved) > 25.f) historyValid = false;      // a jump (respawn, benchmark route): nothing to carry over
         if (!historyValid) prevViewProj = viewProjNJ;
+        camTravel = historyValid ? length(moved) : 0.f;
     } else { jitter = vec2(0); prevViewProj = viewProjNJ; }
     prevModels.swap(curModels);
     for (auto& v : curModels) v.clear();
@@ -669,6 +671,8 @@ void Renderer::beginFrame(const FrameParams& p) {
         glDrawBuffers(taaActive ? 2 : 1, bufs);
     }
     glViewport(0, 0, renderW, renderH);
+    glDepthMask(GL_TRUE);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);      // every pixel is drawn anyway; this tells a tile-based GPU not to load the old frame first
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_ALWAYS);
@@ -770,7 +774,8 @@ void Renderer::drawRain() {
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
     glBindVertexArray(vaoEmpty);
-    glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);       // streaks leave the motion of what is behind them alone
+    glDisablei(GL_BLEND, 1);
+    glColorMaski(1, GL_FALSE, GL_FALSE, GL_TRUE, GL_FALSE);        // streaks leave the motion of what is behind them alone and only mark the pixel
     glDrawArrays(GL_TRIANGLES, 0, drops * 6);
     glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthMask(GL_TRUE);
@@ -790,15 +795,15 @@ void Renderer::endFrame(int fbW, int fbH) {
         glUseProgram(progTaa);
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, colorTex);
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, velTex);
-        glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, depthTex);
         glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, histTex[histCur]);
-        glUniform1i(U(progTaa, "uCur"), 0); glUniform1i(U(progTaa, "uVel"), 1); glUniform1i(U(progTaa, "uDepth"), 2); glUniform1i(U(progTaa, "uHist"), 3);
+        glUniform1i(U(progTaa, "uCur"), 0); glUniform1i(U(progTaa, "uVel"), 1); glUniform1i(U(progTaa, "uHist"), 3);
+        glUniform1f(U(progTaa, "uParallax"), camTravel * cur.proj[1][1] * 0.5f * (float)outH);
+        glClear(GL_COLOR_BUFFER_BIT);
         glUniform2f(U(progTaa, "uInSize"), (float)renderW, (float)renderH);
         glUniform2f(U(progTaa, "uOutSize"), (float)outW, (float)outH);
         glUniform2f(U(progTaa, "uJitter"), jitter.x, jitter.y);
         glUniform1f(U(progTaa, "uReset"), historyValid ? 0.f : 1.f);
         glUniform1f(U(progTaa, "uBlend"), taaBlend);
-        glUniform1i(U(progTaa, "uQuality"), taaQuality);
         glBindVertexArray(vaoEmpty);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glActiveTexture(GL_TEXTURE0);

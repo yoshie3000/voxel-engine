@@ -72,7 +72,7 @@ public:
     // Off (or with the painted renderer): one ray per pixel of the traced size, stretched to the window, as before.
     bool taa = true;
     float taaBlend = 0.12f, sharpen = 0.25f;
-    int taaQuality = 0;            // 1: nine rays per pixel in the pass instead of five (see taa.frag)
+    int taaQuality = 1;            // 1: the history is re-sampled with a sharp filter (five fetches); 0: one fetch, softer in motion. Set before init
     int outW = 0, outH = 0;
     void setOutputSize(int w, int h);
     void resetHistory() { historyValid = false; }
@@ -158,7 +158,8 @@ private:
     // temporal pass
     GLuint progTaa = 0, velTex = 0, histFbo[2] = {0, 0}, histTex[2] = {0, 0};
     int histCur = 0, taaFrame = 0;
-    bool historyValid = false, taaActive = false;
+    bool historyValid = false, taaActive = false, taaSharp = false;
+    float camTravel = 0;
     glm::vec2 jitter{0};
     glm::mat4 viewProjNJ{1}, prevViewProj{1};      // this frame and the last, without the shift
     glm::vec3 prevCam{0};

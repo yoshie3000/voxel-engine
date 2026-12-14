@@ -75,6 +75,7 @@ int main(int argc, char** argv) {
     Renderer renderer;
     renderer.swayClasses = opt.sway; renderer.rainDrops = opt.rainDrops;
     VoxelWorld::swayClasses = opt.sway;
+    renderer.taaQuality = opt.taaQuality;
     if (!renderer.init(opt.renderW, opt.renderH, findShaderDir(argv[0]))) { fprintf(stderr, "Renderer init failed\n"); return 1; }
 
     // ---- world: open the cached one or generate it ----
@@ -139,7 +140,7 @@ int main(int argc, char** argv) {
     }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.skipWorldUploads = opt.painted;
-    renderer.taa = opt.taa && !opt.painted; renderer.sharpen = opt.sharpen; renderer.taaQuality = opt.taaQuality;
+    renderer.taa = opt.taa && !opt.painted; renderer.sharpen = opt.sharpen;
     renderer.setOutputSize(opt.renderW, opt.renderH);
     renderer.uploadWorld(world);
     stream.loadAround(start);
@@ -183,6 +184,7 @@ int main(int argc, char** argv) {
         static double worstFrame = 0;
         worstFrame = std::max(worstFrame, t - last);
         float dt = (float)std::min(t - last, 0.1);
+        { static const char* fixed = getenv("VX_DT"); if (fixed) dt = (float)atof(fixed); }     // test hook: a fixed step, so a slow software renderer moves things as far per frame as a fast GPU does
         last = t;
         glfwPollEvents();
         int fbW, fbH;
