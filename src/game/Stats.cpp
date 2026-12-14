@@ -679,4 +679,22 @@ bool Party::load(const std::string& path) {
     return true;
 }
 
+Initiative rollInitiative(const int dexMod[4], const bool present[4], const bool advantage[4], int foeDexMod, Rng& rng) {
+    Initiative in;
+    int best = -1000;
+    for (int seat = 0; seat < kSeats; ++seat) {
+        if (seat < kFoeSeat && !present[seat]) continue;
+        int d = rng.die(20);
+        if (seat < kFoeSeat && advantage[seat]) d = std::max(d, rng.die(20));
+        in.d20[seat] = d;
+        in.total[seat] = d + (seat < kFoeSeat ? dexMod[seat] : foeDexMod);
+        if (in.total[seat] > best) { best = in.total[seat]; in.first = seat; }
+    }
+    for (int i = 0; i < kSeats; ++i) {
+        int seat = (in.first + i) % kSeats;
+        if (seat == kFoeSeat || present[seat]) in.order.push_back(seat);
+    }
+    return in;
+}
+
 }  // namespace rpg

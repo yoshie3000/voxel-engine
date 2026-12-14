@@ -50,15 +50,24 @@ int Game::heroArmor() {
 
 // The foe under the crosshair, no further from the hero than range.
 Actor* Game::aimedFoe(float range, bool needSight) {
-    RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, 70.f, true);
+    if (combat.on) {             // in a fight in turns the marked foe is the one aimed at
+        Actor* t = combatTarget();
+        if (!t || distance(t->pos, player.pos) > range + defs[t->kind].radius) return nullptr;
+        if (needSight) {
+            const vec3 eye = player.pos + vec3(0, 1.45f, 0), c = t->pos + vec3(0, defs[t->kind].height * 0.6f, 0);
+            if (world->raycast(eye, normalize(c - eye), std::max(0.1f, distance(c, eye) - 0.5f), true).hit) return nullptr;
+        }
+        return t;
+    }
+    RayHit h = world->raycast(aimPos + aimFwd * 1.5f, aimFwd, 70.f, true);
     Actor* best = nullptr; float bestAlong = 1e9f;
     for (auto& e : enemies) {
         if (!e.alive) continue;
         const ActorDef& d = defs[e.kind];
         vec3 c = e.pos + vec3(0, d.height * 0.6f, 0);
-        float along = dot(c - camPos, camFwd);
+        float along = dot(c - aimPos, aimFwd);
         if (along < 1 || (needSight && h.hit && along > h.t + 3.f) || along >= bestAlong) continue;
-        if (length(c - (camPos + camFwd * along)) > d.radius + std::max(0.45f, d.height * 0.35f)) continue;
+        if (length(c - (aimPos + aimFwd * along)) > d.radius + std::max(0.45f, d.height * 0.35f)) continue;
         if (distance(e.pos, player.pos) > range + d.radius) continue;
         best = &e; bestAlong = along;
     }
@@ -67,8 +76,8 @@ Actor* Game::aimedFoe(float range, bool needSight) {
 
 vec3 Game::aimPoint(float range) {
     if (Actor* e = aimedFoe(range)) return e->pos + vec3(0, defs[e->kind].height * 0.6f, 0);
-    RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, range, true);
-    return h.hit ? h.pos : camPos + camFwd * (range + 1.5f);
+    RayHit h = world->raycast(aimPos + aimFwd * 1.5f, aimFwd, range, true);
+    return h.hit ? h.pos : aimPos + aimFwd * (range + 1.5f);
 }
 
 // ---------------------------------------------------------------------------
@@ -110,21 +119,15 @@ void Game::updateAbilities(float dt, bool canAct, bool quickKey) {
         bool any = false;
         for (auto& e : enemies) any = any || (e.alive && (e.heldT > 0 || (e.dotT > 1e6f)));
         if (!any || !p.alive) endFocus();
-        else if ((magic.focusT -= dt) <= 0) { magic.focusT = rpg::kRound; focusCheck(); }
+        else if (!combat.on && (magic.focusT -= dt) <= 0) { magic.focusT = rpg::kRound; focusCheck(); }
     }
-    // acid and burning oil bite once a round
+    // acid and burning oil bite once a round (in a fight in turns: when the round ends, see roundEnds)
     for (auto& e : enemies) {
-        if (!e.alive || e.dotT <= 0) continue;
+        if (combat.on || !e.alive || e.dotT <= 0) continue;
         e.dotT -= dt; e.dotTick -= dt;
         if (e.dotTick > 0) continue;
         e.dotTick = rpg::kRound;
-        int hp = dice.dice(std::max(1, e.dotDice), e.dotSides);
-        bool acid = e.dotSides == 6;
-        char b[96]; snprintf(b, sizeof(b), "%s %s  %dD%d = %d", acid ? "ACID EATS AT" : "OIL BURNS", defs[e.kind].name, std::max(1, e.dotDice), e.dotSides, hp);
-        rollNote(b, kHit);
-        if (!acid) e.burnT = rpg::kRound;
-        burst(e.pos + vec3(0, defs[e.kind].height * 0.6f, 0), 12, acid ? vec3(0.45f, 0.9f, 0.15f) : vec3(1.0f, 0.5f, 0.1f), 2.f, acid ? 2.f : 5.f, 0.03f, 0.6f);
-        damageActor(e, hp * rpg::kHpScale, e.pos, 0.f);
+        dotBite(e);
     }
     if (!p.alive || !canAct || ail.stunT > 0 || sheetOpen || packOpen || choosing || camp.asleep) return;
 
@@ -151,7 +154,9 @@ void Game::updateAbilities(float dt, bool canAct, bool quickKey) {
     }
     auto tryCast = [&](int sp) { return c.knows(sp) && lostT[sp] <= 0 && !penance[sp] && readyT[sp] <= 0 && castSpell(sp); };
     if (hero == HERO_PRIEST) {
-        if (p.hp < defs[AK_PLAYER].maxHp * 0.55f && (tryCast(rpg::SP_CURE_WOUNDS) || tryCast(rpg::SP_MASS_CURE))) return;
+        bool hurt = p.hp < defs[AK_PLAYER].maxHp * 0.55f;
+        if (partyOn) for (int h = 0; h < HERO_COUNT; ++h) hurt = hurt || (!this->down[h].dead && heroActor(h).hp < seatDef[h].maxHp * 0.5f && distance(heroActor(h).pos, p.pos) < rpg::kClose + 0.8f);
+        if (hurt && (tryCast(rpg::SP_CURE_WOUNDS) || tryCast(rpg::SP_MASS_CURE))) return;
         if (undead && tryCast(rpg::SP_TURN_UNDEAD)) return;
         if (near9 > 0 && magic.shieldT <= 0 && tryCast(rpg::SP_SHIELD_OF_FAITH)) return;
         if (near9 > 0 && magic.holyT <= 0 && tryCast(rpg::SP_HOLY_WEAPON)) return;
@@ -171,7 +176,9 @@ void Game::updateAbilities(float dt, bool canAct, bool quickKey) {
 
 bool Game::useSlot(int i) {
     if (i < 0 || i >= (int)bar.size() || castT > 0) return false;
-    return bar[i].spell >= 0 ? castSpell(bar[i].spell) : useSkill(bar[i].skill);
+    const bool done = bar[i].spell >= 0 ? castSpell(bar[i].spell) : useSkill(bar[i].skill);
+    if (done && combat.on) combat.acted = true;
+    return done;
 }
 
 // ---------------------------------------------------------------------------
@@ -180,7 +187,7 @@ bool Game::useSlot(int i) {
 bool Game::useSkill(int sk) {
     if (sk < 0 || sk >= SKILL_COUNT || skillT[sk] > 0) return false;
     Actor& p = player;
-    vec3 origin = p.pos + vec3(0, 1.4f, 0) + yawDir(camYaw) * 0.6f;
+    vec3 origin = p.pos + vec3(0, 1.4f, 0) + yawDir(aimYaw) * 0.6f;
     vec3 target = aimPoint(60.f);
     char b[128];
     if (sk == SK_FLASK) {            // a flask of oil, lit and thrown: it covers the ground where it breaks and burns four rounds
@@ -188,12 +195,12 @@ bool Game::useSkill(int sk) {
         Projectile pr{ origin, normalize(target - origin) * 20.f, 1, true, false, 4.f, dice.die(4) * rpg::kHpScale };
         pr.spell = kOilFlask;
         projectiles.push_back(pr);
-        p.yaw = camYaw;
+        p.yaw = aimYaw;
     } else if (sk == SK_VOLLEY) {    // three arrows loosed as one; each rolls to hit when it arrives
         if (!takeArrows(3)) return false;
         vec3 d = normalize(target - origin), side = normalize(cross(d, UP));
         for (int k = -1; k <= 1; ++k) fireArrow(origin, d + side * (0.07f * k) + vec3(0, 0.02f, 0), 42.f, 0.f, true);
-        p.yaw = camYaw;
+        p.yaw = aimYaw;
     } else {                         // the thief melts into the shadows: a Dexterity check, with the better of two dice unless watched
         bool watched = false;
         for (auto& e : enemies) watched = watched || (e.alive && e.aware && distance(e.pos, p.pos) < 14.f);
@@ -235,8 +242,8 @@ bool Game::castSpell(int sp) {
         if (sp == rpg::SP_HOLD_PERSON && (defs[foe->kind].body > rpg::B_BIPED || defs[foe->kind].flying || rpg::foe(foe->kind).level > 4)) { message = "IT CANNOT BE HELD"; messageT = 1.f; return false; }
     }
     if (sp == rpg::SP_MISTY_STEP) {
-        RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, rpg::kNear + 3.f, true);
-        vec3 q = h.hit ? h.pos - camFwd * 0.45f : camPos + camFwd * (rpg::kNear + 3.f);
+        RayHit h = world->raycast(aimPos + aimFwd * 1.5f, aimFwd, rpg::kNear + 3.f, true);
+        vec3 q = h.hit ? h.pos - aimFwd * 0.45f : aimPos + aimFwd * (rpg::kNear + 3.f);
         vec3 d = q - p.pos; d.y = 0;
         if (length(d) > rpg::kNear) q = vec3(p.pos.x, q.y, p.pos.z) + normalize(d) * rpg::kNear;
         float g; bool ok = false;
@@ -250,8 +257,9 @@ bool Game::castSpell(int sp) {
     if (!roll.ok && magic.luck > 0) { --magic.luck; roll = c.castRoll(sp, dice, edge); rollNote("LUCK: THE ROLL IS MADE AGAIN", kMagic); }
     readyT[sp] = in.recast * c.cooldownScale();
     castT = 0.35f;
+    if (combat.on) combat.acted = true;
     magic.lastTotal = roll.total;
-    if (sp != rpg::SP_MAGIC_MISSILE) p.yaw = camYaw;
+    if (sp != rpg::SP_MAGIC_MISSILE) p.yaw = aimYaw;
     snprintf(b, sizeof(b), "%s  D20 %d%+d = %d VS %d  %s", in.name, roll.d20, roll.total - roll.d20, roll.total, roll.need,
              roll.crit ? "A 20: DOUBLED" : (roll.ok ? "CAST" : (roll.fumble ? "A 1!" : "FAILS, LOST")));
     rollNote(b, roll.ok ? kMagic : kMiss);
@@ -259,7 +267,7 @@ bool Game::castSpell(int sp) {
     if (!roll.ok) {                      // the spell is gone until the caster has rested
         lostT[sp] = rpg::kRest;
         if (magic.focus == sp) endFocus();
-        burst(p.pos + vec3(0, 1.4f, 0) + yawDir(camYaw) * 0.6f, 14, vec3(0.45f, 0.45f, 0.5f), 1.5f, 0, 0.025f, 0.6f);
+        burst(p.pos + vec3(0, 1.4f, 0) + yawDir(aimYaw) * 0.6f, 14, vec3(0.45f, 0.45f, 0.5f), 1.5f, 0, 0.025f, 0.6f);
         if (roll.fumble && hero == HERO_WIZARD) mishap(sp);
         else if (roll.fumble) {
             penance[sp] = true;
@@ -279,12 +287,13 @@ void Game::spellEffect(int sp, bool crit, Actor* foe, vec3 place) {
     Actor& p = player;
     const ActorDef& def = defs[AK_PLAYER];
     const float rounds = rpg::kRound;
-    vec3 origin = p.pos + vec3(0, 1.45f, 0) + yawDir(camYaw) * 0.6f;
+    vec3 origin = p.pos + vec3(0, 1.45f, 0) + yawDir(aimYaw) * 0.6f;
     char b[160];
     auto amount = [&]() { return c.spellRoll(sp, dice, crit); };
     auto dicePart = [&]() { std::string t = c.spellDiceText(sp); return crit ? "2X " + t : t; };
     auto heal = [&](const char* what) {
         int hp = amount();
+        if (partyOn && healParty(what, hp, dicePart(), sp == rpg::SP_MASS_CURE)) return;
         p.hp = std::min(def.maxHp, p.hp + hp * rpg::kHpScale);
         snprintf(b, sizeof(b), "%s  %s = %d HEALED", what, dicePart().c_str(), hp); rollNote(b, kSafe);
         burst(p.pos + vec3(0, 1.0f, 0), 60, vec3(1.0f, 0.9f, 0.5f), 2.5f, 6.f, 0.03f, 1.1f);
@@ -314,11 +323,11 @@ void Game::spellEffect(int sp, bool crit, Actor* foe, vec3 place) {
             particles.push_back({ p.pos + vec3(std::sin(a) * 0.4f, frand(0.5f, 1.4f), std::cos(a) * 0.4f), vec3(std::sin(a) * sp2, frand(-0.3f, 0.8f), std::cos(a) * sp2), vec3(1.0f, frand(0.3f, 0.6f), 0.08f), 0.45f, 0.45f, 0.05f, 7.f, -1.f });
         }
         flashes.push_back({ p.pos + vec3(0, 1.2f, 0), 9.f, vec3(10, 4.5f, 1) });
-        for (int k = -1; k <= 1; ++k) pendingIgnites.push_back(vec4(p.pos + yawDir(camYaw + 0.7f * k) * 1.7f + vec3(0, 0.3f, 0), 0.6f));     // what burns ahead of the caster catches
+        for (int k = -1; k <= 1; ++k) pendingIgnites.push_back(vec4(p.pos + yawDir(aimYaw + 0.7f * k) * 1.7f + vec3(0, 0.3f, 0), 0.6f));     // what burns ahead of the caster catches
         break;
     }
     case rpg::SP_LIGHT: {            // on what the caster touches if something is in reach of the hand, else on the caster
-        RayHit h = world->raycast(camPos + camFwd * 1.5f, camFwd, 5.5f, false);
+        RayHit h = world->raycast(aimPos + aimFwd * 1.5f, aimFwd, 5.5f, false);
         magic.lightPlaced = h.hit && distance(h.pos, p.pos + vec3(0, 1.2f, 0)) < 3.2f;
         if (magic.lightPlaced) magic.lightPos = h.pos + vec3(h.normal) * 0.12f;
         magic.lightT = 3600.f;       // an hour of real time, as the rules have it

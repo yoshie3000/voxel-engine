@@ -226,6 +226,7 @@ bool Game::takeLoot(size_t index, int cell) {
         if (!c.canCarry(l.what)) { message = "NO GEAR SLOT FREE FOR THE " + l.what.name; messageT = 2.f; return false; }
         int was = c.maxHp;
         int gained = c.collect(l.what, dice);
+        if (partyOn) shareXp(l.what.xp);
         if (gained > 0) {
             if (opt.bot || opt.benchmark) c.chooseForMe();
             applySheet();
