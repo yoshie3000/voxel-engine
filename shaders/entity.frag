@@ -35,15 +35,23 @@ void main() {
             vec3 rr = reflect(-v, nj);
             vec3 env = mix(uHorizonColor * 0.55, uSkyColor, smoothstep(-0.25, 0.5, rr.y)) * gSky;
             float fres = 0.35 + 0.65 * pow(1.0 - max(dot(nj, v), 0.0), 4.0);
+            vec3 plain = col;
             col = col * 0.5 + albedo * env * fres * 1.5;
-            col += albedo * uSunColor * (gVis * 3.0 * pow(max(dot(nj, normalize(gSunDir + v)), 0.0), 28.0));
+            // only some of the little plates catch the light at once: a whole limb turning to the sun must not flash white
+            float lot = hash31(cell + ivec3(7, 13, 29));
+            float catchL = 0.2 + 0.8 * smoothstep(0.55, 0.8, lot);
+            col += albedo * uSunColor * (gVis * 1.3 * catchL * pow(max(dot(nj, normalize(gSunDir + v)), 0.0), 28.0));
             for (int i = 0; i < uNumLights; ++i) {       // and the torch beside it
                 vec3 d = uLightPos[i].xyz - p;
                 float dist = length(d), r = uLightPos[i].w;
                 if (dist > r) continue;
                 float att = 1.0 - dist / r;
-                col += albedo * uLightCol[i].rgb * (att * att * 1.5 * pow(max(dot(nj, normalize(d / max(dist, 1e-3) + v)), 0.0), 32.0));
+                col += albedo * uLightCol[i].rgb * (att * att * 0.9 * catchL * pow(max(dot(nj, normalize(d / max(dist, 1e-3) + v)), 0.0), 32.0));
             }
+            // and it never gets brighter than just under white (or than the plain plate was), so it does not glow
+            float top = max(col.r, max(col.g, col.b));
+            float cap = max(max(plain.r, max(plain.g, plain.b)), 0.9);
+            if (top > cap) col *= cap / top;
         } else if ((mf & 40) == 32) {
             // Skin, fur and cloth: sides turned a little from the sun are not cut off dark
             float d = dot(n, gSunDir);
