@@ -105,6 +105,7 @@ public:
     void warmMesh(int mesh);       // draws it as a point: makes the driver ready its buffers before the first real draw
     int lightShadows = 2;              // how many of the frame's first lights (the carried light, a campfire) cast shadows; 0: none
     float shafts = 0.f;                // sunlit air against shaded air (0: off, the default: it costs the Mac 0.5 ms; needs taa)
+    bool figureShading = true;         // heroes and creatures: metal that mirrors and glints, wrapped light on skin and cloth, a rim of sky light
     bool bounceLight = true;           // sunlight thrown back by the land, in its colour (off: the even tint of before)
     int figureShadows = 8;             // how many figures at most throw a shadow (in the order the game lists them, the hero first; each costs every lit pixel a little)
     float bloom = 0.6f;                // glow around what is brighter than white (0: off)

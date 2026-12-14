@@ -738,6 +738,7 @@ void Renderer::beginFrame(const FrameParams& p) {
     glUniformMatrix4fv(U(progDepth, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
     setCommonUniforms(progEntity, p);
     glUniformMatrix4fv(U(progEntity, "uViewProjNJ"), 1, GL_FALSE, value_ptr(viewProjNJ));
+    glUniform1f(U(progEntity, "uFigureShade"), figureShading ? 1.f : 0.f);
     glUniformMatrix4fv(U(progEntity, "uPrevViewProj"), 1, GL_FALSE, value_ptr(prevViewProj));
     setCommonUniforms(progParticle, p);
     glUniformMatrix4fv(U(progParticle, "uViewProjNJ"), 1, GL_FALSE, value_ptr(viewProjNJ));
