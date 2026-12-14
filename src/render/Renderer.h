@@ -64,6 +64,11 @@ struct FrameParams {
     int variant = 0;
     std::vector<DynLight> lights;
     std::vector<glm::vec4> occluders;  // meters xyz, radius
+    std::vector<glm::vec3> occluderTops;   // where an occluder is a capsule: its other end (use addCapsule). Missing entries: a sphere
+    void addCapsule(glm::vec3 a, glm::vec3 b, float r) {
+        while (occluderTops.size() < occluders.size()) occluderTops.push_back(glm::vec3(occluders[occluderTops.size()]));
+        occluders.push_back(glm::vec4(a, r)); occluderTops.push_back(b);
+    }
 };
 
 class Renderer {

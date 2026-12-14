@@ -28,6 +28,7 @@ uniform int uShadowLights;       // the first so many of them cast shadows (a ra
 uniform vec4 uLightCol[8];       // rgb, w = 1 / (the square of the distance, in voxels, at which it has thinned to half)
 uniform int uNumOccluders;
 uniform vec4 uOccluders[16];     // xyz voxels, w radius
+uniform vec3 uOccluderTops[16];  // the other end of the capsule (the same point: a sphere)
 uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 sun shadow map, 8 trace rays at shadow edges, 16 AO with corners, 32 soft sun shadow edges
 uniform float uFarCells;         // distance in voxels beyond which primary rays stop at 2-voxel cells
 uniform int uVariant;            // experimental cost switches, see --variant
@@ -409,18 +410,26 @@ vec3 sampleLightVolume(vec3 pVox, out float sky) {
 }
 
 // Soft shadows from characters: analytic sphere occlusion along the sun direction.
-float occluderShadow(vec3 pVox) {
+// Figures are not in the sun map: each throws its shadow as a capsule (shin to head), soft and fading with distance.
+// dir: toward the light. reach: how far away the light is (voxels).
+float occluderShadowToward(vec3 pVox, vec3 dir, float reach) {
     float s = 1.0;
     for (int i = 0; i < uNumOccluders; ++i) {
-        vec3 d = uOccluders[i].xyz - pVox;
-        float along = dot(d, gSunDir);
-        if (along <= 0.0) continue;
-        float perp = length(d - gSunDir * along);
+        vec3 a = uOccluders[i].xyz, ab = uOccluderTops[i] - a, ap = pVox - a;
+        float e = dot(ab, ab), f = dot(ab, ap), c = dot(dir, ap), bb = dot(dir, ab);
+        float den = e - bb * bb;
+        float t = den > 1e-4 ? max((bb * f - c * e) / den, 0.0) : max(-c, 0.0);       // along the ray to the light
+        float u = e > 1e-4 ? clamp((bb * t + f) / e, 0.0, 1.0) : 0.0;                 // along the capsule
+        vec3 q = a + ab * u - pVox;
+        float along = dot(q, dir);
+        if (along <= 0.0 || along > reach) continue;
+        float perp = length(q - dir * along);
         float r = uOccluders[i].w;
         s *= mix(1.0, smoothstep(r * 0.55, r * 1.15, perp), clamp(1.6 - along / (r * 10.0), 0.0, 1.0));
     }
     return s;
 }
+float occluderShadow(vec3 pVox) { return occluderShadowToward(pVox, gSunDir, 1e9); }
 
 void pickSun() {
     gSunDir = uSunDir; gSunB = false;
@@ -539,6 +548,7 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
             if (traceRay(pVox + n * 0.06, d / dist, dist - 10.0, 40, true, sh)) nl *= 0.06;      // a little is left: light scattered by the room
             gFineHit = fineHit; gOpenSea = openSea; gSwayOff = swayOff; gFineVoxel = fineVoxel;
         }
+        if (i < uShadowLights && dist > 14.0) nl *= 0.1 + 0.9 * occluderShadowToward(pVox, d / dist, dist - 10.0);       // and so do figures standing in its light
 #endif
         light += uLightCol[i].rgb * att * nl * ao;
     }

@@ -803,8 +803,8 @@ void Game::partyLights(FrameParams& p, float daySky) {
         const Seat& s = seats[h];
         if (s.magic.lightT > 0 && !s.magic.lightPlaced && s.ail.darkT <= 0 && p.lights.size() < 8)
             p.lights.push_back({ s.a.pos + vec3(0, 1.9f, 0), s.magic.lightRange, vec3(2.6f, 2.7f, 3.0f) * mix(1.0f, 0.3f, daySky) });
-        if (p.occluders.size() < 14 && distance(s.a.pos, camPos) < 45.f) {
-            if (s.a.alive) { p.occluders.push_back(vec4(s.a.pos + vec3(0, 1.22f, 0), 0.36f)); p.occluders.push_back(vec4(s.a.pos + vec3(0, 0.54f, 0), 0.3f)); }
+        if (p.occluders.size() < 16 && distance(s.a.pos, camPos) < 45.f) {
+            if (s.a.alive) p.addCapsule(s.a.pos + vec3(0, 0.36f, 0), s.a.pos + vec3(0, 1.4f, 0), 0.34f);
             else p.occluders.push_back(vec4(s.a.pos + vec3(0, 0.2f, 0), 0.45f));
         }
     }

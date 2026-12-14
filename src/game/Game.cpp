@@ -1397,11 +1397,10 @@ FrameParams Game::frameParams(float aspect) {
     }
     // character shadow occluders
     auto occ = [&](const Actor& a) {
-        if (a.removed || p.occluders.size() >= 15 || distance(a.pos, camPos) > 45.f) return;
+        if (a.removed || p.occluders.size() >= 16 || distance(a.pos, camPos) > 45.f) return;
         const ActorDef& d = defs[a.kind];
         if (a.alive) {
-            p.occluders.push_back(vec4(a.pos + vec3(0, d.height * 0.68f, 0), d.height * 0.2f));
-            p.occluders.push_back(vec4(a.pos + vec3(0, d.height * 0.3f, 0), d.height * 0.17f));
+            p.addCapsule(a.pos + vec3(0, d.height * 0.2f, 0), a.pos + vec3(0, d.height * 0.78f, 0), d.height * 0.19f);     // one upright capsule from shin to head
         } else p.occluders.push_back(vec4(a.pos + vec3(0, 0.2f, 0), d.height * 0.25f));
     };
     if (!overrideCam || true) occ(player);
