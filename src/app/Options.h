@@ -38,6 +38,7 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
+    bool softSun = true; int lightShadows = 2;      // --light-shadows N
     bool taa = true; int taaQuality = 1; float scale = 0.f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
@@ -98,6 +99,8 @@ struct Options {
             else if (a == "--spawn") { hasSpawn = true; sscanf(next(), "%f,%f,%f", &spawnX, &spawnZ, &spawnYaw); }
             else if (a == "--quit-after") { quitAfter = (float)atof(next()); }
             else if (a == "--paint-bench") { paintBench = (float)atof(next()); }
+            else if (a == "--sun-edges") { std::string m = next(); softSun = m != "hard"; }
+            else if (a == "--light-shadows") lightShadows = atoi(next());
             else if (a == "--taa") { std::string r = next(); taa = r != "off"; }
             else if (a == "--scale") { scale = (float)atof(next()); if (scale < 0.3f) scale = 0.3f; if (scale > 1.f) scale = 1.f; }
             else if (a == "--taa-quality") taaQuality = atoi(next());
@@ -136,6 +139,8 @@ struct Options {
                        "  --paint-bench SEC  the camera turns on the spot, then flies a 60 m circle, SEC seconds in all; frame rates are printed\n"
                        "  --spawn X,Z,YAW    test hook: the hero starts on the ground at X,Z (meters) facing YAW degrees\n"
                        "  --look NAME        gothic (default: muted colours, cold light, mist) or classic (the bright colours of before)\n"
+                       "  --sun-edges M      soft (default: sun shadows widen with the distance from what casts them) or hard\n"
+                       "  --light-shadows N  how many of the nearest carried lights and fires cast shadows (default 2, 0 = none)\n"
                        "  --taa on|off       temporal anti-aliasing: the picture is built from this frame's rays and the frames before (default on)\n"
                        "  --scale F          share of the resolution that is traced each frame, 0.3 to 1 (F7/F8 in the game). Default 0.75 with\n"
                        "                     --taa on, where the picture is still built at the full resolution, and 1 without\n"

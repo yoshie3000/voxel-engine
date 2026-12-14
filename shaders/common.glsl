@@ -24,10 +24,11 @@ uniform vec3 uSkyColor;
 uniform vec3 uHorizonColor;
 uniform int uNumLights;
 uniform vec4 uLightPos[8];       // xyz voxels, w radius (voxels)
+uniform int uShadowLights;       // the first so many of them cast shadows (a ray each): the torch or lantern in the hand, a campfire
 uniform vec4 uLightCol[8];       // rgb, w = 1 / (the square of the distance, in voxels, at which it has thinned to half)
 uniform int uNumOccluders;
 uniform vec4 uOccluders[16];     // xyz voxels, w radius
-uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 sun shadow map, 8 trace rays at shadow edges, 16 AO with corners
+uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 sun shadow map, 8 trace rays at shadow edges, 16 AO with corners, 32 soft sun shadow edges
 uniform float uFarCells;         // distance in voxels beyond which primary rays stop at 2-voxel cells
 uniform int uVariant;            // experimental cost switches, see --variant
 uniform vec3 uCamPos;            // voxels
@@ -457,6 +458,27 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
         float m = min(0.3 + 0.75 * sqrt(max(1.0 - ndl * ndl, 0.0)) / max(ndl, 0.05), 6.0);
         vec4 l4 = step(vec4(D - m), d);
         float sum = l4.x + l4.y + l4.z + l4.w;
+#ifndef NO_WORLD
+        if ((uFlags & 32) != 0) {
+            // Soft edges: a shadow is sharp where it touches what casts it and widens with the distance from it. A
+            // second look at the map, a little to one side, is averaged with the first. To which side is drawn by lot
+            // for each voxel, so the edge is made of the world's own cubes and stays put when the camera moves.
+            vec4 blk = 1.0 - l4;
+            float nb = blk.x + blk.y + blk.z + blk.w;
+            float gap = nb > 0.5 ? dot(blk, vec4(D) - d) / nb : 60.0;
+            float r = clamp(gap * 0.035 * (gSunB ? uSunMapParamsB.w : uSunMapParams.w), 0.5, 4.0);
+            float hsh = hash31(ivec3(floor(pVox * (gFineHit ? 2.0 : 1.0) - n * 0.5)));
+            float ang = hsh * 6.2831853;
+            vec2 tc2 = tc + r * vec2(cos(ang), sin(ang)) * (0.45 + 0.55 * fract(hsh * 61.7));
+            vec4 d2 = gSunB ? textureGather(uSunMapB, tc2 / vec2(textureSize(uSunMapB, 0))) : textureGather(uSunMap, tc2 / vec2(textureSize(uSunMap, 0)));
+            vec4 m4 = step(vec4(D - m), d2);
+            vec2 f1 = fract(tc - 0.5), f2 = fract(tc2 - 0.5);
+            float s1 = mix(mix(l4.w, l4.z, f1.x), mix(l4.x, l4.y, f1.x), f1.y);
+            float s2 = mix(mix(m4.w, m4.z, f2.x), mix(m4.x, m4.y, f2.x), f2.y);
+            gShadowPath = 1;
+            return vis * mix(0.5 * (smoothstep(0.25, 0.75, s1) + s2), proxy, far);
+        }
+#endif
         if (sum > 3.5) { gShadowPath = 1; return vis * mix(1.0, proxy, far); }
         if (sum < 0.5) { gShadowPath = 2; return vis * mix(0.0, proxy, far); }
         if ((uFlags & 8) == 0) {
@@ -507,6 +529,16 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
         float att = 1.0 - dist / r;
         att = att * att / (1.0 + dist * dist * uLightCol[i].w);
         float nl = max(dot(n, d / max(dist, 1e-3)) * 0.8 + 0.2, 0.0);
+#ifndef NO_WORLD
+        // A torch throws shadows: one ray toward it, only where its light is worth more than a trace of the
+        // surface's brightness. The ray stops a hand's breadth short of the flame, which is carried close to walls.
+        if (i < uShadowLights && dist > 14.0 && att * nl * max(uLightCol[i].r, uLightCol[i].g) > 0.004) {
+            bool fineHit = gFineHit, openSea = gOpenSea; ivec3 swayOff = gSwayOff, fineVoxel = gFineVoxel;
+            Hit sh;
+            if (traceRay(pVox + n * 0.06, d / dist, dist - 10.0, 40, true, sh)) nl *= 0.06;      // a little is left: light scattered by the room
+            gFineHit = fineHit; gOpenSea = openSea; gSwayOff = swayOff; gFineVoxel = fineVoxel;
+        }
+#endif
         light += uLightCol[i].rgb * att * nl * ao;
     }
     return albedo * light + emissive;

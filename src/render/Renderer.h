@@ -98,6 +98,8 @@ public:
     int meshCount() const { return (int)meshes.size(); }
     void setLod(int mesh, int coarse) { if (mesh >= 0 && mesh < (int)meshes.size()) meshes[mesh].lod = coarse; }
     void warmMesh(int mesh);       // draws it as a point: makes the driver ready its buffers before the first real draw
+    int lightShadows = 2;              // how many of the frame's first lights (the carried light, a campfire) cast shadows; 0: none
+    bool softSun = true;               // sun shadows from the map get edges that widen with the distance from what casts them
     int rainDrops = 9000;              // streaks in the heaviest rain
     int swayClasses = 3;               // foliage the wind moves in the ray tracer: bit 0 grass, bit 1 leaves; 0 leaves the code out of the shader
     bool skipWorldUploads = false;     // the painted renderer does not trace: the voxel buffers stay off the GPU

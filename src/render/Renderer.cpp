@@ -605,13 +605,14 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
         lc[i] = vec4(p.lights[i].color, 1.f / (1600.f * std::max(p.lights[i].soft, 0.01f)));
     }
     glUniform1i(U(prog, "uNumLights"), nl);
+    glUniform1i(U(prog, "uShadowLights"), lightShadows);
     if (nl) { glUniform4fv(U(prog, "uLightPos"), nl, value_ptr(lp[0])); glUniform4fv(U(prog, "uLightCol"), nl, value_ptr(lc[0])); }
     vec4 oc[16];
     int no = std::min((int)p.occluders.size(), 16);
     for (int i = 0; i < no; ++i) oc[i] = p.occluders[i] * VOXELS_PER_METER;
     glUniform1i(U(prog, "uNumOccluders"), no);
     if (no) glUniform4fv(U(prog, "uOccluders"), no, value_ptr(oc[0]));
-    glUniform1i(U(prog, "uFlags"), (p.shadowMode ? 1 : 0) | (p.aoMode ? 2 : 0) | (p.aoMode == 2 ? 16 : 0) | ((p.shadowMode == 1 || p.shadowMode == 2) ? 4 : 0) | (p.shadowMode == 2 ? 8 : 0));
+    glUniform1i(U(prog, "uFlags"), (p.shadowMode ? 1 : 0) | (p.aoMode ? 2 : 0) | (p.aoMode == 2 ? 16 : 0) | ((p.shadowMode == 1 || p.shadowMode == 2) ? 4 : 0) | (p.shadowMode == 2 ? 8 : 0) | (softSun && p.shadowMode == 1 ? 32 : 0));
     glUniform1f(U(prog, "uTime"), p.time);
     glUniform1f(U(prog, "uSeaY"), p.seaY * VOXELS_PER_METER);
     glUniform1f(U(prog, "uViewDist"), p.viewDist * VOXELS_PER_METER);
