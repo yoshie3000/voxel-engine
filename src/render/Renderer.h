@@ -99,6 +99,7 @@ public:
     void setLod(int mesh, int coarse) { if (mesh >= 0 && mesh < (int)meshes.size()) meshes[mesh].lod = coarse; }
     void warmMesh(int mesh);       // draws it as a point: makes the driver ready its buffers before the first real draw
     int lightShadows = 2;              // how many of the frame's first lights (the carried light, a campfire) cast shadows; 0: none
+    float bloom = 0.6f;                // glow around what is brighter than white (0: off)
     bool softSun = true;               // sun shadows from the map get edges that widen with the distance from what casts them
     int rainDrops = 9000;              // streaks in the heaviest rain
     int swayClasses = 3;               // foliage the wind moves in the ray tracer: bit 0 grass, bit 1 leaves; 0 leaves the code out of the shader
@@ -161,6 +162,8 @@ private:
     FrameParams cur;
     glm::mat4 viewProj{1};
     // temporal pass
+    enum { kBloomLevels = 5 };
+    GLuint progBloom = 0, bloomFbo[kBloomLevels] = {}, bloomTex[kBloomLevels] = {}; int bloomW[kBloomLevels] = {}, bloomH[kBloomLevels] = {};
     GLuint progTaa = 0, velTex = 0, histFbo[2] = {0, 0}, histTex[2] = {0, 0};
     int histCur = 0, taaFrame = 0;
     bool historyValid = false, taaActive = false, taaSharp = false;

@@ -94,6 +94,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     progPost = compile("fullscreen.vert", "post.frag", false);
     taaSharp = taaQuality != 0;
     progTaa = compile("fullscreen.vert", "taa.frag", false);
+    progBloom = compile("fullscreen.vert", "bloom.frag", false);
     progRain = compile("rain.vert", "rain.frag", false);
     {   // The cloud layer: four octaves of value noise that tile, stretched to the full range. The sky and the
         // cloud shadows on the land read the same texture, so a shadow belongs to a cloud that can be seen.
@@ -187,6 +188,20 @@ bool Renderer::init(int w, int h, const std::string& dir) {
 void Renderer::setOutputSize(int w, int h) {
     if (w == outW && h == outH) return;
     outW = w; outH = h; historyValid = false;
+    for (int i = 0; i < kBloomLevels; ++i) {       // the glow: a quarter of the picture's size, then halved four times
+        bloomW[i] = std::max(1, (w / 4) >> i); bloomH[i] = std::max(1, (h / 4) >> i);
+        if (bloomTex[i]) glDeleteTextures(1, &bloomTex[i]);
+        if (!bloomFbo[i]) glGenFramebuffers(1, &bloomFbo[i]);
+        glGenTextures(1, &bloomTex[i]);
+        glBindTexture(GL_TEXTURE_2D, bloomTex[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R11F_G11F_B10F, bloomW[i], bloomH[i], 0, GL_RGB, GL_HALF_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bloomTex[i], 0);
+    }
     for (int i = 0; i < 2; ++i) {
         if (histTex[i]) glDeleteTextures(1, &histTex[i]);
         if (!histFbo[i]) glGenFramebuffers(1, &histFbo[i]);
@@ -827,6 +842,36 @@ void Renderer::endFrame(int fbW, int fbH) {
         prevProjRot = nextProjRot; prevCamD = glm::dvec3(cur.camPos);
         scene = histTex[histCur]; sceneW = outW; sceneH = outH;
     }
+    const bool glow = bloom > 0.f && !painted && progBloom && bloomTex[0];
+    if (glow) {
+        glUseProgram(progBloom);
+        glUniform1i(U(progBloom, "uSrc"), 0);
+        glActiveTexture(GL_TEXTURE0);
+        glBindVertexArray(vaoEmpty);
+        for (int i = 0; i < kBloomLevels; ++i) {       // down: what is brighter than white, smaller and smaller
+            glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo[i]);
+            glViewport(0, 0, bloomW[i], bloomH[i]);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glBindTexture(GL_TEXTURE_2D, i == 0 ? scene : bloomTex[i - 1]);
+            const float sw = (float)(i == 0 ? sceneW : bloomW[i - 1]), sh = (float)(i == 0 ? sceneH : bloomH[i - 1]);
+            glUniform2f(U(progBloom, "uOff"), 1.f / sw, 1.f / sh);
+            glUniform1f(U(progBloom, "uExposure"), i == 0 ? cur.exposure : 1.f);
+            glUniform1f(U(progBloom, "uThreshold"), i == 0 ? 1.0f : 0.f);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+        glUniform1f(U(progBloom, "uExposure"), 1.f);
+        glUniform1f(U(progBloom, "uThreshold"), 0.f);
+        for (int i = kBloomLevels - 2; i >= 0; --i) {  // up: each size spread over the one above
+            glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo[i]);
+            glViewport(0, 0, bloomW[i], bloomH[i]);
+            glBindTexture(GL_TEXTURE_2D, bloomTex[i + 1]);
+            glUniform2f(U(progBloom, "uOff"), 0.5f / (float)bloomW[i + 1], 0.5f / (float)bloomH[i + 1]);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+        glDisable(GL_BLEND);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, fbW, fbH);
     if (painted) painted->post(cur, viewProj, colorTex, depthTex, renderW, renderH, fbW, fbH, vaoEmpty);
@@ -837,6 +882,10 @@ void Renderer::endFrame(int fbW, int fbH) {
         glUniform1i(U(progPost, "uScene"), 0);
         glUniform2f(U(progPost, "uTexel"), 1.f / (float)sceneW, 1.f / (float)sceneH);
         glUniform1f(U(progPost, "uSharpen"), taaActive ? sharpen : 0.f);
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, bloomTex[0]);
+        glUniform1i(U(progPost, "uBloomTex"), 1);
+        glUniform1f(U(progPost, "uBloom"), glow ? bloom / (float)kBloomLevels : 0.f);
+        glActiveTexture(GL_TEXTURE0);
         glUniform1f(U(progPost, "uExposure"), cur.exposure);
         glUniform1f(U(progPost, "uDamage"), cur.damage);
         glUniform1f(U(progPost, "uMood"), cur.mood);

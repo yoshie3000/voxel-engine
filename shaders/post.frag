@@ -5,11 +5,14 @@ uniform float uExposure;
 uniform float uDamage;       // red vignette when hurt
 uniform float uMood;         // 1 = the gothic grade, 0 = none
 uniform vec2 uTexel;         // one pixel of uScene
+uniform sampler2D uBloomTex;
+uniform float uBloom;        // 0: no glow
 uniform float uSharpen;      // 0: none. Restores the edge contrast the temporal pass takes
 vec3 aces(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 void main() {
+    vec3 glow = uBloom > 0.0 ? texture(uBloomTex, vUV).rgb * uBloom : vec3(0.0);
     vec3 c = texture(uScene, vUV).rgb * uExposure;
     c = aces(c);
     if (uSharpen > 0.0) {       // on tone-mapped values, and never beyond the neighbours' range: no halos
@@ -18,6 +21,7 @@ void main() {
         vec3 lo = min(c, min(min(n0, n1), min(n2, n3))), hi = max(c, max(max(n0, n1), max(n2, n3)));
         c = clamp(c + uSharpen * (4.0 * c - n0 - n1 - n2 - n3), lo, hi);
     }
+    c = 1.0 - (1.0 - c) * (1.0 - aces(glow));       // the glow is laid over the picture like light over light: it cannot darken or clip
     c = pow(c, vec3(1.0 / 2.2));
     {   // the gothic grade: less colour, cold shadows under warm lights, a harder curve
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
