@@ -342,6 +342,8 @@ private:
     float camYaw = 0.6f, camPitch = -0.15f, camDist = 2.9f, fov = 62.f;
     glm::vec3 camPos{0}, camFwd{0, 0, 1};
     bool flyMode = false, overrideCam = false, mouseCaptured = false;
+    bool firstPerson = false; float fpBlend = 0;     // V: seen through the hero's eyes; fpBlend eases between the two views
+    bool fpView() const { return fpBlend > 0.5f && camp.lie <= 0 && player.alive && !flyMode && !overrideCam && !choosing; }
     CamPose camOverride, flyCam;
     double lastMx = 0, lastMy = 0; bool haveMouse = false;
     bool prevKeys[400] = {}; bool prevLmb = false, prevRmb = false;

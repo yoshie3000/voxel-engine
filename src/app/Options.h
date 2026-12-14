@@ -24,6 +24,7 @@ struct Options {
     std::string map;                       // --map: write a top-down map of the seed's land and exit
     bool sites = false;                    // --sites: print the dungeon, the caves and the towers the seed gives, room by room, and exit
     bool hasCam = false; CamPose cam;
+    bool firstPerson = false;                  // --first-person: start seen through the hero's eyes (V switches in play)
     int shadowMode = 1;
     int aoMode = 1;
     bool fly = false, enemies = true, hud = true, bot = false, chop = false, gallery = false;
@@ -66,6 +67,7 @@ struct Options {
             else if (a == "--frame") screenshotFrame = atoi(next());
             else if (a == "--cam") { hasCam = true; fly = true; sscanf(next(), "%f,%f,%f,%f,%f", &cam.pos.x, &cam.pos.y, &cam.pos.z, &cam.yaw, &cam.pitch); cam.yaw = glm::radians(cam.yaw); cam.pitch = glm::radians(cam.pitch); }
             else if (a == "--fly") fly = true;
+            else if (a == "--first-person") firstPerson = true;
             else if (a == "--no-shadows") shadowMode = 0;
             else if (a == "--shadows") { std::string m = next(); shadowMode = m == "off" ? 0 : m == "edges" ? 2 : m == "traced" ? 3 : 1; }
             else if (a == "--no-ao") aoMode = 0;
@@ -143,6 +145,7 @@ struct Options {
                        "  --sway-range M     meters from the camera within which it does (default 14)\n"
                        "  --no-cloud-shadows clouds do not shade the land; --rain-drops N: streaks in the heaviest rain (default 9000)\n"
                        "  --fly              start in free camera mode\n"
+                       "  --first-person     start in the first person view (V switches between it and over the shoulder)\n"
                        "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"
                        "  --screenshot f.png [--frame N]   render N frames, save a PNG and exit\n"
                        "  --debug N          1 = traversal step heat map, 2 = normals, 3 = light volume\n"
