@@ -524,6 +524,7 @@ void Game::beginTurn() {
         if (partyLog(opt)) printf("[party] round %d: %s's turn (hp %.0f)\n", combat.round, nm, player.hp);
         return;
     }
+    if (combat.on && combat.turn >= (int)combat.order.size()) combat.turn = 0;      // nobody could act: the next step sees who is left
 }
 
 void Game::endTurn() {
@@ -767,7 +768,7 @@ void Game::combatCamera(float dt, vec3 followPos, vec3 followFwd) {
             for (auto& e : enemies) if (e.alive && e.engaged && distance(e.pos, player.pos) < 24.f) hold(e.pos);
         } else if (combat.hasTarget && distance(combat.targetPos, player.pos) < 26.f) hold(combat.targetPos);
         const vec3 mid = (lo + hi) * 0.5f;
-        want = foes ? mid : mix(mid, me, 0.2f);
+        want = foes ? mid : mix(mid, me, 0.35f);
         const float r = length(vec2(hi.x - lo.x, hi.z - lo.z)) * 0.5f;
         wantDist = clamp(r * 2.2f + 7.f, combat.zoom, 36.f);
     }

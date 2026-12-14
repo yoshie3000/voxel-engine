@@ -111,6 +111,7 @@ public:
     void drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& statusLine);
     void setCameraOverride(const CamPose& p) { overrideCam = true; camOverride = p; }
     void setQuality(int sunShadowMode, int voxelAO) { shadowMode = sunShadowMode; aoMode = voxelAO; }
+    bool inFight() const { return combat.on; }
     int shotRequest = 0;           // --chop: numbered screenshots wanted so far
     int variant = 0;               // experimental renderer switches (--variant)
     float renderScale = 1.0f;      // fraction of the base resolution, changed with F7/F8

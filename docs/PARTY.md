@@ -100,6 +100,9 @@ and strikes, shoots or casts. `VX_PARTY=1` prints the fights to the terminal (`-
     [party] round 1: THIEF's turn (hp 50)
     [party] fight over after 3 rounds: VICTORY! THE ENEMIES ARE SLAIN
 
+`VX_FPS=1` prints the frame rate twice a second and marks the lines that fall in a fight. `VX_SHOTS=prefix`
+saves a numbered picture early in each turn.
+
 The initiative roll itself is in `Stats.cpp` (`rpg::rollInitiative`) and is checked by `voxel_stats_test`.
 The code of the party and the fight is `src/game/PartyMode.cpp`; its opening comment says how it sits on the
 rest of the game.

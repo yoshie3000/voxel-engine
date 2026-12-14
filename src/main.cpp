@@ -305,6 +305,9 @@ int main(int argc, char** argv) {
                 printf("\n"); fflush(stdout);
                 renderer.statGameWorst = renderer.statDrawWorst = 0; paintedWorld.worstUpdateMs = 0;
             }
+            // VX_FPS=1: the frame rate twice a second, marked while a fight in turns is on (measuring party mode)
+            static const bool fpsLog = getenv("VX_FPS") != nullptr;
+            if (fpsLog) { printf("[fps] %.1f fps, worst frame %.1f ms, GPU %.1f ms%s\n", fps, worstFrame * 1000.0, renderer.gpuMs, game.inFight() ? "  fight" : ""); fflush(stdout); }
             worstFrame = 0;
         }
     }
