@@ -186,6 +186,7 @@ int main(int argc, char** argv) {
     game.renderScale = opt.scale > 0 ? opt.scale : (opt.taa && !opt.painted ? 0.75f : 1.f);
     game.gfx.w = opt.renderW; game.gfx.h = opt.renderH; game.gfx.fullscreen = opt.fullscreen; game.gfx.taa = opt.taa; game.gfx.torchShadows = opt.lightShadows > 0;
     game.gfx.bounce = opt.bounce; game.gfx.figures = opt.figureShading; game.gfx.softSun = opt.softSun; game.gfx.glow = opt.bloom > 0; game.gfx.shafts = opt.shafts > 0;
+    if (opt.fineFigures && !opt.painted) { VoxelModel::sculpted = true; VoxelModel::organic = true; }       // must be set before the models are built
     game.init(window, &world, &info, &lightVol, &renderer, opt, &stream, &lightStore);
 
     PaintedWorld paintedWorld;
