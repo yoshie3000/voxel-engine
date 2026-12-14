@@ -168,6 +168,7 @@ and `F4` cycles to a traversal-cost heat map.
 | F1 / F3 | Help / engine statistics |
 | F4 | Debug view: traversal steps, normals, light volume |
 | F5 / F6 | Sun shadow mode (map, map plus rays, rays, off) / ambient occlusion (fast, full, off) |
+| F2 | Graphics menu: screen resolution, fullscreen, and on/off for smooth edges, torch shadows, soft sun shadows, glow, light shafts (kept in `graphics.cfg`) |
 | F7 / F8 | Lower / raise internal resolution |
 | F9 | Respawn enemies |
 | R | Respawn after death |

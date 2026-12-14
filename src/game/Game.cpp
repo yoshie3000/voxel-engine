@@ -1098,6 +1098,7 @@ void Game::updateCamera(float dt) {
 // ---------------------------------------------------------------------------
 void Game::update(float dt) {
     const double hT0 = glfwGetTime();
+    if (updateGraphicsMenu()) return;      // the game stands still while the graphics menu is open
     time += dt;
     if (keyPressed(GLFW_KEY_ESCAPE)) {
         if (packOpen) setPack(false);
@@ -1600,8 +1601,9 @@ void Game::drawEntities() {
 }
 
 void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& status) {
-    if (!opt.hud) return;
     float s = std::max(1.f, std::floor(fbH / 540.f));
+    if (gfxOpen) { drawGraphicsMenu(fbW, fbH, s); return; }
+    if (!opt.hud) return;
     char buf[256];
     // performance read-out (always visible: it is how the 60 fps target is verified)
     snprintf(buf, sizeof(buf), "%.0f FPS  %.1f MS  GPU %.1f MS  %dx%d", fps, cpuMs, gpuMs, r->renderW, r->renderH);
@@ -1702,7 +1704,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             hero == HERO_PRIEST ? "LEFT CLICK HAMMER   HOLD RIGHT CLICK RAISE SHIELD   NUMBER KEYS PRAY (Q HEALS)   H CHANGE HERO" :
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   1 OR Q OIL FLASK   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
-            "L TORCH OR LANTERN   B BACKPACK   Z MAKE CAMP   G FORAGE   TAB FREE CAMERA   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
+            "L TORCH OR LANTERN   B BACKPACK   Z MAKE CAMP   G FORAGE   TAB FREE CAMERA   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F2 GRAPHICS   F5 SHADOWS   F6 AO",
             "P CHARACTER SHEET   V FIRST PERSON / OVER THE SHOULDER   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
         };

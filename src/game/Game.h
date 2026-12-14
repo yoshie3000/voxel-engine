@@ -21,6 +21,15 @@
 
 struct GLFWwindow;
 
+// What the graphics menu (F2) holds. Kept in graphics.cfg beside the game between runs.
+struct GraphicsSettings {
+    int w = 2560, h = 1440;       // the size the picture is drawn at
+    bool fullscreen = false, taa = true, torchShadows = true, softSun = true, glow = true, shafts = false;
+    bool load(const std::string& path);
+    bool save(const std::string& path) const;
+};
+
+
 // Kinds from AK_COUNT up are the creatures of the bestiary (rpg::actorKind in Bestiary.h).
 enum ActorKind : int { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_BAT, AK_COUNT };
 enum Hero { HERO_KNIGHT = 0, HERO_WIZARD, HERO_THIEF, HERO_PRIEST, HERO_COUNT };
@@ -115,6 +124,12 @@ public:
     int shotRequest = 0;           // --chop: numbered screenshots wanted so far
     int variant = 0;               // experimental renderer switches (--variant)
     float renderScale = 1.0f;      // fraction of the base resolution, changed with F7/F8
+    GraphicsSettings gfx;          // the graphics menu's settings; main.cpp applies them when gfxDirty is set
+    bool gfxDirty = false, gfxOpen = false;
+    int gfxRow = 0;
+    bool updateGraphicsMenu();
+    void changeGraphics(int row, int dir);
+    void drawGraphicsMenu(int fbW, int fbH, float s);
 
 private:
     void buildModels();
