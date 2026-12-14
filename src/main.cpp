@@ -139,6 +139,8 @@ int main(int argc, char** argv) {
     }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.skipWorldUploads = opt.painted;
+    renderer.taa = opt.taa && !opt.painted; renderer.sharpen = opt.sharpen;
+    renderer.setOutputSize(opt.renderW, opt.renderH);
     renderer.uploadWorld(world);
     stream.loadAround(start);
     if (opt.hasSpawn) {
@@ -158,6 +160,7 @@ int main(int argc, char** argv) {
     renderer.uploadLightVolume(lightVol);
 
     Game game;
+    game.renderScale = opt.scale;
     game.init(window, &world, &info, &lightVol, &renderer, opt, &stream, &lightStore);
 
     PaintedWorld paintedWorld;
@@ -278,7 +281,7 @@ int main(int argc, char** argv) {
                 renderer.screenshot(opt.screenshot + "_" + std::to_string(taken) + ".png", fbW, fbH);
                 if (++taken >= 12) break;
             }
-        } else if (!opt.screenshot.empty() && frameIndex >= opt.screenshotFrame) {
+        } else if (!opt.screenshot.empty() && frameIndex >= (renderer.taa ? std::max(opt.screenshotFrame, 24) : opt.screenshotFrame)) {       // the temporal pass needs its 16 frames
             glFinish();
             if (renderer.screenshot(opt.screenshot, fbW, fbH)) printf("wrote %s (%dx%d window, %dx%d internal)\n", opt.screenshot.c_str(), fbW, fbH, renderer.renderW, renderer.renderH);
             break;

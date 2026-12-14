@@ -92,6 +92,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     progDepth = compile("entity.vert", "depth.frag", false);
     progParticle = compile("particle.vert", "particle.frag", true, true);
     progPost = compile("fullscreen.vert", "post.frag", false);
+    progTaa = compile("fullscreen.vert", "taa.frag", false);
     progRain = compile("rain.vert", "rain.frag", false);
     {   // The cloud layer: four octaves of value noise that tile, stretched to the full range. The sky and the
         // cloud shadows on the land read the same texture, so a shadow belongs to a cloud that can be seen.
@@ -182,9 +183,47 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     return true;
 }
 
+void Renderer::setOutputSize(int w, int h) {
+    if (w == outW && h == outH) return;
+    outW = w; outH = h; historyValid = false;
+    for (int i = 0; i < 2; ++i) {
+        if (histTex[i]) glDeleteTextures(1, &histTex[i]);
+        if (!histFbo[i]) glGenFramebuffers(1, &histFbo[i]);
+        glGenTextures(1, &histTex[i]);
+        glBindTexture(GL_TEXTURE_2D, histTex[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, histFbo[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, histTex[i], 0);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// Where this mesh stood in the last frame. Meshes carry no identity beyond their number, so the n-th drawing of a
+// mesh in this frame is matched with its n-th drawing in the last; a mismatch (a creature gone) costs one soft frame.
+glm::mat4 Renderer::prevModelFor(int mesh, const glm::mat4& model) {
+    if ((size_t)mesh >= curModels.size()) curModels.resize(mesh + 1);
+    size_t n = curModels[mesh].size();
+    curModels[mesh].push_back(model);
+    if ((size_t)mesh < prevModels.size() && n < prevModels[mesh].size()) {
+        const glm::mat4& pm = prevModels[mesh][n];
+        glm::vec3 d = glm::vec3(pm[3]) - glm::vec3(model[3]);
+        if (glm::dot(d, d) < 4.f) return pm;        // further than 2 m in a frame: not the same thing
+    }
+    return model;
+}
+
 void Renderer::resizeRender(int w, int h) {
-    renderW = w; renderH = h;
-    if (colorTex) { glDeleteTextures(1, &colorTex); glDeleteTextures(1, &depthTex); }
+    renderW = w; renderH = h; historyValid = false;
+    if (colorTex) { glDeleteTextures(1, &colorTex); glDeleteTextures(1, &depthTex); glDeleteTextures(1, &velTex); }
+    glGenTextures(1, &velTex);
+    glBindTexture(GL_TEXTURE_2D, velTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RG16F, w, h, 0, GL_RG, GL_HALF_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glGenTextures(1, &colorTex);
     glBindTexture(GL_TEXTURE_2D, colorTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
@@ -199,6 +238,7 @@ void Renderer::resizeRender(int w, int h) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, velTex, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTex, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) fprintf(stderr, "framebuffer incomplete\n");
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -588,7 +628,23 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
 
 void Renderer::beginFrame(const FrameParams& p) {
     cur = p;
-    viewProj = p.proj * p.view;
+    viewProjNJ = p.proj * p.view;
+    viewProj = viewProjNJ;
+    taaActive = taa && !painted && progTaa && outW > 0;
+    if (taaActive) {
+        // a 16-step Halton sequence: over those frames the rays of one traced pixel cover it evenly
+        auto halton = [](int i, int b) { float f = 1.f, r = 0.f; while (i > 0) { f /= (float)b; r += f * (float)(i % b); i /= b; } return r; };
+        int k = taaFrame++ % 16 + 1;
+        jitter = vec2(halton(k, 2) - 0.5f, halton(k, 3) - 0.5f);
+        mat4 shift(1.f);
+        shift[3][0] = 2.f * jitter.x / (float)renderW; shift[3][1] = 2.f * jitter.y / (float)renderH;
+        viewProj = shift * viewProjNJ;
+        vec3 moved = p.camPos - prevCam;
+        if (dot(moved, moved) > 25.f) historyValid = false;      // a jump (respawn, benchmark route): nothing to carry over
+        if (!historyValid) prevViewProj = viewProjNJ;
+    } else { jitter = vec2(0); prevViewProj = viewProjNJ; }
+    prevModels.swap(curModels);
+    for (auto& v : curModels) v.clear();
     // read back an old timer query (non-blocking)
     int qi = queryFrame % 4;
     if (queryFrame >= 4) {
@@ -608,6 +664,10 @@ void Renderer::beginFrame(const FrameParams& p) {
     glBeginQuery(GL_TIME_ELAPSED, queries[qi]);
 
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    {
+        const GLenum bufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+        glDrawBuffers(taaActive ? 2 : 1, bufs);
+    }
     glViewport(0, 0, renderW, renderH);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
@@ -618,6 +678,8 @@ void Renderer::beginFrame(const FrameParams& p) {
     mat4 inv = inverse(viewProj);
     glUniformMatrix4fv(U(progTrace, "uInvViewProj"), 1, GL_FALSE, value_ptr(inv));
     glUniform1i(U(progTrace, "uDebug"), p.debugMode);
+    glUniformMatrix4fv(U(progTrace, "uViewProjNJ"), 1, GL_FALSE, value_ptr(viewProjNJ));
+    glUniformMatrix4fv(U(progTrace, "uPrevViewProj"), 1, GL_FALSE, value_ptr(prevViewProj));
     glBindVertexArray(vaoEmpty);
     if (painted) painted->drawWorld(p, viewProj, fbo, renderW, renderH, vaoEmpty);
     else glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -629,7 +691,11 @@ void Renderer::beginFrame(const FrameParams& p) {
     glUseProgram(progDepth);
     glUniformMatrix4fv(U(progDepth, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
     setCommonUniforms(progEntity, p);
+    glUniformMatrix4fv(U(progEntity, "uViewProjNJ"), 1, GL_FALSE, value_ptr(viewProjNJ));
+    glUniformMatrix4fv(U(progEntity, "uPrevViewProj"), 1, GL_FALSE, value_ptr(prevViewProj));
     setCommonUniforms(progParticle, p);
+    glUniformMatrix4fv(U(progParticle, "uViewProjNJ"), 1, GL_FALSE, value_ptr(viewProjNJ));
+    glUniformMatrix4fv(U(progParticle, "uPrevViewProj"), 1, GL_FALSE, value_ptr(prevViewProj));
     glUseProgram(progEntity);
 }
 
@@ -637,10 +703,12 @@ void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     if (painted && mesh >= 0 && mesh < (int)meshes.size() && meshes[mesh].paintedBody >= 0) { painted->drawBody(meshes[mesh].paintedBody, model); frameTris += 0; return; }
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
     if (cur.variant & 2048) { drawMeshDepth(mesh, model); return; }   // cost experiment: geometry only, nothing shaded
+    const mat4 before = taaActive ? prevModelFor(mesh, model) : model;
     if (drawCoarse && meshes[mesh].lod >= 0) mesh = meshes[mesh].lod;
     glUseProgram(progEntity);
     glUniform1f(U(progEntity, "uVoxelsPerMeter"), meshes[mesh].voxelsPerMeter);
     glUniformMatrix4fv(U(progEntity, "uModel"), 1, GL_FALSE, value_ptr(model));
+    glUniformMatrix4fv(U(progEntity, "uPrevModel"), 1, GL_FALSE, value_ptr(before));
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(tint));
     glBindVertexArray(meshes[mesh].vao);
     glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
@@ -653,6 +721,7 @@ void Renderer::warmMesh(int mesh) {
     glUseProgram(progEntity);
     glUniform1f(U(progEntity, "uVoxelsPerMeter"), meshes[mesh].voxelsPerMeter);
     glUniformMatrix4fv(U(progEntity, "uModel"), 1, GL_FALSE, value_ptr(none));
+    glUniformMatrix4fv(U(progEntity, "uPrevModel"), 1, GL_FALSE, value_ptr(none));
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(vec4(0)));
     glBindVertexArray(meshes[mesh].vao);
     glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
@@ -701,23 +770,51 @@ void Renderer::drawRain() {
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
     glBindVertexArray(vaoEmpty);
+    glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);       // streaks leave the motion of what is behind them alone
     glDrawArrays(GL_TRIANGLES, 0, drops * 6);
+    glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glEnable(GL_CULL_FACE);
 }
 
 void Renderer::endFrame(int fbW, int fbH) {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, fbW, fbH);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    GLuint scene = colorTex;
+    int sceneW = renderW, sceneH = renderH;
+    if (taaActive) {
+        int dst = 1 - histCur;
+        glBindFramebuffer(GL_FRAMEBUFFER, histFbo[dst]);
+        glViewport(0, 0, outW, outH);
+        glUseProgram(progTaa);
+        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, colorTex);
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, velTex);
+        glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, depthTex);
+        glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, histTex[histCur]);
+        glUniform1i(U(progTaa, "uCur"), 0); glUniform1i(U(progTaa, "uVel"), 1); glUniform1i(U(progTaa, "uDepth"), 2); glUniform1i(U(progTaa, "uHist"), 3);
+        glUniform2f(U(progTaa, "uInSize"), (float)renderW, (float)renderH);
+        glUniform2f(U(progTaa, "uOutSize"), (float)outW, (float)outH);
+        glUniform2f(U(progTaa, "uJitter"), jitter.x, jitter.y);
+        glUniform1f(U(progTaa, "uReset"), historyValid ? 0.f : 1.f);
+        glUniform1f(U(progTaa, "uBlend"), taaBlend);
+        glBindVertexArray(vaoEmpty);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glActiveTexture(GL_TEXTURE0);
+        histCur = dst; historyValid = true;
+        prevViewProj = viewProjNJ; prevCam = cur.camPos;
+        scene = histTex[histCur]; sceneW = outW; sceneH = outH;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, fbW, fbH);
     if (painted) painted->post(cur, viewProj, colorTex, depthTex, renderW, renderH, fbW, fbH, vaoEmpty);
     else {
         glUseProgram(progPost);
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, colorTex);
+        glBindTexture(GL_TEXTURE_2D, scene);
         glUniform1i(U(progPost, "uScene"), 0);
+        glUniform2f(U(progPost, "uTexel"), 1.f / (float)sceneW, 1.f / (float)sceneH);
+        glUniform1f(U(progPost, "uSharpen"), taaActive ? sharpen : 0.f);
         glUniform1f(U(progPost, "uExposure"), cur.exposure);
         glUniform1f(U(progPost, "uDamage"), cur.damage);
         glUniform1f(U(progPost, "uMood"), cur.mood);

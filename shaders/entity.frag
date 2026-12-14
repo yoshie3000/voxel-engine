@@ -6,7 +6,10 @@ in float vAO;
 flat in vec3 vNormalW;
 flat in vec3 vNormalL;
 flat in uint vMat;
-out vec4 oColor;
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out vec2 oVel;
+in vec4 vClipNow;
+in vec4 vClipPrev;
 uniform float uVoxelsPerMeter;   // 40 for 2.5 cm models, 80 for 1.25 cm
 uniform vec4 uTint;          // rgb flash colour, a = amount
 uniform vec3 uFogColor;
@@ -20,4 +23,5 @@ void main() {
     col = mix(col, uTint.rgb, uTint.a);
     float fog = 1.0 - exp(-length(p - uCamPos) * uFogDensity);
     oColor = vec4(mix(col, uFogColor, fog), 1.0);
+    oVel = vClipPrev.w > 1e-4 ? (vClipNow.xy / vClipNow.w - vClipPrev.xy / vClipPrev.w) * 0.5 : vec2(8.0);
 }

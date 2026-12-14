@@ -67,6 +67,14 @@ class Renderer {
 public:
     bool init(int renderW, int renderH, const std::string& shaderDir);
     void resizeRender(int w, int h);
+    // Temporal pass (shaders/taa.frag): the world is traced at renderW x renderH through pixel positions that shift
+    // a fraction of a pixel each frame, and the picture is built at outW x outH from this frame and those before.
+    // Off (or with the painted renderer): one ray per pixel of the traced size, stretched to the window, as before.
+    bool taa = true;
+    float taaBlend = 0.12f, sharpen = 0.25f;
+    int outW = 0, outH = 0;
+    void setOutputSize(int w, int h);
+    void resetHistory() { historyValid = false; }
     void uploadWorld(const VoxelWorld& world);
     void syncWorldEdits(VoxelWorld& world);
     // Writes n bytes at dst into the buffer upBuf. (Gathering them into a staging buffer copied on the GPU was
@@ -146,4 +154,14 @@ private:
     int queryFrame = 0;
     FrameParams cur;
     glm::mat4 viewProj{1};
+    // temporal pass
+    GLuint progTaa = 0, velTex = 0, histFbo[2] = {0, 0}, histTex[2] = {0, 0};
+    int histCur = 0, taaFrame = 0;
+    bool historyValid = false, taaActive = false;
+    glm::vec2 jitter{0};
+    glm::mat4 viewProjNJ{1}, prevViewProj{1};      // this frame and the last, without the shift
+    glm::vec3 prevCam{0};
+    // where each mesh was drawn last frame, by mesh and by how many times it had been drawn in the frame
+    std::vector<std::vector<glm::mat4>> prevModels, curModels;
+    glm::mat4 prevModelFor(int mesh, const glm::mat4& model);
 };
