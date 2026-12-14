@@ -105,6 +105,7 @@ public:
     void warmMesh(int mesh);       // draws it as a point: makes the driver ready its buffers before the first real draw
     int lightShadows = 2;              // how many of the frame's first lights (the carried light, a campfire) cast shadows; 0: none
     float shafts = 0.f;                // sunlit air against shaded air (0: off, the default: it costs the Mac 0.5 ms; needs taa)
+    bool bounceLight = true;           // sunlight thrown back by the land, in its colour (off: the even tint of before)
     int figureShadows = 8;             // how many figures at most throw a shadow (in the order the game lists them, the hero first; each costs every lit pixel a little)
     float bloom = 0.6f;                // glow around what is brighter than white (0: off)
     bool softSun = true;               // sun shadows from the map get edges that widen with the distance from what casts them
@@ -151,7 +152,7 @@ private:
     GLuint brickBuf[4] = {0, 0, 0, 0}, brickTex[4] = {0, 0, 0, 0};
     GLuint sunTex[2] = {0, 0}; glm::vec3 sunU[2], sunV[2]; glm::vec4 sunParams[2]; int sunSize = 0;
     glm::ivec3 lightDim{1};
-    GLuint lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
+    GLuint bounceTex = 0, lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     GLuint fineBuf = 0, fineTex = 0;
     uint32_t fineStart = 0, fineCount = 0;
     bool oneBrickBuffer = false;

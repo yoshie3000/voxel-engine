@@ -426,23 +426,24 @@ void Renderer::put(size_t dst, size_t n, const void* data) {
 }
 
 void Renderer::uploadLightVolume(const LightVolume& lv) {
-    if (!lightTex) glGenTextures(1, &lightTex);
-    noteUpload("light", lv.rgba.size());
+    if (!lightTex) { glGenTextures(1, &lightTex); glGenTextures(1, &bounceTex); }
+    noteUpload("light", lv.rgba.size() + lv.bounce.size());
     lightDim = lv.dim;
-    glBindTexture(GL_TEXTURE_3D, lightTex);
-    glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, lv.dim.x, lv.dim.y, lv.dim.z, 0, GL_RGBA, GL_UNSIGNED_BYTE, lv.rgba.data());
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_REPEAT);
+    for (int k = 0; k < 2; ++k) {       // the light, and the colour of sunlight thrown back by the land
+        glBindTexture(GL_TEXTURE_3D, k ? bounceTex : lightTex);
+        glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8, lv.dim.x, lv.dim.y, lv.dim.z, 0, GL_RGBA, GL_UNSIGNED_BYTE, k ? lv.bounce.data() : lv.rgba.data());
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_REPEAT);
+    }
 }
 
 // A box of cells of the (toroidal) light window. It is sent in up to eight pieces where it wraps around.
 void Renderer::updateLightBox(const LightVolume& lv, ivec3 c0, ivec3 size) {
     if (!lightTex || size.x <= 0 || size.y <= 0 || size.z <= 0) return;
-    noteUpload("lightbox", (size_t)size.x * size.y * size.z * 4);
-    glBindTexture(GL_TEXTURE_3D, lightTex);
+    noteUpload("lightbox", (size_t)size.x * size.y * size.z * 8);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, lv.dim.x);
     glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, lv.dim.y);
@@ -453,8 +454,11 @@ void Renderer::updateLightBox(const LightVolume& lv, ivec3 c0, ivec3 size) {
             int wy = wrap(y, lv.dim.y), ny = std::min(c0.y + size.y - y, lv.dim.y - wy);
             for (int x = c0.x; x < c0.x + size.x;) {
                 int wx = wrap(x, lv.dim.x), nx = std::min(c0.x + size.x - x, lv.dim.x - wx);
-                glTexSubImage3D(GL_TEXTURE_3D, 0, wx, wy, wz, nx, ny, nz, GL_RGBA, GL_UNSIGNED_BYTE,
-                                lv.rgba.data() + 4 * ((size_t)wx + (size_t)lv.dim.x * ((size_t)wy + (size_t)lv.dim.y * wz)));
+                const size_t at = 4 * ((size_t)wx + (size_t)lv.dim.x * ((size_t)wy + (size_t)lv.dim.y * wz));
+                glBindTexture(GL_TEXTURE_3D, lightTex);
+                glTexSubImage3D(GL_TEXTURE_3D, 0, wx, wy, wz, nx, ny, nz, GL_RGBA, GL_UNSIGNED_BYTE, lv.rgba.data() + at);
+                glBindTexture(GL_TEXTURE_3D, bounceTex);
+                glTexSubImage3D(GL_TEXTURE_3D, 0, wx, wy, wz, nx, ny, nz, GL_RGBA, GL_UNSIGNED_BYTE, lv.bounce.data() + at);
                 x += nx;
             }
             y += ny;
@@ -547,6 +551,7 @@ void Renderer::bindWorldTextures() {
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_BUFFER, pageTex);
     for (int i = 0; i < 4; ++i) { glActiveTexture(GL_TEXTURE2 + i); glBindTexture(GL_TEXTURE_BUFFER, brickTex[i]); }
     glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_3D, lightTex);
+    glActiveTexture(GL_TEXTURE14); glBindTexture(GL_TEXTURE_3D, bounceTex);
     glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, matTex);
     glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_BUFFER, maskTex);
     glActiveTexture(GL_TEXTURE9); glBindTexture(GL_TEXTURE_2D, sunTex[cur.sunWhich & 1]);
@@ -563,6 +568,8 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uBricks0"), 2); glUniform1i(U(prog, "uBricks1"), 3);
     glUniform1i(U(prog, "uBricks2"), 4); glUniform1i(U(prog, "uBricks3"), 5);
     glUniform1i(U(prog, "uLight"), 6);
+    glUniform1i(U(prog, "uBounce"), 14);
+    glUniform1f(U(prog, "uBounceGain"), bounceLight ? 1.f : 0.f);
     glUniform1i(U(prog, "uMaterials"), 7);
     glUniform1i(U(prog, "uMasks"), 8);
     glUniform1i(U(prog, "uFine"), 10);

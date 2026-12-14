@@ -14,6 +14,8 @@ uniform usamplerBuffer uFine;     // fine bricks: 16x16x16 occupancy bits of hal
 #endif
 uniform int uBrickShift;         // brick index >> shift selects the buffer
 uniform sampler3D uLight;
+uniform sampler3D uBounce;       // rgb = sqrt(colour of the sky-lit land near the cell), see Lighting.h
+uniform float uBounceGain;       // 0: the even tint of before
 uniform sampler2D uMaterials;
 uniform ivec3 uCoarseDim;
 uniform vec3 uWorldDim;          // voxels
@@ -397,6 +399,7 @@ void materialAt(uint m, ivec3 voxel, out vec3 albedo, out vec3 emissive) {
     gMatFlags = int(e.w);
 }
 
+vec3 gBounce = vec3(0.0);        // set by sampleLightVolume
 vec3 sampleLightVolume(vec3 pVox, out float sky) {
     vec3 c = pVox / 16.0;
     vec4 L = texture(uLight, c / uLightDim);
@@ -406,6 +409,8 @@ vec3 sampleLightVolume(vec3 pVox, out float sky) {
     float k = clamp((min(e.x, min(e.y, e.z)) - 0.5) / 6.0, 0.0, 1.0);
     L = mix(vec4(0.0, 0.0, 0.0, c.y >= uLightDeep ? 1.0 : 0.0), L, k);
     sky = L.a;
+    gBounce = vec3(0.0);
+    if (uBounceGain > 0.0) { vec3 B = texture(uBounce, c / uLightDim).rgb; gBounce = B * B * k; }
     return L.rgb * 4.0;
 }
 
@@ -528,7 +533,11 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     if (vis > 0.0 && uCloud.w > 0.0) vis *= cloudShade(pVox);
     albedo *= 1.0 - uWeather.y * 0.38 * smoothstep(0.35, 0.8, sky);       // rain darkens what it reaches
     vec3 amb = mix(uHorizonColor, uSkyColor, n.y * 0.5 + 0.5) * sky;
-    vec3 bounce = uSunColor * vec3(0.05, 0.06, 0.03) * sky * (0.6 - 0.4 * n.y);
+    // Sunlight thrown back by the land around: its colour comes from the bake, its strength from how high the sun
+    // stands and how much cloud covers it. Surfaces facing down and sideways take the most.
+    vec3 bounce = uBounceGain > 0.0
+        ? uSunColor * gBounce * (2.2 * (0.25 + 0.75 * max(gSunDir.y, 0.0)) * (1.0 - 0.7 * uCloud.w) * (0.65 - 0.35 * n.y))
+        : uSunColor * vec3(0.05, 0.06, 0.03) * sky * (0.6 - 0.4 * n.y);
     vec3 light = uSunColor * ndl * vis + (amb + bounce + block) * ao;
     gSky = sky; gVis = vis;
     for (int i = 0; i < uNumLights; ++i) {
