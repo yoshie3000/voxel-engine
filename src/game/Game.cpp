@@ -60,6 +60,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     }
     flyCam = o.hasCam ? o.cam : CamPose{ info->spawn - yawDir(info->spawnYaw) * 5.8f + vec3(0, 4, 0), info->spawnYaw, -0.3f };
     if (o.hasCam) { camYaw = o.cam.yaw; camPitch = o.cam.pitch; }
+    firstPerson = o.firstPerson; fpBlend = firstPerson ? 1.f : 0.f;
     if (!o.benchmark && o.screenshot.empty()) {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
         if (glfwRawMouseMotionSupported()) glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
@@ -513,7 +514,8 @@ void Game::updatePlayer(float dt) {
         }
     }
     // facing
-    if (aiming || blocking || p.attackT >= 0) p.yaw = turnToward(p.yaw, camYaw, dt * 14.f);
+    if (fpView() && !opt.chop) p.yaw = turnToward(p.yaw, camYaw, dt * 20.f);       // in first person the body faces where you look
+    else if (aiming || blocking || p.attackT >= 0) p.yaw = turnToward(p.yaw, camYaw, dt * 14.f);
     else if (moving) p.yaw = turnToward(p.yaw, std::atan2(wish.x, wish.z), dt * 12.f);
 
     p.cooldown = std::max(0.f, p.cooldown - dt);
@@ -1032,7 +1034,10 @@ void Game::updateCamera(float dt) {
     // over-the-shoulder follow camera
     bool aiming = player.draw > 0;
     const float lieK = ease(camp.lie);        // over a sleeper the camera draws back and looks down at the camp
-    float wantDist = (aiming ? 1.6f : 2.9f) + 1.8f * lieK, wantFov = aiming ? 46.f : 62.f;
+    // first person (V): the view moves into the hero's eyes. Asleep or dead it is the camera above again.
+    fpBlend = approach(fpBlend, firstPerson && player.alive ? 1.f : 0.f, dt * 5.f);
+    const float fpK = ease(fpBlend) * (1.f - lieK);
+    float wantDist = (aiming ? 1.6f : 2.9f) + 1.8f * lieK, wantFov = mix(aiming ? 46.f : 62.f, aiming ? 50.f : 68.f, fpK);
     fov += (wantFov - fov) * std::min(1.f, dt * 9.f);
     vec3 f = dirFrom(camYaw, mix(camPitch, std::min(camPitch, -0.55f), lieK));
     vec3 rt = normalize(cross(f, UP));
@@ -1046,6 +1051,12 @@ void Game::updateCamera(float dt) {
     camDist = d < camDist ? d : camDist + (d - camDist) * std::min(1.f, dt * 6.f);
     camPos = shoulder - f * camDist;
     camFwd = f;
+    if (fpK > 0) {
+        float eyeY = defs[player.kind].neckY + 0.1f + std::fabs(std::cos(player.walkPhase)) * 0.035f * std::min(player.moveAmount, 1.2f);
+        if (player.rollT >= 0) eyeY *= 1.f - 0.45f * std::sin(clamp(player.rollT / 0.42f, 0.f, 1.f) * 3.14159f);     // the roll ducks the view
+        vec3 eye = vec3(player.pos.x, player.visualY + eyeY, player.pos.z) + yawDir(camYaw) * 0.12f;
+        camPos = mix(camPos, eye, fpK);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1061,6 +1072,10 @@ void Game::update(float dt) {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED); mouseCaptured = true; haveMouse = false; prevLmb = true;
     }
     if (keyPressed(GLFW_KEY_TAB)) { flyMode = !flyMode; if (flyMode) { flyCam.pos = camPos; flyCam.yaw = camYaw; flyCam.pitch = camPitch; } }
+    if (keyPressed(GLFW_KEY_V) && !choosing && !packOpen) {
+        firstPerson = !firstPerson;
+        message = firstPerson ? "FIRST PERSON VIEW" : "OVER THE SHOULDER VIEW"; messageT = 1.5f;
+    }
     if (keyPressed(GLFW_KEY_F1)) helpT = helpT > 0 ? 0.f : 1e9f;
     if (keyPressed(GLFW_KEY_F3)) showDebug = !showDebug;
     if (keyPressed(GLFW_KEY_F4)) debugMode = (debugMode + 1) % 4;
@@ -1355,6 +1370,8 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     if (d.body >= 0) { drawCreature(a, d); return; }
     if (d.flying) { drawBat(a); return; }
     const int H = d.hero;
+    const bool ownEyes = &a == &player && fpView();      // seen from the hero's own eyes: no head in the way, and no body while it rolls
+    if (ownEyes && a.rollT >= 0) return;
     float s = std::sin(a.walkPhase), m = std::min(a.moveAmount, 1.2f);
     float bob = std::fabs(std::cos(a.walkPhase)) * 0.035f * m;
     mat4 body = translate(mat4(1), vec3(a.pos.x, a.visualY + bob, a.pos.z)) * rotY(a.yaw);
@@ -1409,7 +1426,7 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
 
     mat4 torso = body * translate(mat4(1), vec3(0, d.legLen, 0)) * rotX(lean) * rotY(twist);
     r->drawMesh(d.torso, torso, tint);
-    r->drawMesh(d.head, torso * translate(mat4(1), vec3(0, d.neckY - d.legLen, 0)) * rotX(headPitch - lean * 0.5f), tint);
+    if (!ownEyes) r->drawMesh(d.head, torso * translate(mat4(1), vec3(0, d.neckY - d.legLen, 0)) * rotX(headPitch - lean * 0.5f), tint);
     mat4 aR = torso * translate(mat4(1), vec3(-d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armR) * rotZ(spreadR);
     mat4 aL = torso * translate(mat4(1), vec3(d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armL) * rotZ(spreadL);
     r->drawMesh(d.arm, aR, tint);
@@ -1636,7 +1653,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   1 OR Q OIL FLASK   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
             "L TORCH OR LANTERN   B BACKPACK   Z MAKE CAMP   G FORAGE   TAB FREE CAMERA   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
-            "P CHARACTER SHEET   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
+            "P CHARACTER SHEET   V FIRST PERSON / OVER THE SHOULDER   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
         };
         for (int i = 0; i < 5; ++i)
