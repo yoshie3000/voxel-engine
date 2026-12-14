@@ -1290,14 +1290,25 @@ FrameParams Game::frameParams(float aspect) {
         p.sunColor = skyNow.sunColor; p.skyColor = skyNow.sky; p.horizonColor = skyNow.horizon;
         p.orbDir = skyNow.orbDir; p.orbColor = skyNow.orbColor; p.cloudColor = skyNow.cloud; p.stars = skyNow.night;
     }
+    const bool gothic = materialLook() == 1;
+    if (gothic) {                                    // the gothic mood: a paler sun under a greyer, heavier sky
+        auto grey = [](vec3 c, float keep, float gain) { return mix(vec3(dot(c, vec3(0.2126f, 0.7152f, 0.0722f))), c, keep) * gain; };
+        const vec3 cold(0.90f, 0.97f, 1.06f);
+        const float d = skyNow.daylight;             // the night is dark enough as it is: it keeps its moon
+        p.skyColor = mix(p.skyColor, grey(p.skyColor, 0.42f, 0.62f) * cold, d);
+        p.horizonColor = mix(p.horizonColor, grey(p.horizonColor, 0.25f, 0.58f) * cold, d);
+        p.sunColor = mix(p.sunColor, grey(p.sunColor, 0.8f, 0.82f), d);
+        p.cloudColor = mix(p.cloudColor, grey(p.cloudColor, 0.7f, 0.62f), d);
+        p.mood = 1.f;
+    }
     p.lightMin = light->validMin; p.lightMax = light->validMax; p.lightDeep = light->deep;
     p.variant = variant; p.time = time; p.shadowMode = shadowMode; p.aoMode = aoMode; p.debugMode = debugMode;
     p.exposure = exposure;
     vec4 L = light->sample(camPos);
     float sky = smoothstep(0.f, 0.4f, L.a);
     const float daySky = sky * skyNow.daylight;      // how much daylight reaches the camera: none in a cave, none at night
-    p.fogColor = mix(vec3(0.004f, 0.005f, 0.007f), p.horizonColor * 1.35f, sky);
-    p.fogDensity = mix(0.03f, 0.0032f, sky);
+    p.fogColor = mix(vec3(0.004f, 0.005f, 0.007f), p.horizonColor * (gothic ? 1.1f : 1.35f), sky);
+    p.fogDensity = mix(0.03f, gothic ? 0.0040f : 0.0032f, sky);      // gothic: a standing mist
     p.damage = player.alive ? clamp(player.hurtT * 4.f + (1.f - player.hp / defs[AK_PLAYER].maxHp) * 0.5f, 0.f, 1.f) : 1.f;
     // dynamic lights: lantern, fireballs, explosion flashes
     heroLights(p, daySky);

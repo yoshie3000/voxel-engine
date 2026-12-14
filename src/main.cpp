@@ -19,6 +19,7 @@
 #include "render/Renderer.h"
 #include "world/Lighting.h"
 #include "world/VoxelWorld.h"
+#include "world/Materials.h"
 #include "world/WorldGen.h"
 
 using namespace glm;
@@ -45,6 +46,7 @@ static std::string findShaderDir(const char* argv0) {
 int main(int argc, char** argv) {
     Options opt;
     if (!opt.parse(argc, argv)) return 0;
+    setMaterialLook(opt.look);
     if (opt.sites) { worldgen::printSites(opt.seed); return 0; }
     if (!opt.map.empty()) {
         bool ok = worldgen::writeMap(opt.seed, opt.map);

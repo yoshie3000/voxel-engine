@@ -530,6 +530,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     vec3 camVox = p.camPos * VOXELS_PER_METER;
     glUniform3fv(U(prog, "uCamPos"), 1, value_ptr(camVox));
     glUniform3fv(U(prog, "uFogColor"), 1, value_ptr(p.fogColor));
+    glUniform1f(U(prog, "uMood"), p.mood);
     glUniform1f(U(prog, "uFogDensity"), p.fogDensity / VOXELS_PER_METER);
     glUniformMatrix4fv(U(prog, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
 }
@@ -638,6 +639,7 @@ void Renderer::endFrame(int fbW, int fbH) {
         glUniform1i(U(progPost, "uScene"), 0);
         glUniform1f(U(progPost, "uExposure"), cur.exposure);
         glUniform1f(U(progPost, "uDamage"), cur.damage);
+        glUniform1f(U(progPost, "uMood"), cur.mood);
         glBindVertexArray(vaoEmpty);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }

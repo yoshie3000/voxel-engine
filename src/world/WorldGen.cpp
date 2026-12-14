@@ -448,7 +448,7 @@ float caveSdf(vec3 p, const std::vector<int>& elems) {
 // Primitives (trees, rocks, decorations), voxel units.
 // ---------------------------------------------------------------------------
 enum PrimType { P_LEAVES, P_CONE, P_TRUNK, P_ROCK, P_LOG, P_MUSHROOM, P_SPIKE, P_CRYSTAL, P_TORCH, P_GLOWSHROOM, P_BUSH, P_FERN, P_BONE, P_SKULL,
-                P_WALL, P_TOWER, P_AIR, P_ROOF, P_BOXM, P_CYLM, P_BEAM, P_STAIRS, P_BRIDGE, P_GRAVE, P_FENCE, P_CAMPFIRE, P_LAMP, P_DISC, P_STALK, P_WEB };
+                P_WALL, P_TOWER, P_AIR, P_ROOF, P_BOXM, P_CYLM, P_BEAM, P_STAIRS, P_BRIDGE, P_GRAVE, P_FENCE, P_CAMPFIRE, P_LAMP, P_DISC, P_STALK, P_WEB, P_GABLE };
 struct Prim {
     PrimType type;
     vec3 a, b;
@@ -565,7 +565,8 @@ uint8_t planks(int across, int along, int y) {
 
 enum BoxStyle : uint8_t { BS_PLAIN, BS_PLANKS_X, BS_PLANKS_Z, BS_CRATE, BS_HAY, BS_BANNER, BS_THATCH, BS_AWNING, BS_GRID, BS_DOOR, BS_WINDOW, BS_PAVED, BS_MASON, BS_PLANKS_Y,
                           BS_DUNGEON, BS_DFLOOR, BS_COFFIN, BS_RUIN,
-                          BS_DWARF, BS_DWFLOOR, BS_DWTRIM, BS_ARCH, BS_LAVA, BS_MAGE, BS_SHELF, BS_ANVIL, BS_TIMBER };
+                          BS_DWARF, BS_DWFLOOR, BS_DWTRIM, BS_ARCH, BS_LAVA, BS_MAGE, BS_SHELF, BS_ANVIL, BS_TIMBER,
+                          BS_FACHWERK, BS_LANCET, BS_CAGE };
 enum CylStyle : uint8_t { CS_PLAIN, CS_BARREL, CS_WELL, CS_HAYSTACK, CS_STUMP, CS_MASON, CS_DPILLAR,
                           CS_AIR, CS_PLANKS, CS_MAGE, CS_DCOL, CS_BOWL };
 
@@ -594,6 +595,9 @@ uint8_t mageWall(int y, int along) {
     if (imod(course, 24) == 23) return Mat::MageStoneDark;                 // a dark band every few meters
     return (noise::hash3i(idiv(a, 20), course, 0, 37) & 7) == 0 ? Mat::MageStoneDark : Mat::MageStone;
 }
+
+// What a plaster looks like where the damp has got into it.
+inline uint8_t plasterGrime(uint8_t m) { return m == Mat::PlasterRed ? (uint8_t)Mat::RoofTileDark : (m == Mat::PlasterGrey ? (uint8_t)Mat::CastleStoneDark : (uint8_t)Mat::PlasterDark); }
 
 inline float segT(vec3 p, vec3 a, vec3 b) { vec3 ab = b - a; return clamp(dot(p - a, ab) / std::max(dot(ab, ab), 1e-6f), 0.f, 1.f); }
 
@@ -650,6 +654,10 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         } else if (pr.mat2 == 2) {   // passage along z
             float hw = (pr.b.x - pr.a.x) * 0.5f, c = (pr.a.x + pr.b.x) * 0.5f, sy = pr.b.y - hw;
             if (p.y > sy && (p.x - c) * (p.x - c) + (p.y - sy) * (p.y - sy) > hw * hw) return 0;
+        } else if (pr.mat2 == 3 || pr.mat2 == 4) {   // a pointed arch: two arcs struck from the opposite springers (3 along x, 4 along z)
+            float lo = pr.mat2 == 3 ? pr.a.z : pr.a.x, hi = pr.mat2 == 3 ? pr.b.z : pr.b.x, q = pr.mat2 == 3 ? p.z : p.x;
+            float w = hi - lo, sy = pr.b.y - 0.866f * w, dy = p.y - sy;
+            if (dy > 0 && ((q - lo) * (q - lo) + dy * dy > w * w || (q - hi) * (q - hi) + dy * dy > w * w)) return 0;
         }
         return kAir;
     }
@@ -657,11 +665,19 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         float t = (p.y - pr.a.y) / pr.rb;
         if (t < 0.f || t >= 1.f) return 0;
         float dx = p.x - pr.a.x, dz = p.z - pr.a.z;
-        float d = pr.mat2 == 1 ? std::max(std::fabs(dx), std::fabs(dz)) : std::sqrt(dx * dx + dz * dz);
+        float d = (pr.mat2 & 1) ? std::max(std::fabs(dx), std::fabs(dz)) : std::sqrt(dx * dx + dz * dz);
         float R = pr.ra * (1.f - t) + 0.8f;
+        if (pr.mat2 & 2) { float k = 1.f - t; R = pr.ra * (0.52f * k + 0.48f * k * k * k) + 0.8f; }      // a witch's hat: flared eaves under a steep point
         if (d > R) return 0;
-        if (t > 0.93f) return Mat::Brass;                        // finial
         int row = iy - (int)pr.a.y;
+        if (pr.mat == Mat::Slate) {
+            if (t > 0.95f) return Mat::Iron;                     // an iron spike
+            if (row % 4 == 0) return Mat::SlateDark;
+            uint32_t h = noise::hash3i(ix >> 2, row / 4, iz >> 2, 9);
+            if (perlin3(ix * 0.04f, iy * 0.04f, iz * 0.04f) > 0.48f && t < 0.5f && (noise::hash3i(ix, iy, iz, 3) & 3)) return Mat::Moss;
+            return (h & 7) < 2 ? Mat::SlateDark : ((h & 7) < 4 ? Mat::SlateLight : Mat::Slate);
+        }
+        if (t > 0.93f) return Mat::Brass;                        // finial
         if (pr.mat == Mat::Thatch) return (noise::hash3i(ix, iy, iz, 4) & 3) == 0 ? Mat::HayDark : ((row % 7) == 0 ? Mat::HayDark : Mat::Thatch);
         if (row % 5 == 0) return Mat::RoofTileDark;              // rows of tiles
         uint32_t h = noise::hash3i(ix >> 1, row / 5, iz >> 1, 9);
@@ -779,7 +795,7 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         case BS_AWNING: {
             int u = longX ? iz : ix;
             if (iy == a.y && ((ix + iz) & 3) == 0) return 0;                                 // scalloped edge
-            return (idiv(u, 10) & 1) ? Mat::White : Mat::ClothRed;
+            return (idiv(u, 10) & 1) ? Mat::LinenDark : Mat::ClothRedDark;                   // faded stripes
         }
         case BS_GRID: {
             int u = longX ? ix : iz;
@@ -797,7 +813,70 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
             float hw = w * 0.5f;
             if (v > hgt - hw) { float du = u + 0.5f - hw, dv = v + 0.5f - (hgt - hw); if (du * du + dv * dv > hw * hw) return 0; }   // round head
             if (u == w / 2 || imod(v, 9) == 0) return Mat::Iron;                             // leading
-            return Mat::WindowGlow;
+            return pr.mat ? Mat::GlassDark : Mat::WindowGlow;                                // mat 1: nobody home
+        }
+        case BS_FACHWERK: {
+            // A timber-framed wall: black posts, rails and braces with plaster (mat) between them. ra: how high the stone
+            // foot reaches (voxels above the box's base); rb: the depth of a jetty, the lowest courses then show the
+            // ends of the joists that carry the storey out over the one below.
+            int v = iy - a.y, hgt = b.y - a.y, foot = (int)pr.ra, jet = (int)pr.rb;
+            if (v < foot) return masonry(ix, iy, iz, ix + iz);
+            int ux = ix - a.x, uz = iz - a.z, wx = b.x - a.x, wz = b.z - a.z;
+            bool faceX = ux < 4 || ux >= wx - 4, faceZ = uz < 4 || uz >= wz - 4;
+            auto wood = [&]() -> uint8_t { return (noise::hash3i(ix, iy / 9, iz, 5) & 7) == 0 ? Mat::TimberLight : Mat::Timber; };
+            if (faceX && faceZ) return wood();                    // corner posts
+            int u = faceX ? uz : ux, len = faceX ? wz : wx;
+            v -= foot; hgt -= foot;
+            if (jet > 0) {
+                if (v < 5) {
+                    bool ring = ux < jet || ux >= wx - jet || uz < jet || uz >= wz - jet;
+                    if (!ring) return Mat::PlankDark;
+                    bool ringX = ux < jet || ux >= wx - jet;
+                    return imod(ringX ? uz : ux, 12) < 6 ? wood() : (uint8_t)0;
+                }
+                v -= 5; hgt -= 5;
+            }
+            if (v < 4 || v >= hgt - 4) return wood();              // sill and plate
+            int n = std::max(1, (len + 18) / 36);
+            float pw = (float)len / (float)n;
+            int k = std::min(n - 1, (int)((float)u / pw));
+            float pu = (float)u - (float)k * pw;
+            if (pu < 2.f || pu >= pw - 2.f) return wood();         // posts
+            int mid = hgt / 2;
+            if (std::abs(v - mid) < 2) return wood();              // the rail
+            bool low = v < mid;
+            float fu = (pu - 2.f) / (pw - 4.f), ph = low ? (float)(mid - 6) : (float)(hgt - mid - 6), fv = (low ? (float)(v - 4) : (float)(v - mid - 2)) / ph;
+            float sc = std::min(pw, ph);
+            uint32_t h = noise::hash3i(k, faceX ? 1 : 0, low ? 0 : 1, pr.seed ^ (uint32_t)(faceX ? (ux < 4) : 2 + (uz < 4)));
+            bool d1 = std::fabs(fu + fv - 1.f) * sc < 2.0f, d2 = std::fabs(fu - fv) * sc < 2.0f;
+            if (n > 1 && k == 0 && d1) return wood();              // braces lean on the corner posts
+            if (n > 1 && k == n - 1 && d2) return wood();
+            if (n == 1 && low && (d1 || d2)) return wood();
+            if (n > 2 && k > 0 && k < n - 1 && low && (h & 3) == 0 && (d1 || d2)) return wood();    // a St Andrew's cross now and then
+            float g = perlin3(ix * 0.035f, iy * 0.06f, iz * 0.035f);
+            const uint8_t grime = plasterGrime(pr.mat);
+            if (v < 9 + (int)(noise::hash3i(ix >> 1, 0, iz >> 1, 3) % 7u) || g > 0.36f) return grime;       // rising damp, rain streaks
+            if (g < -0.5f && (noise::hash3i(ix, iy, iz, 8) & 3) == 0) return grime;
+            return pr.mat;
+        }
+        case BS_LANCET: {                                         // a tall pointed window of stained glass in lead (mat 1: dark)
+            int u = longX ? ix - a.x : iz - a.z, w = longX ? b.x - a.x : b.z - a.z, v = iy - a.y, hgt = b.y - a.y;
+            float sy = (float)hgt - 0.866f * (float)w, fu = u + 0.5f, dv = v + 0.5f - sy;
+            if (dv > 0 && (fu * fu + dv * dv > (float)(w * w) || (fu - w) * (fu - w) + dv * dv > (float)(w * w))) return 0;
+            if (w >= 14 && (u == w / 2 || u == w / 2 - 1) && dv < 0) return Mat::CastleStoneLight;      // the mullion
+            if (imod(u + v, 6) == 0 || imod(u - v, 6) == 0) return Mat::Iron;
+            if (pr.mat) return Mat::GlassDark;
+            uint32_t h = noise::hash3i(idiv(u + v, 6), idiv(u - v, 6), 0, pr.seed) & 7;
+            return h < 4 ? Mat::GlassAmber : (h < 6 ? Mat::GlassRed : Mat::GlassBlue);
+        }
+        case BS_CAGE: {                                           // an iron gibbet cage with what is left of its tenant
+            int ux = ix - a.x, uz = iz - a.z, v = iy - a.y, wx = b.x - a.x, wz = b.z - a.z, hgt = b.y - a.y;
+            bool shell = ux == 0 || ux == wx - 1 || uz == 0 || uz == wz - 1 || v == 0 || v == hgt - 1;
+            if (shell) return (imod(ux + uz, 5) == 0 || imod(v, 12) == 0 || v == hgt - 1) ? ((noise::hash3i(ix, iy, iz, 6) & 7) == 0 ? Mat::Rust : Mat::Iron) : (uint8_t)0;
+            int cx = wx / 2, cz = wz / 2;
+            if (v >= hgt - 9 && v < hgt - 3 && std::abs(ux - cx) < 3 && std::abs(uz - cz) < 3) return (v == hgt - 7 && ux != cx) ? Mat::Black : Mat::Bone;    // the skull
+            if (v < hgt - 9 && v > 2 && std::abs(ux - cx) < 3 && uz == cz) return (v & 3) < 2 ? Mat::BoneDark : (std::abs(ux - cx) < 1 ? Mat::BoneDark : (uint8_t)0);     // ribs
+            return 0;
         }
         default: return pr.mat;
         }
@@ -876,6 +955,55 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
         if (length(p - mix(pr.a, pr.b, t)) > pr.ra) return 0;
         if (pr.mat2 == 1) return ((int)(t * length(pr.b - pr.a) * 0.5f) & 1) ? Mat::Chain : Mat::SteelDark;
         return pr.mat;
+    }
+    case P_GABLE: {
+        // A steep saddle roof over the box a..b (b.y is the ridge), with the gable walls under its two ends.
+        // mat: the covering (Slate, RoofTile or Thatch). mat2: bit 0 the ridge runs along x; bits 1-3 the gable walls
+        // (0 none, 1-4 timber frame with white, ochre, red or grey plaster, 5 masonry, 6 dark boards).
+        // ra: how far the gable walls stand in from the ends (the roof's overhang); rb: how far the old ridge sags.
+        // The shape is taken at the centre of the whole voxel: a slope sampled at 1.25 cm would turn every brick of
+        // every roof into a fine brick, and the town has more roof than the pool of fine bricks has room for.
+        p = vec3(ix + 0.5f, iy + 0.5f, iz + 0.5f);
+        if (p.x < pr.a.x || p.x >= pr.b.x || p.y < pr.a.y || p.y >= pr.b.y + 3.f || p.z < pr.a.z || p.z >= pr.b.z) return 0;
+        const bool ax = pr.mat2 & 1;
+        float half = (ax ? pr.b.z - pr.a.z : pr.b.x - pr.a.x) * 0.5f, L = ax ? pr.b.x - pr.a.x : pr.b.z - pr.a.z;
+        float c = std::fabs((ax ? p.z - pr.a.z : p.x - pr.a.x) - half), s = ax ? p.x - pr.a.x : p.z - pr.a.z;
+        float H = pr.b.y - pr.a.y - pr.rb * std::sin(3.14159265f * s / L);
+        float slope = H / half, v = p.y - pr.a.y, top = H - c * slope;
+        const bool thatch = pr.mat == Mat::Thatch, slate = pr.mat == Mat::Slate;
+        const uint8_t dark = thatch ? Mat::HayDark : (slate ? Mat::SlateDark : Mat::RoofTileDark);
+        int row = (int)std::floor(v / 4.f);
+        float lap = thatch || (v / 4.f - (float)row) >= 0.5f ? 0.f : 1.f;      // every course stands proud at its lower edge
+        if (v > top + lap) return (c < 3.f && v <= top + 2.6f) ? dark : (uint8_t)0;       // the ridge cap
+        float tv = (thatch ? 6.f : 3.5f) * std::sqrt(1.f + slope * slope);   // thickness, measured square to the slope
+        if (v > top - tv) {
+            if (thatch) return (noise::hash3i(ix, iy, iz, 4) & 3) == 0 ? Mat::HayDark : (imod(iy, 7) == 0 ? Mat::HayDark : Mat::Thatch);
+            int along = (int)std::floor(s) + ((row & 1) ? 4 : 0);
+            uint32_t h = noise::hash3i(idiv(along, 8), row, ax ? 1 : 0, pr.seed);
+            if (perlin3(ix * 0.04f, iy * 0.04f, iz * 0.04f) > 0.42f && v < H * 0.6f && (noise::hash3i(ix, iy, iz, 3) & 3)) return Mat::Moss;
+            if (imod(along, 8) == 0 || (h % 29u) == 0) return dark;
+            if (slate) return (h & 7) < 2 ? Mat::SlateDark : ((h & 7) < 4 ? Mat::SlateLight : Mat::Slate);
+            return (h & 7) < 3 ? Mat::RoofTileDark : ((h % 43u) == 1 ? Mat::Lichen : Mat::RoofTile);
+        }
+        int kind = (pr.mat2 >> 1) & 7;
+        float e = std::min(s, L - s);
+        if (!kind || e < pr.ra || e >= pr.ra + 10.f) return 0;
+        if (kind == 5) return masonry(ix, iy, iz, ix + iz);
+        if (kind == 6) return planks(iy, ix + iz, 0);
+        auto wood = [&]() -> uint8_t { return (noise::hash3i(ix, iy / 9, iz, 5) & 7) == 0 ? Mat::TimberLight : Mat::Timber; };
+        if (v > top - tv - 5.f * std::sqrt(1.f + slope * slope) * 0.6f || v < 4.f) return wood();     // rafters along the rake, the tie beam
+        int vi = (int)v;
+        if (imod(vi, 44) >= 40) return wood();                    // collar beams
+        bool win = vi >= 52 && vi < 76 && c < 8.f && top > 96.f;  // a garret window where the gable is tall enough
+        if (win) return (c < 1.f || vi == 64) ? Mat::Iron : ((pr.seed & 3) == 0 ? Mat::WindowGlow : Mat::GlassDark);
+        if (win ? false : (vi >= 48 && vi < 80 && c >= 8.f && c < 11.f && top > 96.f)) return wood();
+        if (c < 2.f) return wood();                               // the king post
+        float cm = std::fmod(c, 36.f);
+        if (c > 30.f && cm >= 32.f) return wood();                // queen posts
+        if (vi < 40 && c > 4.f && std::fabs((36.f - cm) - v * 0.8f) < 1.8f && c < 34.f) return wood();     // struts
+        static const uint8_t pl[5] = { 0, Mat::Plaster, Mat::PlasterOchre, Mat::PlasterRed, Mat::PlasterGrey };
+        float g = perlin3(ix * 0.035f, iy * 0.06f, iz * 0.035f);
+        return g > 0.36f ? plasterGrime(pl[kind]) : pl[kind];
     }
     case P_STAIRS: {
         ivec3 a(pr.a), b(pr.b);
@@ -1801,6 +1929,31 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
         addPrim(P_BOXM, s0 + vec3(-1, 40, 3), s0 + vec3(1, 51, 40), 0, 0, Mat::Plank, BS_PLANKS_Y, rng.next());
         addPrim(P_BOXM, s0 + vec3(10, 60, 1), s0 + vec3(36, 63, 2), 0, 0, Mat::Black, BS_PLAIN, rng.next());
     }
+    // ---- a wayside shrine across the fork from the signpost: a stone pillar with a candle in its niche ----
+    {
+        vec2 fork = gPlan.roadCastle.front(), best = fork + vec2(-1.6f, 2.f);
+        float bestD = -1.f;
+        for (int k = 0; k < 12; ++k) {
+            vec2 c = fork + vec2(std::cos(k * 0.5236f + 0.26f), std::sin(k * 0.5236f + 0.26f)) * 3.4f;
+            float d = distToPath(c);
+            if (d > bestD) { bestD = d; best = c; }
+        }
+        vec3 s0 = ground(best.x, best.y);
+        addPrim(P_BOXM, s0 + vec3(-9, -8, -9), s0 + vec3(9, 6, 9), 0, 0, 0, BS_MASON, rng.next());
+        addPrim(P_BOXM, s0 + vec3(-6, 6, -6), s0 + vec3(6, 52, 6), 0, 0, 0, BS_MASON, rng.next());
+        addPrim(P_BOXM, s0 + vec3(-8, 52, -8), s0 + vec3(8, 72, 8), 0, 0, 0, BS_MASON, rng.next());
+        vec2 toRoad = normalize(fork - best);
+        bool fx = std::fabs(toRoad.x) > std::fabs(toRoad.y);
+        vec3 f = fx ? vec3(toRoad.x > 0 ? 1.f : -1.f, 0, 0) : vec3(0, 0, toRoad.y > 0 ? 1.f : -1.f), sd = fx ? vec3(0, 0, 1) : vec3(1, 0, 0);
+        vec3 n0 = s0 + f * 5.f + vec3(0, 56, 0);
+        addPrim(P_AIR, min(n0 - sd * 5.f - f * 2.f, n0 + sd * 5.f + f * 4.f), max(n0 - sd * 5.f - f * 2.f, n0 + sd * 5.f + f * 4.f) + vec3(0, 13, 0), 0, 0, 0, 0, rng.next());
+        addPrim(P_BOXM, n0 - f * 1.f - vec3(1, 0, 1), n0 - f * 1.f + vec3(1, 5, 1), 0, 0, Mat::Bone, BS_PLAIN, rng.next());
+        addPrim(P_BOXM, n0 - f * 1.f + vec3(-1, 5, -1), n0 - f * 1.f + vec3(1, 7, 1), 0, 0, Mat::FlameCore, BS_PLAIN, rng.next());
+        addPrim(P_ROOF, s0 + vec3(0, 72, 0), vec3(0), 12, 22, Mat::Slate, 1, rng.next());
+        addPrim(P_BOXM, s0 + vec3(-1, 92, -1), s0 + vec3(1, 108, 1), 0, 0, Mat::Iron, BS_PLAIN, rng.next());
+        addPrim(P_BOXM, s0 + vec3(-1, 100, -1) - sd * 4.f, s0 + vec3(1, 102, 1) + sd * 4.f, 0, 0, Mat::Iron, BS_PLAIN, rng.next());
+        info.lights.push_back({ (n0 + f * 4.f + vec3(0, 6, 0)) / VPM, vec3(1.3f, 0.7f, 0.25f) });
+    }
     // ---- lamp posts along the castle road ----
     {
         float next = 5.f, walked = 0.f; int side = 1;
@@ -1855,6 +2008,7 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
         const vec2 gy = gPlan.graveyard - vec2(143.f, 49.f);    // authored around (143, 49)
         auto F = [&](float x, float z) { return vec2(x, z) + gy; };
         for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) {
+            if (i == 3 && (j == 1 || j == 2)) continue;          // the mausoleum stands here
             if (rng.f() < 0.18f) continue;
             float x = gy.x + 138.8f + i * 2.7f + rng.range(-0.3f, 0.3f), z = gy.y + 44.f + j * 3.3f + rng.range(-0.3f, 0.3f);
             addPrim(P_GRAVE, ground(x, z), vec3(0), rng.range(6.5f, 9.5f), rng.range(20.f, 32.f), 0, 0, rng.next() & ~1u);
@@ -1869,6 +2023,29 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
                 addPrim(P_FENCE, ground(p0.x, p0.y), ground(p1.x, p1.y), 0, 0, 0, 0, rng.next());
             }
         };
+        {   // a mausoleum among the graves: dressed stone under a steep slate roof, a pointed door toward the gate, a cold light inside
+            vec2 mc = F(147.0f, 49.0f);
+            float my = terrainHeight(mc.x, mc.y);
+            auto M = [&](float x, float y, float z) { return round(vec3(mc.x + x, my + y, mc.y + z) * VPM); };
+            addPrim(P_BOXM, M(-1.4f, -0.8f, -1.3f), M(1.4f, 2.6f, 1.3f), 0, 0, 0, BS_MASON, rng.next());
+            addPrim(P_AIR, M(-1.1f, 0.05f, -1.0f), M(1.1f, 2.4f, 1.0f), 0, 0, 0, 0, rng.next());
+            addPrim(P_BOXM, M(-1.1f, -0.1f, -1.0f), M(1.1f, 0.05f, 1.0f), 0, 0, 0, BS_PAVED, rng.next());
+            addPrim(P_AIR, M(-1.45f, 0.05f, -0.45f), M(-1.05f, 1.1f, 0.45f), 0, 0, 0, 0, rng.next());
+            addPrim(P_AIR, M(-1.45f, 1.1f, -0.45f), M(-1.05f, 1.9f, 0.45f), 0, 0, 0, 3, rng.next());
+            addPrim(P_BOXM, M(-1.5f, 0.05f, 0.45f), M(-1.42f, 1.8f, 0.62f), 0, 0, Mat::Iron, BS_GRID, rng.next());      // the iron gate, ajar
+            addPrim(P_GABLE, M(-1.6f, 2.6f, -1.5f), M(1.6f, 2.6f + 1.5f * 1.5f, 1.5f), 8, 2, Mat::Slate, (uint8_t)(1 | (5 << 1)), rng.next());
+            addPrim(P_BOXM, M(0.1f, 0.05f, -0.4f), M(0.95f, 0.8f, 0.4f), 0, 0, 0, BS_COFFIN, rng.next());
+            addPrim(P_BOXM, M(-1.52f, 4.0f, -0.03f), M(-1.46f, 5.5f, 0.03f), 0, 0, Mat::Iron, BS_PLAIN, rng.next());     // a cross on the gable
+            addPrim(P_BOXM, M(-1.52f, 4.9f, -0.3f), M(-1.46f, 4.97f, 0.3f), 0, 0, Mat::Iron, BS_PLAIN, rng.next());
+            info.lights.push_back({ vec3(mc.x - 0.3f, my + 1.6f, mc.y), vec3(0.5f, 0.9f, 0.8f) });
+        }
+        {   // the lychgate in the gap of the fence: two posts under a little slate roof
+            vec2 g0 = F(137, 47), g1 = F(137, 51);
+            float gy0 = std::max(terrainHeight(g0.x, g0.y), terrainHeight(g1.x, g1.y));
+            for (vec2 g : { g0, g1 }) addPrim(P_BEAM, vec3(g.x, gy0 - 0.8f, g.y) * VPM, vec3(g.x, gy0 + 2.3f, g.y) * VPM, 3.4f, 3.4f, Mat::Timber, 0, rng.next());
+            addPrim(P_BEAM, vec3(g0.x, gy0 + 2.25f, g0.y) * VPM, vec3(g1.x, gy0 + 2.25f, g1.y) * VPM, 3.f, 3.f, Mat::Timber, 0, rng.next());
+            addPrim(P_GABLE, round(vec3(g0.x - 0.9f, gy0 + 2.3f, g0.y - 0.4f) * VPM), round(vec3(g0.x + 0.9f, gy0 + 2.3f + 1.2f, g1.y + 0.4f) * VPM), 6, 2, Mat::Slate, (uint8_t)(0 | (6 << 1)), rng.next());
+        }
         fence(F(137, 42), F(149, 42)); fence(F(149, 42), F(149, 56)); fence(F(149, 56), F(137, 56)); fence(F(137, 56), F(137, 51)); fence(F(137, 47), F(137, 42));
         vec2 t1 = F(147.3f, 43.8f), t2 = F(139.f, 54.6f), lp = F(136.4f, 46.6f);
         makeDeadTree(rng, t1.x, t1.y, terrainHeight(t1.x, t1.y));
@@ -1877,7 +2054,7 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
         addPrim(P_LAMP, vec3(lp.x, lh, lp.y) * VPM, vec3(0), 0, 80, 0, 0, (rng.next() & ~3u) | 2u);
         info.lights.push_back({ vec3(lp.x, lh + 1.7f, lp.y + 0.3f), vec3(1.2f, 1.6f, 1.4f) });
     }
-    printf("  set pieces: %zu primitives in all\n", gPrims.size());
+    printf("  set pieces: %zu primitives in all (paddock at %.0f, %.0f, graveyard at %.0f, %.0f)\n", gPrims.size(), gPlan.paddock.x, gPlan.paddock.y, gPlan.graveyard.x, gPlan.graveyard.y);
 }
 
 // ---------------------------------------------------------------------------
@@ -1916,14 +2093,14 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
         float tx = (i & 1) ? 470.f : -470.f, tz = (i & 2) ? 470.f : -470.f;
         bool roofed = i == 1 || i == 2;
         tower(tx, tz, 120, -104, 360, roofed ? 0 : 36, 6);
-        if (roofed) { roof(tx, 360, tz, 134, 210); flag(tx, 562, tz, i == 1 ? Mat::ClothRed : Mat::ClothBlue); }
+        if (roofed) { roof(tx, 360, tz, 142, 330, 2, Mat::Slate); flag(tx, 682, tz, i == 1 ? Mat::ClothRed : Mat::ClothBlue); }
     }
     // ---- gatehouse on the west side ----
     wall(-530, -150, -380, 150, 340, 15);
     for (int s = -1; s <= 1; s += 2) {
         tower(-530, s * 150.f, 66, -104, 420, 0, 4);
-        roof(-530, 420, s * 150.f, 78, 140);
-        flag(-530, 552, s * 150.f, Mat::ClothRed);
+        roof(-530, 420, s * 150.f, 86, 230, 2, Mat::Slate);
+        flag(-530, 642, s * 150.f, Mat::ClothRed);
     }
     air(-545, 0, -56, -370, 150, 56, 1);                                     // gate passage
     box(BS_GRID, Mat::Iron, -500, 98, -56, -496, 150, 56);                   // raised portcullis
@@ -1945,19 +2122,19 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
     for (int row = 0; row < 2; ++row) {
         float wy = row ? 390.f : 236.f;
         for (int k = -1; k <= 1; ++k) {
-            box(BS_WINDOW, 0, 60, wy, k * 100.f - 11, 63, wy + 56, k * 100.f + 11);
-            box(BS_WINDOW, 0, 397, wy, k * 100.f - 11, 400, wy + 56, k * 100.f + 11);
-            box(BS_WINDOW, 0, 230 + k * 100.f - 11, wy, -170, 230 + k * 100.f + 11, wy + 56, -167);
-            box(BS_WINDOW, 0, 230 + k * 100.f - 11, wy, 167, 230 + k * 100.f + 11, wy + 56, 170);
+            box(BS_LANCET, 0, 60, wy, k * 100.f - 11, 63, wy + 56, k * 100.f + 11);
+            box(BS_LANCET, 0, 397, wy, k * 100.f - 11, 400, wy + 56, k * 100.f + 11);
+            box(BS_LANCET, 0, 230 + k * 100.f - 11, wy, -170, 230 + k * 100.f + 11, wy + 56, -167);
+            box(BS_LANCET, 0, 230 + k * 100.f - 11, wy, 167, 230 + k * 100.f + 11, wy + 56, 170);
         }
     }
     for (int i = 0; i < 4; ++i) {                                            // corner turrets
         float tx = (i & 1) ? 400.f : 60.f, tz = (i & 2) ? 170.f : -170.f;
         tower(tx, tz, 46, 400, 610, 0, 4);
-        roof(tx, 610, tz, 54, 110);
+        roof(tx, 610, tz, 60, 190, 2, Mat::Slate);
     }
-    roof(230, 520, 0, 122, 120, 1);
-    flag(230, 632, 0, Mat::ClothBlue);
+    roof(230, 520, 0, 122, 230, 3, Mat::Slate);
+    flag(230, 742, 0, Mat::ClothBlue);
     box(BS_BANNER, 0, 57, 110, -66, 60, 216, -38);
     box(BS_BANNER, Mat::ClothBlue, 57, 110, 38, 60, 216, 66);
     torch(56, 76, -50); torch(56, 76, 50);
@@ -2109,7 +2286,10 @@ void buildSouth(WorldInfo& info, uint32_t seed) {
         hb(P_AIR, 0, 0, 1.5f, 0.05f, -0.45f, 1.75f, 1.8f, 0.45f);                 // door toward the jetty
         hb(P_BOXM, BS_PLANKS_X, Mat::Plank, -1.55f, 0.0f, -1.25f, 1.55f, 0.05f, 1.25f);
         hb(P_BOXM, BS_WINDOW, 0, -0.35f, 0.9f, -1.42f, 0.35f, 1.6f, -1.36f);
-        addPrim(P_ROOF, vec3(hx, hy + 2.1f, hz) * VPM, vec3(0), 2.5f * VPM, 1.5f * VPM, Mat::Thatch, 1, rng.next());
+        {   // a steep thatched roof, its boarded gables toward the water and the land
+            vec3 ra = round(vec3(hx - 2.1f, hy + 2.1f, hz - 1.8f) * VPM), rb = round(vec3(hx + 2.1f, hy + 2.1f + 1.8f * 1.25f, hz + 1.8f) * VPM);
+            addPrim(P_GABLE, ra, rb, 14, 4, Mat::Thatch, (uint8_t)(1 | (6 << 1)), rng.next());
+        }
         hb(P_BOXM, BS_CRATE, 0, 1.9f, 0.0f, 1.0f, 2.5f, 0.6f, 1.6f);
         addPrim(P_CYLM, vec3(hx + js * 2.2f, hy, hz - 1.3f) * VPM, vec3(0), 11, 34, Mat::Plank, CS_BARREL, rng.next());
         info.lights.push_back({ vec3(hx, hy + 1.5f, hz), vec3(1.6f, 1.0f, 0.4f) });

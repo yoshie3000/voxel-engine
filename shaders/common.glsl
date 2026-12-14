@@ -17,6 +17,7 @@ uniform sampler3D uLight;
 uniform sampler2D uMaterials;
 uniform ivec3 uCoarseDim;
 uniform vec3 uWorldDim;          // voxels
+uniform float uMood;           // 1 = the gothic look: water loses its teal
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyColor;
@@ -484,5 +485,6 @@ void waterSurface(vec3 p, vec3 n, ivec3 voxel, int flags, out vec3 wn, out vec3 
     }
     float foam = smoothstep(0.74, 0.92, vnoise(q2 * 1.9 + 5.0) * 0.6 + h1 * 0.4 + shallow * 0.22);
     albedo = mix(vec3(0.022, 0.085, 0.10), vec3(0.13, 0.24, 0.18), shallow) * (0.75 + 0.5 * (h1 * 0.6 + h2 * 0.4)) + foam * 0.09;
+    albedo = mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.72, 0.8, 0.86), 0.7 * uMood);      // steel, not teal
 }
 #endif

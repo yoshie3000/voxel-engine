@@ -1,6 +1,8 @@
 // Included in WorldGen.cpp. The walled town where the hero starts: a square of curtain wall with a gatehouse,
-// a market square with a well and stalls, an inn, a chapel, a smithy and cottages along two streets that
-// cross at the square. Nothing hostile lives here (see Game::updateTravel). The frame has its origin at the
+// a market square with a well and stalls, an inn, a church, a smithy and houses along two streets that
+// cross at the square. It is built in the manner of an old German town: black timber frames filled with
+// grimy plaster, upper storeys that jut out over the street, steep slate roofs with their gables to the
+// street, a church with lancet windows under a needle spire, witch's hat roofs on the wall towers. Nothing hostile lives here (see Game::updateTravel). The frame has its origin at the
 // centre of the square, u toward the gate and y = 0 at street level.
 
 void buildTown(WorldInfo& info, uint32_t seed) {
@@ -26,7 +28,7 @@ void buildTown(WorldInfo& info, uint32_t seed) {
         vec3 f = k.W(u, y, v);
         addPrim(P_BEAM, f, f + vec3(0, 70, 0), 1.3f, 1.3f, Mat::BowWood, 0, rng.next());
         addPrim(P_BOXM, f + vec3(1, 44, 0), f + vec3(34, 68, 2), 0, 0, cloth, BS_PLAIN, rng.next());
-        addPrim(P_BOXM, f + vec3(1, 54, 0), f + vec3(34, 58, 2), 0, 0, Mat::Gold, BS_PLAIN, rng.next());
+        addPrim(P_BOXM, f + vec3(1, 54, 0), f + vec3(34, 58, 2), 0, 0, Mat::BoneDark, BS_PLAIN, rng.next());
     };
     auto lamp = [&](float u, float v, vec2 arm) {
         vec2 wd = k.U * arm.x + k.V * arm.y;
@@ -36,41 +38,56 @@ void buildTown(WorldInfo& info, uint32_t seed) {
         info.lights.push_back({ m + vec3(wd.x, 0, wd.y) * 0.28f, kLampLight });
     };
 
-    // ---- the curtain wall and its corner towers ----
+    // ---- the curtain wall and its corner towers, each under a witch's hat of slate ----
     wall(-H, -H, H, -H + WT, WH, side(-k.V));
     wall(-H, H - WT, H, H, WH, side(k.V));
     wall(-H, -H, -H + WT, H, WH, side(-k.U));
     wall(H - WT, -H, H, H, WH, side(k.U));
     for (int i = 0; i < 4; ++i) {
         float tu = (i & 1) ? H - 0.6f : -H + 0.6f, tv = (i & 2) ? H - 0.6f : -H + 0.6f;
-        bool roofed = i == 0 || i == 3;
-        tower(tu, tv, 3.0f, 7.4f, roofed ? 0 : 36, 6);
-        if (roofed) { roof(tu, 7.4f, tv, 3.4f, 4.6f, 0, Mat::RoofTile); flag(tu, 11.6f, tv, i ? Mat::ClothBlue : Mat::ClothGreen); }
+        float th = (i == 0 || i == 3) ? 8.6f : 7.4f;
+        tower(tu, tv, 3.0f, th, 0, 6);
+        roof(tu, th, tv, 3.45f, 7.4f, 2, Mat::Slate);
+        if (i == 0 || i == 3) flag(tu, th + 7.2f, tv, i ? Mat::Black : Mat::ClothRedDark);
     }
     // ---- the gatehouse ----
     wall(H - 4.6f, -4.4f, H + 1.2f, 4.4f, 7.2f, 15);
     for (int s = -1; s <= 1; s += 2) {
-        tower(H + 1.0f, s * 4.6f, 2.0f, 9.2f, 0, 4);
-        roof(H + 1.0f, 9.2f, s * 4.6f, 2.4f, 3.4f, 0, Mat::RoofTile);
-        flag(H + 1.0f, 12.4f, s * 4.6f, Mat::ClothBlue);
+        tower(H + 1.0f, s * 4.6f, 2.0f, 9.6f, 0, 4);
+        roof(H + 1.0f, 9.6f, s * 4.6f, 2.45f, 6.0f, 2, Mat::Slate);
+        flag(H + 1.0f, 15.2f, s * 4.6f, Mat::ClothRedDark);
     }
-    k.air(H - 4.8f, 0, -1.6f, H + 1.4f, 3.5f, 1.6f, 1);                          // the gate passage
+    k.air(H - 4.8f, 0, -1.6f, H + 1.4f, 4.2f, 1.6f, 3);                          // the gate passage, under a pointed arch
     k.box(BS_GRID, Mat::Iron, H + 0.2f, 2.5f, -1.6f, H + 0.3f, 3.5f, 1.6f);      // the portcullis, raised
     k.box(BS_DOOR, Mat::Plank, H - 3.9f, 0, -1.6f, H - 2.3f, 2.9f, -1.5f);       // the doors, folded back
     k.box(BS_DOOR, Mat::Plank, H - 3.9f, 0, 1.5f, H - 2.3f, 2.9f, 1.6f);
-    k.box(BS_BANNER, Mat::ClothBlue, H + 1.2f, 4.0f, -1.2f, H + 1.3f, 6.6f, -0.4f);
-    k.box(BS_BANNER, Mat::ClothBlue, H + 1.2f, 4.0f, 0.4f, H + 1.3f, 6.6f, 1.2f);
+    k.box(BS_BANNER, Mat::Black, H + 1.2f, 4.2f, -1.2f, H + 1.3f, 6.8f, -0.4f);
+    k.box(BS_BANNER, Mat::Black, H + 1.2f, 4.2f, 0.4f, H + 1.3f, 6.8f, 1.2f);
     k.sconce(H - 4.75f, 2.2f, -2.4f); k.sconce(H - 4.75f, 2.2f, 2.4f);
     k.sconce(H + 1.35f, 2.2f, -2.6f, 0.8f); k.sconce(H + 1.35f, 2.2f, 2.6f, 0.8f);
     k.light(H - 1.8f, 2.6f, 0, kTorchLight * 0.6f);                              // a lantern under the arch
     // steps up to the wall walk, along the inside of the gate wall
     k.stairs(H - WT - 1.1f, 0, 6.0f, H - WT, WH, 15.2f, 2, 0);
+    // a gibbet outside the gate, as a word to travellers
+    {
+        const float gu = H + 2.6f, gv = 8.6f;
+        addPrim(P_BEAM, k.W(gu, -1.0f, gv), k.W(gu, 4.4f, gv), 3.6f, 3.6f, Mat::Timber, 0, rng.next());
+        addPrim(P_BEAM, k.W(gu, 4.3f, gv), k.W(gu + 1.7f, 4.3f, gv), 2.8f, 2.8f, Mat::Timber, 0, rng.next());
+        addPrim(P_BEAM, k.W(gu, 3.3f, gv), k.W(gu + 1.0f, 4.3f, gv), 2.0f, 2.0f, Mat::Timber, 0, rng.next());
+        addPrim(P_BEAM, k.W(gu + 1.45f, 4.25f, gv), k.W(gu + 1.45f, 3.5f, gv), 0.9f, 0.9f, Mat::Iron, 1, rng.next());
+        k.box(BS_CAGE, 0, gu + 1.2f, 2.3f, gv - 0.25f, gu + 1.7f, 3.5f, gv + 0.25f);
+    }
 
-    // ---- cottages: wattle and daub in a timber frame on a stone footing, under thatch ----
-    // door: the side the door is on (0 +u, 1 -u, 2 +v, 3 -v)
-    auto house = [&](float u0, float v0, float u1, float v1, float wh, int door, int inside) {
+    // ---- houses: a black timber frame filled with plaster on a stone foot, the gable to the street ----
+    // door: the side the door is on (0 +u, 1 -u, 2 +v, 3 -v). look: bits 0-2 the plaster (1 white, 2 ochre, 3 red,
+    // 4 grey), 8 a second storey that juts out, 16 a ground floor of stone, 32 old tiles, 64 thatch instead of slate.
+    auto house = [&](float u0, float v0, float u1, float v1, float wh, int door, int inside, int look) {
         const float t = 0.25f;
-        k.box(BS_TIMBER, 0, u0, -0.5f, v0, u1, wh, v1);
+        static const uint8_t plasters[5] = { Mat::Plaster, Mat::Plaster, Mat::PlasterOchre, Mat::PlasterRed, Mat::PlasterGrey };
+        const int pk = std::max(1, look & 7);
+        const uint8_t plaster = plasters[pk], cover = (look & 64) ? Mat::Thatch : ((look & 32) ? Mat::RoofTile : Mat::Slate);
+        const bool two = (look & 8) != 0;
+        k.boxr(BS_FACHWERK, plaster, u0, -0.5f, v0, u1, wh, v1, (look & 16) ? (wh + 0.5f) * VPM - 5 : 36, 0);
         k.air(u0 + t, 0, v0 + t, u1 - t, wh - 0.15f, v1 - t);
         k.box(BS_PLANKS_X, Mat::Plank, u0 + t, -0.1f, v0 + t, u1 - t, 0, v1 - t);
         float cu = (u0 + u1) * 0.5f, cv = (v0 + v1) * 0.5f;
@@ -79,120 +96,190 @@ void buildTown(WorldInfo& info, uint32_t seed) {
         if (door == 1) { k.air(u0 - 0.05f, 0, cv - 0.5f, u0 + t + 0.05f, 2.1f, cv + 0.5f); k.box(BS_DOOR, Mat::Plank, u0 - 0.95f, 0, cv + 0.5f, u0, 2.05f, cv + 0.58f); }
         if (door == 2) { k.air(cu - 0.5f, 0, v1 - t - 0.05f, cu + 0.5f, 2.1f, v1 + 0.05f); k.box(BS_DOOR, Mat::Plank, cu + 0.5f, 0, v1, cu + 0.58f, 2.05f, v1 + 0.95f); }
         if (door == 3) { k.air(cu - 0.5f, 0, v0 - 0.05f, cu + 0.5f, 2.1f, v0 + t + 0.05f); k.box(BS_DOOR, Mat::Plank, cu + 0.5f, 0, v0 - 0.95f, cu + 0.58f, 2.05f, v0); }
-        // lit windows on the walls without the door
-        for (int w = 0; w < 4; ++w) {
-            if (w == door) continue;
-            float e = 0.08f;
-            if (w == 0) k.box(BS_WINDOW, 0, u1 - 0.02f, 1.1f, cv - 0.3f, u1 + e, 2.0f, cv + 0.3f);
-            if (w == 1) k.box(BS_WINDOW, 0, u0 - e, 1.1f, cv - 0.3f, u0 + 0.02f, 2.0f, cv + 0.3f);
-            if (w == 2) k.box(BS_WINDOW, 0, cu - 0.3f, 1.1f, v1 - 0.02f, cu + 0.3f, 2.0f, v1 + e);
-            if (w == 3) k.box(BS_WINDOW, 0, cu - 0.3f, 1.1f, v0 - e, cu + 0.3f, 2.0f, v0 + 0.02f);
+        // a window with shutters on the face w of a storey: c = where along the face, ya..yb, e = how far the face stands out
+        auto window = [&](int w, float c, float ya, float yb, float e, bool dark) {
+            const float hw = 0.3f, o = 0.08f, sw = 0.2f;
+            for (int part = 0; part < 3; ++part) {
+                float lo = part == 0 ? c - hw : (part == 1 ? c - hw - sw : c + hw), hi = part == 0 ? c + hw : (part == 1 ? c - hw : c + hw + sw);
+                int style = part == 0 ? BS_WINDOW : BS_PLANKS_Y; uint8_t mat = part == 0 ? (dark ? 1 : 0) : (uint8_t)Mat::PlankDark;
+                float out = part == 0 ? o : o * 0.6f;
+                if (w == 0) k.box(style, mat, u1 + e - 0.02f, ya, lo, u1 + e + out, yb, hi);
+                if (w == 1) k.box(style, mat, u0 - e - out, ya, lo, u0 - e + 0.02f, yb, hi);
+                if (w == 2) k.box(style, mat, lo, ya, v1 + e - 0.02f, hi, yb, v1 + e + out);
+                if (w == 3) k.box(style, mat, lo, ya, v0 - e - out, hi, yb, v0 - e + 0.02f);
+            }
+        };
+        for (int w = 0; w < 4; ++w) if (w != door) window(w, w < 2 ? cv : cu, 1.1f, 2.0f, 0, false);
+        // the storey above juts out on its joists
+        float top = wh, e = 0;
+        if (two) {
+            e = 0.2f; top = wh + 2.5f;
+            k.boxr(BS_FACHWERK, plaster, u0 - e, wh, v0 - e, u1 + e, top, v1 + e, 0, 8);
+            k.air(u0 - e + t, wh + 0.15f, v0 - e + t, u1 + e - t, top - 0.15f, v1 + e - t);
+            for (int w = 0; w < 4; ++w) {
+                float c = w < 2 ? cv : cu, span = (w < 2 ? v1 - v0 : u1 - u0);
+                if (span > 5.f) { window(w, c - 0.95f, wh + 1.0f, wh + 1.9f, e, (rng.next() & 3) == 0); window(w, c + 0.95f, wh + 1.0f, wh + 1.9f, e, (rng.next() & 3) == 0); }
+                else window(w, c, wh + 1.0f, wh + 1.9f, e, (rng.next() & 3) == 0);
+            }
+            k.light(cu, wh + 1.6f, cv, kLampLight * 0.35f);
         }
-        // the roof: thatch in steps up to a ridge along the longer side
-        bool alongU = (u1 - u0) >= (v1 - v0);
-        float half = (alongU ? v1 - v0 : u1 - u0) * 0.5f + 0.45f;
-        int n = (int)std::ceil(half / 0.3f);
-        for (int i = 0; i < n; ++i) {
-            float in = i * 0.3f, y = wh + i * 0.25f;
-            if (alongU) k.box(BS_THATCH, 0, u0 - 0.45f, y, v0 - 0.45f + in, u1 + 0.45f, y + 0.25f, v1 + 0.45f - in);
-            else k.box(BS_THATCH, 0, u0 - 0.45f + in, y, v0 - 0.45f, u1 + 0.45f - in, y + 0.25f, v1 + 0.45f);
-        }
-        if (inside & 1) {                                                        // a chimney at one end, with a hearth under it
-            float hu = alongU ? u0 + 0.6f : cu, hv = alongU ? cv : v0 + 0.6f;
-            k.box(BS_MASON, 0, hu - 0.35f, wh - 0.2f, hv - 0.35f, hu + 0.35f, wh + n * 0.25f + 0.7f, hv + 0.35f);
+        // the roof: steep, its gables over the door and the wall across from it
+        const bool alongU = door < 2;
+        const float ov = 0.3f, half = (alongU ? v1 - v0 : u1 - u0) * 0.5f + e + ov;
+        const float ridge = top + half * ((look & 64) ? 1.15f : 1.45f);
+        k.gable(u0 - e - ov, top, v0 - e - ov, u1 + e + ov, ridge, v1 + e + ov, alongU, cover, pk, ov, 0.12f);
+        // the hearth stands against the gable wall across from the door, its stack comes out beside the ridge
+        float hu = door == 0 ? u0 + 0.6f : (door == 1 ? u1 - 0.6f : cu), hv = door == 2 ? v0 + 0.6f : (door == 3 ? v1 - 0.6f : cv);
+        if (inside & 1) {
+            k.box(BS_MASON, 0, hu - 0.35f, 0.3f, hv - 0.35f, hu + 0.35f, ridge + 0.7f, hv + 0.35f);
+            k.box(BS_PLAIN, Mat::CastleStoneDark, hu - 0.42f, ridge + 0.7f, hv - 0.42f, hu + 0.42f, ridge + 0.8f, hv + 0.42f);
             k.box(BS_MASON, 0, hu - 0.4f, 0, hv - 0.4f, hu + 0.4f, 0.3f, hv + 0.4f);
-            k.box(BS_PLAIN, Mat::Ember, hu - 0.25f, 0.3f, hv - 0.25f, hu + 0.25f, 0.38f, hv + 0.25f);
-            k.light(hu + (alongU ? 0.7f : 0), 0.8f, hv + (alongU ? 0 : 0.7f), vec3(2.6f, 1.2f, 0.35f));
+            float fu = door == 0 ? 0.45f : (door == 1 ? -0.45f : 0), fv = door == 2 ? 0.45f : (door == 3 ? -0.45f : 0);
+            k.air(hu + fu - 0.3f, 0.3f, hv + fv - 0.3f, hu + fu + 0.3f, 1.0f, hv + fv + 0.3f);              // the fire's mouth
+            k.box(BS_PLAIN, Mat::Ember, hu + fu * 0.6f - 0.25f, 0.3f, hv + fv * 0.6f - 0.25f, hu + fu * 0.6f + 0.25f, 0.38f, hv + fv * 0.6f + 0.25f);
+            k.light(hu + fu * 2.f, 0.8f, hv + fv * 2.f, vec3(2.6f, 1.2f, 0.35f));
         } else k.light(cu, wh - 0.6f, cv, kLampLight * 0.7f);
-        // what the house holds: a bed in the corner away from the door, a table, a barrel or a crate
-        bool bedLowU = door != 1, bedLowV = door == 2;
-        float bu = bedLowU ? u0 + t : u1 - t - 1.9f, bv = bedLowV ? v0 + t : v1 - t - 0.9f;
-        k.box(BS_PLANKS_X, Mat::PlankDark, bu, 0, bv, bu + 1.9f, 0.35f, bv + 0.9f);
-        k.box(BS_PLAIN, (inside & 2) ? Mat::ClothBlue : Mat::ClothRedDark, bu, 0.35f, bv, bu + 1.5f, 0.45f, bv + 0.9f);
-        k.box(BS_PLAIN, Mat::Linen, bu + 1.5f, 0.35f, bv + 0.1f, bu + 1.9f, 0.5f, bv + 0.8f);
-        if ((u1 - u0) > 4.4f && (v1 - v0) > 4.4f) k.table(cu + (bedLowU ? 0.7f : -0.7f), 0, cv + (bedLowV ? 0.5f : -0.5f), 0.55f, 0.4f);
-        float ku = bedLowU ? u0 + t + 0.5f : u1 - t - 0.5f, kv = bedLowV ? v1 - t - 0.5f : v0 + t + 0.5f;
+        // what the house holds: a bed along a side wall at the far end, a table, a barrel or a crate
+        const uint8_t cover2 = (inside & 2) ? Mat::ClothBlueDark : Mat::ClothRedDark;
+        if (door < 2) {
+            float bu = door == 0 ? u0 + t : u1 - t - 1.9f, bv = v1 - t - 0.9f;
+            k.box(BS_PLANKS_X, Mat::PlankDark, bu, 0, bv, bu + 1.9f, 0.35f, bv + 0.9f);
+            k.box(BS_PLAIN, cover2, bu + (door == 0 ? 0.4f : 0), 0.35f, bv, bu + (door == 0 ? 1.9f : 1.5f), 0.45f, bv + 0.9f);
+            k.box(BS_PLAIN, Mat::LinenDark, bu + (door == 0 ? 0 : 1.5f), 0.35f, bv + 0.1f, bu + (door == 0 ? 0.4f : 1.9f), 0.5f, bv + 0.8f);
+        } else {
+            float bu = u0 + t, bv = door == 2 ? v0 + t : v1 - t - 1.9f;
+            k.box(BS_PLANKS_Z, Mat::PlankDark, bu, 0, bv, bu + 0.9f, 0.35f, bv + 1.9f);
+            k.box(BS_PLAIN, cover2, bu, 0.35f, bv + (door == 2 ? 0.4f : 0), bu + 0.9f, 0.45f, bv + (door == 2 ? 1.9f : 1.5f));
+            k.box(BS_PLAIN, Mat::LinenDark, bu + 0.1f, 0.35f, bv + (door == 2 ? 0 : 1.5f), bu + 0.8f, 0.5f, bv + (door == 2 ? 0.4f : 1.9f));
+        }
+        if ((u1 - u0) > 4.4f && (v1 - v0) > 4.4f) k.table(cu + (door == 1 ? -0.5f : 0.5f), 0, cv + (door < 2 ? -0.9f : (door == 2 ? 0.6f : -0.6f)), 0.5f, 0.4f);
+        float ku = door == 1 ? u0 + t + 0.5f : u1 - t - 0.5f, kv = door == 3 ? v1 - t - 0.5f : v0 + t + 0.5f;
+        if (door == 0) ku = u0 + t + 0.5f;
         if (inside & 4) k.barrel(ku, 0, kv); else k.crate(ku, 0, kv, 0.3f);
     };
     // Two streets cross at the square (|u| < 7, |v| < 7); a lane runs inside the wall.
-    // quarter toward the gate, +v: the inn stands on the square, cottages beyond it
-    house(8.6f, 3.4f, 13.8f, 8.6f, 2.8f, 3, 1 | 4);
-    house(15.0f, 3.4f, 20.0f, 8.0f, 2.6f, 3, 2);
-    house(9.4f, 10.4f, 14.2f, 15.6f, 2.6f, 1, 1 | 2);
-    house(15.6f, 10.0f, 20.2f, 14.4f, 2.6f, 3, 4);
-    house(8.8f, 17.0f, 14.8f, 21.2f, 2.6f, 3, 1);
+    // quarter toward the gate, +v: tall merchants' houses on the square and the gate street, poorer ones behind
+    house(8.6f, 3.4f, 13.8f, 8.6f, 2.8f, 3, 1 | 4, 1 | 8 | 16);
+    house(15.0f, 3.4f, 20.0f, 8.0f, 2.7f, 3, 2, 2 | 8);
+    house(9.4f, 10.4f, 14.2f, 15.6f, 2.6f, 1, 1 | 2, 4);
+    house(15.6f, 10.0f, 20.2f, 14.4f, 2.6f, 3, 4, 1 | 32);
+    house(8.8f, 17.0f, 14.8f, 21.2f, 2.6f, 3, 1, 3 | 8);
     // quarter toward the gate, -v
-    house(8.6f, -8.8f, 14.0f, -3.4f, 2.8f, 2, 1 | 2);
-    house(15.2f, -8.2f, 20.0f, -3.4f, 2.6f, 2, 4);
-    house(9.2f, -15.4f, 14.6f, -10.6f, 2.6f, 2, 1);
-    house(15.8f, -20.6f, 20.4f, -15.2f, 2.6f, 1, 2 | 4);
+    house(8.6f, -8.8f, 14.0f, -3.4f, 2.8f, 2, 1 | 2, 3 | 8);
+    house(15.2f, -8.2f, 20.0f, -3.4f, 2.7f, 2, 4, 1 | 8 | 16);
+    house(9.2f, -15.4f, 14.6f, -10.6f, 2.6f, 2, 1, 2 | 32);
+    house(15.8f, -20.6f, 20.4f, -15.2f, 2.6f, 1, 2 | 4, 4 | 64);
     // far quarters
-    house(-14.0f, -8.8f, -8.6f, -3.4f, 2.8f, 2, 1);
-    house(-20.2f, -8.4f, -15.4f, -3.4f, 2.6f, 2, 2 | 4);
-    house(-14.4f, -15.8f, -9.0f, -10.8f, 2.6f, 0, 1 | 2);
-    house(-20.4f, -15.6f, -15.8f, -10.6f, 2.6f, 2, 4);
-    house(-14.6f, -21.2f, -8.6f, -17.2f, 2.6f, 2, 1);
+    house(-14.0f, -8.8f, -8.6f, -3.4f, 2.8f, 2, 1, 2 | 8 | 16);
+    house(-20.2f, -8.4f, -15.4f, -3.4f, 2.7f, 2, 2 | 4, 1 | 8);
+    house(-14.4f, -15.8f, -9.0f, -10.8f, 2.6f, 0, 1 | 2, 4 | 8);
+    house(-20.4f, -15.6f, -15.8f, -10.6f, 2.6f, 2, 4, 1 | 64);
+    house(-14.6f, -21.2f, -8.6f, -17.2f, 2.6f, 2, 1, 3);
 
-    // ---- the inn, on the square: one long room with a hearth, tables and casks ----
+    // ---- the inn, on the square: one long room with a hearth, tables and casks, and the guest rooms jutting out above ----
     {
-        const float u0 = -7.4f, u1 = 6.0f, v0 = 8.4f, v1 = 14.4f, wh = 3.6f;
-        k.box(BS_TIMBER, 0, u0, -0.5f, v0, u1, wh, v1);
+        const float u0 = -7.4f, u1 = 6.0f, v0 = 8.4f, v1 = 14.4f, wh = 3.4f, e = 0.25f, top = wh + 2.7f;
+        k.boxr(BS_FACHWERK, Mat::PlasterOchre, u0, -0.5f, v0, u1, wh, v1, (wh + 0.5f) * VPM - 5, 0);
         k.air(u0 + 0.25f, 0, v0 + 0.25f, u1 - 0.25f, wh - 0.15f, v1 - 0.25f);
         k.box(BS_PLANKS_X, Mat::Plank, u0 + 0.25f, -0.1f, v0 + 0.25f, u1 - 0.25f, 0, v1 - 0.25f);
-        k.air(-0.7f, 0, v0 - 0.05f, 0.7f, 2.3f, v0 + 0.3f, 1);                   // the door, on the square
+        k.air(-0.7f, 0, v0 - 0.05f, 0.7f, 2.6f, v0 + 0.3f, 3);                   // the door, on the square
         for (float wu : { -5.0f, -2.8f, 2.8f, 4.6f }) k.box(BS_WINDOW, 0, wu - 0.3f, 1.1f, v0 - 0.08f, wu + 0.3f, 2.1f, v0 + 0.02f);
-        for (int i = 0; i < 13; ++i) k.box(BS_THATCH, 0, u0 - 0.5f, wh + i * 0.25f, v0 - 0.5f + i * 0.28f, u1 + 0.5f, wh + (i + 1) * 0.25f, v1 + 0.5f - i * 0.28f);
-        k.box(BS_MASON, 0, u0 + 0.25f, 0, 10.6f, u0 + 1.0f, wh + 4.2f, 12.2f);    // the chimney breast
+        k.boxr(BS_FACHWERK, Mat::PlasterOchre, u0 - e, wh, v0 - e, u1 + e, top, v1 + e, 0, 10);
+        k.air(u0 - e + 0.25f, wh + 0.15f, v0 - e + 0.25f, u1 + e - 0.25f, top - 0.15f, v1 + e - 0.25f);
+        for (float wu : { -5.6f, -3.3f, -1.0f, 1.3f, 3.6f }) {
+            k.box(BS_WINDOW, (rng.next() & 3) == 0 ? 1 : 0, wu - 0.3f, wh + 1.0f, v0 - e - 0.08f, wu + 0.3f, wh + 2.0f, v0 - e + 0.02f);
+            k.box(BS_WINDOW, (rng.next() & 1) ? 1 : 0, wu - 0.3f, wh + 1.0f, v1 + e - 0.02f, wu + 0.3f, wh + 2.0f, v1 + e + 0.08f);
+        }
+        const float half = (v1 - v0) * 0.5f + e + 0.35f, ridge = top + half * 1.4f;
+        k.gable(u0 - e - 0.35f, top, v0 - e - 0.35f, u1 + e + 0.35f, ridge, v1 + e + 0.35f, true, Mat::Slate, 2, 0.35f, 0.2f);
+        k.box(BS_MASON, 0, u0 + 0.25f, 0, 10.6f, u0 + 1.0f, ridge + 0.9f, 12.2f);  // the chimney breast
+        k.box(BS_PLAIN, Mat::CastleStoneDark, u0 + 0.18f, ridge + 0.9f, 10.5f, u0 + 1.07f, ridge + 1.0f, 12.3f);
         k.air(u0 + 0.6f, 0, 10.9f, u0 + 1.05f, 1.2f, 11.9f);
         k.box(BS_PLAIN, Mat::Ember, u0 + 0.6f, 0, 10.9f, u0 + 1.0f, 0.1f, 11.9f);
         k.box(BS_PLAIN, Mat::Flame, u0 + 0.7f, 0.1f, 11.1f, u0 + 0.95f, 0.45f, 11.7f);
         k.light(u0 + 1.6f, 0.9f, 11.4f, vec3(3.6f, 1.6f, 0.4f));
+        k.light(0, wh + 1.7f, 11.4f, kLampLight * 0.4f);
         k.table(-3.2f, 0, 10.0f, 0.9f, 0.45f); k.table(-3.0f, 0, 12.8f, 0.9f, 0.45f); k.table(2.2f, 0, 10.0f, 0.9f, 0.45f);
         k.box(BS_PLANKS_X, Mat::PlankDark, 1.2f, 0, 12.6f, 5.2f, 1.05f, 13.0f);  // the counter
         k.barrel(5.2f, 0, 13.6f); k.barrel(4.3f, 0, 13.7f); k.barrel(3.4f, 0, 13.6f);
         k.box(BS_PLAIN, Mat::Brass, 2.0f, 1.05f, 12.7f, 2.15f, 1.2f, 12.85f); k.box(BS_PLAIN, Mat::Brass, 3.4f, 1.05f, 12.7f, 3.55f, 1.2f, 12.85f);
         k.sconce(4.0f, 2.2f, v0 + 0.4f, 0.8f); k.light(-2.0f, 2.8f, 11.4f, kLampLight * 0.8f);
-        // the sign over the door
-        vec3 s0 = k.W(1.1f, 2.9f, v0 - 0.9f);
-        addPrim(P_BEAM, k.W(1.1f, 2.95f, v0), k.W(1.1f, 2.95f, v0 - 1.0f), 1.2f, 1.2f, Mat::Iron, 0, rng.next());
-        k.box(BS_PLAIN, Mat::PlankDark, 0.75f, 2.2f, v0 - 0.86f, 1.45f, 2.8f, v0 - 0.78f);
-        k.box(BS_PLAIN, Mat::Gold, 0.95f, 2.38f, v0 - 0.88f, 1.25f, 2.62f, v0 - 0.76f);
-        (void)s0;
+        // the sign over the door, on an iron arm
+        addPrim(P_BEAM, k.W(1.1f, 3.05f, v0 - e), k.W(1.1f, 3.05f, v0 - 1.1f), 1.2f, 1.2f, Mat::Iron, 0, rng.next());
+        k.box(BS_PLAIN, Mat::Timber, 0.75f, 2.3f, v0 - 0.96f, 1.45f, 2.9f, v0 - 0.88f);
+        k.box(BS_PLAIN, Mat::BoneDark, 0.95f, 2.48f, v0 - 0.98f, 1.25f, 2.72f, v0 - 0.86f);
     }
-    // ---- the chapel: dressed stone under a tiled spire, a lit window behind the altar ----
+    // ---- the church: a tower over the door on the square, a needle spire, a nave with buttresses and lancet windows ----
     {
-        const float u0 = -14.4f, u1 = -8.4f, v0 = 3.4f, v1 = 9.4f, wh = 4.6f, cu = -11.4f, cv = 6.4f;
-        k.box(BS_MASON, 0, u0, -0.5f, v0, u1, wh, v1);
-        k.air(u0 + 0.4f, 0, v0 + 0.4f, u1 - 0.4f, wh - 0.3f, v1 - 0.4f);
-        k.box(BS_PAVED, 0, u0 + 0.4f, -0.2f, v0 + 0.4f, u1 - 0.4f, 0, v1 - 0.4f);
-        k.air(u1 - 0.45f, 0, cv - 0.7f, u1 + 0.05f, 2.6f, cv + 0.7f, 1);         // the door, toward the square
-        roof(cu, wh, cv, 3.5f, 5.2f, 1, Mat::RoofTile);
-        k.box(BS_PLAIN, Mat::HolyGlow, u0 - 0.05f, 1.6f, cv - 0.35f, u0 + 0.1f, 3.4f, cv + 0.35f);
-        k.box(BS_WINDOW, 0, cu - 0.3f, 1.4f, v0 - 0.08f, cu + 0.3f, 2.8f, v0 + 0.02f);
-        k.box(BS_WINDOW, 0, cu - 0.3f, 1.4f, v1 - 0.02f, cu + 0.3f, 2.8f, v1 + 0.08f);
-        k.box(BS_MASON, 0, u0 + 0.6f, 0, cv - 0.7f, u0 + 1.3f, 0.9f, cv + 0.7f);  // the altar
-        k.box(BS_PLAIN, Mat::Linen, u0 + 0.55f, 0.9f, cv - 0.75f, u0 + 1.35f, 0.95f, cv + 0.75f);
-        k.box(BS_PLAIN, Mat::Gold, u0 + 0.85f, 0.95f, cv - 0.06f, u0 + 0.97f, 1.4f, cv + 0.06f);
-        k.light(u0 + 1.6f, 2.2f, cv, vec3(2.2f, 2.0f, 1.3f));
-        for (int i = 0; i < 2; ++i) for (int s = -1; s <= 1; s += 2)
-            k.box(BS_PLANKS_Z, Mat::PlankDark, u0 + 2.4f + i * 1.3f, 0, cv + s * 1.9f - 0.9f, u0 + 2.8f + i * 1.3f, 0.45f, cv + s * 1.9f + 0.9f);
+        const float n0 = -19.6f, n1 = -11.2f, v0 = 3.4f, v1 = 9.4f, wh = 5.6f, cv = 6.4f, wt = 0.4f;
+        const float t0 = -11.6f, t1 = -8.0f, tv0 = cv - 1.8f, tv1 = cv + 1.8f, th = 12.6f;
+        // the nave
+        k.box(BS_MASON, 0, n0, -0.5f, v0, n1, wh, v1);
+        k.air(n0 + wt, 0, v0 + wt, n1 + 0.2f, wh - 0.05f, v1 - wt);
+        k.box(BS_PAVED, 0, n0 + wt, -0.2f, v0 + wt, n1, 0, v1 - wt);
+        const float half = (v1 - v0) * 0.5f + 0.3f, ridge = wh + half * 1.55f;
+        k.gable(n0 - 0.3f, wh, v0 - 0.3f, n1 + 0.3f, ridge, v1 + 0.3f, true, Mat::Slate, 5, 0.3f, 0.06f);
+        for (int i = 0; i < 4; ++i) {                                            // buttresses, in two steps
+            float bu = n0 + 0.2f + i * 2.55f;
+            for (int s = -1; s <= 1; s += 2) {
+                float f = s < 0 ? v0 : v1;
+                k.box(BS_MASON, 0, bu, -0.5f, std::min(f, f + s * 0.7f), bu + 0.6f, 2.6f, std::max(f, f + s * 0.7f));
+                k.box(BS_MASON, 0, bu, 2.6f, std::min(f, f + s * 0.4f), bu + 0.6f, 4.6f, std::max(f, f + s * 0.4f));
+                k.box(BS_PLAIN, Mat::Slate, bu - 0.03f, 4.6f, std::min(f, f + s * 0.45f), bu + 0.63f, 4.7f, std::max(f, f + s * 0.45f));
+            }
+        }
+        for (int i = 0; i < 3; ++i) {                                            // lancets between them
+            float wu = n0 + 2.05f + i * 2.55f;
+            k.box(BS_LANCET, 0, wu - 0.35f, 1.5f, v0 - 0.06f, wu + 0.35f, 4.5f, v0 + 0.04f);
+            k.box(BS_LANCET, 0, wu - 0.35f, 1.5f, v1 - 0.04f, wu + 0.35f, 4.5f, v1 + 0.06f);
+        }
+        k.box(BS_LANCET, 0, n0 - 0.06f, 1.7f, cv - 0.6f, n0 + 0.04f, 5.4f, cv + 0.6f);        // the great window behind the altar
+        k.box(BS_MASON, 0, n0 + 0.8f, 0, cv - 0.8f, n0 + 1.5f, 0.95f, cv + 0.8f);             // the altar
+        k.box(BS_PLAIN, Mat::LinenDark, n0 + 0.75f, 0.95f, cv - 0.85f, n0 + 1.55f, 1.0f, cv + 0.85f);
+        k.box(BS_PLAIN, Mat::Gold, n0 + 1.05f, 1.0f, cv - 0.06f, n0 + 1.17f, 1.5f, cv + 0.06f);
+        k.box(BS_PLAIN, Mat::Gold, n0 + 1.05f, 1.3f, cv - 0.2f, n0 + 1.17f, 1.38f, cv + 0.2f);
+        k.light(n0 + 2.0f, 2.4f, cv, vec3(2.0f, 1.7f, 1.0f));
+        k.light(n0 + 5.4f, 3.6f, cv, vec3(1.0f, 0.75f, 0.5f));
+        for (int s = -1; s <= 1; s += 2) { k.sconce(n0 + 1.2f, 1.7f, cv + s * 1.6f, 0.5f); }
+        for (int i = 0; i < 4; ++i) for (int s = -1; s <= 1; s += 2)                           // pews
+            k.box(BS_PLANKS_Z, Mat::PlankDark, n0 + 3.0f + i * 1.25f, 0, cv + s * 1.6f - 0.9f, n0 + 3.4f + i * 1.25f, 0.45f, cv + s * 1.6f + 0.9f);
+        // the tower: stair-less, a belfry with open lancets, a clock of sorts, the spire
+        k.box(BS_MASON, 0, t0, -0.5f, tv0, t1, th, tv1);
+        k.air(t0 - 0.1f, 0, cv - 0.8f, t1 + 0.1f, 3.0f, cv + 0.8f, 3);                         // the door, toward the square, and on into the nave
+        k.air(t0 + wt, 0, tv0 + wt, t1 - wt, 4.2f, tv1 - wt);
+        k.box(BS_PAVED, 0, t0, -0.2f, tv0 + wt, t1, 0, tv1 - wt);
+        k.box(BS_MASON, 0, t0 - 0.12f, 8.6f, tv0 - 0.12f, t1 + 0.12f, 8.9f, tv1 + 0.12f);       // string courses
+        k.box(BS_MASON, 0, t0 - 0.12f, th - 0.3f, tv0 - 0.12f, t1 + 0.12f, th, tv1 + 0.12f);
+        k.box(BS_LANCET, 0, t1 - 0.04f, 4.4f, cv - 0.4f, t1 + 0.06f, 7.6f, cv + 0.4f);        // over the door
+        k.air(t0 + wt, 9.2f, tv0 + wt, t1 - wt, th - 0.4f, tv1 - wt);                          // the belfry
+        k.air(t0 - 0.1f, 9.5f, cv - 0.45f, t1 + 0.1f, 11.8f, cv + 0.45f, 3);
+        k.air((t0 + t1) * 0.5f - 0.45f, 9.5f, tv0 - 0.1f, (t0 + t1) * 0.5f + 0.45f, 11.8f, tv1 + 0.1f, 4);
+        k.cyl(CS_PLAIN, Mat::Brass, (t0 + t1) * 0.5f, 10.2f, cv, 0.4f, 0.7f);                  // the bell
+        addPrim(P_BEAM, k.W(t0 + wt, 11.0f, cv), k.W(t1 - wt, 11.0f, cv), 2.4f, 2.4f, Mat::Timber, 0, rng.next());
+        for (int i = 0; i < 4; ++i) {                                                          // pinnacles at the corners
+            float pu = (i & 1) ? t1 - 0.2f : t0 + 0.2f, pv = (i & 2) ? tv1 - 0.2f : tv0 + 0.2f;
+            roof(pu, th, pv, 0.42f, 1.8f, 1, Mat::Slate);
+        }
+        roof((t0 + t1) * 0.5f, th, cv, 1.75f, 9.5f, 3, Mat::Slate);
+        k.box(BS_PLAIN, Mat::Iron, (t0 + t1) * 0.5f - 0.04f, th + 9.4f, cv - 0.04f, (t0 + t1) * 0.5f + 0.04f, th + 10.4f, cv + 0.04f);     // the cross on the spire
+        k.box(BS_PLAIN, Mat::Iron, (t0 + t1) * 0.5f - 0.04f, th + 10.0f, cv - 0.3f, (t0 + t1) * 0.5f + 0.04f, th + 10.08f, cv + 0.3f);
     }
-    // a cottage and a walled garden behind the chapel
-    house(-20.4f, 3.4f, -15.8f, 8.4f, 2.6f, 0, 1 | 4);
-    house(-14.2f, 16.6f, -8.8f, 21.2f, 2.6f, 3, 2);
-    house(-20.6f, 11.0f, -15.6f, 15.6f, 2.6f, 0, 1);
+    // houses beyond the church
+    house(-14.2f, 16.6f, -8.8f, 21.2f, 2.6f, 3, 2, 2);
+    house(-20.6f, 11.0f, -15.6f, 15.6f, 2.6f, 0, 1, 1 | 8);
     // ---- the smithy, open to the street: forge, anvil, quench trough ----
     {
         const float u0 = 2.8f, u1 = 7.4f, v0 = -14.6f, v1 = -9.6f;
         for (int i = 0; i < 4; ++i) {
             float pu = (i & 1) ? u1 : u0, pv = (i & 2) ? v1 : v0;
-            addPrim(P_BEAM, k.W(pu, 0, pv), k.W(pu, 2.7f, pv), 3.2f, 3.2f, Mat::PlankDark, 0, rng.next());
+            addPrim(P_BEAM, k.W(pu, 0, pv), k.W(pu, 2.7f, pv), 3.2f, 3.2f, Mat::Timber, 0, rng.next());
         }
-        for (int i = 0; i < 6; ++i) k.box(BS_THATCH, 0, u0 - 0.5f, 2.7f + i * 0.2f, v0 - 0.5f + i * 0.45f, u1 + 0.5f, 2.9f + i * 0.2f, v1 + 0.5f - i * 0.45f);
+        for (int s = 0; s < 2; ++s) addPrim(P_BEAM, k.W(u0, 2.6f, s ? v1 : v0), k.W(u1, 2.6f, s ? v1 : v0), 2.6f, 2.6f, Mat::Timber, 0, rng.next());
+        k.gable(u0 - 0.5f, 2.7f, v0 - 0.5f, u1 + 0.5f, 2.7f + 3.0f * 1.2f, v1 + 0.5f, true, Mat::Slate, 6, 0.5f, 0.15f);
         k.box(BS_MASON, 0, u0 + 0.2f, 0, v0 + 0.2f, u0 + 1.8f, 1.0f, v0 + 1.6f);  // the forge
         k.box(BS_PLAIN, Mat::Ember, u0 + 0.45f, 1.0f, v0 + 0.45f, u0 + 1.55f, 1.08f, v0 + 1.35f);
         k.box(BS_PLAIN, Mat::Flame, u0 + 0.8f, 1.08f, v0 + 0.7f, u0 + 1.2f, 1.3f, v0 + 1.1f);
-        k.box(BS_MASON, 0, u0 + 0.2f, 1.0f, v0 + 0.2f, u0 + 0.6f, 4.4f, v0 + 0.6f);
+        k.box(BS_MASON, 0, u0 + 0.2f, 1.0f, v0 + 0.2f, u0 + 0.7f, 6.6f, v0 + 0.7f);
         k.light(u0 + 1.3f, 1.7f, v0 + 1.4f, vec3(3.6f, 1.5f, 0.35f));
         k.box(BS_ANVIL, 0, u0 + 2.3f, 0, v0 + 2.2f, u0 + 3.2f, 0.85f, v0 + 2.6f);
         k.box(BS_PLANKS_X, Mat::Plank, u1 - 1.5f, 0, v0 + 0.3f, u1 - 0.3f, 0.5f, v0 + 0.9f);
@@ -204,7 +291,7 @@ void buildTown(WorldInfo& info, uint32_t seed) {
     // a stable beside it
     {
         const float u0 = -7.2f, u1 = 1.2f, v0 = -14.8f, v1 = -10.4f;
-        for (int i = 0; i < 3; ++i) addPrim(P_BEAM, k.W(u0 + i * 4.2f, 0, v1), k.W(u0 + i * 4.2f, 2.5f, v1), 2.8f, 2.8f, Mat::Plank, 0, rng.next());
+        for (int i = 0; i < 3; ++i) addPrim(P_BEAM, k.W(u0 + i * 4.2f, 0, v1), k.W(u0 + i * 4.2f, 2.5f, v1), 2.8f, 2.8f, Mat::Timber, 0, rng.next());
         k.box(BS_PLANKS_Y, Mat::Plank, u0, 0, v0, u1, 2.2f, v0 + 0.15f);
         for (int i = 0; i < 5; ++i) k.box(BS_THATCH, 0, u0 - 0.4f, 2.2f + i * 0.15f, v0 - 0.3f + i * 0.95f, u1 + 0.4f, 2.4f + i * 0.15f, v0 + 0.75f + i * 0.95f);
         k.cyl(CS_HAYSTACK, 0, u0 + 1.2f, 0, v0 + 1.4f, 0.9f, 1.2f);
@@ -221,7 +308,7 @@ void buildTown(WorldInfo& info, uint32_t seed) {
         k.cyl(CS_WELL, 0, wu, 0, wv, 0.85f, 0.85f);
         for (int s = -1; s <= 1; s += 2) addPrim(P_BEAM, k.W(wu + s * 0.8f, 0, wv), k.W(wu + s * 0.8f, 2.3f, wv), 2.6f, 2.6f, Mat::Plank, 0, rng.next());
         addPrim(P_BEAM, k.W(wu - 0.85f, 2.1f, wv), k.W(wu + 0.85f, 2.1f, wv), 2.2f, 2.2f, Mat::PlankDark, 0, rng.next());
-        roof(wu, 2.25f, wv, 1.25f, 0.9f, 1, Mat::Thatch);
+        roof(wu, 2.25f, wv, 1.25f, 1.5f, 1, Mat::Slate);
         addPrim(P_BEAM, k.W(wu, 2.1f, wv), k.W(wu, 1.1f, wv), 0.8f, 0.8f, Mat::Rope, 0, rng.next());
         k.cyl(CS_BARREL, 0, wu, 0.85f, wv, 0.15f, 0.25f);
     }
@@ -238,6 +325,14 @@ void buildTown(WorldInfo& info, uint32_t seed) {
     stall(-3.6f, -4.9f, 0); stall(0.4f, -5.2f, 1); stall(4.4f, -4.9f, 2);
     k.crate(-5.9f, 0, -5.6f, 0.35f); k.crate(-5.8f, 0, -4.7f, 0.28f); k.barrel(6.2f, 0, -5.6f); k.barrel(2.4f, 0, -5.9f);
     k.box(BS_HAY, 0, 5.2f, 0, 5.4f, 6.4f, 0.5f, 6.2f);
+    {   // the pillory, on its stone step in the middle of the square
+        const float pu = -2.2f, pv = 1.8f;
+        k.box(BS_MASON, 0, pu - 0.9f, 0, pv - 0.7f, pu + 0.9f, 0.3f, pv + 0.7f);
+        for (int s = -1; s <= 1; s += 2) addPrim(P_BEAM, k.W(pu + s * 0.6f, 0.3f, pv), k.W(pu + s * 0.6f, 1.9f, pv), 2.6f, 2.6f, Mat::Timber, 0, rng.next());
+        k.box(BS_PLANKS_X, Mat::PlankDark, pu - 0.75f, 1.35f, pv - 0.05f, pu + 0.75f, 1.75f, pv + 0.05f);
+        k.air(pu - 0.11f, 1.45f, pv - 0.06f, pu + 0.11f, 1.67f, pv + 0.06f);
+        for (int s = -1; s <= 1; s += 2) k.air(pu + s * 0.38f - 0.05f, 1.5f, pv - 0.06f, pu + s * 0.38f + 0.05f, 1.6f, pv + 0.06f);
+    }
     // lamps at the corners of the square, down the gate street and at the far ends of the lanes
     lamp(6.6f, 6.6f, vec2(-1, 0)); lamp(-6.6f, -6.6f, vec2(1, 0)); lamp(6.6f, -6.6f, vec2(-1, 0)); lamp(-6.6f, 6.9f, vec2(1, 0));
     lamp(14.4f, 2.7f, vec2(0, -1)); lamp(14.4f, -2.7f, vec2(0, 1)); lamp(-14.8f, -2.7f, vec2(0, 1));

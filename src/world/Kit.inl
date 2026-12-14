@@ -24,15 +24,28 @@ struct Kit {
         vec3 a, b; span(u0, ya, v0, u1, yb, v1, a, b);
         addPrim(P_BOXM, a, b, ra, 0, mat, (uint8_t)style, rng.next());
     }
-    // arch: 0 a plain box, 1 a passage along u under a round arch, 2 a passage along v
+    // a box with both of its style's numbers (see the style in evalStructure)
+    void boxr(int style, uint8_t mat, float u0, float ya, float v0, float u1, float yb, float v1, float ra, float rb) {
+        vec3 a, b; span(u0, ya, v0, u1, yb, v1, a, b);
+        addPrim(P_BOXM, a, b, ra, rb, mat, (uint8_t)style, rng.next());
+    }
+    // A steep saddle roof over the box, ridge at yTop along u or along v. cover: Mat::Slate, RoofTile or Thatch.
+    // gable: the walls under its ends (0 none, 1-4 timber frame in white, ochre, red, grey plaster, 5 masonry, 6 boards);
+    // over: the overhang in meters (the box includes it); sag in meters.
+    void gable(float u0, float y, float v0, float u1, float yTop, float v1, bool alongU, uint8_t cover, int gableKind, float over, float sag = 0.1f) {
+        vec3 a, b; span(u0, y, v0, u1, yTop, v1, a, b);
+        bool alongX = std::fabs((alongU ? U : V).x) > 0.5f;
+        addPrim(P_GABLE, a, b, std::round(over * VPM), sag * VPM, cover, (uint8_t)((alongX ? 1 : 0) | (gableKind << 1)), rng.next());
+    }
+    // arch: 0 a plain box, 1 a passage along u under a round arch, 2 a passage along v, 3 and 4 the same under pointed arches
     void air(float u0, float ya, float v0, float u1, float yb, float v1, int arch = 0) {
         vec3 a, b; span(u0, ya, v0, u1, yb, v1, a, b);
         int code = 0;
         if (arch) {
-            bool alongX = std::fabs((arch == 1 ? U : V).x) > 0.5f;
-            code = alongX ? 1 : 2;
+            bool alongX = std::fabs((arch == 1 || arch == 3 ? U : V).x) > 0.5f;
+            code = (alongX ? 1 : 2) + (arch >= 3 ? 2 : 0);
             // the part below the spring of the arch is a plain box (plain boxes are cheap to generate)
-            float hw = (alongX ? b.z - a.z : b.x - a.x) * 0.5f, sy = std::floor(b.y - hw);
+            float hw = (alongX ? b.z - a.z : b.x - a.x) * (arch >= 3 ? 0.866f : 0.5f), sy = std::floor(b.y - hw);
             if (sy > a.y + 8.f) { addPrim(P_AIR, a, vec3(b.x, sy, b.z), 0, 0, 0, 0, rng.next()); a.y = sy; }
         }
         addPrim(P_AIR, a, b, 0, 0, 0, (uint8_t)code, rng.next());
