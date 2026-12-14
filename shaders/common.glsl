@@ -471,7 +471,8 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
             float ang = hsh * 6.2831853;
             vec2 tc2 = tc + r * vec2(cos(ang), sin(ang)) * (0.45 + 0.55 * fract(hsh * 61.7));
             vec4 d2 = gSunB ? textureGather(uSunMapB, tc2 / vec2(textureSize(uSunMapB, 0))) : textureGather(uSunMap, tc2 / vec2(textureSize(uSunMap, 0)));
-            vec4 m4 = step(vec4(D - m), d2);
+            // the second look lies up to r texels away: a surface the sun grazes changes depth that fast, so its margin grows with r
+            vec4 m4 = step(vec4(D - min(m * (1.0 + r), 14.0)), d2);
             vec2 f1 = fract(tc - 0.5), f2 = fract(tc2 - 0.5);
             float s1 = mix(mix(l4.w, l4.z, f1.x), mix(l4.x, l4.y, f1.x), f1.y);
             float s2 = mix(mix(m4.w, m4.z, f2.x), mix(m4.x, m4.y, f2.x), f2.y);
