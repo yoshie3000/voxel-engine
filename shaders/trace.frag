@@ -109,6 +109,7 @@ void main() {
             rr.y = abs(rr.y);
             float fres = 0.03 + 0.62 * pow(1.0 - clamp(dot(-rd, sn), 0.0, 1.0), 4.0);
             vec3 skyRefl = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0)));
+            float landFres = 0.0;
             if (uReflect > 0.0 && h.t < 3200.0 && fres > 0.1) {
                 // What stands beside the water shows in it: one more ray from the water, up to 80 m, lit simply
                 // (sky and sun by the way the surface faces, no shadows). Where it finds nothing the sky stays.
@@ -123,16 +124,19 @@ void main() {
                     materialAt(rh.mat, rh.voxel, ra, re);
                     if ((gMatFlags & 8) == 0) {
                         vec3 rn = dot(rh.n, rh.n) < 0.5 ? -rq : rh.n;
-                        vec3 lit = ra * (mix(uHorizonColor, uSkyColor, rn.y * 0.5 + 0.5) * 0.85
-                                         + uSunColor * (max(dot(rn, gSunDir), 0.0) * 0.55 * (1.0 - 0.7 * uCloud.w))) + re;
+                        // lit as the land itself is (sun, shadow and sky), so a sunlit wall shows pale in the water
+                        float wSky = gSky, wVis = gVis;
+                        vec3 lit = shadeSurface(p + vec3(0.0, 1.5, 0.0) + rq * rh.t, rn, ra, re, 1.0);
+                        gSky = wSky; gVis = wVis;
+                        landFres = 1.0 - smoothstep(1200.0, 1800.0, rh.t);
                         float rfog = 1.0 - exp(-rh.t / 40.0 * uFogDensity);
                         lit = mix(lit, uFogColor, rfog);
-                        skyRefl = mix(lit * vec3(2.1, 1.75, 1.65), skyRefl, smoothstep(1200.0, 1800.0, rh.t));   // the water's own tint follows below
+                        skyRefl = mix(lit * vec3(1.6, 1.3, 1.2), skyRefl, 1.0 - landFres);   // the water's own tint follows below
                     }
                 }
                 gOpenSea = wasSea;
             }
-            col = mix(col, skyRefl * mix(vec3(0.62, 0.78, 0.85), vec3(0.6, 0.66, 0.7), uMood) * (0.25 + 0.75 * gSky), fres * (1.0 - 0.5 * shallow));
+            col = mix(col, skyRefl * mix(vec3(0.62, 0.78, 0.85), vec3(0.6, 0.66, 0.7), uMood) * (0.25 + 0.75 * gSky), max(fres, 0.45 * landFres * smoothstep(0.1, 0.25, fres)) * (1.0 - 0.5 * shallow));
             col += uSunColor * pow(max(dot(rr, gSunDir), 0.0), 180.0) * gVis * 1.6;
         } else if (uShine > 0.0 && h.t < 2400.0) {
             // Wet land and worked metal answer the light by where you stand: they mirror the sky at a slant and glint
