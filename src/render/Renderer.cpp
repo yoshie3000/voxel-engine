@@ -757,16 +757,17 @@ glm::mat4 Renderer::bendNext(float jointY, float angle) {
 
 void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     const glm::vec2 bend = nextBend; nextBend = glm::vec2(0);
+    const glm::vec2 flare = nextFlare; nextFlare = glm::vec2(0);
     if (painted && mesh >= 0 && mesh < (int)meshes.size() && meshes[mesh].paintedBody >= 0) { painted->drawBody(meshes[mesh].paintedBody, model); frameTris += 0; return; }
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
     if (cur.variant & 2048) { drawMeshDepth(mesh, model); return; }   // cost experiment: geometry only, nothing shaded
     const mat4 before = taaActive ? prevModelFor(mesh, model) : model;
-    float bendBefore = bend.y;
+    float bendBefore = bend.y, flareBefore = flare.y;
     if (taaActive) {                               // the same matching as prevModelFor: n-th drawing of this mesh
         if ((size_t)mesh >= curBends.size()) curBends.resize(mesh + 1);
         size_t n = curBends[mesh].size();
-        curBends[mesh].push_back(bend.y);
-        if ((size_t)mesh < prevBends.size() && n < prevBends[mesh].size()) bendBefore = prevBends[mesh][n];
+        curBends[mesh].push_back(glm::vec2(bend.y, flare.y));
+        if ((size_t)mesh < prevBends.size() && n < prevBends[mesh].size()) { bendBefore = prevBends[mesh][n].x; flareBefore = prevBends[mesh][n].y; }
     }
     if (drawCoarse && meshes[mesh].lod >= 0) mesh = meshes[mesh].lod;
     glUseProgram(progEntity);
@@ -775,6 +776,7 @@ void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     glUniformMatrix4fv(U(progEntity, "uPrevModel"), 1, GL_FALSE, value_ptr(before));
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(tint));
     glUniform4f(U(progEntity, "uBend"), bend.x, bend.y, bend.x != 0.f ? std::fabs(bend.x) * 0.22f : 0.f, bendBefore);
+    glUniform3f(U(progEntity, "uFlare"), flare.x, flare.y, flareBefore);
     glBindVertexArray(meshes[mesh].vao);
     glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
     statTris += meshes[mesh].count / 3; frameTris += meshes[mesh].count / 3;
@@ -789,6 +791,7 @@ void Renderer::warmMesh(int mesh) {
     glUniformMatrix4fv(U(progEntity, "uPrevModel"), 1, GL_FALSE, value_ptr(none));
     glUniform4fv(U(progEntity, "uTint"), 1, value_ptr(vec4(0)));
     glUniform4f(U(progEntity, "uBend"), 0, 0, 0, 0);
+    glUniform3f(U(progEntity, "uFlare"), 0, 0, 0);
     glBindVertexArray(meshes[mesh].vao);
     glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
 }

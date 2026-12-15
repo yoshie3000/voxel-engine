@@ -6,6 +6,7 @@ uniform mat4 uViewProj;
 uniform mat4 uViewProjNJ;     // without the sub-pixel shift of the temporal pass
 uniform mat4 uPrevViewProj;
 uniform mat4 uPrevModel;      // where this mesh stood in the last frame
+uniform vec3 uFlare;          // cloth hanging below a height (m): pushed out to front and back by this much per metre below it, now and last frame
 uniform vec4 uBend;           // a limb's joint: height of the joint (m, below the pivot), angle forward now, half the blend height, angle last frame
 out vec4 vClipNow;
 out vec4 vClipPrev;
@@ -20,6 +21,11 @@ const vec3 kN[6] = vec3[6](vec3(1,0,0), vec3(-1,0,0), vec3(0,1,0), vec3(0,-1,0),
 void main() {
     vec3 lp = aPos, lpPrev = aPos, ln = kN[aData.x];
     vec3 ls = dot(aSmooth, aSmooth) > 0.25 ? normalize(mix(ln, normalize(aSmooth), 0.7)) : ln;
+    if (uFlare.y != 0.0 || uFlare.z != 0.0) {
+        // a cape or the skirt of a robe makes room for the legs striding under it
+        float push = clamp(aPos.z / 0.03, -1.0, 1.0) * max(uFlare.x - aPos.y, 0.0);
+        lp.z += push * uFlare.y; lpPrev.z += push * uFlare.z;
+    }
     if (uBend.z > 0.0) {
         // below the joint the limb turns about it; across the joint the turn grows smoothly, so knee and elbow stay closed
         float t = smoothstep(uBend.x + uBend.z, uBend.x - uBend.z, aPos.y);

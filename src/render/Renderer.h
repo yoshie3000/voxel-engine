@@ -123,6 +123,8 @@ public:
     // The next drawMesh bends its mesh forward by `angle` at `jointY` meters (negative: below the pivot), like a knee
     // or an elbow. Returns the transform of the part below the joint, for what hangs from it.
     glm::mat4 bendNext(float jointY, float angle);
+    // The next drawMesh pushes what hangs below `y` out to front and back by `push` metres per metre below it (cloth over striding legs).
+    void flareNext(float y, float push) { if (bendLimbs && !painted) nextFlare = glm::vec2(y, push); }
     bool bendLimbs = true;
     bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
     void drawParticles(const std::vector<ParticleInst>& parts);
@@ -189,6 +191,7 @@ private:
     // where each mesh was drawn last frame, by mesh and by how many times it had been drawn in the frame
     std::vector<std::vector<glm::mat4>> prevModels, curModels;
     glm::mat4 prevModelFor(int mesh, const glm::mat4& model);
-    std::vector<std::vector<float>> prevBends, curBends;
+    std::vector<std::vector<glm::vec2>> prevBends, curBends;   // angle, flare
+    glm::vec2 nextFlare = glm::vec2(0);     // height and push for the next drawMesh only
     glm::vec2 nextBend = glm::vec2(0);      // joint height and angle for the next drawMesh only
 };

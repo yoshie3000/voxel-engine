@@ -195,10 +195,10 @@ void wizardSculpt(Renderer& r, ActorDef& d) {
     leg.ellipsoid(vec3(5.5f, 2.6f, 11.6f), vec3(1.2f, 1.5f, 1.2f), LeatherDark);          // turned-up toe
     leg.paintAt([](vec3 p, uint8_t c) -> uint8_t { return p.y < 0.5f ? (uint8_t)LeatherDark : (c == Leather && p.y > 7.0f ? (uint8_t)Gold : c); });
 
-    const float P = 12;
-    VoxelModel torso(28, 44, 24, vec3(14, P, 12));
+    const float P = 34, HEM = P - 31;                                                                   // the robe falls to the ankle
+    VoxelModel torso(28, 66, 24, vec3(14, P, 12));
     const vec3 flat(1, 1, 0.8f);
-    torso.limb(vec3(14, P - 9.5f, 12), vec3(14, P + 7, 12), 10.2f, 7.0f, ClothPurple, flat);            // skirt of the robe
+    torso.limb(vec3(14, HEM, 12), vec3(14, P + 7, 12), 11.2f, 7.0f, ClothPurple, flat);                 // skirt of the robe
     torso.limb(vec3(14, P + 6, 12), vec3(14, P + 14, 12), 7.0f, 7.6f, ClothPurple, vec3(1, 1, 0.72f));
     torso.ellipsoid(vec3(14, P + 18, 12), vec3(9.0f, 7.0f, 5.9f), ClothPurple);
     torso.limb(vec3(6.6f, P + 22.2f, 12), vec3(21.4f, P + 22.2f, 12), 3.5f, 3.5f, ClothPurple);
@@ -206,8 +206,8 @@ void wizardSculpt(Renderer& r, ActorDef& d) {
     torso.paintAt([=](vec3 p, uint8_t c) -> uint8_t {
         if (c != ClothPurple) return c;
         const float ax = std::abs(p.x - 14), e = length(vec2(p.x - 14, (p.z - 12) / 0.8f));
-        if (p.y < P + 2 && e < 9.0f - (p.y - (P - 9.5f)) * 0.17f) return 0;                             // open below
-        if (p.y < P - 8.6f) return Gold;                                                               // hem
+        if (p.y < P + 2 && e < 10.0f - (p.y - HEM) * 0.105f) return 0;                                  // open below
+        if (p.y < HEM + 1.0f) return Gold;                                                             // hem
         if (p.z > 12 && ax < 1.0f) return Gold;                                                        // trim down the front
         if (p.y > P + 4.6f && p.y < P + 7.2f) return Leather;                                          // belt
         if (p.y > P + 22.6f && e < 5.0f) return Gold;                                                  // collar
