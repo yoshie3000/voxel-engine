@@ -10,6 +10,7 @@ uniform mat4 uInvViewProj;
 uniform mat4 uViewProj;
 uniform vec3 uFogColor;
 uniform float uFogDensity;   // per voxel
+uniform float uReflect;      // 1: water mirrors the land, trees and walls beside it (a second, short ray from water only)
 uniform float uShine;        // 0: every surface is matt. 1: rain-wet ground and worked metal mirror the sky and glint
 uniform float uShafts;       // 0: the air is lit evenly. Else: how strongly sunlit air shows against shaded air
 uniform int uDebug;
@@ -108,6 +109,25 @@ void main() {
             rr.y = abs(rr.y);
             float fres = 0.03 + 0.62 * pow(1.0 - clamp(dot(-rd, sn), 0.0, 1.0), 4.0);
             vec3 skyRefl = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0)));
+            if (uReflect > 0.0 && h.t < 6000.0) {
+                // What stands beside the water shows in it: one more ray from the water, up to 80 m, lit simply
+                // (sky and sun by the way the surface faces, no shadows). Where it finds nothing the sky stays.
+                bool wasSea = gOpenSea;
+                Hit rh;
+                if (traceRay(p + vec3(0.0, 1.5, 0.0), rr, 3200.0, 72, false, rh) && rh.mat != 0u) {
+                    vec3 ra, re;
+                    materialAt(rh.mat, rh.voxel, ra, re);
+                    if ((gMatFlags & 8) == 0) {
+                        vec3 rn = dot(rh.n, rh.n) < 0.5 ? -rr : rh.n;
+                        vec3 lit = ra * (mix(uHorizonColor, uSkyColor, rn.y * 0.5 + 0.5) * 0.85
+                                         + uSunColor * (max(dot(rn, gSunDir), 0.0) * 0.55 * (1.0 - 0.7 * uCloud.w))) + re;
+                        float rfog = 1.0 - exp(-rh.t / 40.0 * uFogDensity);
+                        lit = mix(lit, uFogColor, rfog);
+                        skyRefl = mix(lit * 1.5, skyRefl, smoothstep(2200.0, 3200.0, rh.t));
+                    }
+                }
+                gOpenSea = wasSea;
+            }
             col = mix(col, skyRefl * mix(vec3(0.62, 0.78, 0.85), vec3(0.6, 0.66, 0.7), uMood) * (0.25 + 0.75 * gSky), fres * (1.0 - 0.5 * shallow));
             col += uSunColor * pow(max(dot(rr, gSunDir), 0.0), 180.0) * gVis * 1.6;
         } else if (uShine > 0.0 && h.t < 2400.0) {
