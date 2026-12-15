@@ -38,6 +38,8 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
+    bool bendLimbs = true; bool shine = true; bool reflections = false; bool fineFigures = true, bounce = true, figureShading = true; int figureShadows = 8; float bloom = 0.6f; float shafts = 0.f; bool softSun = true; int lightShadows = 2;      // --light-shadows N
+    bool taa = true; int taaQuality = 1; float scale = 0.f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
     float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze
@@ -97,6 +99,21 @@ struct Options {
             else if (a == "--spawn") { hasSpawn = true; sscanf(next(), "%f,%f,%f", &spawnX, &spawnZ, &spawnYaw); }
             else if (a == "--quit-after") { quitAfter = (float)atof(next()); }
             else if (a == "--paint-bench") { paintBench = (float)atof(next()); }
+            else if (a == "--shafts") shafts = (float)atof(next());
+            else if (a == "--figures") fineFigures = std::string(next()) != "coarse";
+            else if (a == "--figure-shading") figureShading = std::string(next()) != "off";
+            else if (a == "--limbs") bendLimbs = std::string(next()) != "stiff";
+            else if (a == "--shine") shine = std::string(next()) != "off";
+            else if (a == "--reflections") reflections = std::string(next()) != "off";
+            else if (a == "--bounce") bounce = std::string(next()) != "off";
+            else if (a == "--figure-shadows") figureShadows = atoi(next());
+            else if (a == "--bloom") bloom = (float)atof(next());
+            else if (a == "--sun-edges") { std::string m = next(); softSun = m != "hard"; }
+            else if (a == "--light-shadows") lightShadows = atoi(next());
+            else if (a == "--taa") { std::string r = next(); taa = r != "off"; }
+            else if (a == "--scale") { scale = (float)atof(next()); if (scale < 0.3f) scale = 0.3f; if (scale > 1.f) scale = 1.f; }
+            else if (a == "--taa-quality") taaQuality = atoi(next());
+            else if (a == "--sharpen") sharpen = (float)atof(next());
             else if (a == "--renderer") { std::string r = next(); painted = r == "painted"; }
             else if (a == "--paint-radius") { sscanf(next(), "%f,%f", &paintNear, &paintFar); }
             else if (a == "--sun") { hasSun = true; sscanf(next(), "%f,%f", &sunAz, &sunEl); }
@@ -131,6 +148,21 @@ struct Options {
                        "  --paint-bench SEC  the camera turns on the spot, then flies a 60 m circle, SEC seconds in all; frame rates are printed\n"
                        "  --spawn X,Z,YAW    test hook: the hero starts on the ground at X,Z (meters) facing YAW degrees\n"
                        "  --look NAME        gothic (default: muted colours, cold light, mist) or classic (the bright colours of before)\n"
+                       "  --shafts F         light shafts: how strongly sunlit air shows against shaded air (default 0 = none, try 0.5; costs about 5 fps; needs --taa on)\n"
+                       "  --figures fine|coarse  heroes, goblin and troll from rounded sculpts in 0.625 cm cubes, and rounded creature bodies (default fine)\n"
+                       "  --reflections on|off     water mirrors banks, trees and walls up to 45 m off; costs frames near water (default off)\n"
+                       "  --shine on|off           rain-wet ground and worked metal mirror the sky and glint (default on)\n"
+                       "  --limbs bend|stiff       knees and elbows bend as figures walk and fight (default bend)\n"
+                       "  --figure-shading on|off  heroes and creatures: glinting metal, softer skin and cloth, a rim of sky light (default on)\n"
+                       "  --bounce on|off    sunlight thrown back by ground, walls and leaves, in their colour (default on)\n"
+                       "  --figure-shadows N how many figures at most throw a shadow (default 8, at most 16, 0 = none)\n"
+                       "  --bloom F          glow around lit windows, flames and other things brighter than white (default 0.6, 0 = none)\n"
+                       "  --sun-edges M      soft (default: sun shadows widen with the distance from what casts them) or hard\n"
+                       "  --light-shadows N  how many of the nearest carried lights and fires cast shadows (default 2, 0 = none)\n"
+                       "  --taa on|off       temporal anti-aliasing: the picture is built from this frame's rays and the frames before (default on)\n"
+                       "  --scale F          share of the resolution that is traced each frame, 0.3 to 1 (F7/F8 in the game). Default 0.75 with\n"
+                       "                     --taa on, where the picture is still built at the full resolution, and 1 without\n"
+                       "  --sharpen F        edge contrast restored after the temporal pass (default 0.25, 0 = none)\n"
                        "  --renderer NAME    voxel (default: ray traced cubes) or painted (look test: smooth meshes, brush strokes,\n"
                        "                     leaf cards, light shafts; built once around the start, does not follow edits yet)\n"
                        "  --paint-radius N,F painted renderer: meters meshed at 5 cm and at 20 cm around the start (default 48,150)\n"

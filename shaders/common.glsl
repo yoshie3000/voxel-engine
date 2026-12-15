@@ -14,6 +14,8 @@ uniform usamplerBuffer uFine;     // fine bricks: 16x16x16 occupancy bits of hal
 #endif
 uniform int uBrickShift;         // brick index >> shift selects the buffer
 uniform sampler3D uLight;
+uniform sampler3D uBounce;       // rgb = sqrt(colour of the sky-lit land near the cell), see Lighting.h
+uniform float uBounceGain;       // 0: the even tint of before
 uniform sampler2D uMaterials;
 uniform ivec3 uCoarseDim;
 uniform vec3 uWorldDim;          // voxels
@@ -24,10 +26,12 @@ uniform vec3 uSkyColor;
 uniform vec3 uHorizonColor;
 uniform int uNumLights;
 uniform vec4 uLightPos[8];       // xyz voxels, w radius (voxels)
+uniform int uShadowLights;       // the first so many of them cast shadows (a ray each): the torch or lantern in the hand, a campfire
 uniform vec4 uLightCol[8];       // rgb, w = 1 / (the square of the distance, in voxels, at which it has thinned to half)
 uniform int uNumOccluders;
 uniform vec4 uOccluders[16];     // xyz voxels, w radius
-uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 sun shadow map, 8 trace rays at shadow edges, 16 AO with corners
+uniform vec3 uOccluderTops[16];  // the other end of the capsule (the same point: a sphere)
+uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 sun shadow map, 8 trace rays at shadow edges, 16 AO with corners, 32 soft sun shadow edges
 uniform float uFarCells;         // distance in voxels beyond which primary rays stop at 2-voxel cells
 uniform int uVariant;            // experimental cost switches, see --variant
 uniform vec3 uCamPos;            // voxels
@@ -395,6 +399,7 @@ void materialAt(uint m, ivec3 voxel, out vec3 albedo, out vec3 emissive) {
     gMatFlags = int(e.w);
 }
 
+vec3 gBounce = vec3(0.0);        // set by sampleLightVolume
 vec3 sampleLightVolume(vec3 pVox, out float sky) {
     vec3 c = pVox / 16.0;
     vec4 L = texture(uLight, c / uLightDim);
@@ -404,22 +409,32 @@ vec3 sampleLightVolume(vec3 pVox, out float sky) {
     float k = clamp((min(e.x, min(e.y, e.z)) - 0.5) / 6.0, 0.0, 1.0);
     L = mix(vec4(0.0, 0.0, 0.0, c.y >= uLightDeep ? 1.0 : 0.0), L, k);
     sky = L.a;
+    gBounce = vec3(0.0);
+    if (uBounceGain > 0.0) { vec3 B = texture(uBounce, c / uLightDim).rgb; gBounce = B * B * k; }
     return L.rgb * 4.0;
 }
 
 // Soft shadows from characters: analytic sphere occlusion along the sun direction.
-float occluderShadow(vec3 pVox) {
+// Figures are not in the sun map: each throws its shadow as a capsule (shin to head), soft and fading with distance.
+// dir: toward the light. reach: how far away the light is (voxels).
+float occluderShadowToward(vec3 pVox, vec3 dir, float reach) {
     float s = 1.0;
     for (int i = 0; i < uNumOccluders; ++i) {
-        vec3 d = uOccluders[i].xyz - pVox;
-        float along = dot(d, gSunDir);
-        if (along <= 0.0) continue;
-        float perp = length(d - gSunDir * along);
+        vec3 a = uOccluders[i].xyz, ab = uOccluderTops[i] - a, ap = pVox - a;
+        float e = dot(ab, ab), f = dot(ab, ap), c = dot(dir, ap), bb = dot(dir, ab);
+        float den = e - bb * bb;
+        float t = den > 1e-4 ? max((bb * f - c * e) / den, 0.0) : max(-c, 0.0);       // along the ray to the light
+        float u = e > 1e-4 ? clamp((bb * t + f) / e, 0.0, 1.0) : 0.0;                 // along the capsule
+        vec3 q = a + ab * u - pVox;
+        float along = dot(q, dir);
+        if (along <= 0.0 || along > reach) continue;
+        float perp = length(q - dir * along);
         float r = uOccluders[i].w;
         s *= mix(1.0, smoothstep(r * 0.55, r * 1.15, perp), clamp(1.6 - along / (r * 10.0), 0.0, 1.0));
     }
     return s;
 }
+float occluderShadow(vec3 pVox) { return occluderShadowToward(pVox, gSunDir, 1e9); }
 
 void pickSun() {
     gSunDir = uSunDir; gSunB = false;
@@ -457,6 +472,28 @@ float sunVisibility(vec3 pVox, vec3 n, float sky) {
         float m = min(0.3 + 0.75 * sqrt(max(1.0 - ndl * ndl, 0.0)) / max(ndl, 0.05), 6.0);
         vec4 l4 = step(vec4(D - m), d);
         float sum = l4.x + l4.y + l4.z + l4.w;
+#ifndef NO_WORLD
+        if ((uFlags & 32) != 0) {
+            // Soft edges: a shadow is sharp where it touches what casts it and widens with the distance from it. A
+            // second look at the map, a little to one side, is averaged with the first. To which side is drawn by lot
+            // for each voxel, so the edge is made of the world's own cubes and stays put when the camera moves.
+            vec4 blk = 1.0 - l4;
+            float nb = blk.x + blk.y + blk.z + blk.w;
+            float gap = nb > 0.5 ? dot(blk, vec4(D) - d) / nb : 60.0;
+            float r = clamp(gap * 0.035 * (gSunB ? uSunMapParamsB.w : uSunMapParams.w), 0.5, 4.0);
+            float hsh = hash31(ivec3(floor(pVox * (gFineHit ? 2.0 : 1.0) - n * 0.5)));
+            float ang = hsh * 6.2831853;
+            vec2 tc2 = tc + r * vec2(cos(ang), sin(ang)) * (0.45 + 0.55 * fract(hsh * 61.7));
+            vec4 d2 = gSunB ? textureGather(uSunMapB, tc2 / vec2(textureSize(uSunMapB, 0))) : textureGather(uSunMap, tc2 / vec2(textureSize(uSunMap, 0)));
+            // the second look lies up to r texels away: a surface the sun grazes changes depth that fast, so its margin grows with r
+            vec4 m4 = step(vec4(D - min(m * (1.0 + r), 14.0)), d2);
+            vec2 f1 = fract(tc - 0.5), f2 = fract(tc2 - 0.5);
+            float s1 = mix(mix(l4.w, l4.z, f1.x), mix(l4.x, l4.y, f1.x), f1.y);
+            float s2 = mix(mix(m4.w, m4.z, f2.x), mix(m4.x, m4.y, f2.x), f2.y);
+            gShadowPath = 1;
+            return vis * mix(0.5 * (smoothstep(0.25, 0.75, s1) + s2), proxy, far);
+        }
+#endif
         if (sum > 3.5) { gShadowPath = 1; return vis * mix(1.0, proxy, far); }
         if (sum < 0.5) { gShadowPath = 2; return vis * mix(0.0, proxy, far); }
         if ((uFlags & 8) == 0) {
@@ -496,7 +533,11 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     if (vis > 0.0 && uCloud.w > 0.0) vis *= cloudShade(pVox);
     albedo *= 1.0 - uWeather.y * 0.38 * smoothstep(0.35, 0.8, sky);       // rain darkens what it reaches
     vec3 amb = mix(uHorizonColor, uSkyColor, n.y * 0.5 + 0.5) * sky;
-    vec3 bounce = uSunColor * vec3(0.05, 0.06, 0.03) * sky * (0.6 - 0.4 * n.y);
+    // Sunlight thrown back by the land around: its colour comes from the bake, its strength from how high the sun
+    // stands and how much cloud covers it. Surfaces facing down and sideways take the most.
+    vec3 bounce = uBounceGain > 0.0
+        ? uSunColor * gBounce * (2.2 * (0.25 + 0.75 * max(gSunDir.y, 0.0)) * (1.0 - 0.7 * uCloud.w) * (0.65 - 0.35 * n.y))
+        : uSunColor * vec3(0.05, 0.06, 0.03) * sky * (0.6 - 0.4 * n.y);
     vec3 light = uSunColor * ndl * vis + (amb + bounce + block) * ao;
     gSky = sky; gVis = vis;
     for (int i = 0; i < uNumLights; ++i) {
@@ -507,6 +548,17 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
         float att = 1.0 - dist / r;
         att = att * att / (1.0 + dist * dist * uLightCol[i].w);
         float nl = max(dot(n, d / max(dist, 1e-3)) * 0.8 + 0.2, 0.0);
+#ifndef NO_WORLD
+        // A torch throws shadows: one ray toward it, only where its light is worth more than a trace of the
+        // surface's brightness. The ray stops a hand's breadth short of the flame, which is carried close to walls.
+        if (i < uShadowLights && dist > 14.0 && att * nl * max(uLightCol[i].r, uLightCol[i].g) > 0.004) {
+            bool fineHit = gFineHit, openSea = gOpenSea; ivec3 swayOff = gSwayOff, fineVoxel = gFineVoxel;
+            Hit sh;
+            if (traceRay(pVox + n * 0.06, d / dist, dist - 10.0, 40, true, sh)) nl *= 0.06;      // a little is left: light scattered by the room
+            gFineHit = fineHit; gOpenSea = openSea; gSwayOff = swayOff; gFineVoxel = fineVoxel;
+        }
+        if (i < uShadowLights && dist > 14.0) nl *= 0.1 + 0.9 * occluderShadowToward(pVox, d / dist, dist - 10.0);       // and so do figures standing in its light
+#endif
         light += uLightCol[i].rgb * att * nl * ao;
     }
     return albedo * light + emissive;

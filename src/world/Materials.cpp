@@ -160,6 +160,16 @@ static std::array<Material, 256> build() {
     def(GlassRed, 0xa02820, 0.04f, MF_SOLID, glm::vec3(1.3f, 0.16f, 0.1f));
     def(GlassBlue, 0x2a48a0, 0.04f, MF_SOLID, glm::vec3(0.14f, 0.35f, 1.3f));
     def(GlassDark, 0x1a1c20, 0.03f);
+    {
+        using namespace Mat;
+        for (uint8_t id : { Steel, SteelDark, SteelLight, Iron, Gold, GoldDark, Chain, Brass }) m[id].flags |= MF_METAL;
+        for (int id = 0; id < 256; ++id) {
+            const bool soft = (id >= Skin && id <= SkinDark) || id == Leather || id == LeatherDark || (id >= ClothRed && id <= ClothBlue) || id == GoblinSkin || id == GoblinDark
+                || id == Hair || id == TrollSkin || id == TrollDark || id == ClothRedDark || id == ClothBlueDark || (id >= BatFur && id <= BatWingDark)
+                || (id >= ClothPurple && id <= LinenDark) || (id >= FurBrown && id <= FurWhite) || (id >= SkinGrey && id <= SkinVioletDark);
+            if (soft && !(m[id].flags & MF_WATER)) m[id].flags |= MF_SOFT;
+        }
+    }
     if (gLook == 1) gothic(m);
     return m;
 }

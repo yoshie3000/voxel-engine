@@ -64,12 +64,26 @@ struct FrameParams {
     int variant = 0;
     std::vector<DynLight> lights;
     std::vector<glm::vec4> occluders;  // meters xyz, radius
+    std::vector<glm::vec3> occluderTops;   // where an occluder is a capsule: its other end (use addCapsule). Missing entries: a sphere
+    void addCapsule(glm::vec3 a, glm::vec3 b, float r) {
+        while (occluderTops.size() < occluders.size()) occluderTops.push_back(glm::vec3(occluders[occluderTops.size()]));
+        occluders.push_back(glm::vec4(a, r)); occluderTops.push_back(b);
+    }
 };
 
 class Renderer {
 public:
     bool init(int renderW, int renderH, const std::string& shaderDir);
     void resizeRender(int w, int h);
+    // Temporal pass (shaders/taa.frag): the world is traced at renderW x renderH through pixel positions that shift
+    // a fraction of a pixel each frame, and the picture is built at outW x outH from this frame and those before.
+    // Off (or with the painted renderer): one ray per pixel of the traced size, stretched to the window, as before.
+    bool taa = true;
+    float taaBlend = 0.12f, sharpen = 0.25f;
+    int taaQuality = 1;            // 1: the history is re-sampled with a sharp filter (five fetches); 0: one fetch, softer in motion. Set before init
+    int outW = 0, outH = 0;
+    void setOutputSize(int w, int h);
+    void resetHistory() { historyValid = false; }
     void uploadWorld(const VoxelWorld& world);
     void syncWorldEdits(VoxelWorld& world);
     // Writes n bytes at dst into the buffer upBuf. (Gathering them into a staging buffer copied on the GPU was
@@ -89,6 +103,13 @@ public:
     int meshCount() const { return (int)meshes.size(); }
     void setLod(int mesh, int coarse) { if (mesh >= 0 && mesh < (int)meshes.size()) meshes[mesh].lod = coarse; }
     void warmMesh(int mesh);       // draws it as a point: makes the driver ready its buffers before the first real draw
+    int lightShadows = 2;              // how many of the frame's first lights (the carried light, a campfire) cast shadows; 0: none
+    float shafts = 0.f;                // sunlit air against shaded air (0: off, the default: it costs the Mac 0.5 ms; needs taa)
+    bool figureShading = true;         // heroes and creatures: metal that mirrors and glints, wrapped light on skin and cloth, a rim of sky light
+    bool bounceLight = true;           // sunlight thrown back by the land, in its colour (off: the even tint of before)
+    int figureShadows = 8;             // how many figures at most throw a shadow (in the order the game lists them, the hero first; each costs every lit pixel a little)
+    float bloom = 0.6f;                // glow around what is brighter than white (0: off)
+    bool softSun = true;               // sun shadows from the map get edges that widen with the distance from what casts them
     int rainDrops = 9000;              // streaks in the heaviest rain
     int swayClasses = 3;               // foliage the wind moves in the ray tracer: bit 0 grass, bit 1 leaves; 0 leaves the code out of the shader
     bool skipWorldUploads = false;     // the painted renderer does not trace: the voxel buffers stay off the GPU
@@ -99,6 +120,14 @@ public:
     void freeMesh(int mesh);
     void drawMeshDepth(int mesh, const glm::mat4& model);   // depth only; follow with drawMesh
     void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
+    // The next drawMesh bends its mesh forward by `angle` at `jointY` meters (negative: below the pivot), like a knee
+    // or an elbow. Returns the transform of the part below the joint, for what hangs from it.
+    glm::mat4 bendNext(float jointY, float angle);
+    // The next drawMesh pushes what hangs below `y` out to front and back by `push` metres per metre below it (cloth over striding legs).
+    void flareNext(float y, float push) { if (bendLimbs && !painted) nextFlare = glm::vec2(y, push); }
+    bool bendLimbs = true;
+    bool reflections = false;          // water mirrors the land, trees and walls beside it
+    bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
     void drawParticles(const std::vector<ParticleInst>& parts);
     void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
     void endFrame(int fbW, int fbH);                               // post + start HUD
@@ -132,7 +161,7 @@ private:
     GLuint brickBuf[4] = {0, 0, 0, 0}, brickTex[4] = {0, 0, 0, 0};
     GLuint sunTex[2] = {0, 0}; glm::vec3 sunU[2], sunV[2]; glm::vec4 sunParams[2]; int sunSize = 0;
     glm::ivec3 lightDim{1};
-    GLuint lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
+    GLuint bounceTex = 0, lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     GLuint fineBuf = 0, fineTex = 0;
     uint32_t fineStart = 0, fineCount = 0;
     bool oneBrickBuffer = false;
@@ -149,4 +178,21 @@ private:
     int queryFrame = 0;
     FrameParams cur;
     glm::mat4 viewProj{1};
+    // temporal pass
+    enum { kBloomLevels = 3 };
+    GLuint progBloom = 0, bloomFbo[kBloomLevels] = {}, bloomTex[kBloomLevels] = {}; int bloomW[kBloomLevels] = {}, bloomH[kBloomLevels] = {};
+    GLuint progTaa = 0, velTex = 0, histFbo[2] = {0, 0}, histTex[2] = {0, 0};
+    int histCur = 0, taaFrame = 0;
+    bool historyValid = false, taaActive = false, taaSharp = false;
+    float camTravel = 0;
+    glm::vec2 jitter{0}; glm::mat4 jitterShift{1};
+    glm::mat4 viewProjNJ{1}, prevViewProj{1};      // this frame and the last, without the shift
+    glm::vec3 prevCam{0};
+    glm::dmat4 prevProjRot{1}, nextProjRot{1}; glm::dvec3 prevCamD{0};     // the last frame's projection and rotation, and where its camera stood
+    // where each mesh was drawn last frame, by mesh and by how many times it had been drawn in the frame
+    std::vector<std::vector<glm::mat4>> prevModels, curModels;
+    glm::mat4 prevModelFor(int mesh, const glm::mat4& model);
+    std::vector<std::vector<glm::vec2>> prevBends, curBends;   // angle, flare
+    glm::vec2 nextFlare = glm::vec2(0);     // height and push for the next drawMesh only
+    glm::vec2 nextBend = glm::vec2(0);      // joint height and angle for the next drawMesh only
 };

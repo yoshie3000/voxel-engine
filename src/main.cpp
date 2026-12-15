@@ -54,6 +54,26 @@ int main(int argc, char** argv) {
         return ok ? 0 : 1;
     }
 
+    // The graphics menu's settings from the last run. Whoever names any of them on the command line gets exactly
+    // what the command line says, and so do benchmarks and screenshots.
+    const std::string gfxPath = "graphics.cfg";
+    bool gfxFromFile = opt.screenshot.empty() && !opt.benchmark && opt.paintBench <= 0;
+    for (int i = 1; i < argc; ++i)
+        for (const char* k : { "--res", "--window", "--fullscreen", "--taa", "--scale", "--light-shadows", "--sun-edges", "--bounce", "--figure-shading", "--limbs", "--shine", "--reflections", "--bloom", "--shafts" })
+            if (std::string(argv[i]) == k) gfxFromFile = false;
+    {
+        GraphicsSettings g;
+        g.w = opt.renderW; g.h = opt.renderH; g.fullscreen = opt.fullscreen; g.taa = opt.taa; g.torchShadows = opt.lightShadows > 0;
+        g.softSun = opt.softSun; g.figures = opt.figureShading; g.limbs = opt.bendLimbs; g.shine = opt.shine; g.reflections = opt.reflections; g.bounce = opt.bounce; g.glow = opt.bloom > 0; g.shafts = opt.shafts > 0;
+        if (gfxFromFile && g.load(gfxPath)) {
+            opt.renderW = g.w; opt.renderH = g.h; opt.fullscreen = g.fullscreen; opt.taa = g.taa; opt.softSun = g.softSun; opt.bounce = g.bounce; opt.figureShading = g.figures; opt.bendLimbs = g.limbs; opt.shine = g.shine; opt.reflections = g.reflections;
+            if (g.torchShadows != (opt.lightShadows > 0)) opt.lightShadows = g.torchShadows ? 2 : 0;
+            if (g.glow != (opt.bloom > 0)) opt.bloom = g.glow ? 0.6f : 0.f;
+            if (g.shafts != (opt.shafts > 0)) opt.shafts = g.shafts ? 0.5f : 0.f;
+            printf("graphics settings read from %s\n", gfxPath.c_str());
+        }
+    }
+
     if (!glfwInit()) { fprintf(stderr, "GLFW init failed\n"); return 1; }
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
@@ -75,6 +95,7 @@ int main(int argc, char** argv) {
     Renderer renderer;
     renderer.swayClasses = opt.sway; renderer.rainDrops = opt.rainDrops;
     VoxelWorld::swayClasses = opt.sway;
+    renderer.taaQuality = opt.taaQuality;
     if (!renderer.init(opt.renderW, opt.renderH, findShaderDir(argv[0]))) { fprintf(stderr, "Renderer init failed\n"); return 1; }
 
     // ---- world: open the cached one or generate it ----
@@ -139,6 +160,8 @@ int main(int argc, char** argv) {
     }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.skipWorldUploads = opt.painted;
+    renderer.taa = opt.taa && !opt.painted; renderer.sharpen = opt.sharpen; renderer.lightShadows = opt.lightShadows; renderer.softSun = opt.softSun; renderer.bloom = opt.bloom; renderer.shafts = opt.shafts; renderer.figureShadows = opt.figureShadows; renderer.bounceLight = opt.bounce; renderer.figureShading = opt.figureShading; renderer.bendLimbs = opt.bendLimbs; renderer.shine = opt.shine; renderer.reflections = opt.reflections;
+    renderer.setOutputSize(opt.renderW, opt.renderH);
     renderer.uploadWorld(world);
     stream.loadAround(start);
     if (opt.hasSpawn) {
@@ -158,6 +181,12 @@ int main(int argc, char** argv) {
     renderer.uploadLightVolume(lightVol);
 
     Game game;
+    // With the temporal pass three quarters of the rays build the full picture (measured on the M4: 110 fps average and
+    // 66 fps 1% low against 96 and 50 for one ray per pixel without it). Without it every pixel gets its ray.
+    game.renderScale = opt.scale > 0 ? opt.scale : (opt.taa && !opt.painted ? 0.75f : 1.f);
+    game.gfx.w = opt.renderW; game.gfx.h = opt.renderH; game.gfx.fullscreen = opt.fullscreen; game.gfx.taa = opt.taa; game.gfx.torchShadows = opt.lightShadows > 0;
+    game.gfx.bounce = opt.bounce; game.gfx.figures = opt.figureShading; game.gfx.limbs = opt.bendLimbs; game.gfx.shine = opt.shine; game.gfx.reflections = opt.reflections; game.gfx.softSun = opt.softSun; game.gfx.glow = opt.bloom > 0; game.gfx.shafts = opt.shafts > 0;
+    if (opt.fineFigures && !opt.painted) { VoxelModel::sculpted = true; VoxelModel::organic = true; }       // must be set before the models are built
     game.init(window, &world, &info, &lightVol, &renderer, opt, &stream, &lightStore);
 
     PaintedWorld paintedWorld;
@@ -180,6 +209,7 @@ int main(int argc, char** argv) {
         static double worstFrame = 0;
         worstFrame = std::max(worstFrame, t - last);
         float dt = (float)std::min(t - last, 0.1);
+        { static const char* fixed = getenv("VX_DT"); if (fixed) dt = (float)atof(fixed); }     // test hook: a fixed step, so a slow software renderer moves things as far per frame as a fast GPU does
         last = t;
         glfwPollEvents();
         int fbW, fbH;
@@ -242,6 +272,33 @@ int main(int argc, char** argv) {
         double tg0 = now();
         game.update(dt);
         double tg1 = now();
+        if (game.gfxDirty) {       // the graphics menu changed something
+            game.gfxDirty = false;
+            const GraphicsSettings& g = game.gfx;
+            if (g.taa != opt.taa) { opt.taa = g.taa; renderer.taa = g.taa && !opt.painted; game.renderScale = renderer.taa ? 0.75f : 1.f; renderer.resetHistory(); }
+            if (g.torchShadows != (renderer.lightShadows > 0)) renderer.lightShadows = g.torchShadows ? std::max(opt.lightShadows, 2) : 0;
+            renderer.softSun = g.softSun; renderer.bounceLight = g.bounce; renderer.figureShading = g.figures; renderer.bendLimbs = g.limbs; renderer.shine = g.shine; renderer.reflections = g.reflections;
+            if (g.glow != (renderer.bloom > 0)) renderer.bloom = g.glow ? (opt.bloom > 0 ? opt.bloom : 0.6f) : 0.f;
+            if (g.shafts != (renderer.shafts > 0)) renderer.shafts = g.shafts ? (opt.shafts > 0 ? opt.shafts : 0.5f) : 0.f;
+            const bool sized = g.w != opt.renderW || g.h != opt.renderH;
+            if (sized) { opt.renderW = g.w; opt.renderH = g.h; renderer.setOutputSize(g.w, g.h); }
+            if (g.fullscreen != opt.fullscreen || (sized && !g.fullscreen)) {
+                opt.fullscreen = g.fullscreen;
+                GLFWmonitor* mon = glfwGetPrimaryMonitor();
+                const GLFWvidmode* vm = mon ? glfwGetVideoMode(mon) : nullptr;
+                if (g.fullscreen && vm) glfwSetWindowMonitor(window, mon, 0, 0, vm->width, vm->height, vm->refreshRate);
+                else {      // a window as large as the picture, or as the screen allows
+                    int ww = g.w, wh = g.h;
+                    if (vm) { ww = std::min(ww, vm->width); wh = std::min(wh, vm->height - 60); }
+                    glfwSetWindowMonitor(window, nullptr, 40, 60, ww, wh, 0);
+                }
+                glfwSwapInterval(uncapped ? 0 : 1);
+            }
+            if (!g.save(gfxPath)) fprintf(stderr, "could not write %s\n", gfxPath.c_str());
+            printf("[graphics] %dx%d %s, smooth edges %d, torch shadows %d, soft sun %d, bounced sunlight %d, glow %d, light shafts %d\n", g.w, g.h, g.fullscreen ? "fullscreen" : "window",
+                   (int)g.taa, (int)g.torchShadows, (int)g.softSun, (int)g.bounce, (int)g.glow, (int)g.shafts);
+            continue;       // sizes are read afresh at the top of the next frame
+        }
         {
             int w = std::max(160, (int)(opt.renderW * game.renderScale + 0.5f)), h = std::max(90, (int)(opt.renderH * game.renderScale + 0.5f));
             if (w != renderer.renderW || h != renderer.renderH) renderer.resizeRender(w, h);
@@ -286,7 +343,7 @@ int main(int argc, char** argv) {
                 if (renderer.screenshot(name, fbW, fbH)) printf("wrote %s\n", name.c_str());
                 ++taken;
             }
-        } else if (!opt.screenshot.empty() && frameIndex >= opt.screenshotFrame) {
+        } else if (!opt.screenshot.empty() && frameIndex >= (renderer.taa ? std::max(opt.screenshotFrame, 24) : opt.screenshotFrame)) {       // the temporal pass needs its 16 frames
             glFinish();
             if (renderer.screenshot(opt.screenshot, fbW, fbH)) printf("wrote %s (%dx%d window, %dx%d internal)\n", opt.screenshot.c_str(), fbW, fbH, renderer.renderW, renderer.renderH);
             break;

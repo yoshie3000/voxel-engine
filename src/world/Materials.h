@@ -9,6 +9,8 @@ enum MatFlags : uint8_t {
     MF_SOLID   = 1,  // blocks characters and projectiles
     MF_FOLIAGE = 2,  // soft: grass, leaves (rays still hit it)
     MF_EMISSIVE = 4,
+    MF_METAL = 16,    // (not water) polished or worked metal: mirrors the sky and glints in the sun
+    MF_SOFT = 32,     // (not water) skin, fur, cloth: light wraps around it a little
     MF_WATER = 8,     // liquid: not collidable, drawn with moving ripples; bits 4-6 hold the flow direction (45 degree steps)
 };
 

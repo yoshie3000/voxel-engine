@@ -1073,7 +1073,8 @@ void Game::updateCamera(float dt) {
     const float fpK = ease(fpBlend) * (1.f - lieK);
     float wantDist = (aiming ? 1.6f : 2.9f) + 1.8f * lieK, wantFov = mix(aiming ? 46.f : 62.f, aiming ? 50.f : 68.f, fpK);
     fov += (wantFov - fov) * std::min(1.f, dt * 9.f);
-    vec3 f = dirFrom(camYaw, mix(camPitch, std::min(camPitch, -0.55f), lieK));
+    static const float orbit = getenv("VX_CAM_ORBIT") ? (float)atof(getenv("VX_CAM_ORBIT")) : 0.f;   // test: look at the hero from the side
+    vec3 f = dirFrom(camYaw + orbit, mix(camPitch, std::min(camPitch, -0.55f), lieK));
     vec3 rt = normalize(cross(f, UP));
     vec3 pivot = vec3(player.pos.x, player.visualY, player.pos.z) + vec3(0, mix(1.55f, 0.8f, lieK), 0) - yawDir(player.yaw) * (0.8f * lieK);
     vec3 shoulder = pivot + rt * ((aiming ? 0.62f : 0.5f) * (1.f - lieK));
@@ -1098,6 +1099,7 @@ void Game::updateCamera(float dt) {
 // ---------------------------------------------------------------------------
 void Game::update(float dt) {
     const double hT0 = glfwGetTime();
+    if (updateGraphicsMenu()) return;      // the game stands still while the graphics menu is open
     time += dt;
     if (keyPressed(GLFW_KEY_ESCAPE)) {
         if (packOpen) setPack(false);
@@ -1397,11 +1399,10 @@ FrameParams Game::frameParams(float aspect) {
     }
     // character shadow occluders
     auto occ = [&](const Actor& a) {
-        if (a.removed || p.occluders.size() >= 15 || distance(a.pos, camPos) > 45.f) return;
+        if (a.removed || p.occluders.size() >= 16 || distance(a.pos, camPos) > 45.f) return;
         const ActorDef& d = defs[a.kind];
         if (a.alive) {
-            p.occluders.push_back(vec4(a.pos + vec3(0, d.height * 0.68f, 0), d.height * 0.2f));
-            p.occluders.push_back(vec4(a.pos + vec3(0, d.height * 0.3f, 0), d.height * 0.17f));
+            p.addCapsule(a.pos + vec3(0, d.height * 0.2f, 0), a.pos + vec3(0, d.height * 0.8f, 0), d.height * 0.15f);     // one upright capsule from shin to head
         } else p.occluders.push_back(vec4(a.pos + vec3(0, 0.2f, 0), d.height * 0.25f));
     };
     if (!overrideCam || true) occ(player);
@@ -1471,31 +1472,51 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     vec4 tint(1.f, 0.15f, 0.1f, clamp(a.hurtT * 2.4f, 0.f, 0.6f));
     if (!a.alive) tint = vec4(0.02f, 0.02f, 0.02f, clamp((a.deathT - 0.9f) / 0.7f, 0.f, 0.85f));
 
+    // Knees and elbows. The leg that swings forward lifts its foot; arms hang a little bent and more so at a run.
+    const float cw = std::cos(a.walkPhase);
+    float kneeR = -1.0f * m * std::max(0.f, cw), kneeL = -1.0f * m * std::max(0.f, -cw);
+    float elbR = 0.22f + 0.3f * m, elbL = 0.22f + 0.3f * m;
+    if (a.attackT >= 0) { elbR = 0.12f; if (H == HERO_THIEF && a.attackSide <= 0) elbL = 0.12f; }
+    if (H == HERO_WIZARD) elbR = 0.5f;
+    if (H == HERO_PRIEST) elbL = mix(elbL, 0.9f, a.block);
+    if (bowDrawn) { elbL = 0; elbR = 1.3f; }
+    if (!a.alive) kneeR = kneeL = 0;
+    // under a robe to the ankle the wizard takes short steps, so the cloth is not a tent and no boot comes through it
+    if (VoxelModel::sculpted && H == HERO_WIZARD && r->bendLimbs) { legSwing *= 0.42f; kneeR *= 0.35f; kneeL *= 0.35f; }
+    if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
     mat4 torso = body * translate(mat4(1), vec3(0, d.legLen, 0)) * rotX(lean) * rotY(twist);
+    // the knight's and priest's cape and the wizard's robe hang from the torso: they swing out over the striding legs
+    if (VoxelModel::sculpted && H != HERO_THIEF && a.alive) r->flareNext(-0.03f, std::tan(std::min(std::fabs(legSwing), 1.0f)) * (H == HERO_WIZARD ? 0.95f : 0.68f));
     r->drawMesh(d.torso, torso, tint);
     if (!ownEyes) r->drawMesh(d.head, torso * translate(mat4(1), vec3(0, d.neckY - d.legLen, 0)) * rotX(headPitch - lean * 0.5f), tint);
     mat4 aR = torso * translate(mat4(1), vec3(-d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armR) * rotZ(spreadR);
     mat4 aL = torso * translate(mat4(1), vec3(d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armL) * rotZ(spreadL);
+    // what the hand holds follows the forearm, and keeps the angle it had on a straight arm
+    const mat4 foreR = r->bendNext(-d.armLen * 0.5f, elbR);
     r->drawMesh(d.arm, aR, tint);
+    const mat4 foreL = r->bendNext(-d.armLen * 0.5f, elbL);
     r->drawMesh(d.arm, aL, tint);
-    if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, aR * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponA), tint);
+    aR = aR * foreR; aL = aL * foreL;
+    if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, aR * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponA + elbR), tint);
     if (d.offItem >= 0 && !bowDrawn) {
         if (H == HERO_PRIEST) {                  // strapped to the forearm: at the side when lowered, facing forward when raised
             float b = a.block;
-            mat4 restore = rotZ(-spreadL) * fwd(-armL);
+            mat4 restore = rotX(elbL) * rotZ(-spreadL) * fwd(-armL);
             mat4 sh = aL * translate(mat4(1), vec3(0, -d.armLen * 0.62f, 0)) * restore
                     * translate(mat4(1), vec3((1.f - b) * 5.f * VOXEL_SIZE, 0, b * 5.f * VOXEL_SIZE)) * rotY((1.f - b) * 1.5708f);
             r->drawMesh(d.offItem, sh, tint);
-        } else r->drawMesh(d.offItem, aL * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponL), tint);
+        } else r->drawMesh(d.offItem, aL * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponL + elbL), tint);
     }
     if (d.offhand >= 0 && (H != HERO_THIEF || bowDrawn)) {
         // keep the bow upright in the world regardless of the arm angle
         mat4 hand = aL * translate(mat4(1), vec3(0, -d.armLen, 0));
-        mat4 up = bowDrawn ? rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f) : rotZ(-spreadL) * fwd(-armL) * rotX(0.5f) * rotZ(0.25f);
+        mat4 up = rotX(elbL) * (bowDrawn ? rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f) : rotZ(-spreadL) * fwd(-armL) * rotX(0.5f) * rotZ(0.25f));
         r->drawMesh(d.offhand, hand * up, tint);
     }
-    r->drawMesh(d.leg, body * translate(mat4(1), vec3(-d.hipX, d.legLen, 0)) * fwd(legSwing), tint);
-    r->drawMesh(d.leg, body * translate(mat4(1), vec3(d.hipX, d.legLen, 0)) * fwd(-legSwing), tint);
+    r->bendNext(-d.legLen * 0.5f, kneeR);
+    r->drawMesh(d.leg, body * translate(mat4(1), vec3(-d.hipX, d.legLen, 0)) * fwd(legSwing + 0.3f * -kneeR), tint);
+    r->bendNext(-d.legLen * 0.5f, kneeL);
+    r->drawMesh(d.leg, body * translate(mat4(1), vec3(d.hipX, d.legLen, 0)) * fwd(-legSwing + 0.3f * -kneeL), tint);
 }
 
 void Game::drawBat(const Actor& a) {
@@ -1601,8 +1622,9 @@ void Game::drawEntities() {
 }
 
 void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& status) {
-    if (!opt.hud) return;
     float s = std::max(1.f, std::floor(fbH / 540.f));
+    if (gfxOpen) { drawGraphicsMenu(fbW, fbH, s); return; }
+    if (!opt.hud) return;
     char buf[256];
     // performance read-out (always visible: it is how the 60 fps target is verified)
     snprintf(buf, sizeof(buf), "%.0f FPS  %.1f MS  GPU %.1f MS  %dx%d", fps, cpuMs, gpuMs, r->renderW, r->renderH);
@@ -1703,7 +1725,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             hero == HERO_PRIEST ? "LEFT CLICK HAMMER   HOLD RIGHT CLICK RAISE SHIELD   NUMBER KEYS PRAY (Q HEALS)   H CHANGE HERO" :
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   1 OR Q OIL FLASK   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
-            "L TORCH OR LANTERN   B BACKPACK   Z MAKE CAMP   G FORAGE   TAB FREE CAMERA   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO   F7/F8 RESOLUTION",
+            "L TORCH OR LANTERN   B BACKPACK   Z MAKE CAMP   G FORAGE   TAB FREE CAMERA   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F2 GRAPHICS   F5 SHADOWS   F6 AO",
             "P CHARACTER SHEET   V FIRST PERSON / OVER THE SHOULDER   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
         };
