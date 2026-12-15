@@ -218,7 +218,7 @@ void shapeClip(float a, float b, vec3 nrm, inout float s0, inout float s1, inout
 // Does the ray, inside the voxel drawn at box from tIn to tOut, meet the shape of material kind k? id is the voxel
 // it is stored at (the same, unless the wind has moved it): the shape is chosen by a hash of that.
 bool shapeHit(int k, ivec3 box, ivec3 id, uint bv, ivec3 bmin, vec3 ro, vec3 rd, float tIn, float tOut) {
-    float f = smoothstep(uShapeFar * 0.55, uShapeFar, tIn);       // toward the limit the shapes swell back into cubes
+    float f = smoothstep(uShapeFar * 0.6, uShapeFar, tIn);       // toward the limit the shapes swell back into cubes
     vec3 o = ro + rd * tIn - vec3(box);
     float s0 = 0.0, s1 = tOut - tIn;
     vec3 n = vec3(0.0);
@@ -252,7 +252,8 @@ bool shapeHit(int k, ivec3 box, ivec3 id, uint bv, ivec3 bmin, vec3 ro, vec3 rd,
     }
     if (s0 >= s1) return false;
     gBlade = k < 3;
-    gShapeN = (dot(n, n) > 0.0 ? normalize(n) : vec3(0.0, k < 3 ? 1.0 : 0.0, 0.0)) * (1.0 - f);
+    // the light goes back to the cube's own before the shape has swollen far: a fat blade lit as a blade is paler than the cubes beyond
+    gShapeN = (dot(n, n) > 0.0 ? normalize(n) : vec3(0.0, k < 3 ? 1.0 : 0.0, 0.0)) * (1.0 - smoothstep(0.0, 0.45, f));
     return true;
 }
 bool shapePass(uint m, ivec3 box, ivec3 id, uint bv, ivec3 bmin, vec3 ro, vec3 rd, float tIn, float tOut) {
@@ -337,6 +338,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         // cells they may have been blown into are walked too.
         ivec3 soff = ivec3(0);
         bool blown = false;
+        bool shaped = (mk.z | mk.w) != 0u && t < uShapeFar && !anyHit;     // mk.zw is zero in bricks without foliage: rock, walls and caves pay nothing
 #ifndef NO_SWAY
         if ((mk.z | mk.w) != 0u && t < uSwayFar && !anyHit) {
             soff = windOffset(b);
@@ -413,24 +415,32 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                 for (int j = 0; j < 4; ++j) {
                     ivec3 l = vv - bmin;
                     int idx = l.x + l.y * 8 + l.z * 64;
+                    uint hm = 0u; ivec3 hv = vv;
 #ifndef NO_SWAY
                     if (blown) {
                         // What does not move is where it always is; what moves is seen where the wind has put it.
                         // The brick's own mask (mk.xy) says where there is anything to read at all.
                         uint m = cellSet(mk.xy, l >> 1) ? (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u : 0u;
-                        if (m != 0u && !blownVoxel(m, vv, bv, bmin) && (tq >= uShapeFar || shapePass(m, vv, vv, bv, bmin, ro, rd, tq, min(tNext.x, min(tNext.y, tNext.z))))) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
-                        ivec3 sv = vv - soff, sl = sv - bmin;
-                        uint ms = 0u;
-                        if (any(lessThan(sl, ivec3(0))) || any(greaterThan(sl, ivec3(7)))) ms = voxelAt(sv);
-                        else if (cellSet(mk.xy, sl >> 1)) { int si = sl.x + sl.y * 8 + sl.z * 64; ms = (brickWord(bv, si >> 2) >> uint((si & 3) * 8)) & 255u; }
-                        if (ms != 0u && blownVoxel(ms, sv, bv, bmin) && (tq >= uShapeFar || shapePass(ms, vv, sv, bv, bmin, ro, rd, tq, min(tNext.x, min(tNext.y, tNext.z))))) { h.t = tq; h.n = nq; h.mat = ms; h.voxel = sv; gSwayOff = soff; return true; }
+                        if (m != 0u && !blownVoxel(m, vv, bv, bmin)) { hm = m; hv = vv; }
+                        if (hm == 0u) {
+                            ivec3 sv = vv - soff, sl = sv - bmin;
+                            uint ms = 0u;
+                            if (any(lessThan(sl, ivec3(0))) || any(greaterThan(sl, ivec3(7)))) ms = voxelAt(sv);
+                            else if (cellSet(mk.xy, sl >> 1)) { int si = sl.x + sl.y * 8 + sl.z * 64; ms = (brickWord(bv, si >> 2) >> uint((si & 3) * 8)) & 255u; }
+                            if (ms != 0u && blownVoxel(ms, sv, bv, bmin)) { hm = ms; hv = sv; }
+                        }
                     } else {
 #endif
-                    uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
-                    if (m != 0u && (tq >= uShapeFar || anyHit || shapePass(m, vv, vv, bv, bmin, ro, rd, tq, min(tNext.x, min(tNext.y, tNext.z))))) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
+                    hm = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u; hv = vv;
 #ifndef NO_SWAY
                     }
 #endif
+                    // one place where a voxel counts as hit: in a brick with foliage, near the camera, only if the ray meets its shape
+                    if (hm != 0u && (!shaped || tq >= uShapeFar || shapePass(hm, vv, hv, bv, bmin, ro, rd, tq, min(tNext.x, min(tNext.y, tNext.z))))) {
+                        h.t = tq; h.n = nq; h.mat = hm; h.voxel = hv;
+                        if (hv != vv) gSwayOff = soff;
+                        return true;
+                    }
                     if (tNext.x < tNext.y && tNext.x < tNext.z) { vv.x += istep.x; tq = tNext.x; tNext.x += tDelta.x; nq = vec3(-sgn.x, 0.0, 0.0); }
                     else if (tNext.y < tNext.z) { vv.y += istep.y; tq = tNext.y; tNext.y += tDelta.y; nq = vec3(0.0, -sgn.y, 0.0); }
                     else { vv.z += istep.z; tq = tNext.z; tNext.z += tDelta.z; nq = vec3(0.0, 0.0, -sgn.z); }

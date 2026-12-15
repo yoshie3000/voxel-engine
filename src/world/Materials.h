@@ -74,18 +74,18 @@ inline bool matPlaster(uint8_t m) { return m >= Mat::Plaster && m <= Mat::Plaste
 inline int matSway(uint8_t m) {
     using namespace Mat;
     if ((m >= Grass0 && m <= FlowerWhite) || m == Fern || m == FernLight || m == Reed || m == ReedHead || m == Heather || m == HeatherDark || m == MarshGrass) return 1;
-    if ((m >= Leaf0 && m <= Needle1) || m == Blossom || m == Fruit) return 2;
+    if ((m >= Leaf0 && m <= Needle1) || (m >= FlowerRed && m <= FlowerWhite) || m == Blossom || m == Fruit) return 2;
     return 0;
 }
 // The shape a foliage voxel is drawn with near the camera (shaders/common.glsl, shapeHit): -1 a plain cube,
 // 0-2 a piece of a blade (wide, middling, thin: grass narrows upward band by band), 3 a tilted plate (a leaf).
-// The lowest band of grass, flower heads and fruit stay cubes.
+// The lowest band of grass and fruit stay cubes; a flower head is a plate (a petal) too.
 inline int matShape(uint8_t m) {
     using namespace Mat;
     if (m == Grass1) return 0;
     if (m == Grass2 || m == MarshGrass) return 1;
     if (m == Grass3 || m == GrassDry || m == Reed) return 2;
-    if ((m >= Leaf0 && m <= Needle1) || m == Blossom || m == Ivy || m == Fern || m == FernLight || m == Heather || m == HeatherDark) return 3;
+    if ((m >= Leaf0 && m <= Needle1) || m == Blossom || m == Fern || m == FernLight || m == Heather || m == HeatherDark) return 3;
     return -1;
 }
 inline bool matWater(uint8_t m) { return m >= Mat::Water0 && m <= Mat::Water7; }
