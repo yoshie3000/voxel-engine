@@ -126,7 +126,7 @@ public:
     // The next drawMesh pushes what hangs below `y` out to front and back by `push` metres per metre below it (cloth over striding legs).
     void flareNext(float y, float push) { if (bendLimbs && !painted) nextFlare = glm::vec2(y, push); }
     bool bendLimbs = true;
-    bool reflections = true;           // water mirrors the land, trees and walls beside it
+    bool reflections = false;          // water mirrors the land, trees and walls beside it
     bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
     void drawParticles(const std::vector<ParticleInst>& parts);
     void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)

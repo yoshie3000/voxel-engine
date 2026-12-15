@@ -109,21 +109,25 @@ void main() {
             rr.y = abs(rr.y);
             float fres = 0.03 + 0.62 * pow(1.0 - clamp(dot(-rd, sn), 0.0, 1.0), 4.0);
             vec3 skyRefl = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0)));
-            if (uReflect > 0.0 && h.t < 6000.0) {
+            if (uReflect > 0.0 && h.t < 3200.0 && fres > 0.1) {
                 // What stands beside the water shows in it: one more ray from the water, up to 80 m, lit simply
                 // (sky and sun by the way the surface faces, no shadows). Where it finds nothing the sky stays.
                 bool wasSea = gOpenSea;
                 Hit rh;
-                if (traceRay(p + vec3(0.0, 1.5, 0.0), rr, 3200.0, 72, false, rh) && rh.mat != 0u) {
+                // (only where the water is seen at a slant, where it mirrors at all; and by a calmer surface than the
+                // ripples drawn, or towers and trees break up into streaks)
+                vec3 rq = reflect(rd, normalize(mix(n, sn, 0.3)));
+                rq.y = abs(rq.y);
+                if (traceRay(p + vec3(0.0, 1.5, 0.0), rq, 1800.0, 44, false, rh) && rh.mat != 0u) {
                     vec3 ra, re;
                     materialAt(rh.mat, rh.voxel, ra, re);
                     if ((gMatFlags & 8) == 0) {
-                        vec3 rn = dot(rh.n, rh.n) < 0.5 ? -rr : rh.n;
+                        vec3 rn = dot(rh.n, rh.n) < 0.5 ? -rq : rh.n;
                         vec3 lit = ra * (mix(uHorizonColor, uSkyColor, rn.y * 0.5 + 0.5) * 0.85
                                          + uSunColor * (max(dot(rn, gSunDir), 0.0) * 0.55 * (1.0 - 0.7 * uCloud.w))) + re;
                         float rfog = 1.0 - exp(-rh.t / 40.0 * uFogDensity);
                         lit = mix(lit, uFogColor, rfog);
-                        skyRefl = mix(lit * 1.5, skyRefl, smoothstep(2200.0, 3200.0, rh.t));
+                        skyRefl = mix(lit * vec3(2.1, 1.75, 1.65), skyRefl, smoothstep(1200.0, 1800.0, rh.t));   // the water's own tint follows below
                     }
                 }
                 gOpenSea = wasSea;
