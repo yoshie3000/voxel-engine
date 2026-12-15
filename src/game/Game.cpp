@@ -1481,10 +1481,12 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     if (H == HERO_PRIEST) elbL = mix(elbL, 0.9f, a.block);
     if (bowDrawn) { elbL = 0; elbR = 1.3f; }
     if (!a.alive) kneeR = kneeL = 0;
+    // under a robe to the ankle the wizard takes short steps, so the cloth is not a tent and no boot comes through it
+    if (VoxelModel::sculpted && H == HERO_WIZARD && r->bendLimbs) { legSwing *= 0.42f; kneeR *= 0.35f; kneeL *= 0.35f; }
     if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
     mat4 torso = body * translate(mat4(1), vec3(0, d.legLen, 0)) * rotX(lean) * rotY(twist);
     // the knight's and priest's cape and the wizard's robe hang from the torso: they swing out over the striding legs
-    if (VoxelModel::sculpted && H != HERO_THIEF && a.alive) r->flareNext(-0.03f, std::tan(std::min(std::fabs(legSwing), 1.0f)) * 0.68f);
+    if (VoxelModel::sculpted && H != HERO_THIEF && a.alive) r->flareNext(-0.03f, std::tan(std::min(std::fabs(legSwing), 1.0f)) * (H == HERO_WIZARD ? 0.95f : 0.68f));
     r->drawMesh(d.torso, torso, tint);
     if (!ownEyes) r->drawMesh(d.head, torso * translate(mat4(1), vec3(0, d.neckY - d.legLen, 0)) * rotX(headPitch - lean * 0.5f), tint);
     mat4 aR = torso * translate(mat4(1), vec3(-d.shoulderX, d.shoulderY - d.legLen, 0)) * fwd(armR) * rotZ(spreadR);
