@@ -610,6 +610,15 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
         }
         glUniform1uiv(U(prog, "uSwayBits"), 8, any); glUniform1uiv(U(prog, "uLeafBits"), 8, leaf);
     }
+    glUniform1f(U(prog, "uShapeFar"), shapes ? shapeRange * VOXELS_PER_METER : 0.f);
+    {
+        static GLuint bits[24]; static bool made = false;
+        if (!made) {
+            made = true;
+            for (int m = 0; m < 256; ++m) { int k = matShape((uint8_t)m); if (k < 0) continue; bits[m >> 5] |= 1u << (m & 31); if (k & 1) bits[8 + (m >> 5)] |= 1u << (m & 31); if (k & 2) bits[16 + (m >> 5)] |= 1u << (m & 31); }
+        }
+        glUniform1uiv(U(prog, "uShapeBits"), 24, bits);
+    }
     glUniform3f(U(prog, "uLightMin"), (float)p.lightMin.x, (float)p.lightMin.y, (float)p.lightMin.z);
     glUniform3f(U(prog, "uLightMax"), (float)p.lightMax.x, (float)p.lightMax.y, (float)p.lightMax.z);
     glUniform3f(U(prog, "uLightDim"), (float)lightDim.x, (float)lightDim.y, (float)lightDim.z);
