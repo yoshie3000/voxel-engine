@@ -132,7 +132,9 @@ void main() {
                         vec3 rn = dot(rh.n, rh.n) < 0.5 ? -rq : rh.n;
                         // lit as the land itself is (sun, shadow and sky), so a sunlit wall shows pale in the water
                         float wSky = gSky, wVis = gVis;
-                        vec3 lit = shadeSurface(p + vec3(0.0, 1.5, 0.0) + rq * rh.t, rn, ra, re, 1.0);
+                        // (the rough ray stops at the face of a 5 cm cell, which can lie inside the wall: lifted off it, or the sun's
+                        // shadow test lays wavy bands over the image)
+                        vec3 lit = shadeSurface(p + vec3(0.0, 1.5, 0.0) + rq * rh.t + rn * 2.5, rn, ra, re, 1.0);
                         gSky = wSky; gVis = wVis;
                         landFres = 1.0 - smoothstep(1200.0, 1800.0, rh.t);
                         float rfog = 1.0 - exp(-rh.t / 40.0 * uFogDensity);
