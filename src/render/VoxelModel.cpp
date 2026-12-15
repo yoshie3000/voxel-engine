@@ -128,6 +128,26 @@ MeshData VoxelModel::meshFine() const {
             for (uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) md.indices.push_back(i0 + k);
         }
     }
+    if (sculpted && res > 1) {
+        // Which way the form as a whole faces at each corner: away from the weight of the solid cubes around it.
+        // Lighting by this instead of by the cube faces shades a sculpt as one rounded shape.
+        const int R = 3;
+        for (MeshVertex& mv : md.verts) {
+            const ivec3 c = ivec3(glm::round(vec3(mv.x, mv.y, mv.z) / vs + fpivot));
+            vec3 g(0);
+            for (int dz = -R; dz < R; ++dz) for (int dy = -R; dy < R; ++dy) for (int dx = -R; dx < R; ++dx) {
+                if (!get(c.x + dx, c.y + dy, c.z + dz)) continue;
+                vec3 d(dx + 0.5f, dy + 0.5f, dz + 0.5f);
+                float w = 1.f - glm::length(d) / (R + 0.9f);
+                if (w > 0) g -= d * w;
+            }
+            float l = glm::length(g);
+            if (l < 1e-3f) continue;
+            g /= l;
+            if (glm::dot(g, vec3(N[mv.normal])) < 0.15f) continue;      // a thin sheet: keep the face's own direction
+            mv.sx = (int8_t)std::lround(g.x * 127.f); mv.sy = (int8_t)std::lround(g.y * 127.f); mv.sz = (int8_t)std::lround(g.z * 127.f);
+        }
+    }
     return md;
 }
 

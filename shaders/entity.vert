@@ -1,4 +1,5 @@
 layout(location = 0) in vec3 aPos;
+layout(location = 2) in vec3 aSmooth;  // the way the form as a whole faces (0 = not known)
 layout(location = 1) in uvec4 aData;   // normal index, material, ao (0..3), unused
 uniform mat4 uModel;
 uniform mat4 uViewProj;
@@ -12,11 +13,13 @@ out vec3 vWorld;
 out vec3 vLocal;
 out float vAO;
 flat out vec3 vNormalW;
+out vec3 vNormalS;             // for lighting: between the face and the form, so a sculpt shades as one rounded shape
 flat out vec3 vNormalL;
 flat out uint vMat;
 const vec3 kN[6] = vec3[6](vec3(1,0,0), vec3(-1,0,0), vec3(0,1,0), vec3(0,-1,0), vec3(0,0,1), vec3(0,0,-1));
 void main() {
     vec3 lp = aPos, lpPrev = aPos, ln = kN[aData.x];
+    vec3 ls = dot(aSmooth, aSmooth) > 0.25 ? normalize(mix(ln, normalize(aSmooth), 0.7)) : ln;
     if (uBend.z > 0.0) {
         // below the joint the limb turns about it; across the joint the turn grows smoothly, so knee and elbow stay closed
         float t = smoothstep(uBend.x + uBend.z, uBend.x - uBend.z, aPos.y);
@@ -24,6 +27,7 @@ void main() {
         float a = -uBend.y * t, c = cos(a), s = sin(a);
         lp = vec3(aPos.x, uBend.x + q.x * c - q.y * s, q.x * s + q.y * c);
         ln = vec3(ln.x, ln.y * c - ln.z * s, ln.y * s + ln.z * c);
+        ls = vec3(ls.x, ls.y * c - ls.z * s, ls.y * s + ls.z * c);
         a = -uBend.w * t; c = cos(a); s = sin(a);
         lpPrev = vec3(aPos.x, uBend.x + q.x * c - q.y * s, q.x * s + q.y * c);
     }
@@ -32,6 +36,7 @@ void main() {
     vLocal = aPos;
     vNormalL = kN[aData.x];
     vNormalW = normalize(mat3(uModel) * ln);
+    vNormalS = mat3(uModel) * ls;
     vMat = aData.y;
     vAO = float(aData.z) / 3.0;
     gl_Position = uViewProj * w;

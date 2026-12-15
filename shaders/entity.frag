@@ -4,6 +4,7 @@ in vec3 vWorld;
 in vec3 vLocal;
 in float vAO;
 flat in vec3 vNormalW;
+in vec3 vNormalS;
 flat in vec3 vNormalL;
 flat in uint vMat;
 layout(location = 0) out vec4 oColor;
@@ -20,11 +21,12 @@ void main() {
     vec3 albedo, emissive;
     materialAt(vMat, voxel, albedo, emissive);
     vec3 p = vWorld * 40.0;
-    vec3 col = (uVariant & 32) != 0 ? albedo * 0.6 : shadeSurface(p, vNormalW, albedo, emissive, 0.5 + 0.5 * vAO);
+    vec3 nLit = uFigureShade > 0.0 ? normalize(vNormalS) : vNormalW;
+    vec3 col = (uVariant & 32) != 0 ? albedo * 0.6 : shadeSurface(p, nLit, albedo, emissive, 0.5 + 0.5 * vAO);
     if (uFigureShade > 0.0 && (uVariant & 32) == 0) {
         int mf = gMatFlags;
         vec3 v = normalize(uCamPos - p);
-        vec3 n = vNormalW;
+        vec3 n = nLit;
         float facing = max(dot(n, v), 0.0);
         if ((mf & 24) == 16) {
             // Metal: every little cube is turned a touch its own way (the same on the model whatever it does), so plate

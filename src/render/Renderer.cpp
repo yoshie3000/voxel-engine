@@ -514,6 +514,7 @@ int Renderer::addMesh(const MeshData& md) {
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(md.indices.size() * 4), md.indices.data(), GL_STATIC_DRAW);
     glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), (void*)0);
     glEnableVertexAttribArray(1); glVertexAttribIPointer(1, 4, GL_UNSIGNED_BYTE, sizeof(MeshVertex), (void*)12);
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2, 3, GL_BYTE, GL_TRUE, sizeof(MeshVertex), (void*)16);
     glBindVertexArray(0);
     m.count = (GLsizei)md.indices.size();
     m.voxelsPerMeter = md.voxelsPerMeter; m.lod = -1;

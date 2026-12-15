@@ -9,6 +9,7 @@
 struct MeshVertex {
     float x, y, z;              // meters, relative to the model pivot
     uint8_t normal, mat, ao, pad;
+    int8_t sx = 0, sy = 0, sz = 0, pad2 = 0;   // the way the form as a whole faces here (x127), 0 = not known: for lighting only
 };
 struct MeshData {
     float voxelsPerMeter = 40.f;   // size of the voxels the mesh was cut from
