@@ -610,7 +610,7 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     float vis = lift > 0.0 ? sunVisibility(pVox + vec3(0.0, lift, 0.0), vec3(0.0, 1.0, 0.0), sky) : sunVisibility(pVox, n, sky);
     // a shaped blade or leaf is lit by its own facing, softened toward the cube's face and toward the sky (a meadow
     // seen as blades shows mostly their sides, and would turn dark)
-    if (dot(gShapeN, gShapeN) > 0.0) n = normalize(n * 0.5 + gShapeN * 0.8 + vec3(0.0, 0.9 * length(gShapeN), 0.0));
+    if (dot(gShapeN, gShapeN) > 0.0) n = normalize(n * 0.5 + gShapeN * 0.8 + vec3(0.0, 0.7 * length(gShapeN), 0.0));
     float ndl = max(dot(n, gSunDir), 0.0);
     if (vis > 0.0 && uCloud.w > 0.0) vis *= cloudShade(pVox);
     albedo *= 1.0 - uWeather.y * 0.38 * smoothstep(0.35, 0.8, sky);       // rain darkens what it reaches

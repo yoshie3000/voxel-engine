@@ -127,7 +127,7 @@ public:
     void flareNext(float y, float push) { if (bendLimbs && !painted) nextFlare = glm::vec2(y, push); }
     bool bendLimbs = true;
     bool shapes = true;                // grass and leaves near the camera are drawn as blades and plates, not whole cubes
-    float shapeRange = 8.f;            // meters
+    float shapeRange = 5.f;            // meters
     bool reflections = false;          // water mirrors the land, trees and walls beside it
     bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
     void drawParticles(const std::vector<ParticleInst>& parts);
