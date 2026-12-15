@@ -10,6 +10,7 @@ uniform mat4 uInvViewProj;
 uniform mat4 uViewProj;
 uniform vec3 uFogColor;
 uniform float uFogDensity;   // per voxel
+uniform float uShine;        // 0: every surface is matt. 1: rain-wet ground and worked metal mirror the sky and glint
 uniform float uShafts;       // 0: the air is lit evenly. Else: how strongly sunlit air shows against shaded air
 uniform int uDebug;
 uniform int uSeaMat;
@@ -109,6 +110,32 @@ void main() {
             vec3 skyRefl = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0)));
             col = mix(col, skyRefl * mix(vec3(0.62, 0.78, 0.85), vec3(0.6, 0.66, 0.7), uMood) * (0.25 + 0.75 * gSky), fres * (1.0 - 0.5 * shallow));
             col += uSunColor * pow(max(dot(rr, gSunDir), 0.0), 180.0) * gVis * 1.6;
+        } else if (uShine > 0.0 && h.t < 2400.0) {
+            // Wet land and worked metal answer the light by where you stand: they mirror the sky at a slant and glint
+            // toward the sun and toward carried lights. Dry stone, wood and earth stay matt.
+            bool metal = (mflags & 24) == 16;
+            float gloss = metal ? 1.0 : uWeather.y * smoothstep(0.35, 0.8, gSky) * (0.25 + 0.75 * max(n.y, 0.0)) * ((mflags & 2) != 0 ? 0.4 : 1.0);
+            gloss *= 1.0 - smoothstep(1800.0, 2400.0, h.t);
+            if (gloss > 0.02) {
+                vec3 nj = normalize(n + (vec3(hash31(h.voxel), hash31(h.voxel + ivec3(17, 5, 3)), hash31(h.voxel + ivec3(2, 31, 11))) - 0.5) * (metal ? 0.25 : 0.12));
+                vec3 rr = reflect(rd, nj);
+                float facing = clamp(dot(-rd, nj), 0.0, 1.0);
+                float fres = (metal ? 0.35 : 0.04) + (metal ? 0.65 : 0.5) * pow(1.0 - facing, 4.0);
+                vec3 env = mix(uHorizonColor * 0.55, uSkyColor, smoothstep(-0.25, 0.5, rr.y)) * gSky;
+                vec3 tintS = metal ? albedo : vec3(1.0);
+                vec3 plain = col;
+                col = metal ? col * 0.55 + albedo * env * fres * 1.4 : mix(col, env, fres * gloss);
+                col += tintS * uSunColor * (gVis * gloss * (metal ? 1.2 : 0.5) * pow(max(dot(rr, gSunDir), 0.0), metal ? 28.0 : 60.0));
+                for (int i = 0; i < uNumLights; ++i) {
+                    vec3 d = uLightPos[i].xyz - p;
+                    float dist = length(d), r = uLightPos[i].w;
+                    if (dist > r) continue;
+                    float att = 1.0 - dist / r;
+                    col += tintS * uLightCol[i].rgb * (att * att * gloss * 0.7 * pow(max(dot(rr, d / max(dist, 1e-3)), 0.0), metal ? 24.0 : 40.0));
+                }
+                float top = max(col.r, max(col.g, col.b)), cap = max(max(plain.r, max(plain.g, plain.b)), 0.9);
+                if (top > cap) col *= cap / top;
+            }
         }
         if (cutIn && h.t < 0.75 && dot(h.n, h.n) < 0.5) col = albedo * 0.16 * (0.4 + 0.6 * max(max(uSkyColor.r, uSkyColor.g), uSkyColor.b));     // rock, masonry or a tree top sliced by the cut: its own colour, dark and flat
         float fog = 1.0 - exp(-(h.t + tBase) * uFogDensity);

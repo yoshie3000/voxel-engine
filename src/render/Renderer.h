@@ -124,6 +124,7 @@ public:
     // or an elbow. Returns the transform of the part below the joint, for what hangs from it.
     glm::mat4 bendNext(float jointY, float angle);
     bool bendLimbs = true;
+    bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
     void drawParticles(const std::vector<ParticleInst>& parts);
     void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
     void endFrame(int fbW, int fbH);                               // post + start HUD

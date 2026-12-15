@@ -10,8 +10,8 @@
 using namespace glm;
 
 namespace {
-enum { ROW_RES, ROW_FULL, ROW_TAA, ROW_TORCH, ROW_SUN, ROW_BOUNCE, ROW_GLOW, ROW_FIGURES, ROW_LIMBS, ROW_SHAFTS, ROW_COUNT };
-const char* kNames[ROW_COUNT] = { "SCREEN RESOLUTION", "FULLSCREEN", "SMOOTH EDGES", "TORCH AND FIRE SHADOWS", "SOFT SUN SHADOWS", "BOUNCED SUNLIGHT", "GLOW AROUND LIGHTS", "FIGURE SHADING", "BENDING LIMBS", "LIGHT SHAFTS" };
+enum { ROW_RES, ROW_FULL, ROW_TAA, ROW_TORCH, ROW_SUN, ROW_BOUNCE, ROW_GLOW, ROW_FIGURES, ROW_LIMBS, ROW_SHINE, ROW_SHAFTS, ROW_COUNT };
+const char* kNames[ROW_COUNT] = { "SCREEN RESOLUTION", "FULLSCREEN", "SMOOTH EDGES", "TORCH AND FIRE SHADOWS", "SOFT SUN SHADOWS", "BOUNCED SUNLIGHT", "GLOW AROUND LIGHTS", "FIGURE SHADING", "BENDING LIMBS", "WET AND METAL SHINE", "LIGHT SHAFTS" };
 const char* kNotes[ROW_COUNT] = {      // at most 68 letters: one line of the panel
     "THE SIZE THE PICTURE IS DRAWN AT. SMALLER IS FASTER.",
     "FILL THE WHOLE SCREEN, OR PLAY IN A WINDOW.",
@@ -22,6 +22,7 @@ const char* kNotes[ROW_COUNT] = {      // at most 68 letters: one line of the pa
     "WINDOWS, LAMPS, FLAMES AND SPELLS GLOW. COSTS A FEW FRAMES.",
     "ARMOUR GLINTS AND MIRRORS THE SKY, SKIN AND CLOTH ARE SOFTER.",
     "KNEES AND ELBOWS BEND AS FIGURES WALK AND FIGHT. FREE.",
+    "RAIN-WET GROUND AND WORKED METAL MIRROR THE SKY AND GLINT.",
     "SUNBEAMS IN MISTY AIR. COSTS THE MOST. NEEDS SMOOTH EDGES.",
 };
 
@@ -55,6 +56,7 @@ bool GraphicsSettings::load(const std::string& path) {
         else if (k == "glow") glow = a != 0;
         else if (k == "figure_shading") figures = a != 0;
         else if (k == "bending_limbs") limbs = a != 0;
+        else if (k == "shine") shine = a != 0;
         else if (k == "light_shafts") shafts = a != 0;
     }
     fclose(f);
@@ -64,8 +66,8 @@ bool GraphicsSettings::load(const std::string& path) {
 bool GraphicsSettings::save(const std::string& path) const {
     FILE* f = fopen(path.c_str(), "w");
     if (!f) return false;
-    fprintf(f, "resolution %d %d\nfullscreen %d 0\nsmooth_edges %d 0\ntorch_shadows %d 0\nsoft_sun %d 0\nbounced_sunlight %d 0\nglow %d 0\nfigure_shading %d 0\nbending_limbs %d 0\nlight_shafts %d 0\n",
-            w, h, (int)fullscreen, (int)taa, (int)torchShadows, (int)softSun, (int)bounce, (int)glow, (int)figures, (int)limbs, (int)shafts);
+    fprintf(f, "resolution %d %d\nfullscreen %d 0\nsmooth_edges %d 0\ntorch_shadows %d 0\nsoft_sun %d 0\nbounced_sunlight %d 0\nglow %d 0\nfigure_shading %d 0\nbending_limbs %d 0\nshine %d 0\nlight_shafts %d 0\n",
+            w, h, (int)fullscreen, (int)taa, (int)torchShadows, (int)softSun, (int)bounce, (int)glow, (int)figures, (int)limbs, (int)shine, (int)shafts);
     return fclose(f) == 0;
 }
 
@@ -86,6 +88,7 @@ void Game::changeGraphics(int row, int dir) {
     case ROW_GLOW: gfx.glow = !gfx.glow; break;
     case ROW_FIGURES: gfx.figures = !gfx.figures; break;
     case ROW_LIMBS: gfx.limbs = !gfx.limbs; break;
+    case ROW_SHINE: gfx.shine = !gfx.shine; break;
     case ROW_SHAFTS: gfx.shafts = !gfx.shafts; break;
     default: return;
     }
@@ -140,6 +143,7 @@ void Game::drawGraphicsMenu(int fbW, int fbH, float) {
         case ROW_GLOW: on = gfx.glow; break;
         case ROW_FIGURES: on = gfx.figures; break;
         case ROW_LIMBS: on = gfx.limbs; break;
+        case ROW_SHINE: on = gfx.shine; break;
         case ROW_SHAFTS: on = gfx.shafts; break;
         }
         if (value.empty()) value = on ? "ON" : "OFF";
