@@ -125,13 +125,14 @@ void main() {
                 vec3 tintS = metal ? albedo : vec3(1.0);
                 vec3 plain = col;
                 col = metal ? col * 0.55 + albedo * env * fres * 1.4 : mix(col, env, fres * gloss);
-                col += tintS * uSunColor * (gVis * gloss * (metal ? 1.2 : 0.5) * pow(max(dot(rr, gSunDir), 0.0), metal ? 28.0 : 60.0));
+                // glints by the half-way direction: at a slant they draw out into streaks toward the light, as on a wet street
+                col += tintS * uSunColor * (gVis * gloss * (metal ? 2.0 : 0.8) * pow(max(dot(nj, normalize(gSunDir - rd)), 0.0), metal ? 48.0 : 90.0));
                 for (int i = 0; i < uNumLights; ++i) {
                     vec3 d = uLightPos[i].xyz - p;
                     float dist = length(d), r = uLightPos[i].w;
                     if (dist > r) continue;
                     float att = 1.0 - dist / r;
-                    col += tintS * uLightCol[i].rgb * (att * att * gloss * 0.7 * pow(max(dot(rr, d / max(dist, 1e-3)), 0.0), metal ? 24.0 : 40.0));
+                    col += tintS * uLightCol[i].rgb * (att * gloss * (metal ? 1.6 : 1.6 * max(n.y, 0.0)) * pow(max(dot(nj, normalize(d / max(dist, 1e-3) - rd)), 0.0), metal ? 40.0 : 70.0));
                 }
                 float top = max(col.r, max(col.g, col.b)), cap = max(max(plain.r, max(plain.g, plain.b)), 0.9);
                 if (top > cap) col *= cap / top;
