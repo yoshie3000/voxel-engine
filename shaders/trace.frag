@@ -132,9 +132,9 @@ void main() {
                     float dist = length(d), r = uLightPos[i].w;
                     if (dist > r) continue;
                     float att = 1.0 - dist / r;
-                    col += tintS * uLightCol[i].rgb * (att * gloss * (metal ? 1.6 : 1.6 * max(n.y, 0.0)) * pow(max(dot(nj, normalize(d / max(dist, 1e-3) - rd)), 0.0), metal ? 40.0 : 70.0));
+                    col += tintS * uLightCol[i].rgb * (att * gloss * (metal ? 1.6 : 0.6 * max(n.y, 0.0)) * pow(max(dot(nj, normalize(d / max(dist, 1e-3) - rd)), 0.0), metal ? 40.0 : 70.0));
                 }
-                float top = max(col.r, max(col.g, col.b)), cap = max(max(plain.r, max(plain.g, plain.b)), 0.9);
+                float top = max(col.r, max(col.g, col.b)), pm = max(plain.r, max(plain.g, plain.b)), cap = metal ? max(pm, 0.9) : max(pm * 1.5, min(pm + 0.2, 0.9));   // wet stone gleams, it does not turn white
                 if (top > cap) col *= cap / top;
             }
         }
