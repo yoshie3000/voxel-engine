@@ -38,7 +38,7 @@ void main() {
             vec3 env = mix(uHorizonColor * 0.55, uSkyColor, smoothstep(-0.25, 0.5, rr.y)) * gSky;
             float fres = 0.35 + 0.65 * pow(1.0 - max(dot(nj, v), 0.0), 4.0);
             vec3 plain = col;
-            col = col * 0.5 + albedo * env * fres * 1.5;
+            col = col * 0.4 + albedo * env * fres * 1.35;     // lit as a rounded form the plate took more sun and read as enamel: less of its own paint
             // only some of the little plates catch the light at once: a whole limb turning to the sun must not flash white
             float lot = hash31(cell + ivec3(7, 13, 29));
             float catchL = 0.2 + 0.8 * smoothstep(0.55, 0.8, lot);
