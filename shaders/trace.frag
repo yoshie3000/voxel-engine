@@ -99,6 +99,7 @@ void main() {
         int mflags = gMatFlags;
         float ao = 1.0;
         if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(gFineHit ? fineAO(gFineVoxel, n, p * 2.0) : voxelAO(h.voxel, n, p - vec3(gSwayOff)), 1.0, smoothstep(480.0, 640.0, h.t));
+        ao = mix(ao, 1.0, 0.5 * length(gShapeN));      // between shaped blades and leaves more of the sky is seen than between cubes
         bool water = (mflags & 8) != 0 && (uVariant & 1) == 0;
         vec3 sn = n;
         float shallow = 0.0;

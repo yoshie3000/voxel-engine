@@ -73,6 +73,11 @@ uniform float uSwayFar;
 uniform uint uSwayBits[8];       // materials the wind moves, one bit each
 uniform uint uLeafBits[8];       // of those, the hanging ones (leaves); the rest are rooted (grass)
 ivec3 gSwayOff = ivec3(0);       // the last primary hit was on foliage drawn this far from where it grows
+// Shaped foliage (shapeHit below)
+uniform float uShapeFar;         // voxels; 0: off
+uniform uint uShapeBits[24];     // [0..7] materials with a shape; [8..15], [16..23] its kind: 0-2 blade (wide, mid, thin), 3 plate
+vec3 gShapeN = vec3(0.0);        // the facing of the shape the last primary ray hit (zero: it hit a plain cube)
+bool gBlade = false;             // and it was a blade of grass
 int gShadowPath = 0;
 vec3 gSunDir = vec3(0.0, 1.0, 0.0);   // the light direction this pixel is lit from, see pickSun
 bool gSunB = false;
@@ -195,6 +200,67 @@ ivec3 windOffset(ivec3 b) {
     return ivec3(int(floor(o.x + 0.5)), 0, int(floor(o.y + 0.5)));
 }
 
+// Shaped foliage: near the camera a grass voxel is drawn as a piece of a tapering blade and a leaf voxel as a
+// tilted plate, instead of as whole cubes. The stored voxels do not change: a primary ray that reaches such a
+// voxel within uShapeFar is tested against the shape inside it and goes on if it misses. What is hit is still
+// reported at the cube's face (shadows, depth and occlusion work as for a cube); only the light takes the
+// shape's own facing, gShapeN.
+int shapeKind(uint m) {
+    uint w = m >> 5, b = m & 31u;
+    if (((uShapeBits[w] >> b) & 1u) == 0u) return -1;
+    return int((uShapeBits[8u + w] >> b) & 1u) | (int((uShapeBits[16u + w] >> b) & 1u) << 1);
+}
+void shapeClip(float a, float b, vec3 nrm, inout float s0, inout float s1, inout vec3 n) {
+    if (b < 0.0) { float s = -a / b; if (s > s0) { s0 = s; n = nrm; } }
+    else if (b > 0.0) s1 = min(s1, -a / b);
+    else if (a > 0.0) s1 = -1.0;
+}
+// Does the ray, inside the voxel drawn at box from tIn to tOut, meet the shape of material kind k? id is the voxel
+// it is stored at (the same, unless the wind has moved it): the shape is chosen by a hash of that.
+bool shapeHit(int k, ivec3 box, ivec3 id, uint bv, ivec3 bmin, vec3 ro, vec3 rd, float tIn, float tOut) {
+    float f = smoothstep(uShapeFar * 0.6, uShapeFar, tIn);       // toward the limit the shapes swell back into cubes
+    vec3 o = ro + rd * tIn - vec3(box);
+    float s0 = 0.0, s1 = tOut - tIn;
+    vec3 n = vec3(0.0);
+    if (k < 3) {
+        // a blade: a flat strip turned its own way in every column, narrowing band by band and to a point at the top
+        float h = hash31(ivec3(id.x, 91, id.z)), h2 = fract(h * 37.31), h3 = fract(h * 91.73);
+        float wB = k == 0 ? 0.45 : (k == 1 ? 0.36 : 0.27), wT = wB;
+        uint am = voxelNear(id + ivec3(0, 1, 0), bv, bmin);
+        if (am == 0u) wT = 0.05;
+        else { int ak = shapeKind(am); if (ak >= 0 && ak < 3) wT = ak == 0 ? 0.45 : (ak == 1 ? 0.36 : 0.27); }
+        wB = mix(wB, 0.75, f); wT = mix(wT, 0.75, f);
+        float thin = mix(0.55, 1.0, f), sl = wT - wB;
+        float ang = h * 3.14159;
+        vec2 u = vec2(cos(ang), sin(ang)), v = vec2(-u.y, u.x);
+        vec2 c = vec2(0.5) + (vec2(h2, h3) - 0.5) * (0.2 * (1.0 - f));
+        vec2 q = o.xz - c;
+        float xo = dot(q, u), zo = dot(q, v), xd = dot(rd.xz, u), zd = dot(rd.xz, v);
+        float wo = sl * o.y + wB, wd = sl * rd.y;
+        shapeClip(xo - wo, xd - wd, vec3(u.x, -sl, u.y), s0, s1, n);
+        shapeClip(-xo - wo, -xd - wd, vec3(-u.x, -sl, -u.y), s0, s1, n);
+        shapeClip(zo - thin * wo, zd - thin * wd, vec3(v.x, -thin * sl, v.y), s0, s1, n);
+        shapeClip(-zo - thin * wo, -zd - thin * wd, vec3(-v.x, -thin * sl, -v.y), s0, s1, n);
+    } else {
+        // a leaf: a plate through the voxel, tilted its own way, more often facing the sky than not
+        float h = hash31(id), h2 = fract(h * 37.31), h3 = fract(h * 91.73);
+        vec3 nl = normalize(vec3(h, h2, h3) * 2.0 - 1.0 + vec3(0.0, 0.55, 0.0));
+        float th = mix(0.2, 0.9, f);
+        float d0 = dot(o - (vec3(0.5) + (vec3(h3, h, h2) - 0.5) * 0.24), nl), dd = dot(rd, nl);
+        shapeClip(d0 - th, dd, nl, s0, s1, n);
+        shapeClip(-d0 - th, -dd, -nl, s0, s1, n);
+    }
+    if (s0 >= s1) return false;
+    gBlade = k < 3;
+    // the light goes back to the cube's own before the shape has swollen far: a fat blade lit as a blade is paler than the cubes beyond
+    gShapeN = (dot(n, n) > 0.0 ? normalize(n) : vec3(0.0, k < 3 ? 1.0 : 0.0, 0.0)) * (1.0 - smoothstep(0.0, 0.45, f));
+    return true;
+}
+bool shapePass(uint m, ivec3 box, ivec3 id, uint bv, ivec3 bmin, vec3 ro, vec3 rd, float tIn, float tOut) {
+    int k = shapeKind(m);
+    return k < 0 || shapeHit(k, box, id, bv, bmin, ro, rd, tIn, tOut);
+}
+
 // One ray through the three-level grid: coarse cells (64 voxels), bricks (8), voxels.
 // ro in voxel units. Returns true on hit.
 float gCoarseFrom = -1.0;         // set by a caller that wants a rough ray: 2-voxel cells count as hit beyond this distance, and nothing sways
@@ -203,6 +269,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
     float coarseFrom = anyHit ? ((uVariant & 8) != 0 ? 2.0 : 6.0) : ((uVariant & 16) != 0 ? 1e9 : uFarCells);
     if (gCoarseFrom >= 0.0) coarseFrom = gCoarseFrom;
     h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
+    if (!anyHit) { gShapeN = vec3(0.0); gBlade = false; }
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
     vec3 sgn = sign(rd);
@@ -273,6 +340,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         // cells they may have been blown into are walked too.
         ivec3 soff = ivec3(0);
         bool blown = false;
+        bool shaped = (mk.z | mk.w) != 0u && t < uShapeFar && !anyHit;     // mk.zw is zero in bricks without foliage: rock, walls and caves pay nothing
 #ifndef NO_SWAY
         if ((mk.z | mk.w) != 0u && t < uSwayFar && !anyHit && gCoarseFrom < 0.0) {
             soff = windOffset(b);
@@ -349,24 +417,32 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
                 for (int j = 0; j < 4; ++j) {
                     ivec3 l = vv - bmin;
                     int idx = l.x + l.y * 8 + l.z * 64;
+                    uint hm = 0u; ivec3 hv = vv;
 #ifndef NO_SWAY
                     if (blown) {
                         // What does not move is where it always is; what moves is seen where the wind has put it.
                         // The brick's own mask (mk.xy) says where there is anything to read at all.
                         uint m = cellSet(mk.xy, l >> 1) ? (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u : 0u;
-                        if (m != 0u && !blownVoxel(m, vv, bv, bmin)) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
-                        ivec3 sv = vv - soff, sl = sv - bmin;
-                        uint ms = 0u;
-                        if (any(lessThan(sl, ivec3(0))) || any(greaterThan(sl, ivec3(7)))) ms = voxelAt(sv);
-                        else if (cellSet(mk.xy, sl >> 1)) { int si = sl.x + sl.y * 8 + sl.z * 64; ms = (brickWord(bv, si >> 2) >> uint((si & 3) * 8)) & 255u; }
-                        if (ms != 0u && blownVoxel(ms, sv, bv, bmin)) { h.t = tq; h.n = nq; h.mat = ms; h.voxel = sv; gSwayOff = soff; return true; }
+                        if (m != 0u && !blownVoxel(m, vv, bv, bmin)) { hm = m; hv = vv; }
+                        if (hm == 0u) {
+                            ivec3 sv = vv - soff, sl = sv - bmin;
+                            uint ms = 0u;
+                            if (any(lessThan(sl, ivec3(0))) || any(greaterThan(sl, ivec3(7)))) ms = voxelAt(sv);
+                            else if (cellSet(mk.xy, sl >> 1)) { int si = sl.x + sl.y * 8 + sl.z * 64; ms = (brickWord(bv, si >> 2) >> uint((si & 3) * 8)) & 255u; }
+                            if (ms != 0u && blownVoxel(ms, sv, bv, bmin)) { hm = ms; hv = sv; }
+                        }
                     } else {
 #endif
-                    uint m = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u;
-                    if (m != 0u) { h.t = tq; h.n = nq; h.mat = m; h.voxel = vv; return true; }
+                    hm = (brickWord(bv, idx >> 2) >> uint((idx & 3) * 8)) & 255u; hv = vv;
 #ifndef NO_SWAY
                     }
 #endif
+                    // one place where a voxel counts as hit: in a brick with foliage, near the camera, only if the ray meets its shape
+                    if (hm != 0u && (!shaped || tq >= uShapeFar || shapePass(hm, vv, hv, bv, bmin, ro, rd, tq, min(tNext.x, min(tNext.y, tNext.z))))) {
+                        h.t = tq; h.n = nq; h.mat = hm; h.voxel = hv;
+                        if (hv != vv) gSwayOff = soff;
+                        return true;
+                    }
                     if (tNext.x < tNext.y && tNext.x < tNext.z) { vv.x += istep.x; tq = tNext.x; tNext.x += tDelta.x; nq = vec3(-sgn.x, 0.0, 0.0); }
                     else if (tNext.y < tNext.z) { vv.y += istep.y; tq = tNext.y; tNext.y += tDelta.y; nq = vec3(0.0, -sgn.y, 0.0); }
                     else { vv.z += istep.z; tq = tNext.z; tNext.z += tDelta.z; nq = vec3(0.0, 0.0, -sgn.z); }
@@ -530,8 +606,14 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     float sky;
     pickSun();
     vec3 block = sampleLightVolume(pVox + n * 9.0, sky);
+    // Sun shadows are cast by the stored cubes. Between blades the eye sees deep into the grass, where the cubes
+    // around shade everything: a blade takes the sunlight that reaches the top of the grass above it instead.
+    float lift = gBlade ? 6.0 * length(gShapeN) : 0.0;
+    float vis = lift > 0.0 ? sunVisibility(pVox + vec3(0.0, lift, 0.0), vec3(0.0, 1.0, 0.0), sky) : sunVisibility(pVox, n, sky);
+    // a shaped blade or leaf is lit by its own facing, softened toward the cube's face and toward the sky (a meadow
+    // seen as blades shows mostly their sides, and would turn dark)
+    if (dot(gShapeN, gShapeN) > 0.0) n = normalize(n * 0.5 + gShapeN * 0.8 + vec3(0.0, 0.7 * length(gShapeN), 0.0));
     float ndl = max(dot(n, gSunDir), 0.0);
-    float vis = sunVisibility(pVox, n, sky);
     if (vis > 0.0 && uCloud.w > 0.0) vis *= cloudShade(pVox);
     albedo *= 1.0 - uWeather.y * 0.38 * smoothstep(0.35, 0.8, sky);       // rain darkens what it reaches
     vec3 amb = mix(uHorizonColor, uSkyColor, n.y * 0.5 + 0.5) * sky;

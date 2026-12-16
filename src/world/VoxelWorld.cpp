@@ -182,7 +182,8 @@ void VoxelWorld::set(int x, int y, int z, uint8_t m) {
 int VoxelWorld::swayClasses = 3;
 
 void VoxelWorld::updateBrickMask(uint32_t b) {
-    static const struct SwayTable { uint8_t v[256]; SwayTable() { for (int i = 0; i < 256; ++i) { int c = matSway((uint8_t)i); v[i] = (uint8_t)(c && ((swayClasses >> (c - 1)) & 1)); } } } sway;
+    // (materials drawn with a shape count as foliage here too: the tracer shapes voxels only in bricks this marks)
+    static const struct SwayTable { uint8_t v[256]; SwayTable() { for (int i = 0; i < 256; ++i) { int c = matSway((uint8_t)i); v[i] = (uint8_t)((c && ((swayClasses >> (c - 1)) & 1)) || matShape((uint8_t)i) >= 0); } } } sway;
     const uint8_t* p = &bricks[(size_t)b * 512];
     uint64_t occ = 0, blown = 0;
     for (int i = 0; i < 512; ++i) {
