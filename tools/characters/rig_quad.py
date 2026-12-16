@@ -5,7 +5,8 @@
 # turned so the head points to +z (the engine's front), set 1 unit tall with its feet at y = -0.5 and centred.
 # joints.json: places in that side view as [z, y]: rump, chest (the two ends of the trunk), neck, skull, nose,
 # shoulder, fknee, ffoot (front leg), hip, hknee, hfoot (hind leg), tail, tailtip. Optional "turn": degrees to turn
-# the model about the upright axis instead of the usual 90 (when it came out facing another way), "legx": half the
+# the model about the upright axis instead of the usual 90 (when it came out facing another way), "maxedge": faces with a
+# longer edge are removed (stray slivers), "legx": half the
 # distance between the left and right legs (found on the mesh when left out).
 # The engine reads the same fifteen bone names as for two-legged figures: pelvis = trunk, torso = neck, head = head,
 # upperarm/forearm = front legs, thigh/shin = hind legs, hand.L = tail; fingers.L, hand.R, fingers.R carry nothing.
@@ -32,6 +33,13 @@ hi = Vector((max(v.co.x for v in vs), max(v.co.y for v in vs), max(v.co.z for v 
 k = 1.0 / (hi.z - lo.z)
 ob.data.transform(Matrix.Translation((0, 0, -0.5)) @ Matrix.Scale(k, 4) @ Matrix.Translation((-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, -lo.z)))
 ob.data.update()
+if cfg.get('maxedge'):          # stray slivers the generator left: faces with an edge longer than this go
+    bm = bmesh.new(); bm.from_mesh(ob.data)
+    bad = [f for f in bm.faces if max(e.calc_length() for e in f.edges) > cfg['maxedge']]
+    bmesh.ops.delete(bm, geom=bad, context='FACES')
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    bm.to_mesh(ob.data); bm.free(); ob.data.update()
+    print('RIG removed', len(bad), 'long faces')
 co = [v.co.copy() for v in ob.data.vertices]
 
 if look:
