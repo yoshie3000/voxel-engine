@@ -197,9 +197,11 @@ ivec3 windOffset(ivec3 b) {
 
 // One ray through the three-level grid: coarse cells (64 voxels), bricks (8), voxels.
 // ro in voxel units. Returns true on hit.
+float gCoarseFrom = -1.0;         // set by a caller that wants a rough ray: 2-voxel cells count as hit beyond this distance, and nothing sways
 bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit h) {
     // shadow rays stop at cell level almost at once; primary rays beyond 60 m, where a cell (5 cm) is under a pixel
     float coarseFrom = anyHit ? ((uVariant & 8) != 0 ? 2.0 : 6.0) : ((uVariant & 16) != 0 ? 1e9 : uFarCells);
+    if (gCoarseFrom >= 0.0) coarseFrom = gCoarseFrom;
     h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
@@ -272,7 +274,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         ivec3 soff = ivec3(0);
         bool blown = false;
 #ifndef NO_SWAY
-        if ((mk.z | mk.w) != 0u && t < uSwayFar && !anyHit) {
+        if ((mk.z | mk.w) != 0u && t < uSwayFar && !anyHit && gCoarseFrom < 0.0) {
             soff = windOffset(b);
             blown = soff.x != 0 || soff.z != 0;
             if (blown) {
