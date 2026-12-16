@@ -18,7 +18,8 @@ void main() {
     vec3 albedo = texture(uSkinTex, vUV).rgb;
     albedo = pow(albedo, vec3(2.2));
     vec4 mr = uHasMR > 0.0 ? texture(uSkinMR, vUV) : vec4(0.0, 0.8, 0.0, 0.0);
-    float metal = smoothstep(0.35, 0.65, mr.b), rough = clamp(mr.g, 0.05, 1.0);
+    // generated maps are timid: plate comes out about a third metal and nearly matt, so both are stretched
+    float metal = smoothstep(0.14, 0.34, mr.b), rough = clamp(mr.g - 0.5 * metal, 0.05, 1.0);
     vec3 p = vWorld * 40.0;
     vec3 n = normalize(vNormal);
     if (!gl_FrontFacing) n = -n;
@@ -31,8 +32,10 @@ void main() {
         vec3 env = mix(uHorizonColor * 0.55, uSkyColor, smoothstep(-0.25, 0.5, rr.y)) * gSky;
         float fres = 0.35 + 0.65 * pow(1.0 - facing, 4.0);
         vec3 plain = col;
-        // (plate is painted pale: lit like chalk it burns out to white, so most of its light is what it mirrors)
-        vec3 metalCol = col * 0.3 + albedo * env * fres * 0.95 * (1.0 - 0.4 * rough);
+        // (plate is painted pale: lit like chalk it burns out to white, so it keeps little of its own lit paint and
+        // mirrors for the rest; what it mirrors is taken most of the way to grey, or the night sky turns the whole suit blue)
+        env = mix(env, vec3(dot(env, vec3(0.3, 0.5, 0.2))), 0.85);
+        vec3 metalCol = col * 0.26 + albedo * env * fres * 0.75 * (1.0 - 0.4 * rough);
         float power = mix(90.0, 12.0, rough), gain = mix(1.6, 0.3, rough);
         vec3 glint = albedo * uSunColor * (gVis * gain * pow(max(dot(n, normalize(gSunDir + v)), 0.0), power));
         for (int i = 0; i < uNumLights; ++i) {
@@ -44,14 +47,15 @@ void main() {
         }
         metalCol += glint;
         float top = max(metalCol.r, max(metalCol.g, metalCol.b));
-        float cap = 0.88;
+        float cap = 0.8;
         if (top > cap) metalCol *= cap / top;
         // Skin, hide, cloth and leather: sides turned a little from the sun are not cut off dark; smooth ones have a soft sheen
         float d = dot(n, gSunDir);
         vec3 soft = col + albedo * uSunColor * (0.22 * gSky * smoothstep(-0.6, 0.0, d) * (1.0 - smoothstep(0.0, 0.1, d)));
         soft += uSunColor * (gVis * 0.10 * (1.0 - rough) * pow(max(dot(n, normalize(gSunDir + v)), 0.0), 24.0));
         col = mix(soft, metalCol, metal);
-        float rim = pow(1.0 - facing, 2.0);
+        // (a narrow rim: on a smooth body the voxel figures' broad one washes whole limbs with sky colour)
+        float rim = pow(1.0 - facing, 4.0) * 0.4;
         col += (albedo * 0.7 + 0.06) * mix(uHorizonColor, uSkyColor, 0.5) * (gSky * rim * 1.3);
     }
     col = mix(col, uTint.rgb, uTint.a);
