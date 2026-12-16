@@ -2432,6 +2432,7 @@ void placeTrees(Gen& g, uint32_t seed) {
         if (length(p - kSpawn) < 5.f || length(p - mouth) < 8.f || torAmount(x, z) > 0.05f) continue;
         if (hill > 0.15f) {                                              // a few pines on the hill top
             float ra = gPlan.rangeAmount(x, z);
+            if (ra > 0.15f && !gPlan.landH.empty()) continue;            // the island's ranges: this is the bare rock from the crags up (the woods below are placed with the rest)
             if (ra > 0.15f && ra >= hill - 0.01f) {                      // a range: pines clothe its foot, up to the crags
                 if (ra > worldgen::kCragAt - 0.03f || roll > 0.6f || keepClear(x, z, 2.2f)) continue;
                 makeTree(rng, x, z, h, true);
