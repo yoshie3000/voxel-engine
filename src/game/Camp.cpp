@@ -5,6 +5,7 @@
 // The rules are in Travel.h (Rest) and Stats.h (hunger); docs/CAMPING.md tells them to the player.
 #include "game/Game.h"
 #include "game/GameUtil.h"
+#include "game/TownRules.h"
 #include "render/VoxelModel.h"
 #include "world/Materials.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -53,7 +54,7 @@ void Game::initCamp() {
 }
 
 // Lie down: a new rest costs a ration; a rest that was broken off is taken up again by its bedroll.
-void Game::rest() {
+void Game::rest(bool bed) {
     rpg::Sheet& c = sheet();
     auto say = [&](const char* t) { message = t; messageT = 3.f; };
     if (!player.alive || camp.asleep) return;
@@ -61,7 +62,7 @@ void Game::rest() {
     for (auto& e : enemies) if (e.alive && e.aware && distance(e.pos, player.pos) < 32.f) { say("NO REST WITH ENEMIES NEAR"); return; }
     const bool safe = inTown(player.pos, 0.f);
     const bool again = camp.rest.under() && distance(player.pos, camp.bed) <= rpg::kNear;
-    if (!again && c.pack.count(rpg::IT_RATIONS) == 0) { say("A REST TAKES A RATION, AND YOU HAVE NONE  (G: FORAGE FOR FOOD)"); return; }
+    if (!again && !bed && c.pack.count(rpg::IT_RATIONS) == 0) { say("A REST TAKES A RATION, AND YOU HAVE NONE  (G: FORAGE FOR FOOD)"); return; }
     if (!safe && !litAt(player.pos)) { say("TOO DARK TO REST: MAKE A CAMPFIRE FIRST (THREE TORCHES)"); return; }
     if (!player.onGround) { say("NO PLACE TO LIE DOWN HERE"); return; }
     char b[96];
@@ -69,7 +70,7 @@ void Game::rest() {
         player.pos = camp.bed; player.yaw = camp.bedYaw;
         snprintf(b, sizeof(b), "YOU LIE DOWN AGAIN: %d HOURS OF REST LEFT", (int)std::ceil(camp.rest.left));
     } else {
-        c.pack.remove(rpg::IT_RATIONS, 1);
+        if (!bed) c.pack.remove(rpg::IT_RATIONS, 1);
         c.eat();
         camp.rest.begin((float)rpg::kRestHours);
         camp.bed = player.pos; camp.bedYaw = player.yaw; camp.bedOut = true;
@@ -77,7 +78,7 @@ void Game::rest() {
             const vec3 f = yawDir(camp.bedYaw);
             for (int k = 0; k < 6; ++k) destruction.cut(camp.bed - f * (0.82f + (k - 2.5f) * 0.36f) + vec3(0, 0.3f, 0), 19.f, CUT_PLANT);
         }
-        snprintf(b, sizeof(b), safe ? "YOU EAT, AND SLEEP SAFE WITHIN THE WALLS" : "YOU EAT, SPREAD YOUR BEDROLL AND LIE DOWN");
+        snprintf(b, sizeof(b), bed ? "A HOT MEAL, AND A BED AT THE INN" : (safe ? "YOU EAT, AND SLEEP SAFE WITHIN THE WALLS" : "YOU EAT, SPREAD YOUR BEDROLL AND LIE DOWN"));
     }
     message = b; messageT = 3.f;
     camp.asleep = true; camp.safe = safe; camp.forced = false; camp.hpWas = player.hp;
@@ -95,7 +96,7 @@ void Game::wake(bool stressed) {
     char b[128];
     if (stressed) {
         rollNote("SOMETHING BREAKS YOUR REST", kWarn);
-        if (heroSaves(rpg::CON, rpg::kRestDC)) snprintf(b, sizeof(b), "YOUR REST IS BROKEN. WHEN IT IS OVER YOU CAN LIE DOWN AGAIN: %d HOURS LEFT", (int)std::ceil(camp.rest.left));
+        if (heroSaves(rpg::CON, rpg::kRestDC, sheet().learned(rpg::LS_CAMPCRAFT))) snprintf(b, sizeof(b), "YOUR REST IS BROKEN. WHEN IT IS OVER YOU CAN LIE DOWN AGAIN: %d HOURS LEFT", (int)std::ceil(camp.rest.left));
         else { camp.rest.spoil(); camp.bedOut = false; snprintf(b, sizeof(b), "YOUR REST IS BROKEN: THE RATION IS GONE AND NOTHING IS HEALED"); }
     } else snprintf(b, sizeof(b), "YOU GET UP: %d HOURS OF REST LEFT  (Z LIES DOWN AGAIN)", (int)std::ceil(camp.rest.left));
     message = b; messageT = 4.f;
@@ -134,7 +135,7 @@ void Game::forage() {
     if (foragedDay[hero] == dayNumber) { say("YOU HAVE FORAGED TODAY ALREADY"); return; }
     if (!c.pack.fits(rpg::IT_RATIONS, 1, c.coins(), c.score[rpg::STR])) { say("NO GEAR SLOT FREE FOR WHAT YOU MIGHT FIND"); return; }
     foragedDay[hero] = dayNumber;
-    const bool found = heroSaves(rpg::INT, kForageDC);
+    const bool found = heroSaves(rpg::INT, kForageDC, c.learned(rpg::LS_WOODCRAFT));
     if (found) { c.pack.add(rpg::IT_RATIONS, 1); say("YOU FORAGE A DAY'S FOOD: ROOTS, NUTS AND BERRIES"); }
     else say("YOU FIND NOTHING FIT TO EAT TODAY");
     if (campLog(opt)) printf("[camp] forage day %d: %s (rations %d)\n", dayNumber, found ? "found a ration" : "nothing", c.pack.count(rpg::IT_RATIONS));

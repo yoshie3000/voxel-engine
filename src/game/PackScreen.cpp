@@ -85,6 +85,8 @@ Lay layout(int fbW, int fbH, int cap, bool town) {
 bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
 // The picture of a thing. A treasure's is chosen by what its name says it is.
 int iconOf(int it, const std::string& name) {
+    if (it == rpg::IT_MITHRAL_MAIL) return ICON_MAIL;
+    if (it == rpg::IT_MITHRAL_PLATE) return ICON_PLATE;
     if (it != rpg::IT_VALUABLE) return std::clamp(it, 0, (int)ICON_SHIELD);
     if (has(name, "RING") || has(name, "CIRCLET") || has(name, "NECKLACE")) return ICON_RING;
     if (has(name, "PEARL") || has(name, "SAPPHIRE") || has(name, "EMERALD") || has(name, "MIRROR")) return ICON_GEM;
@@ -187,6 +189,7 @@ void scriptMouse(const Lay& L, int frame, vec2& m, bool& down, bool& rdown) {
 void Game::setPack(bool open) {
     if (open == packOpen) return;
     packOpen = open;
+    if (!open) svc.keeper = 0;                      // a keeper's screen stands in the backpack's place and closes the same way
     drag = PackDrag();
     prevLmb = prevRmb = true;                       // the click that is still down is not a blow
     packFrame = 0;
@@ -419,7 +422,7 @@ void Game::updatePack() {
 }
 
 void Game::drawPack(int fbW, int fbH, float s) {
-    if (!packOpen || choosing) return;
+    if (!packOpen || choosing || svc.keeper) return;
     const rpg::Sheet& c = sheet();
     const rpg::Pack& pk = c.pack;
     const bool town = inTown(player.pos, 0.f);

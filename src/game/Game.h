@@ -95,6 +95,8 @@ struct Actor {
     int dotDice = 0, dotSides = 0;
     // a fight fought in turns (PartyMode.cpp)
     bool engaged = false, turnDone = false;   // it is part of the fight; it has had its turn this round
+    // the town (Services.cpp): a keeper stands at their work and serves the hero (Game::Keeper); townsfolk carry no weapon
+    int keeper = 0; bool unarmed = false;
     float turnMoved = 0; int turnBlows = 0, turnTarget = -1, lostRounds = 0;
 };
 
@@ -268,7 +270,7 @@ private:
     bool antimagic() const;                // the hero stands where no spell can be cast
     void updateAilments(float dt);
     Actor& spawnCreature(int kind, glm::vec3 p, int spot);
-    bool heroSaves(int ability, int dc);
+    bool heroSaves(int ability, int dc, bool edge = false);      // edge: the better of two dice
     struct SpotState { int creature = -1, count = 0, alive = 0; bool live = false, cleared = false; float restT = 0; };
     std::vector<SpotState> spots;
     float encounterT = 0; int heroTier = 0, shownTier = -1; float tierT = 0;
@@ -426,7 +428,7 @@ private:
     int foragedDay[HERO_COUNT] = {};
     int bedMesh = -1, logsMesh = -1;
     void initCamp();
-    void rest();                             // lie down: a new rest, or the hours left of a broken one
+    void rest(bool bed = false);             // lie down: a new rest, or the hours left of a broken one; bed: at the inn, which also feeds the hero
     void wake(bool stressed);
     void finishRest();
     void forage();
@@ -435,6 +437,28 @@ private:
     void drawCamp();
     void drawCampHud(int fbW, int fbH, float s);
     void darkEncounter();
+
+    // The town's services (Services.cpp; the rules are in TownRules.h): the keepers of the inn, the temple, the
+    // smithy, the fighting school and the market, whom a click in town talks to, and the screen each of them opens.
+    enum Keeper { KP_NONE = 0, KP_INN, KP_TEMPLE, KP_SMITH, KP_TRAINER, KP_MARKET, KP_COUNT };
+    struct SvcRow { std::string label, price, note; bool can = true; int act = 0, arg = 0; };
+    struct SvcLine { std::string text; glm::vec3 color; };
+    struct Service { int keeper = 0, row = 0, frame = 0; std::vector<SvcLine> log; glm::vec2 mouse{0}, mouseWas{-1}; } svc;
+    ActorDef townDefs[KP_COUNT];             // how they look: [0] the townsfolk, unarmed; the rest the keepers
+    int keeperSkin[KP_COUNT] = { -1, -1, -1, -1, -1, -1 };   // the keepers' own models
+    int keeperHint = 0; float keeperHintT = -10.f;
+    void serviceScript(const char* script);  // a test hook, see Services.cpp
+    void initServices();
+    const ActorDef& townLook(const Actor& a);
+    Actor* keeperAimed();
+    void openService(int keeper);
+    std::vector<SvcRow> serviceRows();
+    void serviceAct(const SvcRow& row);
+    void serviceSay(const std::string& text, glm::vec3 color);
+    void updateService();
+    void drawService(int fbW, int fbH, float s);
+    void drawKeeperHint(int fbW, int fbH, float s);
+    void gainXp(int xp);                     // experience that does not come from a treasure taken up
 
     // camera
     float camYaw = 0.6f, camPitch = -0.15f, camDist = 2.9f, fov = 62.f;

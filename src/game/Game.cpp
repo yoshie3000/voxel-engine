@@ -28,6 +28,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     initStats();
     initGear();
     initCamp();
+    initServices();
     setHero(o.hero >= 0 ? o.hero : HERO_KNIGHT);
     initParty();
     choosing = o.choose || (o.hero < 0 && !o.benchmark && o.screenshot.empty() && !o.bot && !o.chop && !o.gallery && !o.fly && !o.hasCam);
@@ -466,6 +467,12 @@ void Game::updatePlayer(float dt) {
         prevLmb = lmb; prevRmb = rmb;
         return;
     }
+    // In town a click on one of the keepers talks to them: it opens their service, and no blow is struck.
+    if (Actor* k = (mouseCaptured || opt.bot) && !flyMode && !overrideCam && !combat.on ? keeperAimed() : nullptr) {
+        keeperHint = k->keeper; keeperHintT = time;
+        if ((lmb && !prevLmb) || (rmb && !prevRmb) || keyPressed(GLFW_KEY_E)) { p.draw = 0; p.vel.x = p.vel.z = 0; openService(k->keeper); prevLmb = prevRmb = true; return; }
+        lmb = rmb = false;
+    }
     vec3 f = yawDir(camYaw), right = cross(f, UP);
     vec3 wish(0);
     if (!flyMode && !overrideCam) {
@@ -747,6 +754,14 @@ void Game::updateEnemy(Actor& a, float dt) {
                 particles.push_back({ pp, vec3(frand(-1.5f, 1.5f), frand(1, 4), frand(-1.5f, 1.5f)), materials()[m].albedo, frand(1.5f, 3.f), 3.f, frand(0.03f, 0.06f), 0, 12.f });
             }
         }
+        return;
+    }
+    if (a.keeper) {                        // a keeper stands at their work and looks at whoever comes in
+        vec3 to = player.pos - a.pos;
+        const float want = length(vec2(to.x, to.z)) < 9.f && std::fabs(to.y) < 2.5f && player.alive ? std::atan2(to.x, to.z) : a.wanderYaw;
+        a.yaw = turnToward(a.yaw, want, dt * 4.f);
+        a.pos.x = a.home.x; a.pos.z = a.home.z; a.vel.x = a.vel.z = 0; a.aware = false; a.moveAmount = 0;
+        moveActor(a, dt);
         return;
     }
     if (foeHelpless(a, dt)) return;
@@ -1461,7 +1476,7 @@ void Game::poseSkin(const ActorDef& d, const mat4& body, const SkinPose& p, cons
         r->drawSkinned(d.skin, bones, tint);
 }
 
-void Game::drawActor(const Actor& a) { drawActor(a, defs[a.kind]); }
+void Game::drawActor(const Actor& a) { if (a.keeper || a.unarmed) drawActor(a, townLook(a)); else drawActor(a, defs[a.kind]); }
 
 void Game::drawActor(const Actor& a, const ActorDef& d) {
     if (d.body >= 0) { drawCreature(a, d); return; }
@@ -1810,6 +1825,8 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     if (!sheet().pending.empty() && !sheetOpen && std::fmod(time, 1.2f) < 0.9f) r->hudText(bx, by - 24 * s, s * 1.2f, (sheet().pending.front().options[0].type == rpg::FX_LEARN_SPELL ? "A SPELL TO LEARN: PRESS P" : "A TALENT TO CHOOSE: PRESS P"), vec4(0.6f, 1, 0.6f, 1));
     drawSheet(fbW, fbH, s);
     drawPack(fbW, fbH, s);
+    drawService(fbW, fbH, s);
+    drawKeeperHint(fbW, fbH, s);
     snprintf(buf, sizeof(buf), "KILLS %d   ENEMIES LEFT %d", kills, (int)std::count_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.alive; }));
     r->hudText(fbW - Renderer::textWidth(buf, s) - 10 * s, fbH - 16 * s, s, buf, vec4(1, 1, 1, 0.9f));
 

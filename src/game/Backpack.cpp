@@ -217,10 +217,11 @@ void Game::updateGear(float dt) {
         if (const char* t = getenv("VX_TORCH")) { if (atoi(t) == 2) { c.pack.remove(rpg::IT_ROPE, 1); c.pack.remove(rpg::IT_SPIKES, 10); c.pack.add(rpg::IT_LANTERN, 1); c.pack.add(rpg::IT_OIL, 1); } pressLight(true); }
         c.pack.arrange(c.slotsMax());
         if (getenv("VX_PACK") || getenv("VX_PACK_SCRIPT")) setPack(true);
+        if (const char* e = getenv("VX_SERVICE")) serviceScript(e);
     }
     if (c.pack.cap != c.slotsMax()) c.pack.arrange(c.slotsMax());      // more Strength, more squares
     if (!sheetOpen && (keyPressed(GLFW_KEY_B) || keyPressed(GLFW_KEY_I))) setPack(!packOpen);
-    if (packOpen) { updatePack(); return; }
+    if (packOpen) { if (svc.keeper) updateService(); else updatePack(); return; }
     if (sheetOpen) return;
     if (keyPressed(GLFW_KEY_L) && player.alive) pressLight(false);
 

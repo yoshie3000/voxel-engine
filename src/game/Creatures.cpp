@@ -160,7 +160,7 @@ void Game::updateEncounters(float dt) {
                 if (spotRoom.size() != spots.size()) initSites();
                 st.creature = roomCreature((int)i, h, count);
             } else if (town) {                                           // townsfolk, and the watch at the gate
-                st.creature = rpg::creatureByName(es.tier >= 2 ? "GUARD" : "PEASANT");
+                st.creature = rpg::creatureByName(es.tier == 2 ? "GUARD" : "PEASANT");       // tier 3 and up: a keeper (Services.cpp)
                 count = es.tier >= 2 ? 1 : 1 + (int)(h & 1u);
             } else {
                 st.creature = rpg::pickEncounter(es.tier, es.site, es.flags, distance(es.pos, info->spawn), h, count);
@@ -180,6 +180,14 @@ void Game::updateEncounters(float dt) {
         const int kind = rpg::actorKind(st.creature);
         const ActorDef& d0 = defs[kind];
         int made = 0;
+        if (town && es.tier >= 3) {                                      // a keeper stands exactly where their work is
+            vec3 p = es.pos; float g;
+            if (groundHeight(*world, p + vec3(0, 0.6f, 0), 0.15f, 0.8f, 3.5f, g)) p.y = g;
+            Actor& fresh = spawnCreature(kind, p, (int)i);
+            fresh.keeper = std::min(es.tier - 2, (int)KP_COUNT - 1); fresh.unarmed = true;
+            fresh.yaw = fresh.wanderYaw = std::atan2(info->town.x - p.x, info->town.z - p.z);      // facing the square
+            made = 1; ++live;
+        } else
         for (int k = 0; k < st.count; ++k) {
             for (int tries = 0; tries < 6; ++tries) {
                 float ang = (k + tries * 0.37f) * 2.4f + (float)i, rad = k == 0 && tries == 0 ? 0.f : (0.5f + d0.radius * 2.f) * std::sqrt((float)(k + tries));
@@ -201,6 +209,7 @@ void Game::updateEncounters(float dt) {
                     if (bodyBlocked(*world, p, d0.radius, d0.height) || inWater(*world, p + vec3(0, 0.5f, 0))) continue;
                 }
                 Actor& fresh = spawnCreature(kind, p, (int)i);
+                if (town && es.tier == 1) fresh.unarmed = true;              // townsfolk go about without a weapon
                 if (es.flags & ES_ROOM) dressRoomActor(fresh, (int)i, k);
                 ++made; ++live;
                 break;
@@ -223,9 +232,10 @@ void Game::updateEncounters(float dt) {
 // ailments
 // ---------------------------------------------------------------------------
 // The hero resists with d20 + the ability's modifier against the difficulty. A difficulty of 0 cannot be resisted.
-bool Game::heroSaves(int ability, int dc) {
+bool Game::heroSaves(int ability, int dc, bool edge) {
     if (dc <= 0) return false;
     int d = dice.die(20);
+    if (edge) d = std::max(d, dice.die(20));                                          // a lesson learned: the better of two dice
     if (hero == HERO_KNIGHT && ability == rpg::STR) d = std::max(d, dice.die(20));      // a fighter's grit: the better of two dice to break free or stand fast
     bool ok = d + sheet().mod(ability) >= dc;
     if (!ok && magic.luck > 0) { --magic.luck; d = dice.die(20); ok = d + sheet().mod(ability) >= dc; }
