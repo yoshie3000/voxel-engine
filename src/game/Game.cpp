@@ -1633,6 +1633,7 @@ void Game::drawEntities() {
     // Some drivers only ready a mesh's buffers at its first draw, which is a hitch when a band of new creatures
     // walks into view. So every mesh is drawn once, collapsed to a point, a few per frame from the start.
     for (int n = 0; n < 12 && warmNext < r->meshCount(); ++n) r->warmMesh(warmNext++);
+    static const float swingTest = std::getenv("VX_SWING") ? (float)std::atof(std::getenv("VX_SWING")) : -1.f;
     if (choosing || opt.gallery) {
         // the four heroes side by side: on the selection screen, and in the model gallery
         vec3 f = yawDir(info->spawnYaw), rt = normalize(cross(f, UP));
@@ -1653,10 +1654,12 @@ void Game::drawEntities() {
                 if (k == HERO_PRIEST) a.block = smoothstep(1.3f, 1.5f, c) * (1.f - smoothstep(2.1f, 2.3f, c));
                 a.yaw += 0.25f * std::sin(chooseT * 0.9f);
             } else { a.walkPhase = 0.6f; a.moveAmount = opt.gallery ? 0.4f : 0.f; }
+            if (swingTest >= 0 && !choosing) { a.attackT = swingTest * heroDefs[k].attackTime; a.attackSide = 1; a.moveAmount = 0; }   // VX_SWING: freeze a swing for stills
             drawActor(a, heroDefs[k]);
         }
     }
-    if (!choosing) { drawActor(player); if (partyOn) drawParty(); drawGear(); drawCamp(); drawImages(); }
+    if (!choosing) { if (swingTest >= 0 && opt.gallery) { player.attackT = swingTest * heroDefs[hero].attackTime; player.attackSide = 1; }
+        drawActor(player); if (partyOn) drawParty(); drawGear(); drawCamp(); drawImages(); }
     { double t0 = glfwGetTime(); int nv = 0; std::vector<Actor*> vis; for (auto& e : enemies) if (!e.removed && !(variant & 1024) && inView(e)) vis.push_back(&e);
       static double acc = 0, worst = 0; static int fr = 0; double dtv = (glfwGetTime() - t0) * 1000; acc += dtv; worst = std::max(worst, dtv); (void)nv;
       if (++fr % 120 == 0 && getenv("VX_UPLOADS")) { printf("[inview] %.3f ms avg, %.3f worst, %zu visible\n", acc / 120, worst, vis.size()); acc = worst = 0; }
