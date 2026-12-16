@@ -823,6 +823,7 @@ int Renderer::addSkinned(const SkinnedData& d) {
     glBindVertexArray(0);
     k.count = (GLsizei)d.indices.size();
     for (int i = 0; i < SJ_COUNT; ++i) k.joint[i] = d.joint[i];
+    k.palm[0] = d.palm[0]; k.palm[1] = d.palm[1];
     auto tex = [](const std::vector<uint8_t>& px, int w, int h, bool colour) -> GLuint {
         if (px.empty()) return 0;
         GLuint t; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t);

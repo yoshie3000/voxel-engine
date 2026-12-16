@@ -54,7 +54,7 @@ struct ActorDef {
     bool shield = false, swims = false, built = false;
     // Drawn as one skinned, textured mesh instead of voxel parts (render/SkinnedModel.h): its id, its height in
     // meters and how far its arms hang out from the body (radians).
-    int skin = -1; float skinScale = 1.f, skinHang = 0.2f;
+    int skin = -1; float skinScale = 1.f, skinHang = 0.2f, skinGrip = 0.018f;
 };
 
 // Meshes of one creature, made off the main thread and handed to the renderer afterwards.

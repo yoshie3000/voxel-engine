@@ -1511,7 +1511,8 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
             const mat4 fore = up * T(vec3(C * vec4(J[fa] - J[ua], 0))) * rotX(-elbow[sd]);
             G[ua] = up * C * T(-J[ua]);
             G[fa] = fore * C * T(-J[fa]);
-            handM[sd] = base * fore * T(vec3(C * vec4((J[fa] - J[ua]) * 0.95f, 0))) * scale(mat4(1), vec3(1.f / S));
+            // what the hand holds lies in the palm: at the middle of the hand, moved its half thickness toward the body
+            handM[sd] = base * fore * T(vec3(C * vec4(r->skinPalms(d.skin)[sd] - J[fa], 0)) + vec3(-sg * d.skinGrip, 0, 0)) * scale(mat4(1), vec3(1.f / S));
             G[th] = T(J[th]) * fwd(swing + 0.3f * knee) * T(-J[th]);
             G[sh] = G[th] * T(J[sh]) * rotX(knee) * T(-J[sh]);
         }
