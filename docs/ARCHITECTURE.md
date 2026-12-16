@@ -91,6 +91,42 @@ with rejection sampling against what is already there:
 If a step fails the whole plan is retried with the next sub-seed (5 tries on average, never more than 40 in the
 first 1000 seeds). `--map file.bmp` draws the plan with the real height function in about a second.
 
+**1b. The lie of the land** (`Plan::buildLand`, `src/world/Landform.cpp`; the island only, about 5 s). Once the
+sites, the water, the ranges and the passes are placed, and before the roads are laid, the height of the ground is
+worked out on a 4 m grid for the whole island (590 x 590 points). The ground itself (`terrainHeight`) reads that
+grid with a Catmull-Rom patch and adds only fine detail, the sites and the beds of the brooks.
+
+1. *The raw land.* Level ground wherever the hill mask says so (sites, water, shore, swamps). Elsewhere slow noise
+   chooses between plains and hill country, the land swells toward every range over some 300 m (the apron), and
+   the ranges stand on that, with a hollow profile: long gentle flanks, steepening to the crest. All noise is read
+   through a warped domain (I. Quilez, "Domain warping") and the crests are ridged multifractal noise
+   (F. K. Musgrave).
+2. *Drainage.* Every cell must drain to an outlet: the sea, a lake, a river or a swamp. The cells are reached from
+   the outlets upward, lowest first, with a priority queue; a hollow is filled to its brim on the way, so no water
+   is ever trapped (Priority-Flood: Barnes, Lehman and Mulla 2014). Each cell drains to its steepest lower
+   neighbour, the diagonals weighed by chance (rho8: Fairfield and Leymarie 1991) so that valleys do not follow the
+   lines of the grid. Summing from the top down gives the land that drains through every cell.
+3. *Wear by water.* The stream-power law says the ground falls at a rate K * A^m * S (A = drained area, S =
+   slope; m = 0.5 here). It is solved implicitly, cell by cell in drainage order from the outlets up, which is
+   stable for any step (Braun and Willett 2013, the method of FastScape; used for game terrain by Cordonnier et
+   al. 2016). 48 rounds, the drainage found anew in each. The hard rock of the high crests wears at a third of
+   the rate, and a slope that drains less than 480 m2 is not cut at all.
+4. *Scree and creep.* After each round, any slope steeper than loose ground can lie at (about 37 degrees, bare
+   rock 55) sheds the excess to the cell below (thermal erosion: Musgrave, Kolb and Mace 1989), and a little
+   diffusion rounds the hill tops.
+5. *Sites.* No water runs over a site and its ground is not worn; the wear fades in over 40 m around it.
+6. *Brooks.* Cells that drain more than 26000 m2 (rain counts up to 2.5 times on the heights) carry a brook. Each
+   is followed from its spring to its outlet, the level of its water only ever falling, and kept as a line
+   (`Plan::brooks`). The ground cuts a bed under that level and the columns there hold water up to it
+   (`Column::wtop`); every other water in the world stays at the one level `kWaterLevel`. No brook is drawn above
+   the wall of crags, where its bed would be a way through the wall.
+
+`Landform.cpp` is compiled with `-ffp-contract=off` and uses no library function but `sqrt`, so that a seed wears
+into the same land on the Mac and on Linux. `VX_PLAN_DEBUG=1` prints the highest point and the steepest brooks;
+`VX_MAP_RELIEF=1 --map` draws the heights; `VX_PROBE="x,z,r"` prints the ground height at a point and the brooks
+within r meters; `VX_LAND_ROUNDS=n` and `VX_BROOK_AREA=m2` change the wear and how readily brooks form (they change
+the land, so use them with a cache of their own).
+
 **2. The voxels** (`worldgen::generate`). The height function, the water channels, the ground cover, the trees
 and the clutter all read the plan. The castle, the abbey and the dungeon are lists of primitives built relative
 to their anchor (`Plan::castle`, `Plan::abbey`), which stand on whole meters so masonry, doors and stairs fall

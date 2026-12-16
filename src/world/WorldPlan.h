@@ -41,7 +41,8 @@ struct Range { std::vector<glm::vec2> ridge; float width = 60.f, height = 28.f; 
 struct Pass { glm::vec2 a, c, b; int range = 0; };
 // A stretch of country of one kind (a swamp, a deep forest): roughly a disc, its edge drawn ragged by noise.
 struct Patch { glm::vec2 c; float r = 100.f; };
-constexpr float kCragAt = 0.3f;        // how far up the flank of a range (0 foot, 1 crest) the wall of crags stands
+constexpr float kCragAt = 0.7f;        // how far up the flank of a range (0 foot, 1 crest) the wall of crags stands: below it lie slopes anyone can climb
+constexpr float kWaterLevel = 11.25f;  // the level of the sea, the lakes and the rivers (meters, generator height)
 constexpr float kPassHalf = 64.f;      // a pass is a valley this wide to either side of its line (meters); its floor is far narrower
 constexpr float kPassOpen = 0.8f;      // where passAmount is above this the crags are broken: the floor of the pass, some 25 m to either side
 
@@ -117,6 +118,21 @@ struct Plan {
     std::vector<float> swampGrid, deepGrid; int pgx = 0, pgz = 0;   // the two fields above on a 4 m grid (built with the range grid)
     std::vector<float> hillMask; int hmx = 0, hmz = 0;      // 8 m cells: 0 where the ground must stay level (sites, water, shore), 1 in open country
     std::vector<CaveCover> covers;
+
+    // ---- the lie of the land (Landform.cpp; only the island has it) ----
+    // The height of the ground on a 4 m grid: plains, hill country, foothills and ranges laid out from warped noise
+    // and then worn by running water (stream-power erosion over a priority-flood drainage) and by scree (thermal
+    // erosion). The ground itself adds only fine detail and the sites on top. Empty = the old land without it.
+    std::vector<float> landH; int lgx = 0, lgz = 0;
+    // A brook: one stretch of a stream that the erosion left behind, with the level of its water (meters) and its
+    // half width at both ends. They run downhill from the heights to a lake, a river, a swamp or the sea.
+    struct Brook { glm::vec2 a, b; float ya, yb, wa, wb; };
+    std::vector<Brook> brooks;
+    std::vector<std::vector<uint32_t>> brookCells; int bkx = 0, bkz = 0;      // 8 m cells: the brooks within reach
+    void buildLand();                                      // needs the sites, the water, the ranges and the hill mask
+    float landAt(float x, float z) const;                  // height of the worn land (meters); only when landH is set
+    // The nearest brook within 6 m: distance to its middle line, level of its water, half width, direction of flow.
+    bool brookAt(float x, float z, float& d, float& waterY, float& halfWidth, glm::vec2* flow = nullptr) const;
 
     // Cave coordinates are authored relative to the hill centre with the mouth toward -z; this maps them into the world.
     glm::vec2 caveToWorld(glm::vec2 local) const;

@@ -304,6 +304,7 @@ float Plan::forest(float x, float z) const {
     if (city) f -= 0.9f * bump(length(p - (gate - cityU() * 10.f)) / 26.f);
     if (hasTown) f -= 1.2f * bump(townBox(x, z) / 16.f);          // fields, not woods, under the town walls
     if (!deepwoods.empty()) f += 2.5f * smoothstep(-6.f, 30.f, deepIn(x, z));       // the deep forests are woodland through and through
+    if (!landH.empty() && !rangeAmt.empty()) f += 0.45f * smoothstep(0.04f, 0.25f, rangeAmount(x, z));      // woods like to climb the feet of the ranges
     if (!swamps.empty()) f -= 4.f * smoothstep(-14.f, 6.f, swampIn(x, z));          // and no wood stands in a swamp
     return f;
 }
@@ -367,7 +368,7 @@ void Plan::buildHillMask() {
     for (int z = 0; z < hmz; ++z) for (int x = 0; x < hmx; ++x) {
         float mx = (x + 0.5f) * 8.f, mz = (z + 0.5f) * 8.f;
         vec2 q(mx, mz);
-        float m = smoothstep(26.f, 110.f, coast(mx, mz));
+        float m = smoothstep(26.f, island > 0 ? 170.f : 110.f, coast(mx, mz));
         if (m > 0) {
             float r2 = RR * RR;
             int cx = clamp((int)(mx / bin), 0, bx - 1), cz = clamp((int)(mz / bin), 0, bz - 1);
@@ -384,7 +385,6 @@ void Plan::buildHillMask() {
             m *= smoothstep(mountainR + 6.f, mountainR + 70.f, length(q - mountain));
             m *= smoothstep(8.f, 60.f, rect(worldToCity(q), vec2(-40.f, -46.f), vec2(124.f, 46.f)));
         }
-        if (m > 0 && !ranges.empty()) m *= smoothstep(4.f, 70.f, rangeDist(q));
         if (m > 0 && !swamps.empty()) m *= smoothstep(6.f, 70.f, -swampIn(mx, mz));      // a swamp lies in a broad hollow
         hillMask[(size_t)z * hmx + x] = m;
     }
@@ -999,7 +999,7 @@ struct Planner {
     int gx = 0, gz = 0;
     std::vector<float> cost;
     std::vector<uint8_t> onPath;
-    float baseHeight(float x, float z) const { return p.relief * fbm2(x * 0.03f, z * 0.03f, 4) + 0.45f * fbm2(x * 0.12f, z * 0.12f, 3) + p.rolling(x, z); }
+    float baseHeight(float x, float z) const { if (!p.landH.empty()) return p.landAt(x, z); return p.relief * fbm2(x * 0.03f, z * 0.03f, 4) + 0.45f * fbm2(x * 0.12f, z * 0.12f, 3) + p.rolling(x, z); }
     void buildCost() {
         gx = (int)std::ceil(p.sizeX / kCell); gz = (int)std::ceil(p.sizeZ / kCell);
         cost.assign((size_t)gx * gz, 1.f);
@@ -1296,6 +1296,7 @@ struct Planner {
         p.buildRangeGrid();
         if (!landConnected()) return fail("way into every part of the land");
         p.buildHillMask();
+        p.buildLand();
         if (!placeRoads()) return fail("roads");
         // the jetty goes on the shore that the river does not use
         float west = std::min(polyDist(p.riverMid, p.lake + vec2(-14.f * p.lakeScale, -2.f)), polyDist(p.riverOut, p.lake + vec2(-14.f * p.lakeScale, -2.f)));

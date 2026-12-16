@@ -49,6 +49,10 @@ add_custom_target(copy_shaders ALL
 add_dependencies(copy_shaders voxelgame)
 
 # The character rules have no dependencies, so their checks build and run without a window.
+# The land is worn by a long chain of small sums: no fused multiply-add there, so that every machine wears the same land.
+if(NOT MSVC)
+  set_source_files_properties(src/world/Landform.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 add_executable(voxel_stats_test tests/stats_test.cpp src/game/Stats.cpp src/game/Bestiary.cpp src/game/Travel.cpp src/game/Gear.cpp src/world/SitePlan.cpp)
 target_include_directories(voxel_stats_test PRIVATE src)
 target_link_libraries(voxel_stats_test PRIVATE glm::glm)
