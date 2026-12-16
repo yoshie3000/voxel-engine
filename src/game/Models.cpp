@@ -1542,7 +1542,7 @@ void buildActorModels(Renderer& r, ActorDef* defs, ActorDef heroes[HERO_COUNT], 
         struct { const char* file; ActorDef* d; float tall, hang; } list[] = {
             { "knight.glb", &heroes[HERO_KNIGHT], 2.0f, 0.2f }, { "wizard.glb", &heroes[HERO_WIZARD], 2.15f, 0.2f },
             { "thief.glb", &heroes[HERO_THIEF], 1.74f, 0.16f }, { "priest.glb", &heroes[HERO_PRIEST], 1.9f, 0.22f },
-            { "goblin.glb", &defs[AK_GOBLIN], 1.43f, 0.28f }, { "troll.glb", &defs[AK_TROLL], 2.75f, 0.3f } };
+            { "goblin.glb", &defs[AK_GOBLIN], 1.43f, 0.28f }, { "skeleton.glb", &defs[AK_SKELETON], 1.9f, 0.2f }, { "troll.glb", &defs[AK_TROLL], 2.75f, 0.3f } };
         defs[AK_TROLL].skinPalmBack = true; defs[AK_TROLL].skinGrip = 0.03f;
         if (const char* g = std::getenv("VX_GRIP")) { float v = (float)std::atof(g); for (auto& e : list) e.d->skinGrip = v; }
         for (auto& e : list) {

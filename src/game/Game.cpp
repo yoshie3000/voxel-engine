@@ -105,6 +105,7 @@ void Game::spawnAll() {
             if (groundHeight(*world, a.pos + vec3(0, 2, 0), 0.2f, 1.f, 6.f, g)) a.pos.y = g;
             if (defs[k].flying || defs[k].swims) a.pos.y += 1.0f;
             a.visualY = a.pos.y; a.home = a.pos; a.walkPhase = 0.6f; a.moveAmount = 0.4f;
+            if (only) printf("[gallery] %s stands at (%.1f %.1f %.1f)\n", c.name, a.pos.x, a.pos.y, a.pos.z);
             enemies.push_back(a);
         }
         return;

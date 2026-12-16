@@ -513,8 +513,11 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
         if (d.shield && !bowDrawn) { armL = 0.75f; spreadL = -0.3f; }
         if (a.hurtT > 0) lean -= a.hurtT * 1.2f;
         mat4 torso = body * T(0, d.legLen, 0) * rotX(lean) * rotY(twist);
-        draw(d.torso, torso);
-        draw(d.head, torso * T(0, d.neckY - d.legLen, 0) * rotX(-lean * 0.5f + 0.04f * idle));
+        const bool skinned = d.skin >= 0 && !r->painted;
+        if (!skinned) {
+            draw(d.torso, torso);
+            draw(d.head, torso * T(0, d.neckY - d.legLen, 0) * rotX(-lean * 0.5f + 0.04f * idle));
+        }
         mat4 aR = torso * T(-d.shoulderX, d.shoulderY - d.legLen, 0) * fwd(armR) * rotZ(spreadR);
         mat4 aL = torso * T(d.shoulderX, d.shoulderY - d.legLen, 0) * fwd(armL) * rotZ(spreadL);
         const float cw = std::cos(ph);
