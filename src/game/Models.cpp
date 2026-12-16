@@ -1550,6 +1550,31 @@ void buildActorModels(Renderer& r, ActorDef* defs, ActorDef heroes[HERO_COUNT], 
             e.d->skin = r.addSkinned(sd); e.d->skinScale = e.tall; e.d->skinHang = e.hang;
             printf("[characters] %s: %zu triangles, texture %dx%d\n", e.file, sd.indices.size() / 3, sd.texW, sd.texH);
         }
+        // What they hold: each weapon is a model of its own, set into the frame of the voxel weapon it stands for (same
+        // length, same place for the grip), so it goes into any hand that the voxel one went into.
+        struct Held { const char* file; float tall, grip; float yaw; int side; std::vector<int> meshes; } held[] = {
+            // file, length in voxels, height of the grip in voxels, turn about the upright axis, where the grip lies across (0 middle, 1 at the model's +x edge, 2 at its back)
+            { "sword.glb", 62, 6, 0, 0, { heroes[HERO_KNIGHT].weapon } },
+            { "bow.glb", 60, 30, -1.5708f, 1, { heroes[HERO_KNIGHT].offhand, heroes[HERO_THIEF].offhand, defs[AK_SKELETON].offhand } },
+            { "staff.glb", 84, 30, 0, 0, { heroes[HERO_WIZARD].weapon } },
+            { "dagger.glb", 27, 4, 0, 0, { heroes[HERO_THIEF].weapon } },
+            { "hammer.glb", 58, 7, 1.5708f, 0, { heroes[HERO_PRIEST].weapon } },
+            { "shield.glb", 34, 18, 0, 2, { heroes[HERO_PRIEST].offItem } },
+            { "goblin_blade.glb", 36, 4, 0, 0, { defs[AK_GOBLIN].weapon } },
+            { "club.glb", 84, 8, 0, 0, { defs[AK_TROLL].weapon } } };
+        for (auto& h : held) {
+            { FILE* f = fopen((g_assetDir + "/characters/weapons/" + h.file).c_str(), "rb"); if (!f) continue; fclose(f); }
+            SkinnedData sd;
+            if (!loadSkinned(g_assetDir + "/characters/weapons/" + h.file, sd) || !sd.rigid) { fprintf(stderr, "[characters] could not load %s\n", h.file); continue; }
+            const int skin = r.addSkinned(sd);
+            const vec3 ext = sd.hi - sd.lo;
+            vec3 at((sd.lo.x + sd.hi.x) * 0.5f, sd.lo.y + ext.y * h.grip / h.tall, (sd.lo.z + sd.hi.z) * 0.5f);
+            if (h.side == 1) at.x = sd.hi.x - ext.x * 0.06f;
+            if (h.side == 2) at.z = sd.lo.z + ext.z * 0.15f;
+            const mat4 fit = glm::rotate(mat4(1), h.yaw, vec3(0, 1, 0)) * glm::scale(mat4(1), vec3(h.tall * VOXEL_SIZE / ext.y)) * glm::translate(mat4(1), -at);
+            for (int m : h.meshes) r.setMeshModel(m, skin, fit);
+            printf("[characters] %s: %zu triangles\n", h.file, sd.indices.size() / 3);
+        }
         defs[AK_PLAYER].skin = heroes[HERO_KNIGHT].skin; defs[AK_PLAYER].skinScale = heroes[HERO_KNIGHT].skinScale; defs[AK_PLAYER].skinHang = heroes[HERO_KNIGHT].skinHang;
     }
 }

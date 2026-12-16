@@ -784,6 +784,7 @@ void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
         statTris += meshes[mesh].count / 3; frameTris += meshes[mesh].count / 3;
         return;
     }
+    if (!painted && mesh >= 0 && mesh < (int)heldModels.size() && heldModels[mesh].skin >= 0) { drawRigid(heldModels[mesh].skin, model * heldModels[mesh].fit, tint); return; }
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
     if (cur.variant & 2048) { drawMeshDepth(mesh, model); return; }   // cost experiment: geometry only, nothing shaded
     const mat4 before = taaActive ? prevModelFor(mesh, model) : model;
@@ -866,6 +867,19 @@ void Renderer::drawSkinned(int skin, const mat4* bones, vec4 tint) {
     glEnable(GL_CULL_FACE);
     statTris += k.count / 3; frameTris += k.count / 3;
     glUseProgram(progEntity);
+}
+
+void Renderer::setMeshModel(int mesh, int skin, const mat4& fit) {
+    if (mesh < 0) return;
+    if ((size_t)mesh >= heldModels.size()) heldModels.resize(mesh + 1);
+    heldModels[mesh].skin = skin; heldModels[mesh].fit = fit;
+    if (mesh < (int)meshes.size() && meshes[mesh].lod >= 0) setMeshModel(meshes[mesh].lod, skin, fit);
+}
+
+void Renderer::drawRigid(int skin, const mat4& model, vec4 tint) {
+    mat4 bones[SJ_COUNT];
+    for (auto& b : bones) b = model;
+    drawSkinned(skin, bones, tint);
 }
 
 void Renderer::warmMesh(int mesh) {

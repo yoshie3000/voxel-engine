@@ -56,9 +56,11 @@ bool loadSkinned(const std::string& path, SkinnedData& out) {
     bool ok = false;
     do {
         if (cgltf_load_buffers(&opt, g, path.c_str()) != cgltf_result_success) break;
-        if (g->meshes_count < 1 || g->meshes[0].primitives_count < 1 || g->skins_count < 1) break;
+        if (g->meshes_count < 1 || g->meshes[0].primitives_count < 1) break;
         const cgltf_primitive& pr = g->meshes[0].primitives[0];
-        const cgltf_skin& sk = g->skins[0];
+        out.rigid = g->skins_count < 1;
+        static const cgltf_skin none = {};
+        const cgltf_skin& sk = out.rigid ? none : g->skins[0];
         const cgltf_accessor *aP = nullptr, *aN = nullptr, *aT = nullptr, *aJ = nullptr, *aW = nullptr;
         for (size_t i = 0; i < pr.attributes_count; ++i) {
             const cgltf_attribute& a = pr.attributes[i];
@@ -68,7 +70,8 @@ bool loadSkinned(const std::string& path, SkinnedData& out) {
             else if (a.type == cgltf_attribute_type_joints && a.index == 0) aJ = a.data;
             else if (a.type == cgltf_attribute_type_weights && a.index == 0) aW = a.data;
         }
-        if (!aP || !aN || !aT || !aJ || !aW || !pr.indices || !sk.inverse_bind_matrices) break;
+        if (!aP || !aN || !aT || !pr.indices) break;
+        if (!out.rigid && (!aJ || !aW || !sk.inverse_bind_matrices)) break;
         // the file's joints, by name, to ours
         std::vector<int> map(sk.joints_count, 0);
         bool found[SJ_COUNT] = {};
@@ -83,7 +86,9 @@ bool loadSkinned(const std::string& path, SkinnedData& out) {
         }
         bool all = true;
         for (bool f : found) all = all && f;
-        if (!all) break;
+        if (!all && !out.rigid) break;
+        if (out.rigid) for (auto& j : out.joint) j = glm::vec3(0);
+        out.lo = glm::vec3(1e9f); out.hi = glm::vec3(-1e9f);
         out.verts.resize(aP->count);
         for (size_t i = 0; i < aP->count; ++i) {
             SkinVertex& v = out.verts[i];
@@ -92,8 +97,8 @@ bool loadSkinned(const std::string& path, SkinnedData& out) {
             cgltf_accessor_read_float(aP, i, v.pos, 3);
             cgltf_accessor_read_float(aN, i, v.normal, 3);
             cgltf_accessor_read_float(aT, i, v.uv, 2);
-            cgltf_accessor_read_uint(aJ, i, j, 4);
-            cgltf_accessor_read_float(aW, i, w, 4);
+            if (!out.rigid) { cgltf_accessor_read_uint(aJ, i, j, 4); cgltf_accessor_read_float(aW, i, w, 4); }
+            out.lo = glm::min(out.lo, glm::vec3(v.pos[0], v.pos[1], v.pos[2])); out.hi = glm::max(out.hi, glm::vec3(v.pos[0], v.pos[1], v.pos[2]));
             float sum = w[0] + w[1] + w[2] + w[3];
             if (sum < 1e-5f) { w[0] = 1; sum = 1; }
             int left = 255;

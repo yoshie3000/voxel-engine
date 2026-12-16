@@ -122,6 +122,10 @@ public:
     int addSkinned(const struct SkinnedData& d);
     const glm::vec3* skinJoints(int skin) const { return skins[skin].joint; }
     void drawSkinned(int skin, const glm::mat4* bones, glm::vec4 tint = glm::vec4(0));
+    // A thing held or carried (a weapon, a shield) as its own textured model: from now on `mesh` is drawn as the rigid
+    // model `skin`, set into the voxel mesh's frame by `fit`, wherever and by whomever that mesh is drawn.
+    void setMeshModel(int mesh, int skin, const glm::mat4& fit);
+    void drawRigid(int skin, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
     void drawMeshDepth(int mesh, const glm::mat4& model);   // depth only; follow with drawMesh
     void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
     // The next drawMesh bends its mesh forward by `angle` at `jointY` meters (negative: below the pivot), like a knee
@@ -176,6 +180,8 @@ private:
     std::vector<Mesh> meshes;
     struct Skin { GLuint vao = 0, vbo = 0, ibo = 0, tex = 0, mr = 0; GLsizei count = 0; glm::vec3 joint[15]; };
     std::vector<Skin> skins;
+    struct Held { int skin = -1; glm::mat4 fit; };
+    std::vector<Held> heldModels;            // by mesh id
     std::vector<std::vector<glm::mat4>> skinPrev, skinCur;   // bones of each drawing of each skin, last frame and this
     GLuint progSkinned = 0;
     std::vector<int> freeMeshes;
