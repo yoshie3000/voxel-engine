@@ -186,6 +186,7 @@ void Game::updateEncounters(float dt) {
             Actor& fresh = spawnCreature(kind, p, (int)i);
             fresh.keeper = std::min(es.tier - 2, (int)KP_COUNT - 1); fresh.unarmed = true;
             fresh.yaw = fresh.wanderYaw = std::atan2(info->town.x - p.x, info->town.z - p.z);      // facing the square
+            if (getenv("VX_TOWN")) printf("[town] keeper %d stands at %.1f %.1f %.1f (town %.1f %.1f)\n", fresh.keeper, p.x, p.y, p.z, info->town.x, info->town.z);
             made = 1; ++live;
         } else
         for (int k = 0; k < st.count; ++k) {
