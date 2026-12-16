@@ -1239,6 +1239,14 @@ void buildCreatureWeapons(Renderer& r) {
         VoxelModel::buildRes = 1; r.setLod(b, a);
         gWeapon[w] = b;
     }
+    // smooth textured models in place of the voxel items, each set into the frame of the item it stands for
+    struct { int w; const char* file; float tall, grip, yaw; int side; } held[] = {
+        { W_CLUB, "club.glb", 34, 5, 0, 0 }, { W_SWORD, "sword.glb", 58, 5, 0, 0 }, { W_SCIMITAR, "scimitar.glb", 54, 5, 0, 0 },
+        { W_DAGGER, "dagger.glb", 32, 5, 0, 0 }, { W_AXE, "axe.glb", 38, 6, 0, 0 }, { W_GREATAXE, "greataxe.glb", 56, 14, 0, 0 },
+        { W_SPEAR, "spear.glb", 78, 26, 0, 0 }, { W_TRIDENT, "trident.glb", 78, 26, 0, 0 }, { W_MACE, "mace.glb", 36, 5, 0, 0 },
+        { W_PICK, "pick.glb", 36, 5, 0, 0 }, { W_STAFF, "staff.glb", 76, 28, 0, 0 }, { W_HAMMER, "hammer.glb", 42, 6, 1.5708f, 0 },
+        { W_BOW, "bow.glb", 54, 27, -1.5708f, 1 }, { W_SHIELD, "steel_shield.glb", 23, 11.5f, 0, 2 }, { W_SHIELD_WOOD, "round_shield.glb", 23, 11.5f, 0, 2 } };
+    for (auto& h : held) setHeldModel(r, h.file, h.tall, h.grip, h.yaw, h.side, { gWeapon[h.w] });
 }
 
 // Builds the model of one bestiary creature: meshes into the sink, measures into the definition. The mesh

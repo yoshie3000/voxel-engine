@@ -1,4 +1,5 @@
 // Voxel engine demo: forest with a cave system, over-the-shoulder action RPG prototype.
+#include "render/SkinnedModel.h"
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -180,22 +181,26 @@ int main(int argc, char** argv) {
     }
     renderer.uploadLightVolume(lightVol);
 
+    // The painted renderer comes first: the game's models are meshed smooth for it as they are made.
+    PaintedWorld paintedWorld;
+    if (opt.painted) {
+        if (!paintedWorld.init(findShaderDir(argv[0]))) { fprintf(stderr, "Painted renderer init failed\n"); return 1; }
+        paintedWorld.nearRadius = opt.paintNear; paintedWorld.farRadius = opt.paintFar;
+        renderer.painted = &paintedWorld;
+        g_smoothMesher = paintedModelMesh;
+        VoxelModel::organic = true; VoxelModel::sculpted = true;
+    }
     Game game;
     // With the temporal pass three quarters of the rays build the full picture (measured on the M4: 110 fps average and
     // 66 fps 1% low against 96 and 50 for one ray per pixel without it). Without it every pixel gets its ray.
     game.renderScale = opt.scale > 0 ? opt.scale : (opt.taa && !opt.painted ? 0.75f : 1.f);
     game.gfx.w = opt.renderW; game.gfx.h = opt.renderH; game.gfx.fullscreen = opt.fullscreen; game.gfx.taa = opt.taa; game.gfx.torchShadows = opt.lightShadows > 0;
     game.gfx.bounce = opt.bounce; game.gfx.figures = opt.figureShading; game.gfx.limbs = opt.bendLimbs; game.gfx.shine = opt.shine; game.gfx.reflections = opt.reflections; game.gfx.shapes = opt.shapes; game.gfx.softSun = opt.softSun; game.gfx.glow = opt.bloom > 0; game.gfx.shafts = opt.shafts > 0;
+    g_assetDir = findAssetDir(argv[0]);
+    VoxelModel::meshFigures = opt.meshFigures && !opt.painted;
     if (opt.fineFigures && !opt.painted) { VoxelModel::sculpted = true; VoxelModel::organic = true; }       // must be set before the models are built
     game.init(window, &world, &info, &lightVol, &renderer, opt, &stream, &lightStore);
-
-    PaintedWorld paintedWorld;
-    if (opt.painted) {
-        if (!paintedWorld.init(findShaderDir(argv[0]))) { fprintf(stderr, "Painted renderer init failed\n"); return 1; }
-        paintedWorld.nearRadius = opt.paintNear; paintedWorld.farRadius = opt.paintFar;
-        paintedWorld.build(world, start);
-        renderer.painted = &paintedWorld;
-    }
+    if (opt.painted) paintedWorld.build(world, start);
 
     Benchmark bench;
     if (opt.benchmark) bench.start(opt.benchSeconds, info);

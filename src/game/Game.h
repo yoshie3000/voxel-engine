@@ -3,6 +3,7 @@
 // melee/ranged combat, projectiles, particles and HUD.
 #include <deque>
 #include <future>
+#include <memory>
 #include <string>
 #include <vector>
 #include <glm/glm.hpp>
@@ -32,6 +33,7 @@ struct GraphicsSettings {
 
 // Kinds from AK_COUNT up are the creatures of the bestiary (rpg::actorKind in Bestiary.h).
 enum ActorKind : int { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_BAT, AK_COUNT };
+struct SkinPose { float lean = 0, twist = 0, headPitch = 0, legSwing = 0, arm[2] = { 0, 0 }, spread[2] = { 0, 0 }, elbow[2] = { 0, 0 }, knee[2] = { 0, 0 }; bool holds[2] = { false, false }, hideHead = false; };   // index 0 left, 1 right
 enum Hero { HERO_KNIGHT = 0, HERO_WIZARD, HERO_THIEF, HERO_PRIEST, HERO_COUNT };
 
 struct ActorDef {
@@ -52,6 +54,10 @@ struct ActorDef {
     float m[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     float stride = 3.6f;                   // walk cycle speed per meter walked
     bool shield = false, swims = false, built = false;
+    // Drawn as one skinned, textured mesh instead of voxel parts (render/SkinnedModel.h): its id, its height in
+    // meters and how far its arms hang out from the body (radians).
+    std::string skinFile; float skinUsedT = -1e9f; bool skinLoading = false, skinFailed = false;   // a model read when needed, see Game::streamSkins
+    int skin = -1; float skinScale = 1.f, skinHang = 0.2f, skinGrip = 0.018f, skinCurl = 1.35f; bool skinPalmBack = false;
 };
 
 // Meshes of one creature, made off the main thread and handed to the renderer afterwards.
@@ -231,6 +237,9 @@ private:
     int arrowMesh = -1, fireballMesh = -1, boltMesh = -1;
     // The bestiary (Creatures.cpp): models, drawing, tricks, and who is met where.
     void initCreatures();
+    void streamSkins();
+    struct SkinLoad { int kind; std::future<std::shared_ptr<SkinnedData>> done; };
+    std::vector<SkinLoad> skinLoads;
     void drawCreature(const Actor& a, const ActorDef& d);
     bool creatureThinks(Actor& a, float dt, bool los, float flat, glm::vec3 to, glm::vec3& wish, float& speed);   // true: it has acted this step
     void creatureTouch(Actor& a, float hpBefore);          // what its blow does beyond the wound
@@ -390,6 +399,7 @@ private:
     float darkRoundT = 0, lightWarned = 0;
     struct Campfire { glm::vec3 pos{0}; float left = 0; } campfire;     // hours of the game's clock it still burns
     int torchMesh = -1, lanternMesh = -1;
+    glm::vec3 lightHand = glm::vec3(0); bool lightHandOn = false;   // where a mesh figure's hand holds the light this frame
     void initGear();
     void updateGear(float dt);
     void updatePack();
@@ -399,6 +409,7 @@ private:
     void pressLight(bool quiet);
     bool litAt(glm::vec3 p) const;           // is there light to see by at a place
     void heroLights(FrameParams& p, float daySky);
+    void poseSkin(const ActorDef& d, const glm::mat4& body, const SkinPose& p, const glm::vec4& tint, glm::mat4 handM[2], glm::mat4 foreM[2], float foreLen[2]);
     glm::vec3 handPos() const;
     bool takeArrows(int n);
     bool takeOil();
@@ -454,5 +465,6 @@ void buildActorModels(Renderer& r, ActorDef* defs, ActorDef heroes[HERO_COUNT], 
 // CreatureModels.cpp: the shared weapons are made first, on the main thread; after that any thread may
 // build a creature's meshes into a sink, and the main thread hands them to the renderer.
 void buildCreatureWeapons(Renderer& r);
+bool setHeldModel(Renderer& r, const char* file, float tall, float grip, float yaw, int side, const std::vector<int>& meshes);
 void buildCreatureModel(int creatureId, ActorDef& d, MeshSink& sink);
 void uploadCreatureModel(Renderer& r, ActorDef& d, MeshSink& sink);

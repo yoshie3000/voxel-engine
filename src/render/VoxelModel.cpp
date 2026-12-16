@@ -6,6 +6,7 @@ using namespace glm;
 thread_local int VoxelModel::buildRes = 1;
 bool VoxelModel::organic = false;
 bool VoxelModel::sculpted = false;
+bool VoxelModel::meshFigures = false;
 void (*g_smoothMesher)(const VoxelModel&, MeshData&) = nullptr;
 
 void VoxelModel::emitFaces(MeshData& md, int x, int y, int z, uint8_t m) const {

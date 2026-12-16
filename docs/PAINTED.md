@@ -123,3 +123,18 @@ march. About 5,000 more triangles for motes. Not yet measured on the Mac mini.
 **With the character work (PR 10):** its `figure()` shading in `painted.frag` still takes sky ambient and sun
 without asking the light volume, so heroes and creatures will look lit by the sky underground until it calls
 `lightVolume()` / `sunGate()` from `painted_common.glsl` the way the land does.
+
+## Heroes and creatures (2026-12-10)
+
+In the painted renderer every model is drawn as a smooth figure (`paintedModelMesh` in `Painted.cpp`, hooked in
+through `g_smoothMesher` in `VoxelModel::mesh()`): exposed voxel faces share corner vertices, which are relaxed
+by an amount that depends on the local thickness. `VoxelModel::organic` makes `box()` fill rounded forms, so the
+box-built bestiary comes out as limbs and cushions. The heroes, the goblin and the troll are sculpted by hand
+from tapered limbs and ellipsoids at 0.625 cm (`*Sculpt` functions in `Models.cpp`, `VoxelModel::limb`,
+`paintAt`), with the old rig numbers and materials. The land shader has four figure kinds (metal, skin, cloth,
+other), each lit its own way; strokes are laid in object space. Figures cast shadows through a 2048 map around
+the camera, redrawn every frame from where they stood in the previous one.
+
+Mac mini M4, fullscreen, `--paint-bench 40` at `--spawn 90,222,180` (commit d20a036): turning 99 fps average,
+81 low; flying 80.5 average, 58.9 low; GPU 10.0 ms. With the whole gallery on screen: 81 / 56 turning,
+67 / 46 flying. Not done: bending elbows and knees, cloth that moves, hand-sculpted bestiary.
