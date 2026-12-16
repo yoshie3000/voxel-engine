@@ -107,6 +107,7 @@ void Game::initCreatures() {
         webMesh = r->addMesh(b.mesh());
     }
     printf("[creatures] %d models in %.1fs on %d threads: %.2fM triangles close up, %.2fM far (largest %s, %zu)\n", n, glfwGetTime() - t0, threads + 1, tris / 1e6, trisLo / 1e6, worstName, worst);
+    if (skinned) printf("[creatures] %d kinds have a smooth textured model, read when one first comes near\n", skinned);
 }
 
 Actor& Game::spawnCreature(int kind, vec3 p, int spot) {
