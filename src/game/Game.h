@@ -460,5 +460,6 @@ void buildActorModels(Renderer& r, ActorDef* defs, ActorDef heroes[HERO_COUNT], 
 // CreatureModels.cpp: the shared weapons are made first, on the main thread; after that any thread may
 // build a creature's meshes into a sink, and the main thread hands them to the renderer.
 void buildCreatureWeapons(Renderer& r);
+bool setHeldModel(Renderer& r, const char* file, float tall, float grip, float yaw, int side, const std::vector<int>& meshes);
 void buildCreatureModel(int creatureId, ActorDef& d, MeshSink& sink);
 void uploadCreatureModel(Renderer& r, ActorDef& d, MeshSink& sink);

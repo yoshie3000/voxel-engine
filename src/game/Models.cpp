@@ -2,6 +2,7 @@
 // Models face +Z; +X is the character's left.
 #include "render/SkinnedModel.h"
 #include "game/Game.h"
+#include <map>
 #include "core/Noise.h"
 #include "world/Materials.h"
 
@@ -1525,6 +1526,30 @@ static void buildAll(Renderer& r, ActorDef defs[AK_COUNT], ActorDef heroes[HERO_
 
 // Everything is built twice from the same description: once in 2.5 cm voxels, which is what a creature is
 // drawn with at a distance, and once in 1.25 cm voxels with rounded edges for close up.
+// Ties a weapon model (assets/characters/weapons/<file>) to the mesh ids of voxel items: the model is set into the frame
+// of the voxel item it stands for (same length, same place for the grip). One file is loaded once however many items use it.
+bool setHeldModel(Renderer& r, const char* file, float tall, float grip, float yaw, int side, const std::vector<int>& meshes) {
+    if (!VoxelModel::meshFigures || g_assetDir.empty()) return false;
+    struct Loaded { int skin; vec3 lo, hi; };
+    static std::map<std::string, Loaded> cache;
+    auto it = cache.find(file);
+    if (it == cache.end()) {
+        const std::string path = g_assetDir + "/characters/weapons/" + file;
+        { FILE* f = fopen(path.c_str(), "rb"); if (!f) return false; fclose(f); }
+        SkinnedData sd;
+        if (!loadSkinned(path, sd) || !sd.rigid) { fprintf(stderr, "[characters] could not load %s\n", file); return false; }
+        it = cache.emplace(file, Loaded{ r.addSkinned(sd), sd.lo, sd.hi }).first;
+        printf("[characters] %s: %zu triangles\n", file, sd.indices.size() / 3);
+    }
+    const vec3 lo = it->second.lo, hi = it->second.hi, ext = hi - lo;
+    vec3 at((lo.x + hi.x) * 0.5f, lo.y + ext.y * grip / tall, (lo.z + hi.z) * 0.5f);
+    if (side == 1) at.x = hi.x - ext.x * 0.06f;
+    if (side == 2) at.z = lo.z + ext.z * 0.15f;
+    const mat4 fit = glm::rotate(mat4(1), yaw, vec3(0, 1, 0)) * glm::scale(mat4(1), vec3(tall * VOXEL_SIZE / ext.y)) * glm::translate(mat4(1), -at);
+    for (int m : meshes) if (m >= 0) r.setMeshModel(m, it->second.skin, fit);
+    return true;
+}
+
 void buildActorModels(Renderer& r, ActorDef* defs, ActorDef heroes[HERO_COUNT], int& arrowMesh, int& fireballMesh, int& boltMesh) {
     std::vector<ActorDef> d0(AK_COUNT), h0(HERO_COUNT);
     int a0, f0, b0;
@@ -1564,19 +1589,7 @@ void buildActorModels(Renderer& r, ActorDef* defs, ActorDef heroes[HERO_COUNT], 
             { "shield.glb", 34, 18, 0, 2, { heroes[HERO_PRIEST].offItem } },
             { "goblin_blade.glb", 36, 4, 0, 0, { defs[AK_GOBLIN].weapon } },
             { "club.glb", 84, 8, 0, 0, { defs[AK_TROLL].weapon } } };
-        for (auto& h : held) {
-            { FILE* f = fopen((g_assetDir + "/characters/weapons/" + h.file).c_str(), "rb"); if (!f) continue; fclose(f); }
-            SkinnedData sd;
-            if (!loadSkinned(g_assetDir + "/characters/weapons/" + h.file, sd) || !sd.rigid) { fprintf(stderr, "[characters] could not load %s\n", h.file); continue; }
-            const int skin = r.addSkinned(sd);
-            const vec3 ext = sd.hi - sd.lo;
-            vec3 at((sd.lo.x + sd.hi.x) * 0.5f, sd.lo.y + ext.y * h.grip / h.tall, (sd.lo.z + sd.hi.z) * 0.5f);
-            if (h.side == 1) at.x = sd.hi.x - ext.x * 0.06f;
-            if (h.side == 2) at.z = sd.lo.z + ext.z * 0.15f;
-            const mat4 fit = glm::rotate(mat4(1), h.yaw, vec3(0, 1, 0)) * glm::scale(mat4(1), vec3(h.tall * VOXEL_SIZE / ext.y)) * glm::translate(mat4(1), -at);
-            for (int m : h.meshes) r.setMeshModel(m, skin, fit);
-            printf("[characters] %s: %zu triangles\n", h.file, sd.indices.size() / 3);
-        }
+        for (auto& h : held) setHeldModel(r, h.file, h.tall, h.grip, h.yaw, h.side, h.meshes);
         defs[AK_PLAYER].skin = heroes[HERO_KNIGHT].skin; defs[AK_PLAYER].skinScale = heroes[HERO_KNIGHT].skinScale; defs[AK_PLAYER].skinHang = heroes[HERO_KNIGHT].skinHang;
     }
 }
