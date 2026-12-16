@@ -32,6 +32,7 @@ struct GraphicsSettings {
 
 // Kinds from AK_COUNT up are the creatures of the bestiary (rpg::actorKind in Bestiary.h).
 enum ActorKind : int { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_BAT, AK_COUNT };
+struct SkinPose { float lean = 0, twist = 0, headPitch = 0, legSwing = 0, arm[2] = { 0, 0 }, spread[2] = { 0, 0 }, elbow[2] = { 0, 0 }, knee[2] = { 0, 0 }; bool holds[2] = { false, false }, hideHead = false; };   // index 0 left, 1 right
 enum Hero { HERO_KNIGHT = 0, HERO_WIZARD, HERO_THIEF, HERO_PRIEST, HERO_COUNT };
 
 struct ActorDef {
@@ -403,6 +404,7 @@ private:
     void pressLight(bool quiet);
     bool litAt(glm::vec3 p) const;           // is there light to see by at a place
     void heroLights(FrameParams& p, float daySky);
+    void poseSkin(const ActorDef& d, const glm::mat4& body, const SkinPose& p, const glm::vec4& tint, glm::mat4 handM[2], glm::mat4 foreM[2], float foreLen[2]);
     glm::vec3 handPos() const;
     bool takeArrows(int n);
     bool takeOil();

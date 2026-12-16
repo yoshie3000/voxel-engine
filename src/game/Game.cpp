@@ -1414,6 +1414,52 @@ FrameParams Game::frameParams(float aspect) {
 }
 
 // ---------------------------------------------------------------------------
+// One skinned mesh in a pose: where each bone carries its part of the model, from the same numbers that move the voxel
+// parts. Gives back where each hand and forearm ends up, for what they hold.
+void Game::poseSkin(const ActorDef& d, const mat4& body, const SkinPose& p, const vec4& tint, mat4 handM[2], mat4 foreM[2], float foreLen[2]) {
+        const float S = d.skinScale;
+        const vec3* J = r->skinJoints(d.skin);
+        const mat4 base = body * translate(mat4(1), vec3(0, 0.5f * S, 0)) * scale(mat4(1), vec3(S));
+        auto T = [](vec3 v) { return translate(mat4(1), v); };
+        auto to = [](vec3 u, vec3 v) {              // the turn that takes direction u to direction v
+            u = normalize(u); v = normalize(v);
+            vec3 ax = cross(u, v); float sn = length(ax), cs = dot(u, v);
+            return sn < 1e-5f ? mat4(1) : rotate(mat4(1), std::atan2(sn, cs), ax / sn);
+        };
+        mat4 G[SJ_COUNT];
+        G[SJ_PELVIS] = mat4(1);
+        G[SJ_TORSO] = T(J[SJ_TORSO]) * rotX(p.lean) * rotY(p.twist) * T(-J[SJ_TORSO]);
+        G[SJ_HEAD] = G[SJ_TORSO] * T(J[SJ_HEAD]) * rotX(p.headPitch) * (p.hideHead ? scale(mat4(1), vec3(0.001f)) : mat4(1)) * T(-J[SJ_HEAD]);
+        for (int sd = 0; sd < 2; ++sd) {
+            const int ua = sd ? SJ_UPPERARM_R : SJ_UPPERARM_L, fa = sd ? SJ_FOREARM_R : SJ_FOREARM_L, th = sd ? SJ_THIGH_R : SJ_THIGH_L, sh = sd ? SJ_SHIN_R : SJ_SHIN_L;
+            const int hd = sd ? SJ_HAND_R : SJ_HAND_L, fg = sd ? SJ_FINGERS_R : SJ_FINGERS_L;
+            const float sg = sd ? -1.f : 1.f, arm = p.arm[sd], spr = p.spread[sd], knee = -p.knee[sd], swing = sd ? p.legSwing : -p.legSwing;
+            // the model stands with its arms held out: they are first let hang, then swung as the voxel arm is
+            const mat4 C = to(J[fa] - J[ua], vec3(sg * std::sin(d.skinHang), -std::cos(d.skinHang), 0));
+            const mat4 up = G[SJ_TORSO] * T(J[ua]) * fwd(arm) * rotZ(spr);
+            const mat4 fore = up * T(vec3(C * vec4(J[fa] - J[ua], 0))) * rotX(-p.elbow[sd]);
+            G[ua] = up * C * T(-J[ua]);
+            G[fa] = fore * C * T(-J[fa]);
+            G[hd] = G[fa];
+            // The fingers close toward the palm, which faces the body when the arm hangs, around what the hand holds.
+            const vec3 along = normalize(J[fg] - J[hd]);
+            vec3 palmN = vec3(inverse(C) * vec4(-sg, 0, 0, 0));
+            if (d.skinPalmBack) palmN = vec3(inverse(C) * vec4(0, 0, -1, 0));      // a brute that carries its palms turned back
+            { const vec3 found = r->skinPalms(d.skin)[sd]; if (dot(found, found) > 0.5f) palmN = dot(found, palmN) < 0 ? -found : found; }
+            palmN = normalize(palmN - along * dot(palmN, along));
+            G[fg] = p.holds[sd] ? G[fa] * T(J[fg]) * rotate(mat4(1), d.skinCurl, cross(along, palmN)) * T(-J[fg]) : G[fa];
+            // what it holds lies across the palm just behind the knuckles, half a hand's thickness toward the body
+            const vec3 palm = mix(J[hd], J[fg], 0.72f);
+            handM[sd] = base * fore * T(vec3(C * vec4(palm - J[fa] + palmN * d.skinGrip, 0))) * scale(mat4(1), vec3(1.f / S));
+            foreM[sd] = base * fore; foreLen[sd] = length(J[hd] - J[fa]);
+            G[th] = T(J[th]) * fwd(swing + 0.3f * knee) * T(-J[th]);
+            G[sh] = G[th] * T(J[sh]) * rotX(knee) * T(-J[sh]);
+        }
+        mat4 bones[SJ_COUNT];
+        for (int i = 0; i < SJ_COUNT; ++i) bones[i] = base * G[i];
+        r->drawSkinned(d.skin, bones, tint);
+}
+
 void Game::drawActor(const Actor& a) { drawActor(a, defs[a.kind]); }
 
 void Game::drawActor(const Actor& a, const ActorDef& d) {
@@ -1491,54 +1537,18 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
     if (d.skin >= 0 && !r->painted) {
         // One skinned mesh: the same motion, turned into where each bone carries its part of the model.
-        const vec3* J = r->skinJoints(d.skin);
+        SkinPose sp; sp.lean = lean; sp.twist = twist; sp.headPitch = headPitch - lean * 0.5f; sp.hideHead = ownEyes;
+        sp.arm[0] = armL; sp.arm[1] = armR; sp.spread[0] = spreadL; sp.spread[1] = spreadR; sp.elbow[0] = elbL; sp.elbow[1] = elbR;
+        sp.knee[0] = kneeL; sp.knee[1] = kneeR; sp.legSwing = legSwing;
+        sp.holds[0] = lit || d.offItem >= 0 || d.offhand >= 0; sp.holds[1] = d.weapon >= 0;
+        mat4 handM[2], foreM[2]; float foreLen[2];
         const float S = d.skinScale;
-        const mat4 base = body * translate(mat4(1), vec3(0, 0.5f * S, 0)) * scale(mat4(1), vec3(S));
-        auto T = [](vec3 v) { return translate(mat4(1), v); };
-        auto to = [](vec3 u, vec3 v) {              // the turn that takes direction u to direction v
-            u = normalize(u); v = normalize(v);
-            vec3 ax = cross(u, v); float sn = length(ax), cs = dot(u, v);
-            return sn < 1e-5f ? mat4(1) : rotate(mat4(1), std::atan2(sn, cs), ax / sn);
-        };
-        mat4 G[SJ_COUNT];
-        G[SJ_PELVIS] = mat4(1);
-        G[SJ_TORSO] = T(J[SJ_TORSO]) * rotX(lean) * rotY(twist) * T(-J[SJ_TORSO]);
-        G[SJ_HEAD] = G[SJ_TORSO] * T(J[SJ_HEAD]) * rotX(headPitch - lean * 0.5f) * (ownEyes ? scale(mat4(1), vec3(0.001f)) : mat4(1)) * T(-J[SJ_HEAD]);
-        mat4 handM[2], foreM[2]; float elbow[2] = { elbL, elbR }, foreLen[2];
-        const bool holds[2] = { lit || d.offItem >= 0 || d.offhand >= 0, d.weapon >= 0 };
-        for (int sd = 0; sd < 2; ++sd) {
-            const int ua = sd ? SJ_UPPERARM_R : SJ_UPPERARM_L, fa = sd ? SJ_FOREARM_R : SJ_FOREARM_L, th = sd ? SJ_THIGH_R : SJ_THIGH_L, sh = sd ? SJ_SHIN_R : SJ_SHIN_L;
-            const int hd = sd ? SJ_HAND_R : SJ_HAND_L, fg = sd ? SJ_FINGERS_R : SJ_FINGERS_L;
-            const float sg = sd ? -1.f : 1.f, arm = sd ? armR : armL, spr = sd ? spreadR : spreadL, knee = -(sd ? kneeR : kneeL), swing = sd ? legSwing : -legSwing;
-            // the model stands with its arms held out: they are first let hang, then swung as the voxel arm is
-            const mat4 C = to(J[fa] - J[ua], vec3(sg * std::sin(d.skinHang), -std::cos(d.skinHang), 0));
-            const mat4 up = G[SJ_TORSO] * T(J[ua]) * fwd(arm) * rotZ(spr);
-            const mat4 fore = up * T(vec3(C * vec4(J[fa] - J[ua], 0))) * rotX(-elbow[sd]);
-            G[ua] = up * C * T(-J[ua]);
-            G[fa] = fore * C * T(-J[fa]);
-            G[hd] = G[fa];
-            // The fingers close toward the palm, which faces the body when the arm hangs, around what the hand holds.
-            const vec3 along = normalize(J[fg] - J[hd]);
-            vec3 palmN = vec3(inverse(C) * vec4(-sg, 0, 0, 0));
-            if (d.skinPalmBack) palmN = vec3(inverse(C) * vec4(0, 0, -1, 0));      // a brute that carries its palms turned back
-            { const vec3 found = r->skinPalms(d.skin)[sd]; if (dot(found, found) > 0.5f) palmN = dot(found, palmN) < 0 ? -found : found; }
-            palmN = normalize(palmN - along * dot(palmN, along));
-            G[fg] = holds[sd] ? G[fa] * T(J[fg]) * rotate(mat4(1), d.skinCurl, cross(along, palmN)) * T(-J[fg]) : G[fa];
-            // what it holds lies across the palm just behind the knuckles, half a hand's thickness toward the body
-            const vec3 palm = mix(J[hd], J[fg], 0.72f);
-            handM[sd] = base * fore * T(vec3(C * vec4(palm - J[fa] + palmN * d.skinGrip, 0))) * scale(mat4(1), vec3(1.f / S));
-            foreM[sd] = base * fore; foreLen[sd] = length(J[hd] - J[fa]);
-            G[th] = T(J[th]) * fwd(swing + 0.3f * knee) * T(-J[th]);
-            G[sh] = G[th] * T(J[sh]) * rotX(knee) * T(-J[sh]);
-        }
-        mat4 bones[SJ_COUNT];
-        for (int i = 0; i < SJ_COUNT; ++i) bones[i] = base * G[i];
-        r->drawSkinned(d.skin, bones, tint);
+        poseSkin(d, body, sp, tint, handM, foreM, foreLen);
         const mat4& hR = handM[1]; const mat4& hL = handM[0];
         if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, hR * rotX(weaponA + elbR), tint);
         if (lit) {          // the light takes the hand: what it held is slung for the while
             const mat4 upright = hL * rotX(elbL) * rotZ(-spreadL) * fwd(-armL);
-            if (lights.lanternLit) r->drawMesh(lanternMesh, upright * T(vec3(0, -7.f * VOXEL_SIZE, 0)));
+            if (lights.lanternLit) r->drawMesh(lanternMesh, upright * translate(mat4(1), vec3(0, -7.f * VOXEL_SIZE, 0)));
             else r->drawMesh(torchMesh, upright * rotX(0.25f));
             lightHand = vec3(hL[3]) + vec3(0, lights.lanternLit ? 0.f : -0.15f, 0); lightHandOn = true;
         }
@@ -1546,8 +1556,8 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
             if (H == HERO_PRIEST) {                  // strapped to the forearm: at the side when lowered, facing forward when raised
                 const float b = a.block;
                 const mat4 restore = rotX(elbL) * rotZ(-spreadL) * fwd(-armL);
-                r->drawMesh(d.offItem, foreM[0] * T(vec3(0, -foreLen[0] * 0.6f, 0)) * scale(mat4(1), vec3(1.f / S)) * restore
-                    * T(vec3((1.f - b) * 7.f * VOXEL_SIZE, 0, b * 7.f * VOXEL_SIZE)) * rotY((1.f - b) * 1.5708f), tint);
+                r->drawMesh(d.offItem, foreM[0] * translate(mat4(1), vec3(0, -foreLen[0] * 0.6f, 0)) * scale(mat4(1), vec3(1.f / S)) * restore
+                    * translate(mat4(1), vec3((1.f - b) * 7.f * VOXEL_SIZE, 0, b * 7.f * VOXEL_SIZE)) * rotY((1.f - b) * 1.5708f), tint);
             } else r->drawMesh(d.offItem, hL * rotX(weaponL + elbL), tint);
         }
         if (d.offhand >= 0 && (H != HERO_THIEF || bowDrawn) && !lit) {

@@ -1,6 +1,9 @@
 // The bestiary in the game: building its models, drawing each body plan, what the creatures do beyond
 // walking up and hitting, the ailments their blows leave on the hero, and which of them are met where.
 // The numbers and the choice of creature for a depth are rules (Bestiary.cpp); this file is their game side.
+#include "render/SkinnedModel.h"
+#include "render/VoxelModel.h"
+#include <cctype>
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
@@ -48,6 +51,7 @@ void Game::initCreatures() {
     for (int t = 0; t < threads; ++t) pool.emplace_back(work);
     work();
     for (auto& th : pool) th.join();
+    int skinned = 0;
     size_t tris = 0, trisLo = 0, worst = 0; const char* worstName = "";
     for (int i = 0; i < n; ++i) {
         const Creature& c = rpg::creature(i);
@@ -60,6 +64,18 @@ void Game::initCreatures() {
         if (t > worst) { worst = t; worstName = c.name; }
         if (getenv("VX_CREATURES")) printf("[creatures] %-18s %6zu triangles close up\n", c.name, t);
         uploadCreatureModel(*r, d, sinks[i]);
+        // a skinned textured model, where one has been made: assets/characters/creatures/<name>.glb
+        if (VoxelModel::meshFigures && !g_assetDir.empty() && c.body == rpg::B_BIPED) {
+            std::string file;
+            for (const char* q = c.name; *q; ++q) file += *q == ' ' || *q == '-' || *q == '\'' ? '_' : (char)std::tolower((unsigned char)*q);
+            file = g_assetDir + "/characters/creatures/" + file + ".glb";
+            SkinnedData sd;
+            if (FILE* f = fopen(file.c_str(), "rb")) {
+                fclose(f);
+                if (loadSkinned(file, sd) && !sd.rigid) { d.skin = r->addSkinned(sd); d.skinScale = d.height * 1.05f; ++skinned; }
+                else fprintf(stderr, "[characters] could not load %s\n", file.c_str());
+            }
+        }
         // what the rules say, in the game's measures
         static const float pace[5] = { 0.f, 1.3f, 3.0f, 3.0f, 4.4f };
         d.speed = pace[std::min<int>(c.pace, 4)] * ((c.traits & rpg::TR_SMALL) ? 0.9f : 1.f);
@@ -508,6 +524,18 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
         if (d.shield && !bowDrawn) elbL = 0.7f;
         if (dead > 0) kneeR = kneeL = 0;
         if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
+        if (d.skin >= 0 && !r->painted) {            // a skinned textured model in place of the voxel parts
+            SkinPose sp; sp.lean = lean; sp.twist = twist; sp.headPitch = -lean * 0.5f + 0.04f * idle;
+            sp.arm[0] = armL; sp.arm[1] = armR; sp.spread[0] = spreadL; sp.spread[1] = spreadR; sp.elbow[0] = elbL; sp.elbow[1] = elbR;
+            sp.knee[0] = kneeL; sp.knee[1] = kneeR; sp.legSwing = legSwing;
+            sp.holds[0] = d.offItem >= 0 || bowDrawn; sp.holds[1] = d.weapon >= 0 && !bowDrawn;
+            mat4 handM[2], foreM[2]; float foreLen[2];
+            poseSkin(d, body, sp, tint, handM, foreM, foreLen);
+            if (d.weapon >= 0 && !bowDrawn) draw(d.weapon, handM[1] * rotX(weaponA + elbR));
+            if (d.offItem >= 0 && !bowDrawn) draw(d.offItem, foreM[0] * T(0, -foreLen[0] * 0.6f, 0) * S(1.f / d.skinScale) * rotX(elbL) * rotZ(-spreadL) * fwd(-armL) * T(0, 0, 7.f * VOXEL_SIZE));
+            if (d.offhand >= 0 && bowDrawn) draw(d.offhand, handM[0] * rotX(elbL) * rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f));
+            break;
+        }
         const mat4 foreR = r->bendNext(-d.armLen * 0.5f, elbR);
         draw(d.arm, aR);
         const mat4 foreL = r->bendNext(-d.armLen * 0.5f, elbL);
