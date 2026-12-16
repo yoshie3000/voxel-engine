@@ -3,6 +3,7 @@
 // melee/ranged combat, projectiles, particles and HUD.
 #include <deque>
 #include <future>
+#include <memory>
 #include <string>
 #include <vector>
 #include <glm/glm.hpp>
@@ -55,6 +56,7 @@ struct ActorDef {
     bool shield = false, swims = false, built = false;
     // Drawn as one skinned, textured mesh instead of voxel parts (render/SkinnedModel.h): its id, its height in
     // meters and how far its arms hang out from the body (radians).
+    std::string skinFile; float skinUsedT = -1e9f; bool skinLoading = false, skinFailed = false;   // a model read when needed, see Game::streamSkins
     int skin = -1; float skinScale = 1.f, skinHang = 0.2f, skinGrip = 0.018f, skinCurl = 1.35f; bool skinPalmBack = false;
 };
 
@@ -235,6 +237,9 @@ private:
     int arrowMesh = -1, fireballMesh = -1, boltMesh = -1;
     // The bestiary (Creatures.cpp): models, drawing, tricks, and who is met where.
     void initCreatures();
+    void streamSkins();
+    struct SkinLoad { int kind; std::future<std::shared_ptr<SkinnedData>> done; };
+    std::vector<SkinLoad> skinLoads;
     void drawCreature(const Actor& a, const ActorDef& d);
     bool creatureThinks(Actor& a, float dt, bool los, float flat, glm::vec3 to, glm::vec3& wish, float& speed);   // true: it has acted this step
     void creatureTouch(Actor& a, float hpBefore);          // what its blow does beyond the wound

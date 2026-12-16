@@ -69,22 +69,20 @@ void Game::initCreatures() {
             std::string file;
             for (const char* q = c.name; *q; ++q) file += *q == ' ' || *q == '-' || *q == '\'' ? '_' : (char)std::tolower((unsigned char)*q);
             file = g_assetDir + "/characters/creatures/" + file + ".glb";
-            SkinnedData sd;
             if (FILE* f = fopen(file.c_str(), "rb")) {
                 fclose(f);
-                if (loadSkinned(file, sd) && !sd.rigid) {
-                    d.skin = r->addSkinned(sd); d.skinScale = d.height * (c.body == rpg::B_BIRD ? 1.45f : 1.05f); ++skinned;
-                    // Models of the other body plans (tools/characters/rig_parts.py) are 1 unit in their largest extent:
-                    // that extent in metres, wing tip to wing tip or nose to tail.
-                    static const struct { const char* name; float size; } kSize[] = {
-                        { "DARKMANTLE", 0.9f }, { "STINGBAT", 0.85f }, { "VULTURE", 2.2f }, { "GIANT WASP", 1.5f },
-                        { "GIANT DUNG BEETLE", 1.25f }, { "ANKHEG", 2.6f }, { "GIANT SCORPION", 2.3f }, { "GIANT SPIDER", 2.2f },
-                        { "COBRA", 1.3f }, { "GIANT CENTIPEDE", 1.4f }, { "GIANT LEECH", 0.8f }, { "GRAY OOZE", 1.35f },
-                        { "ROT FLOWER", 1.6f }, { "VIOLET FUNGUS", 1.3f }, { "SPIDER SWARM", 0.2f }, { "PIRANHA SWARM", 0.24f },
-                        { "SCARAB SWARM", 0.18f }, { "SHARK", 2.3f }, { "MERFOLK", 2.0f } };
-                    for (auto& e : kSize) if (std::strcmp(c.name, e.name) == 0) d.skinScale = e.size;
-                }
-                else fprintf(stderr, "[characters] could not load %s\n", file.c_str());
+                // Only noted here: the model itself is read when a creature of this kind first comes near (streamSkins).
+                d.skinFile = file; ++skinned;
+                d.skinScale = d.height * (c.body == rpg::B_BIRD ? 1.45f : 1.05f);
+                // Models of the other body plans (tools/characters/rig_parts.py) are 1 unit in their largest extent:
+                // that extent in metres, wing tip to wing tip or nose to tail.
+                static const struct { const char* name; float size; } kSize[] = {
+                    { "DARKMANTLE", 0.9f }, { "STINGBAT", 0.85f }, { "VULTURE", 2.2f }, { "GIANT WASP", 1.5f },
+                    { "GIANT DUNG BEETLE", 1.25f }, { "ANKHEG", 2.6f }, { "GIANT SCORPION", 2.3f }, { "GIANT SPIDER", 2.2f },
+                    { "COBRA", 1.3f }, { "GIANT CENTIPEDE", 1.4f }, { "GIANT LEECH", 0.8f }, { "GRAY OOZE", 1.35f },
+                    { "ROT FLOWER", 1.6f }, { "VIOLET FUNGUS", 1.3f }, { "SPIDER SWARM", 0.2f }, { "PIRANHA SWARM", 0.24f },
+                    { "SCARAB SWARM", 0.18f }, { "SHARK", 2.3f }, { "MERFOLK", 2.0f } };
+                for (auto& e : kSize) if (std::strcmp(c.name, e.name) == 0) d.skinScale = e.size;
             }
         }
         // what the rules say, in the game's measures
@@ -481,6 +479,57 @@ void Game::updateSwimmer(Actor& a, float dt) {
     if (length(vec2(a.vel.x, a.vel.z)) > 0.15f) a.yaw = turnToward(a.yaw, std::atan2(a.vel.x, a.vel.z), dt * 5.f);
     a.visualY = a.pos.y; a.onGround = false;
     a.moveAmount = length(a.vel) / std::max(def.speed, 0.1f);
+}
+
+// ---------------------------------------------------------------------------
+// Skinned creature models come and go with the creatures. Eighty kinds with their textures are over a gigabyte, and
+// a place holds a handful of kinds, so a kind's model is read when one of them first comes near (on another thread;
+// until it is there the creature is drawn from its voxel parts) and let go when none has been near for a while.
+// ---------------------------------------------------------------------------
+void Game::streamSkins() {
+    // Stills and tests read at once. Test hooks: VX_SKIN_ASYNC=1 uses the thread in the gallery too, VX_SKINS=1 logs each
+    // model taken up and let go, VX_SKIN_KEEP=seconds, VX_SKIN_DROP=t counts nothing as near after t seconds.
+    static const bool now = (opt.gallery && !std::getenv("VX_SKIN_ASYNC")) || std::getenv("VX_SKIN_SYNC");
+    static const bool report = std::getenv("VX_SKINS") != nullptr;
+    static const float keep = std::getenv("VX_SKIN_KEEP") ? (float)std::atof(std::getenv("VX_SKIN_KEEP")) : 90.f;
+    static const float dropT = std::getenv("VX_SKIN_DROP") ? (float)std::atof(std::getenv("VX_SKIN_DROP")) : -1.f;
+    const float near = dropT > 0 && time > dropT ? -1.f : 70.f;
+    for (auto& e : enemies) {
+        if (e.removed) continue;
+        ActorDef& d = defs[e.kind];
+        if (d.skinFile.empty() || distance(e.pos, camPos) > near) continue;
+        d.skinUsedT = time;
+        if (d.skin >= 0 || d.skinLoading || d.skinFailed) continue;
+        if (now) {
+            SkinnedData sd;
+            if (loadSkinned(d.skinFile, sd) && !sd.rigid) d.skin = r->addSkinned(sd);
+            else { d.skinFailed = true; fprintf(stderr, "[characters] could not load %s\n", d.skinFile.c_str()); }
+            continue;
+        }
+        if (skinLoads.size() >= 2) continue;
+        d.skinLoading = true;
+        const std::string file = d.skinFile;
+        skinLoads.push_back({ e.kind, std::async(std::launch::async, [file]() {
+            auto sd = std::make_shared<SkinnedData>();
+            if (!loadSkinned(file, *sd) || sd->rigid) sd.reset();
+            return sd; }) });
+    }
+    // one finished model a frame goes to the graphics card
+    for (size_t i = 0; i < skinLoads.size(); ++i) {
+        if (skinLoads[i].done.wait_for(std::chrono::seconds(0)) != std::future_status::ready) continue;
+        ActorDef& d = defs[skinLoads[i].kind];
+        std::shared_ptr<SkinnedData> sd = skinLoads[i].done.get();
+        skinLoads.erase(skinLoads.begin() + i);
+        d.skinLoading = false;
+        if (sd) { d.skin = r->addSkinned(*sd); if (report) printf("[skins] + %s (%d held)\n", d.name, r->skinsHeld()); }
+        else { d.skinFailed = true; fprintf(stderr, "[characters] could not load %s\n", d.skinFile.c_str()); }
+        break;
+    }
+    if (now && dropT < 0) return;
+    for (auto& d : defs) if (d.skin >= 0 && !d.skinFile.empty() && time - d.skinUsedT > keep) {
+        r->freeSkinned(d.skin); d.skin = -1;
+        if (report) printf("[skins] - %s (%d held)\n", d.name, r->skinsHeld());
+    }
 }
 
 // ---------------------------------------------------------------------------

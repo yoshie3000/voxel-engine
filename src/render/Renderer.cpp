@@ -838,8 +838,21 @@ int Renderer::addSkinned(const SkinnedData& d) {
     k.tex = tex(d.tex, d.texW, d.texH, true);
     k.mr = tex(d.mr, d.mrW, d.mrH, false);
     glActiveTexture(GL_TEXTURE0);
+    if (!skinFree.empty()) { int i = skinFree.back(); skinFree.pop_back(); skins[i] = k; return i; }
     skins.push_back(k);
     return (int)skins.size() - 1;
+}
+
+void Renderer::freeSkinned(int skin) {
+    if (skin < 0 || skin >= (int)skins.size() || !skins[skin].vao) return;
+    Skin& k = skins[skin];
+    glDeleteVertexArrays(1, &k.vao); glDeleteBuffers(1, &k.vbo); glDeleteBuffers(1, &k.ibo);
+    if (k.tex) glDeleteTextures(1, &k.tex);
+    if (k.mr) glDeleteTextures(1, &k.mr);
+    k = Skin();
+    if ((size_t)skin < skinCur.size()) skinCur[skin].clear();
+    if ((size_t)skin < skinPrev.size()) skinPrev[skin].clear();
+    skinFree.push_back(skin);
 }
 
 void Renderer::drawSkinned(int skin, const mat4* bones, vec4 tint) {
