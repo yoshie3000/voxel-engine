@@ -20,3 +20,14 @@ How a character is made:
    `buildActorModels`.
 
 The knight, wizard, thief, priest, goblin and troll are done this way. Not done: the bestiary, weapons as meshes, the painted renderer, a simpler mesh at a distance.
+
+## Weapons as separate models
+
+Held items are their own models in `assets/characters/weapons/` (sword, bow,
+staff, dagger, hammer, shield, goblin blade, club; about 6,000 triangles each,
+made the same way as the characters). They are not part of any character: the
+table in `buildActorModels` (`Models.cpp`) gives each one its height in the
+world, its grip point and its turn, and `Renderer::setMeshModel` ties it to the
+item's mesh id. Whatever hand holds that item draws the model at the palm, so
+equipping a different weapon is only a change of the item id. A missing file
+falls back to the voxel item. The painted renderer still draws the voxel items.
