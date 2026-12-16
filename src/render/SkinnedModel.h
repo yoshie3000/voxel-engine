@@ -15,6 +15,7 @@ struct SkinnedData {
     std::vector<SkinVertex> verts;
     std::vector<uint32_t> indices;
     glm::vec3 joint[SJ_COUNT];              // where each joint turns, in the model's space (1 unit tall, feet at -0.5, +z front, +x its left)
+    glm::vec3 palm[2] = { glm::vec3(0), glm::vec3(0) };   // which way the left and right palm face (zero = not found)
     glm::vec3 lo, hi;                       // the box the model fills
     bool rigid = false;                     // no skeleton in the file: a thing held or carried, moved as one piece
     int texW = 0, texH = 0, mrW = 0, mrH = 0;

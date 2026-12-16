@@ -1482,6 +1482,9 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     if (H == HERO_WIZARD) elbR = 0.5f;
     if (H == HERO_PRIEST) elbL = mix(elbL, 0.9f, a.block);
     if (bowDrawn) { elbL = 0; elbR = 1.3f; }
+    // a lit torch or lantern is carried in the left hand of a mesh figure, raised before the body
+    const bool lit = d.skin >= 0 && !r->painted && &a == &lightActor() && lights.any() && ail.darkT <= 0 && !bowDrawn && !opt.gallery && !choosing;
+    if (lit) elbL = 1.25f;
     if (!a.alive) kneeR = kneeL = 0;
     // under a robe to the ankle the wizard takes short steps, so the cloth is not a tent and no boot comes through it
     if (VoxelModel::sculpted && H == HERO_WIZARD && r->bendLimbs) { legSwing *= 0.42f; kneeR *= 0.35f; kneeL *= 0.35f; }
@@ -1502,7 +1505,7 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
         G[SJ_TORSO] = T(J[SJ_TORSO]) * rotX(lean) * rotY(twist) * T(-J[SJ_TORSO]);
         G[SJ_HEAD] = G[SJ_TORSO] * T(J[SJ_HEAD]) * rotX(headPitch - lean * 0.5f) * (ownEyes ? scale(mat4(1), vec3(0.001f)) : mat4(1)) * T(-J[SJ_HEAD]);
         mat4 handM[2], foreM[2]; float elbow[2] = { elbL, elbR }, foreLen[2];
-        const bool holds[2] = { d.offItem >= 0 || d.offhand >= 0, d.weapon >= 0 };
+        const bool holds[2] = { lit || d.offItem >= 0 || d.offhand >= 0, d.weapon >= 0 };
         for (int sd = 0; sd < 2; ++sd) {
             const int ua = sd ? SJ_UPPERARM_R : SJ_UPPERARM_L, fa = sd ? SJ_FOREARM_R : SJ_FOREARM_L, th = sd ? SJ_THIGH_R : SJ_THIGH_L, sh = sd ? SJ_SHIN_R : SJ_SHIN_L;
             const int hd = sd ? SJ_HAND_R : SJ_HAND_L, fg = sd ? SJ_FINGERS_R : SJ_FINGERS_L;
@@ -1517,11 +1520,13 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
             // The fingers close toward the palm, which faces the body when the arm hangs, around what the hand holds.
             const vec3 along = normalize(J[fg] - J[hd]);
             vec3 palmN = vec3(inverse(C) * vec4(-sg, 0, 0, 0));
+            if (d.skinPalmBack) palmN = vec3(inverse(C) * vec4(0, 0, -1, 0));      // a brute that carries its palms turned back
+            { const vec3 found = r->skinPalms(d.skin)[sd]; if (dot(found, found) > 0.5f) palmN = dot(found, palmN) < 0 ? -found : found; }
             palmN = normalize(palmN - along * dot(palmN, along));
             G[fg] = holds[sd] ? G[fa] * T(J[fg]) * rotate(mat4(1), d.skinCurl, cross(along, palmN)) * T(-J[fg]) : G[fa];
             // what it holds lies across the palm just behind the knuckles, half a hand's thickness toward the body
             const vec3 palm = mix(J[hd], J[fg], 0.72f);
-            handM[sd] = base * fore * T(vec3(C * vec4(palm - J[fa], 0)) + vec3(-sg * d.skinGrip, 0, 0)) * scale(mat4(1), vec3(1.f / S));
+            handM[sd] = base * fore * T(vec3(C * vec4(palm - J[fa] + palmN * d.skinGrip, 0))) * scale(mat4(1), vec3(1.f / S));
             foreM[sd] = base * fore; foreLen[sd] = length(J[hd] - J[fa]);
             G[th] = T(J[th]) * fwd(swing + 0.3f * knee) * T(-J[th]);
             G[sh] = G[th] * T(J[sh]) * rotX(knee) * T(-J[sh]);
@@ -1531,7 +1536,13 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
         r->drawSkinned(d.skin, bones, tint);
         const mat4& hR = handM[1]; const mat4& hL = handM[0];
         if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, hR * rotX(weaponA + elbR), tint);
-        if (d.offItem >= 0 && !bowDrawn) {
+        if (lit) {          // the light takes the hand: what it held is slung for the while
+            const mat4 upright = hL * rotX(elbL) * rotZ(-spreadL) * fwd(-armL);
+            if (lights.lanternLit) r->drawMesh(lanternMesh, upright * T(vec3(0, -7.f * VOXEL_SIZE, 0)));
+            else r->drawMesh(torchMesh, upright * rotX(0.25f));
+            lightHand = vec3(hL[3]) + vec3(0, lights.lanternLit ? 0.f : -0.15f, 0); lightHandOn = true;
+        }
+        if (d.offItem >= 0 && !bowDrawn && (!lit || H == HERO_PRIEST)) {
             if (H == HERO_PRIEST) {                  // strapped to the forearm: at the side when lowered, facing forward when raised
                 const float b = a.block;
                 const mat4 restore = rotX(elbL) * rotZ(-spreadL) * fwd(-armL);
@@ -1539,7 +1550,7 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
                     * T(vec3((1.f - b) * 7.f * VOXEL_SIZE, 0, b * 7.f * VOXEL_SIZE)) * rotY((1.f - b) * 1.5708f), tint);
             } else r->drawMesh(d.offItem, hL * rotX(weaponL + elbL), tint);
         }
-        if (d.offhand >= 0 && (H != HERO_THIEF || bowDrawn)) {
+        if (d.offhand >= 0 && (H != HERO_THIEF || bowDrawn) && !lit) {
             mat4 upB = rotX(elbL) * (bowDrawn ? rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f) : rotZ(-spreadL) * fwd(-armL) * rotX(0.5f) * rotZ(0.25f));
             r->drawMesh(d.offhand, hL * upB, tint);
         }
@@ -1658,6 +1669,7 @@ void Game::drawEntities() {
             drawActor(a, heroDefs[k]);
         }
     }
+    lightHandOn = false;
     if (!choosing) { if (swingTest >= 0 && opt.gallery) { player.attackT = swingTest * heroDefs[hero].attackTime; player.attackSide = 1; }
         drawActor(player); if (partyOn) drawParty(); drawGear(); drawCamp(); drawImages(); }
     { double t0 = glfwGetTime(); int nv = 0; std::vector<Actor*> vis; for (auto& e : enemies) if (!e.removed && !(variant & 1024) && inView(e)) vis.push_back(&e);

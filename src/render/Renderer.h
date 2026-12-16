@@ -121,6 +121,7 @@ public:
     // Characters as skinned textured meshes (SkinnedModel.h). `bones`: model space to world, SJ_COUNT of them.
     int addSkinned(const struct SkinnedData& d);
     const glm::vec3* skinJoints(int skin) const { return skins[skin].joint; }
+    const glm::vec3* skinPalms(int skin) const { return skins[skin].palm; }
     void drawSkinned(int skin, const glm::mat4* bones, glm::vec4 tint = glm::vec4(0));
     // A thing held or carried (a weapon, a shield) as its own textured model: from now on `mesh` is drawn as the rigid
     // model `skin`, set into the voxel mesh's frame by `fit`, wherever and by whomever that mesh is drawn.
@@ -178,7 +179,7 @@ private:
     glm::ivec3 coarseDim{0}; glm::vec3 worldDim{0};
     struct Mesh { GLuint vao, vbo, ibo; GLsizei count; float voxelsPerMeter; int lod; int paintedBody = -1; };
     std::vector<Mesh> meshes;
-    struct Skin { GLuint vao = 0, vbo = 0, ibo = 0, tex = 0, mr = 0; GLsizei count = 0; glm::vec3 joint[15]; };
+    struct Skin { GLuint vao = 0, vbo = 0, ibo = 0, tex = 0, mr = 0; GLsizei count = 0; glm::vec3 joint[15]; glm::vec3 palm[2]; };
     std::vector<Skin> skins;
     struct Held { int skin = -1; glm::mat4 fit; };
     std::vector<Held> heldModels;            // by mesh id

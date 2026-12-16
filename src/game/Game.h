@@ -54,7 +54,7 @@ struct ActorDef {
     bool shield = false, swims = false, built = false;
     // Drawn as one skinned, textured mesh instead of voxel parts (render/SkinnedModel.h): its id, its height in
     // meters and how far its arms hang out from the body (radians).
-    int skin = -1; float skinScale = 1.f, skinHang = 0.2f, skinGrip = 0.018f, skinCurl = 1.35f;
+    int skin = -1; float skinScale = 1.f, skinHang = 0.2f, skinGrip = 0.018f, skinCurl = 1.35f; bool skinPalmBack = false;
 };
 
 // Meshes of one creature, made off the main thread and handed to the renderer afterwards.
@@ -393,6 +393,7 @@ private:
     float darkRoundT = 0, lightWarned = 0;
     struct Campfire { glm::vec3 pos{0}; float left = 0; } campfire;     // hours of the game's clock it still burns
     int torchMesh = -1, lanternMesh = -1;
+    glm::vec3 lightHand = glm::vec3(0); bool lightHandOn = false;   // where a mesh figure's hand holds the light this frame
     void initGear();
     void updateGear(float dt);
     void updatePack();

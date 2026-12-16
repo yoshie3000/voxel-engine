@@ -109,6 +109,40 @@ bool loadSkinned(const std::string& path, SkinnedData& out) {
                 v.weights[k] = (uint8_t)q; left -= q;
             }
         }
+        // Which way each palm faces: the hand is flat, so its thinnest direction is the palm's normal; the relaxed fingers
+        // bend toward the palm and tell the side. Used to close the fingers round what the hand holds.
+        for (int sd = 0; sd < 2 && !out.rigid; ++sd) {
+            const int hd = sd ? SJ_HAND_R : SJ_HAND_L, fg = sd ? SJ_FINGERS_R : SJ_FINGERS_L;
+            const glm::vec3 along = glm::normalize(out.joint[fg] - out.joint[hd]);
+            glm::vec3 e1 = glm::normalize(glm::cross(along, glm::vec3(0, 0, 1))), e2 = glm::cross(along, e1);
+            std::vector<glm::vec3> hv, fv;
+            for (const SkinVertex& v : out.verts) {
+                int wh = 0, wf = 0;
+                for (int k = 0; k < 4; ++k) { if (v.joints[k] == hd) wh += v.weights[k]; if (v.joints[k] == fg) wf += v.weights[k]; }
+                if (wh + wf > 128) (wf > wh ? fv : hv).push_back(glm::vec3(v.pos[0], v.pos[1], v.pos[2]));
+            }
+            glm::vec3 n(0);
+            float curl = 0, thumb = 0;
+            if (hv.size() > 8 && fv.size() > 8) {
+                glm::vec3 c(0); for (auto& q : hv) c += q; for (auto& q : fv) c += q; c /= float(hv.size() + fv.size());
+                float a = 0, b = 0, cc = 0;
+                auto acc = [&](const glm::vec3& q) { float x = glm::dot(q - c, e1), y = glm::dot(q - c, e2); a += x * x; b += x * y; cc += y * y; };
+                for (auto& q : hv) acc(q); for (auto& q : fv) acc(q);
+                const float th = 0.5f * std::atan2(2 * b, a - cc) + 1.5708f;      // the axis of least spread
+                n = std::cos(th) * e1 + std::sin(th) * e2;
+                float len = 0; for (auto& q : fv) len = std::max(len, glm::dot(q - out.joint[fg], along));
+                int cnt = 0;
+                for (auto& q : fv) if (glm::dot(q - out.joint[fg], along) > 0.55f * len) { curl += glm::dot(q - out.joint[fg], n); ++cnt; }
+                float base = 0; for (auto& q : hv) base += glm::dot(q - out.joint[fg], n);
+                curl = (cnt ? curl / cnt : 0) - base / hv.size();
+                const glm::vec3 w = glm::cross(n, along);
+                for (auto& q : hv) { float t = glm::dot(q - c, w); thumb += t * t * t; }
+                thumb = (thumb > 0 ? 1.f : -1.f) * (sd ? -1.f : 1.f);     // +1: the palm is on the +n side, judged by the thumb
+                // which of the two sides is the palm is settled by the caller, who knows how the figure carries its hands
+            }
+            out.palm[sd] = n;
+            if (std::getenv("VX_PALMS")) std::printf("[characters] palm %d n %.2f %.2f %.2f curl %.4f thumb %.0f hand %zu fingers %zu\n", sd, n.x, n.y, n.z, curl, thumb, hv.size(), fv.size());
+        }
         out.indices.resize(pr.indices->count);
         for (size_t i = 0; i < pr.indices->count; ++i) out.indices[i] = (uint32_t)cgltf_accessor_read_index(pr.indices, i);
         if (pr.material && pr.material->has_pbr_metallic_roughness) {
