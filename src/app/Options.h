@@ -38,7 +38,7 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
-    bool bendLimbs = true; bool shine = true; bool reflections = false; bool fineFigures = true, bounce = true, figureShading = true; int figureShadows = 8; float bloom = 0.6f; float shafts = 0.f; bool softSun = true; int lightShadows = 2;      // --light-shadows N
+    bool bendLimbs = true; bool shine = true; bool reflections = false; bool meshFigures = true; bool fineFigures = true, bounce = true, figureShading = true; int figureShadows = 8; float bloom = 0.6f; float shafts = 0.f; bool softSun = true; int lightShadows = 2;      // --light-shadows N
     bool taa = true; int taaQuality = 1; float scale = 0.f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
@@ -100,6 +100,7 @@ struct Options {
             else if (a == "--quit-after") { quitAfter = (float)atof(next()); }
             else if (a == "--paint-bench") { paintBench = (float)atof(next()); }
             else if (a == "--shafts") shafts = (float)atof(next());
+            else if (a == "--characters") meshFigures = std::string(next()) != "voxel";
             else if (a == "--figures") fineFigures = std::string(next()) != "coarse";
             else if (a == "--figure-shading") figureShading = std::string(next()) != "off";
             else if (a == "--limbs") bendLimbs = std::string(next()) != "stiff";

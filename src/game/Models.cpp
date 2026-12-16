@@ -1,5 +1,6 @@
 // Procedural voxel models for the characters and their weapons (2.5 cm voxels).
 // Models face +Z; +X is the character's left.
+#include "render/SkinnedModel.h"
 #include "game/Game.h"
 #include "core/Noise.h"
 #include "world/Materials.h"
@@ -1535,4 +1536,17 @@ void buildActorModels(Renderer& r, ActorDef* defs, ActorDef heroes[HERO_COUNT], 
     buildAll(r, defs, heroes, arrowMesh, fireballMesh, boltMesh);
     VoxelModel::buildRes = 1;
     if (r.meshCount() - first == 2 * n) for (int i = 0; i < n; ++i) r.setLod(first + n + i, first + i);
+    // Figures that have a skinned textured mesh are drawn with it; their voxel parts stay for the painted renderer,
+    // for --characters voxel and for the debris they break into.
+    if (VoxelModel::meshFigures && !g_assetDir.empty()) {
+        struct { const char* file; ActorDef* d; float tall, hang; } list[] = {
+            { "knight.glb", &heroes[HERO_KNIGHT], 2.0f, 0.2f }, { "goblin.glb", &defs[AK_GOBLIN], 1.43f, 0.28f } };
+        for (auto& e : list) {
+            SkinnedData sd;
+            if (!loadSkinned(g_assetDir + "/characters/" + e.file, sd)) { fprintf(stderr, "[characters] could not load %s\n", e.file); continue; }
+            e.d->skin = r.addSkinned(sd); e.d->skinScale = e.tall; e.d->skinHang = e.hang;
+            printf("[characters] %s: %zu triangles, texture %dx%d\n", e.file, sd.indices.size() / 3, sd.texW, sd.texH);
+        }
+        defs[AK_PLAYER].skin = heroes[HERO_KNIGHT].skin; defs[AK_PLAYER].skinScale = heroes[HERO_KNIGHT].skinScale; defs[AK_PLAYER].skinHang = heroes[HERO_KNIGHT].skinHang;
+    }
 }

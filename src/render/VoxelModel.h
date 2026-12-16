@@ -58,6 +58,7 @@ struct VoxelModel {
     // inclusive box. With `organic` set (the painted renderer), a box at least three cells thick is filled as a
     // rounded form instead: a long box becomes a limb, a wide one a cushion. Thin plates and details stay as they are.
     static bool organic;
+    static bool meshFigures;     // figures that have a skinned textured mesh (assets/characters) are drawn with it
     static bool sculpted;        // heroes, goblin and troll are built from their rounded sculpts at a quarter of the voxel size (0.625 cm)
     void box(int x0, int y0, int z0, int x1, int y1, int z1, uint8_t m) {
         glm::vec3 h = glm::vec3(x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1) * 0.5f;

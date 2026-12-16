@@ -1,3 +1,4 @@
+#include "render/SkinnedModel.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
@@ -1485,6 +1486,47 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     // under a robe to the ankle the wizard takes short steps, so the cloth is not a tent and no boot comes through it
     if (VoxelModel::sculpted && H == HERO_WIZARD && r->bendLimbs) { legSwing *= 0.42f; kneeR *= 0.35f; kneeL *= 0.35f; }
     if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
+    if (d.skin >= 0 && !r->painted) {
+        // One skinned mesh: the same motion, turned into where each bone carries its part of the model.
+        const vec3* J = r->skinJoints(d.skin);
+        const float S = d.skinScale;
+        const mat4 base = body * translate(mat4(1), vec3(0, 0.5f * S, 0)) * scale(mat4(1), vec3(S));
+        auto T = [](vec3 v) { return translate(mat4(1), v); };
+        auto to = [](vec3 u, vec3 v) {              // the turn that takes direction u to direction v
+            u = normalize(u); v = normalize(v);
+            vec3 ax = cross(u, v); float sn = length(ax), cs = dot(u, v);
+            return sn < 1e-5f ? mat4(1) : rotate(mat4(1), std::atan2(sn, cs), ax / sn);
+        };
+        mat4 G[SJ_COUNT];
+        G[SJ_PELVIS] = mat4(1);
+        G[SJ_TORSO] = T(J[SJ_TORSO]) * rotX(lean) * rotY(twist) * T(-J[SJ_TORSO]);
+        G[SJ_HEAD] = G[SJ_TORSO] * T(J[SJ_HEAD]) * rotX(headPitch - lean * 0.5f) * (ownEyes ? scale(mat4(1), vec3(0.001f)) : mat4(1)) * T(-J[SJ_HEAD]);
+        mat4 handM[2]; float elbow[2] = { elbL, elbR };
+        for (int sd = 0; sd < 2; ++sd) {
+            const int ua = sd ? SJ_UPPERARM_R : SJ_UPPERARM_L, fa = sd ? SJ_FOREARM_R : SJ_FOREARM_L, th = sd ? SJ_THIGH_R : SJ_THIGH_L, sh = sd ? SJ_SHIN_R : SJ_SHIN_L;
+            const float sg = sd ? -1.f : 1.f, arm = sd ? armR : armL, spr = sd ? spreadR : spreadL, knee = -(sd ? kneeR : kneeL), swing = sd ? legSwing : -legSwing;
+            // the model stands with its arms held out: they are first let hang, then swung as the voxel arm is
+            const mat4 C = to(J[fa] - J[ua], vec3(sg * std::sin(d.skinHang), -std::cos(d.skinHang), 0));
+            const mat4 up = G[SJ_TORSO] * T(J[ua]) * fwd(arm) * rotZ(spr);
+            const mat4 fore = up * T(vec3(C * vec4(J[fa] - J[ua], 0))) * rotX(-elbow[sd]);
+            G[ua] = up * C * T(-J[ua]);
+            G[fa] = fore * C * T(-J[fa]);
+            handM[sd] = base * fore * T(vec3(C * vec4((J[fa] - J[ua]) * 0.95f, 0))) * scale(mat4(1), vec3(1.f / S));
+            G[th] = T(J[th]) * fwd(swing + 0.3f * knee) * T(-J[th]);
+            G[sh] = G[th] * T(J[sh]) * rotX(knee) * T(-J[sh]);
+        }
+        mat4 bones[SJ_COUNT];
+        for (int i = 0; i < SJ_COUNT; ++i) bones[i] = base * G[i];
+        r->drawSkinned(d.skin, bones, tint);
+        const mat4& hR = handM[1]; const mat4& hL = handM[0];
+        if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, hR * rotX(weaponA + elbR), tint);
+        if (d.offItem >= 0 && !bowDrawn) r->drawMesh(d.offItem, hL * rotX(weaponL + elbL), tint);
+        if (d.offhand >= 0 && (H != HERO_THIEF || bowDrawn)) {
+            mat4 upB = rotX(elbL) * (bowDrawn ? rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f) : rotZ(-spreadL) * fwd(-armL) * rotX(0.5f) * rotZ(0.25f));
+            r->drawMesh(d.offhand, hL * upB, tint);
+        }
+        return;
+    }
     mat4 torso = body * translate(mat4(1), vec3(0, d.legLen, 0)) * rotX(lean) * rotY(twist);
     // the knight's and priest's cape and the wizard's robe hang from the torso: they swing out over the striding legs
     if (VoxelModel::sculpted && H != HERO_THIEF && a.alive) r->flareNext(-0.03f, std::tan(std::min(std::fabs(legSwing), 1.0f)) * (H == HERO_WIZARD ? 0.95f : 0.68f));

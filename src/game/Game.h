@@ -52,6 +52,9 @@ struct ActorDef {
     float m[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     float stride = 3.6f;                   // walk cycle speed per meter walked
     bool shield = false, swims = false, built = false;
+    // Drawn as one skinned, textured mesh instead of voxel parts (render/SkinnedModel.h): its id, its height in
+    // meters and how far its arms hang out from the body (radians).
+    int skin = -1; float skinScale = 1.f, skinHang = 0.2f;
 };
 
 // Meshes of one creature, made off the main thread and handed to the renderer afterwards.

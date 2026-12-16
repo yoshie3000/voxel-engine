@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include "render/Renderer.h"
 #include "world/Materials.h"
+#include "render/SkinnedModel.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -90,6 +91,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     // rasterized things only shade: built without the world buffers, which make every draw call expensive on macOS
     progEntity = compile("entity.vert", "entity.frag", true, true);
     progDepth = compile("entity.vert", "depth.frag", false);
+    progSkinned = compile("skinned.vert", "skinned.frag", true, true);
     progParticle = compile("particle.vert", "particle.frag", true, true);
     progPost = compile("fullscreen.vert", "post.frag", false);
     taaSharp = taaQuality != 0;
@@ -686,6 +688,7 @@ void Renderer::beginFrame(const FrameParams& p) {
         camTravel = historyValid ? length(moved) : 0.f;
     } else { jitter = vec2(0); prevViewProj = viewProjNJ; jitterShift = mat4(1.f); }
     prevModels.swap(curModels);
+    skinPrev.swap(skinCur); for (auto& v : skinCur) v.clear();
     prevBends.swap(curBends); for (auto& v : curBends) v.clear();
     for (auto& v : curModels) v.clear();
     // read back an old timer query (non-blocking)
@@ -752,6 +755,14 @@ void Renderer::beginFrame(const FrameParams& p) {
     glUniformMatrix4fv(U(progEntity, "uViewProjNJ"), 1, GL_FALSE, value_ptr(viewProjNJ));
     glUniform1f(U(progEntity, "uFigureShade"), figureShading ? 1.f : 0.f);
     glUniformMatrix4fv(U(progEntity, "uPrevViewProj"), 1, GL_FALSE, value_ptr(prevViewProj));
+    if (progSkinned && !skins.empty()) {
+        setCommonUniforms(progSkinned, p);
+        glUniformMatrix4fv(U(progSkinned, "uViewProjNJ"), 1, GL_FALSE, value_ptr(viewProjNJ));
+        glUniform1f(U(progSkinned, "uFigureShade"), figureShading ? 1.f : 0.f);
+        glUniformMatrix4fv(U(progSkinned, "uPrevViewProj"), 1, GL_FALSE, value_ptr(prevViewProj));
+        glUniform1i(U(progSkinned, "uSkinTex"), 13);
+        glUniform1i(U(progSkinned, "uSkinMR"), 15);
+    }
     setCommonUniforms(progParticle, p);
     glUniformMatrix4fv(U(progParticle, "uViewProjNJ"), 1, GL_FALSE, value_ptr(viewProjNJ));
     glUniformMatrix4fv(U(progParticle, "uPrevViewProj"), 1, GL_FALSE, value_ptr(prevViewProj));
@@ -794,6 +805,67 @@ void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     glBindVertexArray(meshes[mesh].vao);
     glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
     statTris += meshes[mesh].count / 3; frameTris += meshes[mesh].count / 3;
+}
+
+int Renderer::addSkinned(const SkinnedData& d) {
+    Skin k;
+    glGenVertexArrays(1, &k.vao); glBindVertexArray(k.vao);
+    glGenBuffers(1, &k.vbo); glBindBuffer(GL_ARRAY_BUFFER, k.vbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(d.verts.size() * sizeof(SkinVertex)), d.verts.data(), GL_STATIC_DRAW);
+    glGenBuffers(1, &k.ibo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, k.ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(d.indices.size() * 4), d.indices.data(), GL_STATIC_DRAW);
+    const GLsizei st = sizeof(SkinVertex);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, st, (void*)offsetof(SkinVertex, pos));
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, st, (void*)offsetof(SkinVertex, normal));
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, st, (void*)offsetof(SkinVertex, uv));
+    glEnableVertexAttribArray(3); glVertexAttribIPointer(3, 4, GL_UNSIGNED_BYTE, st, (void*)offsetof(SkinVertex, joints));
+    glEnableVertexAttribArray(4); glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_TRUE, st, (void*)offsetof(SkinVertex, weights));
+    glBindVertexArray(0);
+    k.count = (GLsizei)d.indices.size();
+    for (int i = 0; i < SJ_COUNT; ++i) k.joint[i] = d.joint[i];
+    auto tex = [](const std::vector<uint8_t>& px, int w, int h, bool colour) -> GLuint {
+        if (px.empty()) return 0;
+        GLuint t; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        return t;
+    };
+    glActiveTexture(GL_TEXTURE13);
+    k.tex = tex(d.tex, d.texW, d.texH, true);
+    k.mr = tex(d.mr, d.mrW, d.mrH, false);
+    glActiveTexture(GL_TEXTURE0);
+    skins.push_back(k);
+    return (int)skins.size() - 1;
+}
+
+void Renderer::drawSkinned(int skin, const mat4* bones, vec4 tint) {
+    if (skin < 0 || skin >= (int)skins.size() || !progSkinned) return;
+    const Skin& k = skins[skin];
+    if ((size_t)skin >= skinCur.size()) skinCur.resize(skin + 1);
+    const size_t n = skinCur[skin].size() / SJ_COUNT;
+    skinCur[skin].insert(skinCur[skin].end(), bones, bones + SJ_COUNT);
+    const mat4* before = bones;
+    if (taaActive && (size_t)skin < skinPrev.size() && (n + 1) * SJ_COUNT <= skinPrev[skin].size()) {
+        const mat4* pb = &skinPrev[skin][n * SJ_COUNT];
+        vec3 d = vec3(pb[0][3]) - vec3(bones[0][3]);
+        if (dot(d, d) < 4.f) before = pb;
+    }
+    glUseProgram(progSkinned);
+    glUniformMatrix4fv(U(progSkinned, "uBones"), SJ_COUNT, GL_FALSE, value_ptr(bones[0]));
+    glUniformMatrix4fv(U(progSkinned, "uPrevBones"), SJ_COUNT, GL_FALSE, value_ptr(before[0]));
+    glUniform4fv(U(progSkinned, "uTint"), 1, value_ptr(tint));
+    glUniform1f(U(progSkinned, "uHasMR"), k.mr ? 1.f : 0.f);
+    glActiveTexture(GL_TEXTURE13); glBindTexture(GL_TEXTURE_2D, k.tex);
+    glActiveTexture(GL_TEXTURE15); glBindTexture(GL_TEXTURE_2D, k.mr);
+    glActiveTexture(GL_TEXTURE0);
+    glDisable(GL_CULL_FACE);                       // generated models have open shells (a tabard, a loincloth) seen from both sides
+    glBindVertexArray(k.vao);
+    glDrawElements(GL_TRIANGLES, k.count, GL_UNSIGNED_INT, nullptr);
+    glEnable(GL_CULL_FACE);
+    statTris += k.count / 3; frameTris += k.count / 3;
+    glUseProgram(progEntity);
 }
 
 void Renderer::warmMesh(int mesh) {
