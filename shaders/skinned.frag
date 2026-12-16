@@ -25,6 +25,17 @@ void main() {
     if (!gl_FrontFacing) n = -n;
     vec3 v = normalize(uCamPos - p);
     vec3 col = (uVariant & 32) != 0 ? albedo * 0.6 : shadeSurface(p, n, albedo, vec3(0.0), 1.0);
+    if ((uVariant & 32) == 0) {
+        // A lamp near a rounded body reaches a little round its sides: without this the bearer of a torch stays in the
+        // night's blue while the ground at its feet is warm.
+        for (int i = 0; i < uNumLights; ++i) {
+            vec3 d = uLightPos[i].xyz - p;
+            float dist = length(d), r = uLightPos[i].w;
+            if (dist > r) continue;
+            float att = 1.0 - dist / r, nl = dot(n, d / max(dist, 1e-3));
+            col += albedo * uLightCol[i].rgb * (att * att * 0.55 * (clamp((nl + 0.75) / 1.75, 0.0, 1.0) - max(nl, 0.0) * 0.6));
+        }
+    }
     if (uFigureShade > 0.0 && (uVariant & 32) == 0) {
         float facing = max(dot(n, v), 0.0);
         // Metal shows the sky above and the ground below and keeps less of its own paint; the smoother, the more
@@ -35,7 +46,7 @@ void main() {
         // (plate is painted pale: lit like chalk it burns out to white, so it keeps little of its own lit paint and
         // mirrors for the rest; what it mirrors is taken most of the way to grey, or the night sky turns the whole suit blue)
         env = mix(env, vec3(dot(env, vec3(0.3, 0.5, 0.2))), 0.85);
-        vec3 metalCol = col * 0.26 + albedo * env * fres * 0.75 * (1.0 - 0.4 * rough);
+        vec3 metalCol = col * 0.4 + albedo * env * fres * 0.62 * (1.0 - 0.4 * rough);
         float power = mix(90.0, 12.0, rough), gain = mix(1.6, 0.3, rough);
         vec3 glint = albedo * uSunColor * (gVis * gain * pow(max(dot(n, normalize(gSunDir + v)), 0.0), power));
         for (int i = 0; i < uNumLights; ++i) {

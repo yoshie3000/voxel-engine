@@ -121,7 +121,6 @@ public:
     // Characters as skinned textured meshes (SkinnedModel.h). `bones`: model space to world, SJ_COUNT of them.
     int addSkinned(const struct SkinnedData& d);
     const glm::vec3* skinJoints(int skin) const { return skins[skin].joint; }
-    const glm::vec3* skinPalms(int skin) const { return skins[skin].palm; }
     void drawSkinned(int skin, const glm::mat4* bones, glm::vec4 tint = glm::vec4(0));
     void drawMeshDepth(int mesh, const glm::mat4& model);   // depth only; follow with drawMesh
     void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
@@ -175,7 +174,7 @@ private:
     glm::ivec3 coarseDim{0}; glm::vec3 worldDim{0};
     struct Mesh { GLuint vao, vbo, ibo; GLsizei count; float voxelsPerMeter; int lod; int paintedBody = -1; };
     std::vector<Mesh> meshes;
-    struct Skin { GLuint vao = 0, vbo = 0, ibo = 0, tex = 0, mr = 0; GLsizei count = 0; glm::vec3 joint[11]; glm::vec3 palm[2]; };
+    struct Skin { GLuint vao = 0, vbo = 0, ibo = 0, tex = 0, mr = 0; GLsizei count = 0; glm::vec3 joint[15]; };
     std::vector<Skin> skins;
     std::vector<std::vector<glm::mat4>> skinPrev, skinCur;   // bones of each drawing of each skin, last frame and this
     GLuint progSkinned = 0;

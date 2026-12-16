@@ -49,7 +49,7 @@ static bool image(const cgltf_texture* t, std::vector<uint8_t>& out, int& w, int
 }
 
 bool loadSkinned(const std::string& path, SkinnedData& out) {
-    static const char* kNames[SJ_COUNT] = { "pelvis", "torso", "head", "upperarm.L", "forearm.L", "upperarm.R", "forearm.R", "thigh.L", "shin.L", "thigh.R", "shin.R" };
+    static const char* kNames[SJ_COUNT] = { "pelvis", "torso", "head", "upperarm.L", "forearm.L", "upperarm.R", "forearm.R", "thigh.L", "shin.L", "thigh.R", "shin.R", "hand.L", "fingers.L", "hand.R", "fingers.R" };
     cgltf_options opt = {};
     cgltf_data* g = nullptr;
     if (cgltf_parse_file(&opt, path.c_str(), &g) != cgltf_result_success) return false;
@@ -103,24 +103,6 @@ bool loadSkinned(const std::string& path, SkinnedData& out) {
                 if (k == 3 && w[3] <= 0) { q = 0; v.weights[0] = (uint8_t)(v.weights[0] + left); }
                 v.weights[k] = (uint8_t)q; left -= q;
             }
-        }
-        // The middle of each hand: of what the forearm carries, the last stretch beyond the wrist.
-        for (int sd = 0; sd < 2; ++sd) {
-            const int fa = sd ? SJ_FOREARM_R : SJ_FOREARM_L;
-            glm::vec3 mid(0); int cnt = 0;
-            for (auto& v : out.verts) if (v.joints[0] == fa && v.weights[0] > 200) { mid += glm::vec3(v.pos[0], v.pos[1], v.pos[2]); ++cnt; }
-            out.palm[sd] = out.joint[fa];
-            if (!cnt) continue;
-            const glm::vec3 ax = glm::normalize(mid / (float)cnt - out.joint[fa]);
-            float far = 0;
-            for (auto& v : out.verts) if (v.joints[0] == fa && v.weights[0] > 200) far = std::max(far, glm::dot(glm::vec3(v.pos[0], v.pos[1], v.pos[2]) - out.joint[fa], ax));
-            glm::vec3 sum(0); int n = 0;
-            for (auto& v : out.verts) if (v.joints[0] == fa && v.weights[0] > 200) {
-                const glm::vec3 q(v.pos[0], v.pos[1], v.pos[2]);
-                const float t = glm::dot(q - out.joint[fa], ax) / far;
-                if (t > 0.62f && t < 0.86f) { sum += q; ++n; }          // past the wrist, short of the fingers
-            }
-            if (n) out.palm[sd] = sum / (float)n;
         }
         out.indices.resize(pr.indices->count);
         for (size_t i = 0; i < pr.indices->count; ++i) out.indices[i] = (uint32_t)cgltf_accessor_read_index(pr.indices, i);

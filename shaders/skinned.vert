@@ -4,8 +4,8 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
 layout(location = 3) in uvec4 aJoints;
 layout(location = 4) in vec4 aWeights;
-uniform mat4 uBones[11];        // model space to world, per joint
-uniform mat4 uPrevBones[11];    // the same in the last frame
+uniform mat4 uBones[15];        // model space to world, per joint
+uniform mat4 uPrevBones[15];    // the same in the last frame
 uniform mat4 uViewProj;
 uniform mat4 uViewProjNJ;
 uniform mat4 uPrevViewProj;

@@ -1501,9 +1501,11 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
         G[SJ_PELVIS] = mat4(1);
         G[SJ_TORSO] = T(J[SJ_TORSO]) * rotX(lean) * rotY(twist) * T(-J[SJ_TORSO]);
         G[SJ_HEAD] = G[SJ_TORSO] * T(J[SJ_HEAD]) * rotX(headPitch - lean * 0.5f) * (ownEyes ? scale(mat4(1), vec3(0.001f)) : mat4(1)) * T(-J[SJ_HEAD]);
-        mat4 handM[2]; float elbow[2] = { elbL, elbR };
+        mat4 handM[2], foreM[2]; float elbow[2] = { elbL, elbR }, foreLen[2];
+        const bool holds[2] = { d.offItem >= 0 || d.offhand >= 0, d.weapon >= 0 };
         for (int sd = 0; sd < 2; ++sd) {
             const int ua = sd ? SJ_UPPERARM_R : SJ_UPPERARM_L, fa = sd ? SJ_FOREARM_R : SJ_FOREARM_L, th = sd ? SJ_THIGH_R : SJ_THIGH_L, sh = sd ? SJ_SHIN_R : SJ_SHIN_L;
+            const int hd = sd ? SJ_HAND_R : SJ_HAND_L, fg = sd ? SJ_FINGERS_R : SJ_FINGERS_L;
             const float sg = sd ? -1.f : 1.f, arm = sd ? armR : armL, spr = sd ? spreadR : spreadL, knee = -(sd ? kneeR : kneeL), swing = sd ? legSwing : -legSwing;
             // the model stands with its arms held out: they are first let hang, then swung as the voxel arm is
             const mat4 C = to(J[fa] - J[ua], vec3(sg * std::sin(d.skinHang), -std::cos(d.skinHang), 0));
@@ -1511,8 +1513,16 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
             const mat4 fore = up * T(vec3(C * vec4(J[fa] - J[ua], 0))) * rotX(-elbow[sd]);
             G[ua] = up * C * T(-J[ua]);
             G[fa] = fore * C * T(-J[fa]);
-            // what the hand holds lies in the palm: at the middle of the hand, moved its half thickness toward the body
-            handM[sd] = base * fore * T(vec3(C * vec4(r->skinPalms(d.skin)[sd] - J[fa], 0)) + vec3(-sg * d.skinGrip, 0, 0)) * scale(mat4(1), vec3(1.f / S));
+            G[hd] = G[fa];
+            // The fingers close toward the palm, which faces the body when the arm hangs, around what the hand holds.
+            const vec3 along = normalize(J[fg] - J[hd]);
+            vec3 palmN = vec3(inverse(C) * vec4(-sg, 0, 0, 0));
+            palmN = normalize(palmN - along * dot(palmN, along));
+            G[fg] = holds[sd] ? G[fa] * T(J[fg]) * rotate(mat4(1), d.skinCurl, cross(along, palmN)) * T(-J[fg]) : G[fa];
+            // what it holds lies across the palm just behind the knuckles, half a hand's thickness toward the body
+            const vec3 palm = mix(J[hd], J[fg], 0.72f);
+            handM[sd] = base * fore * T(vec3(C * vec4(palm - J[fa], 0)) + vec3(-sg * d.skinGrip, 0, 0)) * scale(mat4(1), vec3(1.f / S));
+            foreM[sd] = base * fore; foreLen[sd] = length(J[hd] - J[fa]);
             G[th] = T(J[th]) * fwd(swing + 0.3f * knee) * T(-J[th]);
             G[sh] = G[th] * T(J[sh]) * rotX(knee) * T(-J[sh]);
         }
@@ -1521,7 +1531,14 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
         r->drawSkinned(d.skin, bones, tint);
         const mat4& hR = handM[1]; const mat4& hL = handM[0];
         if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, hR * rotX(weaponA + elbR), tint);
-        if (d.offItem >= 0 && !bowDrawn) r->drawMesh(d.offItem, hL * rotX(weaponL + elbL), tint);
+        if (d.offItem >= 0 && !bowDrawn) {
+            if (H == HERO_PRIEST) {                  // strapped to the forearm: at the side when lowered, facing forward when raised
+                const float b = a.block;
+                const mat4 restore = rotX(elbL) * rotZ(-spreadL) * fwd(-armL);
+                r->drawMesh(d.offItem, foreM[0] * T(vec3(0, -foreLen[0] * 0.6f, 0)) * scale(mat4(1), vec3(1.f / S)) * restore
+                    * T(vec3((1.f - b) * 7.f * VOXEL_SIZE, 0, b * 7.f * VOXEL_SIZE)) * rotY((1.f - b) * 1.5708f), tint);
+            } else r->drawMesh(d.offItem, hL * rotX(weaponL + elbL), tint);
+        }
         if (d.offhand >= 0 && (H != HERO_THIEF || bowDrawn)) {
             mat4 upB = rotX(elbL) * (bowDrawn ? rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f) : rotZ(-spreadL) * fwd(-armL) * rotX(0.5f) * rotZ(0.25f));
             r->drawMesh(d.offhand, hL * upB, tint);

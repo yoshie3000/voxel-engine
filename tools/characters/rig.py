@@ -1,5 +1,6 @@
 # Gives a static character model a skeleton and skin weights, with Blender (as the `bpy` module or `blender -b --python`).
 #   python rig.py in.glb out.glb joints.json
+# The hands get two more bones each (hand, fingers), found on the mesh.
 # joints.json: {"name": [x, y] or [x, y, z], ...} in the model's own space (y up, z to the front, +x the figure's left);
 # where z is left out it is taken from the middle of the mesh at that place. Names: pelvis, waist, neck, crown,
 # shoulder, elbow, hand, hip, knee, foot (the last six for the left side; the right side is mirrored).
@@ -34,9 +35,47 @@ def bone(name, a, b, parent=None):
 bone('pelvis', at('pelvis'), at('waist'))
 bone('torso', at('waist'), at('neck'), 'pelvis')
 bone('head', at('neck'), at('crown'), 'torso')
+def arm_points(s):
+    e = at('elbow', s); ax = (at('hand', s) - e).normalized()
+    pts = []
+    for c in co:
+        if c.x * s < e.x * s - 0.03: continue
+        d = c - e; t = d.dot(ax)
+        if t <= 0 or (d - ax * t).length > 0.13: continue
+        pts.append((t, c))
+    return ax, pts, max(t for t, _ in pts)
+def mid(ax, pts, lo, hi):
+    sel = [c for t, c in pts if lo <= t < hi]
+    if not sel: return None, 1e9
+    m = sum(sel, Vector()) / len(sel)
+    r = sorted((c - m - ax * (c - m).dot(ax)).length for c in sel)
+    return m, r[int(len(r) * 0.9)]
+def wrist_at(s):
+    # Beyond the elbow the arm is followed to its end; the wrist is where it is thinnest in the middle stretch.
+    ax, pts, far = arm_points(s)
+    best = None
+    for i in range(12):
+        f = 0.38 + 0.035 * i
+        m, r = mid(ax, pts, far * f, far * (f + 0.035))
+        if m is not None and (best is None or r < best[0]): best = (r, f + 0.0175)
+    return best[1]
+# a cuff or a bracer can fool one side: both hands use the nearer of the two answers, kept within what arms allow
+wrist_f = min(max(min(wrist_at(1), wrist_at(-1)), 0.42), 0.62)
+print('RIG wrist at', round(wrist_f, 2), 'of forearm and hand')
+def hand_points(s):
+    # Wrist, knuckles and finger tips on the mesh; the knuckles lie 45% of the way from the wrist to the tips.
+    ax, pts, far = arm_points(s)
+    tw = far * wrist_f
+    wrist, _ = mid(ax, pts, tw - far * 0.02, tw + far * 0.02)
+    knuckle, _ = mid(ax, pts, tw + (far - tw) * 0.38, tw + (far - tw) * 0.52)
+    tip, _ = mid(ax, pts, far * 0.93, far * 1.01)
+    return wrist, knuckle, tip
 for s, n in ((1, 'L'), (-1, 'R')):
+    wrist, knuckle, tip = hand_points(s)
     bone('upperarm.' + n, at('shoulder', s), at('elbow', s), 'torso')
-    bone('forearm.' + n, at('elbow', s), at('hand', s), 'upperarm.' + n)
+    bone('forearm.' + n, at('elbow', s), wrist, 'upperarm.' + n)
+    bone('hand.' + n, wrist, knuckle, 'forearm.' + n)
+    bone('fingers.' + n, knuckle, tip, 'hand.' + n)
     bone('thigh.' + n, at('hip', s), at('knee', s), 'pelvis')
     bone('shin.' + n, at('knee', s), at('foot', s), 'thigh.' + n)
 bpy.ops.object.mode_set(mode='OBJECT')
