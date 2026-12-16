@@ -1,11 +1,22 @@
 // World pass: exactly one primary ray per pixel through the brick grid.
 in vec2 vUV;
-out vec4 oColor;
+layout(location = 0) out vec4 oColor;
+// For the temporal pass. rg: how far this point moved on the screen since the last frame (uv). b: how far from the
+// eye it was then, a: how far it is now (meters along the view; both negative for meshes, so land and figures never pass for each other).
+layout(location = 1) out vec4 oVel;
+uniform mat4 uRelNow;        // this frame without the sub-pixel shift, for points given relative to the camera (meters)
+uniform mat4 uRelPrev;       // the last frame, likewise (relative to this frame's camera)
 uniform mat4 uInvViewProj;
 uniform mat4 uViewProj;
 uniform vec3 uFogColor;
 uniform float uFogDensity;   // per voxel
+uniform float uReflect;      // 1: water mirrors the land, trees and walls beside it (a second, short ray from water only)
+uniform float uShine;        // 0: every surface is matt. 1: rain-wet ground and worked metal mirror the sky and glint
+uniform float uShafts;       // 0: the air is lit evenly. Else: how strongly sunlit air shows against shaded air
 uniform int uDebug;
+uniform int uSeaMat;
+uniform vec4 uCut;           // voxels: a fight seen from above looks through whatever stands higher than y within w of (x, z); w = 0: off
+uniform float uViewDist;     // voxels: no land is traced beyond this, it has faded into the haze by then
 
 float cornerAO(bool s1, bool s2, bool c) {
     if (s1 && s2) return 0.0;
@@ -58,11 +69,24 @@ void main() {
     vec4 b = uInvViewProj * vec4(ndc, 1.0, 1.0);
     vec3 rd = normalize(b.xyz / b.w - a.xyz / a.w);
     vec3 ro = uCamPos;
+    bool cutIn = false;
+    float tBase = 0.0;
+    if (uCut.w > 0.0 && ro.y > uCut.y && rd.y < -1e-3) {
+        float tc = (uCut.y - ro.y) / rd.y;
+        vec3 q = ro + rd * tc;
+        if (distance(q.xz, uCut.xz) < uCut.w) { ro = q; cutIn = true; tBase = tc; }
+    }
 
     Hit h;
     vec3 col;
     float depth = 1.0;
-    bool hit = traceRay(ro, rd, 1e9, (uVariant & 128) != 0 ? 110 : 220, false, h);
+    bool hit = traceRay(ro, rd, uViewDist, (uVariant & 128) != 0 ? 110 : 220, false, h);
+    if (!hit && uSeaY > 0.0 && rd.y < -1e-4 && ro.y > uSeaY) {       // past the edge of the grid the sea goes on
+        h.t = (uSeaY - ro.y) / rd.y;
+        vec3 sp = ro + rd * h.t;
+        h.n = vec3(0.0, 1.0, 0.0); h.mat = uint(uSeaMat); h.voxel = ivec3(floor(sp - vec3(0.0, 0.5, 0.0)));
+        gOpenSea = true; gFineHit = false; hit = true;
+    }
     if (hit && (uVariant & 512) != 0) {          // cost experiment: traversal only, no shading
         col = h.n * 0.25 + 0.5;
         depth = 0.5;
@@ -74,7 +98,7 @@ void main() {
         materialAt(h.mat, h.voxel, albedo, emissive);
         int mflags = gMatFlags;
         float ao = 1.0;
-        if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(gFineHit ? fineAO(gFineVoxel, n, p * 2.0) : voxelAO(h.voxel, n, p), 1.0, smoothstep(480.0, 640.0, h.t));
+        if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(gFineHit ? fineAO(gFineVoxel, n, p * 2.0) : voxelAO(h.voxel, n, p - vec3(gSwayOff)), 1.0, smoothstep(480.0, 640.0, h.t));
         bool water = (mflags & 8) != 0 && (uVariant & 1) == 0;
         vec3 sn = n;
         float shallow = 0.0;
@@ -85,10 +109,66 @@ void main() {
             rr.y = abs(rr.y);
             float fres = 0.03 + 0.62 * pow(1.0 - clamp(dot(-rd, sn), 0.0, 1.0), 4.0);
             vec3 skyRefl = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0)));
-            col = mix(col, skyRefl * vec3(0.62, 0.78, 0.85) * (0.25 + 0.75 * gSky), fres * (1.0 - 0.5 * shallow));
+            float landFres = 0.0;
+            if (uReflect > 0.0 && h.t < 3200.0 && fres > 0.1) {
+                // What stands beside the water shows in it: one more ray from the water, up to 80 m, lit simply
+                // (sky and sun by the way the surface faces, no shadows). Where it finds nothing the sky stays.
+                bool wasSea = gOpenSea;
+                Hit rh;
+                // (only where the water is seen at a slant, where it mirrors at all; and by a calmer surface than the
+                // ripples drawn, or towers and trees break up into streaks)
+                vec3 rq = reflect(rd, normalize(mix(n, sn, 0.3)));
+                rq.y = abs(rq.y);
+                if (traceRay(p + vec3(0.0, 1.5, 0.0), rq, 1800.0, 44, false, rh) && rh.mat != 0u) {
+                    vec3 ra, re;
+                    materialAt(rh.mat, rh.voxel, ra, re);
+                    if ((gMatFlags & 8) == 0) {
+                        vec3 rn = dot(rh.n, rh.n) < 0.5 ? -rq : rh.n;
+                        // lit as the land itself is (sun, shadow and sky), so a sunlit wall shows pale in the water
+                        float wSky = gSky, wVis = gVis;
+                        vec3 lit = shadeSurface(p + vec3(0.0, 1.5, 0.0) + rq * rh.t, rn, ra, re, 1.0);
+                        gSky = wSky; gVis = wVis;
+                        landFres = 1.0 - smoothstep(1200.0, 1800.0, rh.t);
+                        float rfog = 1.0 - exp(-rh.t / 40.0 * uFogDensity);
+                        lit = mix(lit, uFogColor, rfog);
+                        skyRefl = mix(lit * vec3(1.6, 1.3, 1.2), skyRefl, 1.0 - landFres);   // the water's own tint follows below
+                    }
+                }
+                gOpenSea = wasSea;
+            }
+            col = mix(col, skyRefl * mix(vec3(0.62, 0.78, 0.85), vec3(0.6, 0.66, 0.7), uMood) * (0.25 + 0.75 * gSky), max(fres, 0.45 * landFres * smoothstep(0.1, 0.25, fres)) * (1.0 - 0.5 * shallow));
             col += uSunColor * pow(max(dot(rr, gSunDir), 0.0), 180.0) * gVis * 1.6;
+        } else if (uShine > 0.0 && h.t < 2400.0) {
+            // Wet land and worked metal answer the light by where you stand: they mirror the sky at a slant and glint
+            // toward the sun and toward carried lights. Dry stone, wood and earth stay matt.
+            bool metal = (mflags & 24) == 16;
+            float gloss = metal ? 1.0 : uWeather.y * smoothstep(0.35, 0.8, gSky) * (0.25 + 0.75 * max(n.y, 0.0)) * ((mflags & 2) != 0 ? 0.4 : 1.0);
+            gloss *= 1.0 - smoothstep(1800.0, 2400.0, h.t);
+            if (gloss > 0.02) {
+                vec3 nj = normalize(n + (vec3(hash31(h.voxel), hash31(h.voxel + ivec3(17, 5, 3)), hash31(h.voxel + ivec3(2, 31, 11))) - 0.5) * (metal ? 0.25 : 0.12));
+                vec3 rr = reflect(rd, nj);
+                float facing = clamp(dot(-rd, nj), 0.0, 1.0);
+                float fres = (metal ? 0.35 : 0.04) + (metal ? 0.65 : 0.5) * pow(1.0 - facing, 4.0);
+                vec3 env = mix(uHorizonColor * 0.55, uSkyColor, smoothstep(-0.25, 0.5, rr.y)) * gSky;
+                vec3 tintS = metal ? albedo : vec3(1.0);
+                vec3 plain = col;
+                col = metal ? col * 0.55 + albedo * env * fres * 1.4 : mix(col, env, fres * gloss);
+                // glints by the half-way direction: at a slant they draw out into streaks toward the light, as on a wet street
+                col += tintS * uSunColor * (gVis * gloss * (metal ? 2.0 : 0.8) * pow(max(dot(nj, normalize(gSunDir - rd)), 0.0), metal ? 48.0 : 90.0));
+                for (int i = 0; i < uNumLights; ++i) {
+                    vec3 d = uLightPos[i].xyz - p;
+                    float dist = length(d), r = uLightPos[i].w;
+                    if (dist > r) continue;
+                    float att = 1.0 - dist / r;
+                    col += tintS * uLightCol[i].rgb * (att * gloss * (metal ? 1.6 : 0.6 * max(n.y, 0.0)) * pow(max(dot(nj, normalize(d / max(dist, 1e-3) - rd)), 0.0), metal ? 40.0 : 70.0));
+                }
+                float top = max(col.r, max(col.g, col.b)), pm = max(plain.r, max(plain.g, plain.b)), cap = metal ? max(pm, 0.9) : max(pm * 1.5, min(pm + 0.2, 0.9));   // wet stone gleams, it does not turn white
+                if (top > cap) col *= cap / top;
+            }
         }
-        float fog = 1.0 - exp(-h.t * uFogDensity);
+        if (cutIn && h.t < 0.75 && dot(h.n, h.n) < 0.5) col = albedo * 0.16 * (0.4 + 0.6 * max(max(uSkyColor.r, uSkyColor.g), uSkyColor.b));     // rock, masonry or a tree top sliced by the cut: its own colour, dark and flat
+        float fog = 1.0 - exp(-(h.t + tBase) * uFogDensity);
+        if (!gOpenSea) fog = max(fog, smoothstep(0.8, 1.0, (h.t + tBase) / uViewDist));
         col = mix(col, uFogColor, fog);
         vec4 clip = uViewProj * vec4(p / 40.0, 1.0);
         depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 0.999999);
@@ -98,10 +178,35 @@ void main() {
     } else {
         col = skyColor(rd);
     }
+    if (uShafts > 0.0 && uSunMapOn != 0 && (uVariant & 512) == 0) {
+        // Light in the air: six looks at the sun map along the first 60 m of the view ray tell how much of that air
+        // the sun reaches. Where they fall along the ray changes every frame; the temporal pass evens that out.
+        float tEnd = min(hit ? h.t : 2400.0, 2400.0);
+        float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uTime * 37.0);
+        vec2 isz = 1.0 / vec2(textureSize(uSunMap, 0));
+        float acc = 0.0;
+        for (int i = 0; i < 6; ++i) {
+            vec3 q = ro + rd * (tEnd * (float(i) + j) / 6.0);
+            vec2 tc = (vec2(dot(q, uSunMapU), dot(q, uSunMapV)) - uSunMapParams.xy) * uSunMapParams.w;
+            vec2 off = abs(tc - uSunWindow.xy);
+            if (max(off.x, off.y) < uSunWindow.z) acc += step(uSunMapParams.z - dot(q, uSunDir) - 1.5, texture(uSunMap, tc * isz).r);
+        }
+        gSunDir = uSunDir;
+        float toSun = max(dot(rd, uSunDir), 0.0);
+        float air = min(1.0 - exp(-tEnd * uFogDensity * 2.5), 0.25);
+        acc /= 6.0;
+        // Open air and full shade stay as they are: the light shows only where lit and shaded air lie along the same line of sight.
+        col += uSunColor * (uShafts * air * (acc * (1.0 - acc) * 2.0) * (0.05 + 0.95 * toSun * toSun * toSun * toSun) * (uCloud.w > 0.0 ? cloudShade(ro) : 1.0));
+    }
     if (uDebug == 1) {
         float s = float(h.steps) / 128.0;
         col = vec3(s, 1.0 - abs(s - 0.5) * 2.0, 1.0 - s) * (hit ? 1.0 : 0.5);
     }
     oColor = vec4(col, 1.0);
     gl_FragDepth = depth;
+    {   // the land stands still: its motion on the screen is the camera's. The sky is taken as very far away.
+        vec3 wp = hit ? ((ro - uCamPos) + rd * h.t) / 40.0 : rd * 4000.0;
+        vec4 c0 = uRelNow * vec4(wp, 1.0), c1 = uRelPrev * vec4(wp, 1.0);
+        oVel = vec4(c1.w > 1e-4 ? (c0.xy / c0.w - c1.xy / c1.w) * 0.5 : vec2(8.0), c1.w, c0.w);
+    }
 }

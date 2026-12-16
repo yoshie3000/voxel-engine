@@ -9,7 +9,9 @@
 #include "app/Options.h"
 #include "game/Destruction.h"
 #include "game/Stats.h"
+#include "game/Travel.h"
 #include "game/Fire.h"
+#include "game/Weather.h"
 #include "render/Renderer.h"
 #include "world/Lighting.h"
 #include "world/SunShadow.h"
@@ -18,6 +20,15 @@
 #include "world/WorldStream.h"
 
 struct GLFWwindow;
+
+// What the graphics menu (F2) holds. Kept in graphics.cfg beside the game between runs.
+struct GraphicsSettings {
+    int w = 2560, h = 1440;       // the size the picture is drawn at
+    bool fullscreen = false, taa = true, torchShadows = true, softSun = true, bounce = true, glow = true, figures = true, limbs = true, shine = true, reflections = false, shafts = false;
+    bool load(const std::string& path);
+    bool save(const std::string& path) const;
+};
+
 
 // Kinds from AK_COUNT up are the creatures of the bestiary (rpg::actorKind in Bestiary.h).
 enum ActorKind : int { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_BAT, AK_COUNT };
@@ -76,6 +87,9 @@ struct Actor {
     float sleepT = 0, heldT = 0;           // asleep until hurt; held fast while the caster keeps focus
     float dotT = 0, dotTick = 0;           // acid or burning oil: time left, and time to the next round's damage
     int dotDice = 0, dotSides = 0;
+    // a fight fought in turns (PartyMode.cpp)
+    bool engaged = false, turnDone = false;   // it is part of the fight; it has had its turn this round
+    float turnMoved = 0; int turnBlows = 0, turnTarget = -1, lostRounds = 0;
 };
 
 struct Projectile {
@@ -85,6 +99,7 @@ struct Projectile {
     float life, damage;
     int kind = AK_SKELETON, look = 0;      // who shot it (for the attack roll); 1 venom, 2 web, 3 dark bolt; the hero's: 4 force, 5 acid
     int spell = -1;                        // the hero's spell it carries (rpg::Spell), kOilFlask for the fighter's flask
+    int seat = -1;                         // a foe's missile in a fight in turns: the hero it was sent at
 };
 constexpr int kOilFlask = -2;
 
@@ -105,9 +120,16 @@ public:
     void drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& statusLine);
     void setCameraOverride(const CamPose& p) { overrideCam = true; camOverride = p; }
     void setQuality(int sunShadowMode, int voxelAO) { shadowMode = sunShadowMode; aoMode = voxelAO; }
+    bool inFight() const { return combat.on; }
     int shotRequest = 0;           // --chop: numbered screenshots wanted so far
     int variant = 0;               // experimental renderer switches (--variant)
     float renderScale = 1.0f;      // fraction of the base resolution, changed with F7/F8
+    GraphicsSettings gfx;          // the graphics menu's settings; main.cpp applies them when gfxDirty is set
+    bool gfxDirty = false, gfxOpen = false;
+    int gfxRow = 0;
+    bool updateGraphicsMenu();
+    void changeGraphics(int row, int dir);
+    void drawGraphicsMenu(int fbW, int fbH, float s);
 
 private:
     void buildModels();
@@ -134,7 +156,7 @@ private:
     void drawActor(const Actor& a);
     bool keyPressed(int key);
     void botInput(glm::vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire);
-    bool botHop = false; int botWaypoint = 0, botDeaths = 0; float botStuckT = 0, botLogT = 0, botBlockedT = 0, botRouteT = 0; glm::vec3 botLastPos{0};
+    bool botHop = false; int botWaypoint = 0, botDeaths = 0; float botOverT = 0, botSkipFliersT = 0, botStuckT = 0, botLogT = 0, botBlockedT = 0, botRouteT = 0; glm::vec3 botLastPos{0};
 
     GLFWwindow* window = nullptr;
     VoxelWorld* world = nullptr;
@@ -196,7 +218,9 @@ private:
         int focus = -1; float focusT = 0;        // the spell held by focus, and time to the next roll to keep it
         bool lightPlaced = false; glm::vec3 lightPos{0}; float lightRange = 15.f;
     } magic;
-    struct Loot { glm::vec3 pos; rpg::Treasure what; float born; };
+    // What lies on the ground: a creature's treasure, or gear the hero put down (item >= 0; dropped: it waits to be
+    // taken back through the backpack screen and is not picked up by walking over it).
+    struct Loot { glm::vec3 pos; rpg::Treasure what; float born; int item = -1, count = 0; bool dropped = false; };
     std::vector<Loot> loot;
     int lootMesh = -1;
     void dropTreasure(const Actor& a);           // a slain creature may leave its treasure behind
@@ -222,6 +246,17 @@ private:
     int hexNow = -1, wildSerial = 0, travelChecks = 0, travelMet = 0;
     int hudTerrain = 0, hudDanger = 0; bool hudAbroad = false, hudTown = false, wasInTown = false;
     bool heroSafe = false;                 // the hero is inside the town walls: nothing notices or attacks them
+    // Adventuring sites (Sites.cpp): what the rolled rooms of the dungeon, the caves and the towers hold.
+    struct RoomState { bool entered = false, sprung = false, looted = false, fell = false; float roundT = 0; };
+    std::vector<RoomState> roomStates;
+    std::vector<int> spotRoom;             // the room an encounter spot belongs to, or -1
+    int siteNow = -1, roomNow = -1, crawlRound = 0, crawlChecks = 0, crawlMet = 0;
+    float crawlT = 0, siteCheckT = 0;
+    void initSites();
+    void updateSites(float dt);
+    int roomCreature(int spot, uint32_t hash, int& count);
+    void dressRoomActor(Actor& a, int spot, int k);
+    bool antimagic() const;                // the hero stands where no spell can be cast
     void updateAilments(float dt);
     Actor& spawnCreature(int kind, glm::vec3 p, int spot);
     bool heroSaves(int ability, int dc);
@@ -232,6 +267,73 @@ private:
     int webMesh = -1, spitMesh = -1, warmNext = 0;
     float fireCooldownMax = 2.5f;
     Actor player;
+    // Full party mode (PartyMode.cpp): all four heroes are in the land. One is played (`player`, `hero` and the
+    // state above are that one's); the others wait in their seats, follow the leader, and take their turns in a fight.
+    struct Seat {
+        Actor a; Magic magic; Ailments ail;
+        float lostT[rpg::SPELL_COUNT] = {}, readyT[rpg::SPELL_COUNT] = {}, skillT[SKILL_COUNT] = {}, castT = 0, fireCooldown = 0, sinceDamage = 10;
+        bool penance[rpg::SPELL_COUNT] = {};
+        float stuckT = 0, checkT = 0; glm::vec3 lastPos{0};
+    };
+    struct Down { bool dying = false, stable = false, dead = false, rolled = false; int rounds = 0; float riseT = 0; };   // a hero at 0 hit points
+    enum { TURN_FOES = HERO_COUNT };
+    struct Combat {
+        bool on = false, surprise = false;
+        int phase = 0;                         // 0 the call to arms, 1 a turn is being played, 2 the fight is over
+        std::vector<int> order; int turn = 0, round = 0;
+        int rolls[HERO_COUNT + 1] = {}, d20[HERO_COUNT + 1] = {};
+        float t = 0, turnT = 0, moved = 0, idleT = 0, foesT = 0;
+        bool acted = false, wantEnd = false, quiet = true; int quietRounds = 0;
+        glm::vec3 lastPos{0}, targetPos{0}; bool hasTarget = false;
+        int leaderWas = 0, foesAtStart = 0;
+        glm::vec3 focus{0}; float cutY = 0, zoom = 12.f, camK = 0, dist = 12.f;
+        float graceT = 0, provokedT = -10.f, partyStruckT = -10.f; bool foesAmbush = false;
+        std::string banner; float bannerT = 0;
+        int botStuck = 0; glm::vec3 botLast{0}; float botT = 0;
+    } combat;
+    bool partyOn = false;
+    Seat seats[HERO_COUNT]; Down down[HERO_COUNT]; ActorDef seatDef[HERO_COUNT];
+    int lightBearer = 0;
+    std::deque<glm::vec3> trail;             // where the leader has walked: the others come the same way
+    glm::vec3 aimPos{0}, aimFwd{0, 0, 1}; float aimYaw = 0;     // what the hero aims along: the camera's view, or in a fight the line to the target
+    Actor& heroActor(int h) { return h == hero ? player : seats[h].a; }
+    const Actor& heroActor(int h) const { return h == hero ? player : seats[h].a; }
+    Magic& magicOf(int h) { return h == hero ? magic : seats[h].magic; }
+    const Actor& lightActor() const { return partyOn ? heroActor(lightBearer) : player; }
+    bool heroUp(int h) const { return heroActor(h).alive && !down[h].dead; }
+    void calcSeatDef(int h);
+    void initParty();
+    void placeParty();                       // the others take their places behind the leader
+    void stow(int h); void unstow(int h);
+    void sitIn(int h, bool full);            // another hero becomes the one that is played
+    void nextLeader();
+    void updateFollowers(float dt);
+    void updateParty(float dt);              // once a frame: who is down, whether a fight begins
+    void tickSeat(Seat& s, float dt);
+    void shareXp(int xp);
+    void restParty();
+    bool healParty(const char* what, int hp, const std::string& dice, bool all);
+    void heroFalls();
+    bool foeCalm(const Actor& a) const;
+    bool foeReaches(const Actor& e);         // it can see one of the heroes, or stands right by one
+    void startCombat();
+    void endCombat(const char* why, bool wiped);
+    void rollInitiative();
+    void beginTurn();
+    void endTurn();
+    void roundEnds();
+    void combatStep(float dt);
+    void foesTurn(float dt);
+    void botCombat(glm::vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire);
+    Actor* combatTarget();
+    void nextTarget(int dir);
+    void firstAid();
+    void dotBite(Actor& e);
+    void combatCamera(float dt, glm::vec3 followPos, glm::vec3 followFwd);
+    void drawPartyHud(int fbW, int fbH, float s);
+    void drawParty();
+    void partyLights(FrameParams& p, float daySky);
+    glm::vec3 lightProbe() const { return combat.camK > 0.5f ? combat.focus + glm::vec3(0, 1.4f, 0) : camPos; }
     std::vector<Actor> enemies;
     std::vector<Projectile> projectiles;
     std::vector<Particle> particles;
@@ -247,7 +349,10 @@ private:
     // Day and night (Sky.cpp).
     float dayHours = 12.f, dayRate = 0;  // the hour of the day, and game hours that pass in a second (0: the clock stands)
     int dayNumber = 1;
-    struct Sky { glm::vec3 orbDir{0, 1, 0}, sunColor{2.8f, 2.5f, 2.1f}, orbColor{2.8f, 2.5f, 2.1f}, sky{0.30f, 0.50f, 0.95f}, horizon{0.5f, 0.6f, 0.7f}, cloud{1.f}; float daylight = 1, night = 0; } skyNow;
+    struct Sky { glm::vec3 orbDir{0, 1, 0}, sunColor{2.8f, 2.5f, 2.1f}, orbColor{2.8f, 2.5f, 2.1f}, sky{0.30f, 0.50f, 0.95f}, horizon{0.5f, 0.6f, 0.7f}, cloud{1.f}; float daylight = 1, night = 0, stars = 0; } skyNow;
+    weather::Sim wx;                    // the weather (Weather.h); Sky.cpp turns it into light
+    void updateWeather(float dt);
+    void rainSplashes(float dt);
     glm::vec3 orbDirection(float hours) const;
     glm::vec3 lightDirection(float hours) const;
     void updateSky(float dt);
@@ -269,7 +374,17 @@ private:
     float shotT = 0; bool chopFound = false; int chopMiss = 0; float chopYaw = 0, chopLogT = 0; glm::vec3 chopStand{0};
     // Gear, light and darkness (Backpack.cpp; the rules are in Gear.h).
     bool packOpen = false, inDark = false, travelForce = false, overloaded = false;
-    int packSel = 0, packCol = 0;            // the backpack screen: the row chosen, and the side (0 the pack, 1 the market)
+    // The backpack screen (PackScreen.cpp): a grid of squares, one to a gear slot, and things dragged between
+    // the grid, the hand that holds the light, the ground and the town's market.
+    struct PackDrag { int zone = 0, index = -1, part = 0; glm::vec2 start{0}; bool moved = false; } drag;
+    int packCursor = 0;                      // the square the keys act on
+    glm::vec2 packMouse{0}, packMouseWas{-1};
+    bool packWasCaptured = false; int packFrame = 0;
+    void setPack(bool open);
+    bool takeLoot(size_t index, int cell);   // from the ground into the pack; cell -1: wherever there is room
+    void dropStack(int index);
+    void lightEvent(int ev, bool quiet);
+    std::vector<int> groundNear() const;     // what lies within reach, as indices into loot
     std::string packNote; float packNoteT = -10.f;
     rpg::Lights lights;                      // the torch or lantern in the hero's hand
     float darkRoundT = 0, lightWarned = 0;
@@ -288,13 +403,34 @@ private:
     bool takeArrows(int n);
     bool takeOil();
     void makeCampfire();
-    void rest();
+    // Camping (Camp.cpp): lying down to rest, the hours of the night and what they bring, hunger and foraging.
+    struct Camp {
+        rpg::Rest rest;                      // the hours of sleep still owed
+        bool asleep = false, safe = false, bedOut = false, forced = false;
+        float lie = 0;                       // 0 standing, 1 lying down
+        glm::vec3 bed{0}; float bedYaw = 0;  // where the bedroll is spread
+        float fireAwayT = 0, hpWas = 0;
+    } camp;
+    int startPick = 1; float newAskT = 0;    // the selection screen: the level a new hero sets out at; N pressed once
+    int foragedDay[HERO_COUNT] = {};
+    int bedMesh = -1, logsMesh = -1;
+    void initCamp();
+    void rest();                             // lie down: a new rest, or the hours left of a broken one
+    void wake(bool stressed);
+    void finishRest();
+    void forage();
+    void passHours(float hours);             // the clock, the fire and whatever burns, while the hero sleeps
+    void updateCamp(float dt);
+    void drawCamp();
+    void drawCampHud(int fbW, int fbH, float s);
     void darkEncounter();
 
     // camera
     float camYaw = 0.6f, camPitch = -0.15f, camDist = 2.9f, fov = 62.f;
     glm::vec3 camPos{0}, camFwd{0, 0, 1};
     bool flyMode = false, overrideCam = false, mouseCaptured = false;
+    bool firstPerson = false; float fpBlend = 0;     // V: seen through the hero's eyes; fpBlend eases between the two views
+    bool fpView() const { return fpBlend > 0.5f && !(partyOn && combat.on) && camp.lie <= 0 && player.alive && !flyMode && !overrideCam && !choosing; }
     CamPose camOverride, flyCam;
     double lastMx = 0, lastMy = 0; bool haveMouse = false;
     bool prevKeys[400] = {}; bool prevLmb = false, prevRmb = false;

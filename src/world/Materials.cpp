@@ -6,6 +6,51 @@ static glm::vec3 srgb(uint32_t hex) {
     return { c((float)((hex >> 16) & 255)), c((float)((hex >> 8) & 255)), c((float)(hex & 255)) };
 }
 
+static int gLook = 1;
+void setMaterialLook(int look) { gLook = look; }
+int materialLook() { return gLook; }
+
+// The gothic look. The land keeps its materials and only their colours change: everything that grows or is
+// built is pulled toward grey, darkened and cooled a little, and a few things are repainted outright (old
+// thatch, oxblood tiles, soot-dark stone, tarnished metal on buildings). Heroes, creatures, flames and
+// everything that glows keep their colours, so that they stand out against the gloom.
+static void gothic(std::array<Material, 256>& m) {
+    using namespace Mat;
+    auto set = [&](uint8_t id, uint32_t hex) { m[id].albedo = srgb(hex); };
+    auto mute = [&](uint8_t a, uint8_t b, float keep, float gain, glm::vec3 tint) {
+        for (int i = a; i <= b; ++i) {
+            if (m[i].flags & MF_EMISSIVE) continue;
+            glm::vec3 c = m[i].albedo;
+            float l = glm::dot(c, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+            m[i].albedo = glm::mix(glm::vec3(l), c, keep) * gain * tint;
+        }
+    };
+    const glm::vec3 cold(0.96f, 1.0f, 1.05f), sere(1.04f, 1.0f, 0.90f);
+    mute(Stone, Clay, 0.65f, 0.68f, cold);                      // rock and earth
+    mute(Grass0, GrassDry, 0.50f, 0.46f, sere);                 // grass: sere, olive
+    mute(FlowerRed, FlowerWhite, 0.55f, 0.5f, glm::vec3(1));
+    mute(Bark, Wood, 0.75f, 0.78f, glm::vec3(1));
+    mute(Leaf0, Needle1, 0.60f, 0.60f, glm::vec3(0.98f, 1.0f, 1.03f));   // foliage: deep, almost black-green
+    mute(CaveRock, LimestoneDark, 0.80f, 0.85f, cold);
+    mute(Lichen, Lichen, 0.6f, 0.8f, glm::vec3(1)); mute(Fern, FernLight, 0.66f, 0.72f, glm::vec3(1));
+    mute(Pebble, LeafLitter, 0.75f, 0.8f, glm::vec3(1));
+    mute(CastleStone, CobbleDark, 0.65f, 0.58f, cold);          // built stone: soot and rain
+    mute(Plank, PlankDark, 0.70f, 0.72f, glm::vec3(1));
+    mute(Hay, HayDark, 0.60f, 0.78f, glm::vec3(1));
+    mute(Reed, LilyPad, 0.66f, 0.76f, glm::vec3(1)); mute(Mud, Sand, 0.7f, 0.8f, cold);
+    mute(Birch, BirchMark, 0.8f, 0.85f, cold); mute(Blossom, Ivy, 0.6f, 0.72f, glm::vec3(1));
+    mute(Heather, StandingStoneDark, 0.36f, 0.56f, cold);       // the moor
+    mute(DungeonStone, DungeonFloorDark, 0.85f, 0.88f, cold);
+    mute(DwarfStone, DwarfJoint, 0.85f, 0.9f, glm::vec3(1)); mute(Basalt, BasaltDark, 0.9f, 0.9f, glm::vec3(1));
+    mute(MageStone, MageStoneDark, 0.8f, 0.85f, cold);
+    set(LeafAutumn, 0x6e4a1c);                                  // rust, not gold
+    set(Thatch, 0x6f6348); set(HayDark, 0x57492f);              // old, rain-grey thatch
+    set(RoofTile, 0x5e2c25); set(RoofTileDark, 0x40201c);       // oxblood
+    set(Mortar, 0x3a3835); set(Rope, 0x8a7a58);
+    set(WindowGlow, 0xe8a850); m[WindowGlow].emissive = glm::vec3(1.5f, 0.72f, 0.17f);     // candle light, deeper amber
+    for (int i = 0; i < 8; ++i) m[Water0 + i].albedo = srgb(0x23434c);                     // steel-dark water
+}
+
 static std::array<Material, 256> build() {
     std::array<Material, 256> m{};
     for (auto& x : m) x = { glm::vec3(1, 0, 1), 0.f, glm::vec3(0), MF_SOLID };
@@ -107,6 +152,25 @@ static std::array<Material, 256> build() {
     def(ShadowStuff, 0x08080c, 0.03f);
     def(WispGlow, 0xc8f0ff, 0.04f, MF_SOLID, glm::vec3(1.2f, 2.6f, 3.4f));
     def(Feather, 0xe8e4d8, 0.08f); def(FeatherDark, 0x4a3a2e, 0.12f);
+    def(Timber, 0x3b2e25, 0.10f); def(TimberLight, 0x4c3c30, 0.10f);
+    def(Plaster, 0xa39b88, 0.05f); def(PlasterDark, 0x736c5e, 0.07f); def(PlasterOchre, 0x8c7648, 0.06f);
+    def(PlasterRed, 0x643028, 0.06f); def(PlasterGrey, 0x7c7f7d, 0.05f);
+    def(Slate, 0x3b4149, 0.08f); def(SlateDark, 0x2a2e35, 0.08f); def(SlateLight, 0x4e5660, 0.07f);
+    def(GlassAmber, 0xd89a40, 0.04f, MF_SOLID, glm::vec3(1.5f, 0.8f, 0.22f));
+    def(GlassRed, 0xa02820, 0.04f, MF_SOLID, glm::vec3(1.3f, 0.16f, 0.1f));
+    def(GlassBlue, 0x2a48a0, 0.04f, MF_SOLID, glm::vec3(0.14f, 0.35f, 1.3f));
+    def(GlassDark, 0x1a1c20, 0.03f);
+    {
+        using namespace Mat;
+        for (uint8_t id : { Steel, SteelDark, SteelLight, Iron, Gold, GoldDark, Chain, Brass }) m[id].flags |= MF_METAL;
+        for (int id = 0; id < 256; ++id) {
+            const bool soft = (id >= Skin && id <= SkinDark) || id == Leather || id == LeatherDark || (id >= ClothRed && id <= ClothBlue) || id == GoblinSkin || id == GoblinDark
+                || id == Hair || id == TrollSkin || id == TrollDark || id == ClothRedDark || id == ClothBlueDark || (id >= BatFur && id <= BatWingDark)
+                || (id >= ClothPurple && id <= LinenDark) || (id >= FurBrown && id <= FurWhite) || (id >= SkinGrey && id <= SkinVioletDark);
+            if (soft && !(m[id].flags & MF_WATER)) m[id].flags |= MF_SOFT;
+        }
+    }
+    if (gLook == 1) gothic(m);
     return m;
 }
 

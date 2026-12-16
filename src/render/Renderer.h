@@ -19,6 +19,8 @@
 struct DynLight { glm::vec3 pos; float radius; glm::vec3 color; float soft = 1.f; };   // meters
 struct ParticleInst { glm::vec4 posSize; glm::vec4 color; };
 
+float cloudLevel(float cover);     // the level of the cloud noise at which cloud begins, for a share of sky covered
+
 struct FrameParams {
     glm::mat4 view{1}, proj{1};
     glm::vec3 camPos{0};
@@ -28,8 +30,11 @@ struct FrameParams {
     glm::vec3 horizonColor{0.50f, 0.60f, 0.70f};
     glm::vec3 fogColor{0.5f, 0.6f, 0.7f};
     float fogDensity = 0.004f;     // per meter
+    float viewDist = 640.f;        // meters: land further than this is lost in the haze and not traced
+    float seaY = 0;                // meters: beyond the grid the sea goes on to the horizon at this height (0 = none)
     float exposure = 1.0f;
     float damage = 0.0f;
+    float mood = 0.0f;           // 1 = the gothic colour grade in the post pass
     float time = 0;
     int aoMode = 1;                    // 0 off, 1 edge neighbours (4 lookups), 2 edges and corners (8 lookups)
     int shadowMode = 1;                // 0 off, 1 sun shadow map, 2 map with traced edges, 3 fully traced
@@ -43,19 +48,48 @@ struct FrameParams {
     glm::vec3 orbColor{2.8f, 2.5f, 2.1f};
     glm::vec3 cloudColor{1.0f};        // clouds are tinted by the hour
     float stars = 0;                   // 0 by day, 1 in the dead of night
+    // Weather (game/Weather.h). The defaults are the scattered clouds and the still air of the earlier versions.
+    float cloudCover = 0.37f;          // share of the sky that is cloud
+    glm::vec2 cloudDrift{0};           // how far the cloud layer has travelled (cloud uv)
+    float cloudShade = 0;              // share of the sun a cloud takes from the land under it (0: no cloud shadows)
+    float rain = 0, wet = 0;           // rain falling 0-1; how wet the land is 0-1
+    float flash = 0, bolt = 0, boltShape = 0; glm::vec2 boltDir{1, 0};      // lightning
+    glm::vec2 windDir{1, 0}; float windSway = 0, windPhase = 0, wind = 0;   // sway: voxels at the height of a gust (0: off)
+    float swayFar = 14.f;              // meters from the camera within which the ray tracer moves grass and leaves
     glm::ivec3 lightMin{0}, lightMax{0}; float lightDeep = 0;   // cells of the light volume window that hold data; see Lighting.h
+    // A fight seen from above: within `cut.w` meters of (cut.x, cut.z) nothing above the height cut.y is drawn,
+    // so the camera looks through roofs, cave ceilings and tree tops (w = 0: off).
+    glm::vec4 cut{0};
     int debugMode = 0;
     int variant = 0;
     std::vector<DynLight> lights;
     std::vector<glm::vec4> occluders;  // meters xyz, radius
+    std::vector<glm::vec3> occluderTops;   // where an occluder is a capsule: its other end (use addCapsule). Missing entries: a sphere
+    void addCapsule(glm::vec3 a, glm::vec3 b, float r) {
+        while (occluderTops.size() < occluders.size()) occluderTops.push_back(glm::vec3(occluders[occluderTops.size()]));
+        occluders.push_back(glm::vec4(a, r)); occluderTops.push_back(b);
+    }
 };
 
 class Renderer {
 public:
     bool init(int renderW, int renderH, const std::string& shaderDir);
     void resizeRender(int w, int h);
+    // Temporal pass (shaders/taa.frag): the world is traced at renderW x renderH through pixel positions that shift
+    // a fraction of a pixel each frame, and the picture is built at outW x outH from this frame and those before.
+    // Off (or with the painted renderer): one ray per pixel of the traced size, stretched to the window, as before.
+    bool taa = true;
+    float taaBlend = 0.12f, sharpen = 0.25f;
+    int taaQuality = 1;            // 1: the history is re-sampled with a sharp filter (five fetches); 0: one fetch, softer in motion. Set before init
+    int outW = 0, outH = 0;
+    void setOutputSize(int w, int h);
+    void resetHistory() { historyValid = false; }
     void uploadWorld(const VoxelWorld& world);
     void syncWorldEdits(VoxelWorld& world);
+    // Writes n bytes at dst into the buffer upBuf. (Gathering them into a staging buffer copied on the GPU was
+    // tried and measured on the M4: 4% slower than writing straight in.)
+    GLuint upBuf = 0;
+    void put(size_t dst, size_t n, const void* data);
     void uploadLightVolume(const LightVolume& lv);
     void updateLightBox(const LightVolume& lv, glm::ivec3 cell0, glm::ivec3 size);
     size_t maxBricks() const;          // how many bricks the brick buffers can address on this GPU
@@ -69,6 +103,15 @@ public:
     int meshCount() const { return (int)meshes.size(); }
     void setLod(int mesh, int coarse) { if (mesh >= 0 && mesh < (int)meshes.size()) meshes[mesh].lod = coarse; }
     void warmMesh(int mesh);       // draws it as a point: makes the driver ready its buffers before the first real draw
+    int lightShadows = 2;              // how many of the frame's first lights (the carried light, a campfire) cast shadows; 0: none
+    float shafts = 0.f;                // sunlit air against shaded air (0: off, the default: it costs the Mac 0.5 ms; needs taa)
+    bool figureShading = true;         // heroes and creatures: metal that mirrors and glints, wrapped light on skin and cloth, a rim of sky light
+    bool bounceLight = true;           // sunlight thrown back by the land, in its colour (off: the even tint of before)
+    int figureShadows = 8;             // how many figures at most throw a shadow (in the order the game lists them, the hero first; each costs every lit pixel a little)
+    float bloom = 0.6f;                // glow around what is brighter than white (0: off)
+    bool softSun = true;               // sun shadows from the map get edges that widen with the distance from what casts them
+    int rainDrops = 9000;              // streaks in the heaviest rain
+    int swayClasses = 3;               // foliage the wind moves in the ray tracer: bit 0 grass, bit 1 leaves; 0 leaves the code out of the shader
     bool skipWorldUploads = false;     // the painted renderer does not trace: the voxel buffers stay off the GPU
     PaintedWorld* painted = nullptr;   // set: the land is drawn as painted meshes instead of traced (see Painted.h)
     bool drawCoarse = false;       // draw meshes that have a coarse version with it (set per creature, by distance)
@@ -77,7 +120,16 @@ public:
     void freeMesh(int mesh);
     void drawMeshDepth(int mesh, const glm::mat4& model);   // depth only; follow with drawMesh
     void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
+    // The next drawMesh bends its mesh forward by `angle` at `jointY` meters (negative: below the pivot), like a knee
+    // or an elbow. Returns the transform of the part below the joint, for what hangs from it.
+    glm::mat4 bendNext(float jointY, float angle);
+    // The next drawMesh pushes what hangs below `y` out to front and back by `push` metres per metre below it (cloth over striding legs).
+    void flareNext(float y, float push) { if (bendLimbs && !painted) nextFlare = glm::vec2(y, push); }
+    bool bendLimbs = true;
+    bool reflections = false;          // water mirrors the land, trees and walls beside it
+    bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
     void drawParticles(const std::vector<ParticleInst>& parts);
+    void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
     void endFrame(int fbW, int fbH);                               // post + start HUD
 
     void hudRect(float x, float y, float w, float h, glm::vec4 color);
@@ -86,6 +138,7 @@ public:
     void flushHud(int fbW, int fbH);
 
     bool screenshot(const std::string& path, int fbW, int fbH);
+    double lastUploadMs = 0; mutable double statUploadMs = 0, statUploadWorst = 0; mutable int statUploadFrames = 0, statUploadN = 0;   // CPU time in syncWorldEdits
     double lastTraceMs = 0, lastRestMs = 0, lastGameMs = 0, lastDrawMs = 0, lastTris = 0, frameTris = 0;   // most recent frame
     mutable double statGameMs = 0, statDrawMs = 0, statGameWorst = 0, statDrawWorst = 0; mutable int statCpuFrames = 0;   // CPU: game update, creature drawing
     mutable double statTraceMs = 0, statRestMs = 0, statTris = 0; mutable int statFrames = 0;   // sums since the caller last cleared them
@@ -101,14 +154,14 @@ private:
     void createBrickBuffers(const VoxelWorld& world, size_t brickCapacity);
     std::string shaderDir;
     GLuint progTrace = 0, progEntity = 0, progParticle = 0, progPost = 0, progHud = 0;
-    GLuint progDepth = 0;
+    GLuint progDepth = 0, progRain = 0, cloudTex = 0;
     GLuint fbo = 0, colorTex = 0, depthTex = 0;
     GLuint vaoEmpty = 0;
     GLuint coarseBuf = 0, coarseTex = 0, pageBuf = 0, pageTex = 0;
     GLuint brickBuf[4] = {0, 0, 0, 0}, brickTex[4] = {0, 0, 0, 0};
     GLuint sunTex[2] = {0, 0}; glm::vec3 sunU[2], sunV[2]; glm::vec4 sunParams[2]; int sunSize = 0;
     glm::ivec3 lightDim{1};
-    GLuint lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
+    GLuint bounceTex = 0, lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     GLuint fineBuf = 0, fineTex = 0;
     uint32_t fineStart = 0, fineCount = 0;
     bool oneBrickBuffer = false;
@@ -125,4 +178,21 @@ private:
     int queryFrame = 0;
     FrameParams cur;
     glm::mat4 viewProj{1};
+    // temporal pass
+    enum { kBloomLevels = 3 };
+    GLuint progBloom = 0, bloomFbo[kBloomLevels] = {}, bloomTex[kBloomLevels] = {}; int bloomW[kBloomLevels] = {}, bloomH[kBloomLevels] = {};
+    GLuint progTaa = 0, velTex = 0, histFbo[2] = {0, 0}, histTex[2] = {0, 0};
+    int histCur = 0, taaFrame = 0;
+    bool historyValid = false, taaActive = false, taaSharp = false;
+    float camTravel = 0;
+    glm::vec2 jitter{0}; glm::mat4 jitterShift{1};
+    glm::mat4 viewProjNJ{1}, prevViewProj{1};      // this frame and the last, without the shift
+    glm::vec3 prevCam{0};
+    glm::dmat4 prevProjRot{1}, nextProjRot{1}; glm::dvec3 prevCamD{0};     // the last frame's projection and rotation, and where its camera stood
+    // where each mesh was drawn last frame, by mesh and by how many times it had been drawn in the frame
+    std::vector<std::vector<glm::mat4>> prevModels, curModels;
+    glm::mat4 prevModelFor(int mesh, const glm::mat4& model);
+    std::vector<std::vector<glm::vec2>> prevBends, curBends;   // angle, flare
+    glm::vec2 nextFlare = glm::vec2(0);     // height and push for the next drawMesh only
+    glm::vec2 nextBend = glm::vec2(0);      // joint height and angle for the next drawMesh only
 };

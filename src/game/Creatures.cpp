@@ -130,7 +130,10 @@ void Game::updateEncounters(float dt) {
         if (st.creature < 0) {
             int count = 0;
             const uint32_t h = noise::hash3i((int)i, (int)opt.seed, es.tier, 9157u);
-            if (town) {                                                  // townsfolk, and the watch at the gate
+            if (es.flags & ES_ROOM) {                                    // a rolled room of a site: its die decides (Sites.cpp)
+                if (spotRoom.size() != spots.size()) initSites();
+                st.creature = roomCreature((int)i, h, count);
+            } else if (town) {                                           // townsfolk, and the watch at the gate
                 st.creature = rpg::creatureByName(es.tier >= 2 ? "GUARD" : "PEASANT");
                 count = es.tier >= 2 ? 1 : 1 + (int)(h & 1u);
             } else {
@@ -171,7 +174,8 @@ void Game::updateEncounters(float dt) {
                     p.y = g;
                     if (bodyBlocked(*world, p, d0.radius, d0.height) || inWater(*world, p + vec3(0, 0.5f, 0))) continue;
                 }
-                spawnCreature(kind, p, (int)i);
+                Actor& fresh = spawnCreature(kind, p, (int)i);
+                if (es.flags & ES_ROOM) dressRoomActor(fresh, (int)i, k);
                 ++made; ++live;
                 break;
             }
@@ -497,17 +501,30 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
         draw(d.head, torso * T(0, d.neckY - d.legLen, 0) * rotX(-lean * 0.5f + 0.04f * idle));
         mat4 aR = torso * T(-d.shoulderX, d.shoulderY - d.legLen, 0) * fwd(armR) * rotZ(spreadR);
         mat4 aL = torso * T(d.shoulderX, d.shoulderY - d.legLen, 0) * fwd(armL) * rotZ(spreadL);
-        draw(d.arm, aR); draw(d.arm, aL);
+        const float cw = std::cos(ph);
+        float kneeR = air ? -0.5f : -1.0f * m * std::max(0.f, cw), kneeL = air ? -0.5f : -1.0f * m * std::max(0.f, -cw);
+        float elbR = a.attackT >= 0 ? 0.12f : 0.22f + 0.3f * m, elbL = d.weapon < 0 && a.attackT >= 0 ? 0.12f : 0.22f + 0.3f * m;
+        if (bowDrawn) { elbL = 0; elbR = 1.3f; }
+        if (d.shield && !bowDrawn) elbL = 0.7f;
+        if (dead > 0) kneeR = kneeL = 0;
+        if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
+        const mat4 foreR = r->bendNext(-d.armLen * 0.5f, elbR);
+        draw(d.arm, aR);
+        const mat4 foreL = r->bendNext(-d.armLen * 0.5f, elbL);
+        draw(d.arm, aL);
+        aR = aR * foreR; aL = aL * foreL;
         if (d.m[1] > 0.5f) {                                          // a second pair of arms, lower down
             float low = (d.shoulderY - d.legLen) * 0.62f;
             draw(d.arm, torso * T(-d.shoulderX * 0.9f, low, 0) * fwd(armL * 0.7f + 0.3f + 0.6f * strike) * rotZ(0.3f));
             draw(d.arm, torso * T(d.shoulderX * 0.9f, low, 0) * fwd(armR * 0.7f + 0.3f + 0.6f * strike) * rotZ(-0.3f));
         }
-        if (d.weapon >= 0 && !bowDrawn) draw(d.weapon, aR * T(0, -d.armLen, 0) * rotX(weaponA));
-        if (d.offItem >= 0 && !bowDrawn) draw(d.offItem, aL * T(0, -d.armLen * 0.62f, 0) * rotZ(-spreadL) * fwd(-armL) * T(2.5f * VOXEL_SIZE, 0, 3.f * VOXEL_SIZE) * rotY(0.6f));
-        if (d.offhand >= 0 && bowDrawn) draw(d.offhand, aL * T(0, -d.armLen, 0) * rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f));
-        draw(d.leg, body * T(-d.hipX, d.legLen, 0) * fwd(legSwing));
-        draw(d.leg, body * T(d.hipX, d.legLen, 0) * fwd(air ? legSwing * 0.6f : -legSwing));
+        if (d.weapon >= 0 && !bowDrawn) draw(d.weapon, aR * T(0, -d.armLen, 0) * rotX(weaponA + elbR));
+        if (d.offItem >= 0 && !bowDrawn) draw(d.offItem, aL * T(0, -d.armLen * 0.62f, 0) * rotX(elbL) * rotZ(-spreadL) * fwd(-armL) * T(2.5f * VOXEL_SIZE, 0, 3.f * VOXEL_SIZE) * rotY(0.6f));
+        if (d.offhand >= 0 && bowDrawn) draw(d.offhand, aL * T(0, -d.armLen, 0) * rotX(elbL) * rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f));
+        r->bendNext(-d.legLen * 0.5f, kneeR);
+        draw(d.leg, body * T(-d.hipX, d.legLen, 0) * fwd(legSwing + (air ? 0.f : 0.3f * -kneeR)));
+        r->bendNext(-d.legLen * 0.5f, kneeL);
+        draw(d.leg, body * T(d.hipX, d.legLen, 0) * fwd(air ? legSwing * 0.6f : -legSwing + 0.3f * -kneeL));
         if (d.part[0] >= 0) {                                         // wings: beating in the air, folded on the ground
             float open = air ? 0.25f + 0.75f * std::sin(time * 14.f + a.home.x) : 1.15f + 0.05f * idle;
             if (d.height < 0.8f && air) open = 0.2f + 0.8f * std::sin(time * 38.f);

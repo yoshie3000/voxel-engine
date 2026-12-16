@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include "app/Options.h"
@@ -32,16 +33,27 @@ public:
         // in at the dwarven gate, down the great stair, through the Hall of Kings and over the bridge to the forges.
         cityPts = info.benchCity;
         split = cityPts.size() > 3 ? 0.32f : 0.40f; split2 = cityPts.size() > 3 ? 0.52f : 0.64f; split3 = cityPts.size() > 3 ? 0.78f : 1.f;
+        // then the wild country: under the trees of a deep forest, across a swamp and over a mountain pass. The older
+        // sections keep their length: the run is a quarter longer when the land has these.
+        wild[0] = info.benchDeep; wild[1] = info.benchSwamp; wild[2] = info.benchPass;
+        split4 = 1.f; wildAt[0] = wildAt[1] = wildAt[2] = wildAt[3] = 1.f;
+        if (wild[0].size() > 3 && wild[1].size() > 3 && wild[2].size() > 3) {
+            split *= 0.8f; split2 *= 0.8f; split3 *= 0.8f; split4 = 0.8f;
+            wildAt[0] = 0.8f; wildAt[1] = 0.87f; wildAt[2] = 0.93f;
+            duration *= 1.25f;
+        }
+        if (getenv("VX_BENCH_DEBUG")) printf("[bench] routes %zu %zu %zu %zu wild %zu %zu %zu\n", pts.size(), castlePts.size(), southPts.size(), cityPts.size(), wild[0].size(), wild[1].size(), wild[2].size());
+        for (auto& f : wildFrames) f.clear();
         cityFrames.clear(); routeNow = 0; skip = 0;
         t = 0; slow.clear(); frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear(); moorFrames.clear(); dungeonFrames.clear();
     }
     // Remembers the slowest moments of the run and what the frame was spent on (timings of the frames just before).
-    struct Slow { float t, ms, trace, rest, game, draw, tris; glm::vec3 pos; };
+    struct Slow { float t, ms, trace, rest, game, draw, tris, upload; glm::vec3 pos; };
     std::vector<Slow> slow;
     glm::vec3 lastPos{0};
     void note(float dt, const Renderer& r) {
         if (t <= warmup || skip > 0) return;
-        Slow s{ t, dt * 1000.f, (float)r.lastTraceMs, (float)r.lastRestMs, (float)r.lastGameMs, (float)r.lastDrawMs, (float)r.lastTris, lastPos };
+        Slow s{ t, dt * 1000.f, (float)r.lastTraceMs, (float)r.lastRestMs, (float)r.lastGameMs, (float)r.lastDrawMs, (float)r.lastTris, (float)r.lastUploadMs, lastPos };
         for (Slow& o : slow) if (std::fabs(o.t - t) < 1.5f) { if (s.ms > o.ms) o = s; return; }
         slow.push_back(s);
     }
@@ -52,16 +64,19 @@ public:
             frames.push_back(dt * 1000.f);
             if (gpuMs > 0) gpu.push_back((float)gpuMs);
             float um = t / duration, ua = um / split;
-            if (um >= split3) cityFrames.push_back(dt * 1000.f);
+            if (um >= split4) wildFrames[um >= wildAt[2] ? 2 : (um >= wildAt[1] ? 1 : 0)].push_back(dt * 1000.f);
+            else if (um >= split3) cityFrames.push_back(dt * 1000.f);
             else if (um >= split2) ((um - split2) / (split3 - split2) > dungeonStart ? dungeonFrames : moorFrames).push_back(dt * 1000.f);
             else (ua >= 1.f ? castleFrames : (ua > caveStart ? caveFrames : forestFrames)).push_back(dt * 1000.f);
         }
         t += skip > 0 ? std::min(dt, 0.05f) : dt;
         float u = std::min(t / duration, 1.f);
-        int ri = u < split ? 0 : (u < split2 ? 1 : (u < split3 ? 2 : 3));
+        int ri = u < split ? 0 : (u < split2 ? 1 : (u < split3 ? 2 : (u < split4 ? 3 : (u < wildAt[1] ? 4 : (u < wildAt[2] ? 5 : 6)))));
+        if (split4 >= 1.f) ri = std::min(ri, 3);   // a land without the wild sections ends on the city route
         if (ri != routeNow) { routeNow = ri; skip = 4; }
-        const std::vector<glm::vec3>& route = ri == 0 ? pts : (ri == 1 ? castlePts : (ri == 2 ? southPts : cityPts));
-        float ur = ri == 0 ? u / split : (ri == 1 ? (u - split) / (split2 - split) : (ri == 2 ? (u - split2) / (split3 - split2) : (u - split3) / (1.f - split3)));
+        const std::vector<glm::vec3>& route = ri == 0 ? pts : (ri == 1 ? castlePts : (ri == 2 ? southPts : (ri == 3 ? cityPts : wild[ri - 4])));
+        float ur = ri == 0 ? u / split : (ri == 1 ? (u - split) / (split2 - split) : (ri == 2 ? (u - split2) / (split3 - split2) : (ri == 3 ? (u - split3) / (split4 - split3)
+                 : (u - wildAt[ri - 4]) / ((ri == 6 ? 1.f : wildAt[ri - 3]) - wildAt[ri - 4]))));
         glm::vec3 p = spline(route, ur), q = spline(route, std::min(ur + 0.035f, 1.0f) + 1e-4f);
         glm::vec3 d = glm::normalize(q - p + glm::vec3(0, 0, 1e-5f));
         lastPos = p;
@@ -83,6 +98,8 @@ public:
             low1 = (float)(l / n); worst = v.back();
         };
         float avg, low, worst, favg, flow, fw, cavg, clow, cw, gavg = 0, gl, gw, kavg, klow, kw, mavg, mlow, mw, davg, dlow, dw, yavg, ylow, yw;
+        float wavg[3], wlow[3], ww;
+        for (int i = 0; i < 3; ++i) stats(wildFrames[i], wavg[i], wlow[i], ww);
         stats(cityFrames, yavg, ylow, yw);
         stats(frames, avg, low, worst); stats(forestFrames, favg, flow, fw); stats(caveFrames, cavg, clow, cw); stats(castleFrames, kavg, klow, kw);
         stats(gpu, gavg, gl, gw); stats(moorFrames, mavg, mlow, mw); stats(dungeonFrames, davg, dlow, dw);
@@ -102,6 +119,9 @@ public:
             "Moor and lake:       %.1f fps avg, %.1f fps 1%% low\n"
             "Dungeon section:     %.1f fps avg, %.1f fps 1%% low\n"
             "Dwarven city:        %.1f fps avg, %.1f fps 1%% low\n"
+            "Deep forest:         %.1f fps avg, %.1f fps 1%% low\n"
+            "Swamp:               %.1f fps avg, %.1f fps 1%% low\n"
+            "Mountain pass:       %.1f fps avg, %.1f fps 1%% low\n"
             "GPU time per frame:  %.2f ms avg\n"
             "  world ray tracing: %.2f ms, creatures and effects: %.2f ms (%.0f triangles per frame)\n"
             "CPU per frame:       game update %.2f ms (worst %.2f), creature drawing %.2f ms (worst %.2f)\n"
@@ -112,16 +132,25 @@ public:
             kavg > 0 ? 1000.f / kavg : 0, klow > 0 ? 1000.f / klow : 0,
             mavg > 0 ? 1000.f / mavg : 0, mlow > 0 ? 1000.f / mlow : 0, davg > 0 ? 1000.f / davg : 0, dlow > 0 ? 1000.f / dlow : 0,
             yavg > 0 ? 1000.f / yavg : 0, ylow > 0 ? 1000.f / ylow : 0,
+            wavg[0] > 0 ? 1000.f / wavg[0] : 0, wlow[0] > 0 ? 1000.f / wlow[0] : 0, wavg[1] > 0 ? 1000.f / wavg[1] : 0, wlow[1] > 0 ? 1000.f / wlow[1] : 0,
+            wavg[2] > 0 ? 1000.f / wavg[2] : 0, wlow[2] > 0 ? 1000.f / wlow[2] : 0,
             gavg, r.statTraceMs / std::max(r.statFrames, 1), r.statRestMs / std::max(r.statFrames, 1), r.statTris / std::max(r.statFrames, 1),
             r.statGameMs / std::max(r.statCpuFrames, 1), r.statGameWorst, r.statDrawMs / std::max(r.statCpuFrames, 1), r.statDrawWorst,
             (1000.f / low >= 60.f) ? "MET (1% low is at or above 60 fps)" : (1000.f / avg >= 60.f ? "average met, 1% low below 60 fps" : "NOT met"));
         r.statTraceMs = r.statRestMs = r.statTris = 0; r.statFrames = 0;
         r.statGameMs = r.statDrawMs = r.statGameWorst = r.statDrawWorst = 0; r.statCpuFrames = 0;
         std::sort(slow.begin(), slow.end(), [](const Slow& a, const Slow& b) { return a.ms > b.ms; });
-        std::string sl = "Slowest moments (frame ms: world tracing + rasterized on the GPU; game update + creature drawing on the CPU):\n";
+        {
+            char u[200]; int nf = std::max(r.statUploadN, 1);
+            snprintf(u, sizeof(u), "World uploads:       %.2f ms avg CPU, worst %.2f ms, in %.0f%% of frames%s\n", r.statUploadMs / nf, r.statUploadWorst,
+                     100.0 * r.statUploadFrames / nf, "");
+            fputs(u, stdout);
+            r.statUploadMs = r.statUploadWorst = 0; r.statUploadFrames = r.statUploadN = 0;
+        }
+        std::string sl = "Slowest moments (frame ms: world tracing + rasterized on the GPU; game update + creature drawing + world uploads on the CPU):\n";
         for (size_t i = 0; i < std::min<size_t>(slow.size(), 10); ++i) {
             char l[200]; const Slow& o = slow[i];
-            snprintf(l, sizeof(l), "  t=%5.1f s at (%.0f, %.0f, %.0f): %.1f ms: GPU %.1f + %.1f, CPU %.1f + %.1f, %.0f triangles\n", o.t, o.pos.x, o.pos.y, o.pos.z, o.ms, o.trace, o.rest, o.game, o.draw, o.tris);
+            snprintf(l, sizeof(l), "  t=%5.1f s at (%.0f, %.0f, %.0f): %.1f ms: GPU %.1f + %.1f, CPU %.1f + %.1f + %.1f, %.0f triangles\n", o.t, o.pos.x, o.pos.y, o.pos.z, o.ms, o.trace, o.rest, o.game, o.draw, o.upload, o.tris);
             sl += l;
         }
         fputs(buf, stdout); fputs(sl.c_str(), stdout);
@@ -141,5 +170,8 @@ private:
     int routeNow = 0, skip = 0;
     std::vector<float> frames, gpu, caveFrames, forestFrames, castleFrames, moorFrames, dungeonFrames, cityFrames;
     float duration = 100, t = 0, warmup = 1.0f, caveStart = 0.5f, dungeonStart = 0.4f;
+    std::vector<glm::vec3> wild[3];
+    std::vector<float> wildFrames[3];
+    float split4 = 1.f, wildAt[4] = { 1.f, 1.f, 1.f, 1.f };
     float split = 0.40f, split2 = 0.64f, split3 = 1.f;    // forest and caves until split, the castle until split2, then the south and the dungeon
 };

@@ -52,6 +52,7 @@ void Game::updateSky(float dt) {
     if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS) dayHours -= dt * 2.f;
     if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) dayHours += dt * 2.f;
     if (!choosing && !sheetOpen && !packOpen && !opt.gallery) dayHours += dt * dayRate;
+    updateWeather(choosing || sheetOpen || packOpen ? 0.f : dt);
     while (dayHours >= 24.f) { dayHours -= 24.f; ++dayNumber; }
     while (dayHours < 0.f) { dayHours += 24.f; dayNumber = std::max(1, dayNumber - 1); }
 
@@ -69,6 +70,59 @@ void Game::updateSky(float dt) {
     skyNow.horizon = mix(vec3(0.010f, 0.015f, 0.032f), vec3(0.50f, 0.60f, 0.70f), day) + vec3(0.5f, 0.2f, 0.04f) * dusk * (0.25f + 0.75f * day);
     skyNow.cloud = mix(vec3(0.03f, 0.04f, 0.07f), vec3(1.f), day) * mix(vec3(1.f), vec3(1.25f, 0.8f, 0.6f), dusk);
     skyNow.orbDir = orbDirection(dayHours);
+
+    // The weather's hand in it. Cloud that closes the sky turns it grey and, with rain in it, dark; the sun
+    // itself is not dimmed here: the land lies in the shadow of the very clouds the sky shows (cloudShade in
+    // the shaders), so under a closed sky no sun is left and under scattered clouds their shadows travel.
+    const weather::State& w = wx.s;
+    const float lid = smoothstep(0.45f, 0.95f, w.cover), heavy = lid * w.rain;
+    const vec3 lidSky = mix(vec3(0.006f, 0.008f, 0.012f), mix(vec3(0.40f, 0.44f, 0.50f), vec3(0.13f, 0.15f, 0.19f), w.rain), day);
+    const vec3 lidLow = mix(vec3(0.008f, 0.010f, 0.014f), mix(vec3(0.50f, 0.53f, 0.57f), vec3(0.19f, 0.21f, 0.25f), w.rain), day);
+    skyNow.sky = mix(skyNow.sky, lidSky, lid);
+    skyNow.horizon = mix(skyNow.horizon, lidLow, lid);
+    skyNow.cloud *= mix(1.f, 0.8f, lid) * mix(1.f, 0.4f, heavy);
+    skyNow.sunColor *= 1.f - 0.5f * heavy;
+    skyNow.stars = skyNow.night * (1.f - lid);
+    if (w.flash > 0) {                        // lightning lights the whole sky, and through it the land
+        skyNow.sky += vec3(0.8f, 0.9f, 1.2f) * w.flash;
+        skyNow.horizon += vec3(0.7f, 0.78f, 1.0f) * w.flash;
+        skyNow.cloud += vec3(2.f) * w.flash;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// the weather
+// ---------------------------------------------------------------------------
+void Game::updateWeather(float dt) {
+    static const bool log = getenv("VX_WEATHER") != nullptr;
+    if (keyPressed(GLFW_KEY_K)) {             // K: hold the next kind of weather; after the storm, let it run again
+        const int k = !wx.held ? weather::Clear : (wx.kind + 1 < weather::KindCount ? wx.kind + 1 : -1);
+        wx.hold(k);
+        static const char* nm[] = { "CLEAR", "FAIR", "OVERCAST", "RAIN", "STORM" };
+        message = k < 0 ? "WEATHER: AS IT COMES" : std::string("WEATHER: ") + nm[k];
+        messageT = 2.5f;
+    }
+    const int before = wx.kind;
+    wx.update(dt);
+    if (log && wx.kind != before) printf("[weather] day %d %02d:%02d %s -> %s for %.0f s\n", dayNumber, (int)dayHours, (int)(std::fmod(dayHours, 1.f) * 60.f), weather::name(before), weather::name(wx.kind), wx.left);
+    if (log && wx.struck) printf("[weather] lightning strike %d\n", wx.strikes);
+    if (log && std::fmod(time, 10.f) < dt) printf("[weather] t=%.0f %s cover %.2f rain %.2f wind %.2f gust %.2f wet %.2f\n", time, weather::name(wx.kind), wx.s.cover, wx.s.rain, wx.s.wind, wx.s.gust, wx.s.wet);
+    static const bool boltHook = getenv("VX_BOLT") != nullptr;      // test hook: a bolt that stays, for pictures
+    if (boltHook) { wx.s.bolt = 1.f; wx.s.flash = 0.35f; wx.s.boltDir = normalize(vec2(camFwd.x, camFwd.z) + vec2(1e-4f)); wx.s.boltShape = 7.f; }
+    rainSplashes(dt);
+}
+
+// Where rain meets the ground near the hero, a few drops leap up again.
+void Game::rainSplashes(float dt) {
+    if (wx.s.rain < 0.05f || dt <= 0 || !world) return;
+    const vec3 c = (overrideCam || flyMode) ? camPos + camFwd * 4.f : player.pos;
+    int n = (int)(wx.s.rain * 260.f * dt + frand());
+    for (int i = 0; i < n && particles.size() < 3000; ++i) {
+        const float a = frand(0.f, 6.2831853f), d = 9.f * std::sqrt(frand());
+        RayHit h = world->raycast(c + vec3(std::cos(a) * d, 14.f, std::sin(a) * d), vec3(0, -1, 0), 26.f, false);
+        if (!h.hit || matWater(h.mat)) continue;
+        particles.push_back({ h.pos + vec3(0, 0.03f, 0), vec3(frand(-0.5f, 0.5f), frand(0.7f, 1.4f), frand(-0.5f, 0.5f)), vec3(0.55f, 0.62f, 0.70f), frand(0.14f, 0.26f), 0.26f, frand(0.011f, 0.018f), 0, 9.f });
+    }
 }
 
 // ---------------------------------------------------------------------------

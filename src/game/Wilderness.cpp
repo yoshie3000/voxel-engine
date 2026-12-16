@@ -2,8 +2,10 @@
 // encounters hex by hex, putting what was rolled into the world, and the peace of the walled town.
 // The rules themselves (how often, the tables, distance, activity, reaction) are in Travel.cpp.
 #include "game/Game.h"
+#include <cstring>
 #include "game/GameUtil.h"
 #include "game/Travel.h"
+#include "world/SitePlan.h"
 #include <cstdio>
 
 using namespace glm;
@@ -44,7 +46,7 @@ void Game::updateTravel(float dt) {
     if (hx < 0) return;
     const int terrain = info->hexes[hx] & 15, danger = info->hexes[hx] >> 4;
     const bool town = inTown(focus, 6.f);
-    const bool abroad = !town && (heroTier & 7) == 0;
+    const bool abroad = !town && (heroTier & 7) == 0 && siteNow < 0;
     if (!cam) {
         if (town != wasInTown) {
             wasInTown = town;
@@ -59,6 +61,7 @@ void Game::updateTravel(float dt) {
     }
     hudTerrain = terrain; hudDanger = town ? (int)rpg::DG_SAFE : danger; hudAbroad = abroad; hudTown = town;
     if (!abroad) { sinceCheck = 0; return; }
+    if (camp.asleep) { sinceCheck = 0; return; }           // a sleeper is checked by the hours slept (Camp.cpp)
     // the clock stands still while a fight is on
     for (auto& e : enemies) if (e.alive && e.aware && distance(e.pos, focus) < 32.f) return;
     const float hours = dt / hourSeconds();
@@ -148,11 +151,21 @@ void Game::updateTravel(float dt) {
 // Country, danger and the hour, top right.
 void Game::drawTravelHud(int fbW, int fbH, float s) {
     if (info->hexes.empty() || !opt.enemies) return;
-    char b[96];
+    char b[128];
+    static const char* wxName[] = { "CLEAR", "FAIR", "OVERCAST", "RAIN", "STORM" };
+    auto sky = [&]() { size_t n = strlen(b); snprintf(b + n, sizeof(b) - n, "   %s", wx.s.rain > 0.3f ? (wx.kind == weather::Storm ? "STORM" : "RAIN") : wxName[wx.kind == weather::Rain || wx.kind == weather::Storm ? (int)weather::Overcast : wx.kind]); };
     const int day = dayNumber, hour = (int)dayHours, minute = (int)(std::fmod(dayHours, 1.f) * 6.f) * 10;
+    if (siteNow >= 0 && !overrideCam && !flyMode) {                       // inside a site: its name and its danger
+        const SiteInfo& si = info->sites[(size_t)siteNow];
+        snprintf(b, sizeof(b), "%s  %s   DAY %d  %02d:%02d", si.name, worldgen::dangerName(si.danger), day, hour, minute);
+        static const vec4 dcol[4] = { vec4(0.55f, 1, 0.55f, 0.9f), vec4(1, 0.95f, 0.45f, 0.9f), vec4(1, 0.65f, 0.3f, 0.9f), vec4(1, 0.4f, 0.35f, 0.95f) };
+        r->hudText(fbW - Renderer::textWidth(b, s * 1.2f) - 10 * s, 8 * s, s * 1.2f, b, dcol[si.danger & 3]);
+        return;
+    }
     if (hudTown) snprintf(b, sizeof(b), "THE TOWN  SAFE   DAY %d  %02d:%02d", day, hour, minute);
     else if (!hudAbroad) snprintf(b, sizeof(b), "DAY %d  %02d:%02d", day, hour, minute);
     else snprintf(b, sizeof(b), "%s  %s   DAY %d  %02d:%02d", rpg::terrainName(hudTerrain), rpg::dangerName(hudDanger), day, hour, minute);
     static const vec4 col[4] = { vec4(0.55f, 1, 0.55f, 0.9f), vec4(1, 0.95f, 0.45f, 0.9f), vec4(1, 0.65f, 0.3f, 0.9f), vec4(1, 0.4f, 0.35f, 0.95f) };
+    sky();
     r->hudText(fbW - Renderer::textWidth(b, s * 1.2f) - 10 * s, 8 * s, s * 1.2f, b, hudAbroad || hudTown ? col[hudDanger & 3] : vec4(0.85f, 0.85f, 0.85f, 0.8f));
 }

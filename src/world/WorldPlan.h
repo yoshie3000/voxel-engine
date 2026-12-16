@@ -13,7 +13,7 @@ namespace worldgen {
 struct LineIndex {
     struct Seg { glm::vec2 a, b; int line; };
     std::vector<Seg> segs;
-    std::vector<std::vector<uint16_t>> cells;
+    std::vector<std::vector<uint32_t>> cells;
     int nx = 0, nz = 0;
     float cell = 4.f, reach = 8.f;
     void build(const std::vector<const std::vector<glm::vec2>*>& lines, float sizeX, float sizeZ, float reach);
@@ -21,6 +21,7 @@ struct LineIndex {
     float dist(glm::vec2 p, glm::vec2* dir = nullptr, int* line = nullptr) const;
 };
 
+struct Lake { glm::vec2 c; float scale; };                // a further lake: about 12.5 m * scale across, with a ragged shore
 struct Tor { glm::vec2 c; float outer, height; };          // a rocky outcrop: outer radius and height in meters
 struct CaveCover { glm::vec2 c; float r, minY; };          // ground over a cave is kept at least this high
 // A tower that can be climbed. kind: 0 round watchtower, 1 square keep, 2 wizard's spire. dir: the side its door is on
@@ -31,6 +32,18 @@ struct TowerSite { glm::vec2 c; int kind = 0, floors = 3, dir = 0; float baseY =
 constexpr float kCityLen = 190.f, kCityHalf = 82.f;        // its footprint: u in [0, kCityLen], |v| < kCityHalf
 constexpr float kGateY = 12.5f;                            // the floor of the gate
 constexpr float kTownHalf = 24.f;                          // the walled town is a square of this half size
+
+// A mountain range: a ridge line with the half width of its foot and the height of its crest.
+// spur: a side ridge that branches off another range (it carries no pass of its own).
+struct Range { std::vector<glm::vec2> ridge; float width = 60.f, height = 28.f; bool spur = false; };
+// A pass: a way over a range, from the foot on one side (a) across the crest at c to the foot on the other (b).
+// Along it the range is cut down to a saddle and the crags that wall the range in are broken.
+struct Pass { glm::vec2 a, c, b; int range = 0; };
+// A stretch of country of one kind (a swamp, a deep forest): roughly a disc, its edge drawn ragged by noise.
+struct Patch { glm::vec2 c; float r = 100.f; };
+constexpr float kCragAt = 0.3f;        // how far up the flank of a range (0 foot, 1 crest) the wall of crags stands
+constexpr float kPassHalf = 64.f;      // a pass is a valley this wide to either side of its line (meters); its floor is far narrower
+constexpr float kPassOpen = 0.8f;      // where passAmount is above this the crags are broken: the floor of the pass, some 25 m to either side
 
 struct Plan {
     uint32_t seed = 0;
@@ -49,7 +62,8 @@ struct Plan {
     glm::vec2 town{-1000, -1000}; int townDir = 0; float townY = 12.f;
     float spawnYaw = 0.6f;           // the hero looks down the path
     glm::vec2 circle{22, 97};        // standing stones
-    glm::vec2 lake{108, 122}; float lakeScale = 1.f;
+    glm::vec2 lake{108, 122}; float lakeScale = 1.f;      // the lake below the castle (the one with the jetty)
+    std::vector<Lake> lakes;         // the other lakes: the head of the castle's river and those in the open country
     int jettySide = -1;              // the jetty stands on the west (-1) or east (+1) shore
     glm::vec2 paddock{90, 56.5f}, graveyard{143, 49};
     std::vector<Tor> tors;
@@ -64,18 +78,44 @@ struct Plan {
     std::vector<glm::vec2> roadCastle;    // fork -> castle bridge
     std::vector<glm::vec2> trackAbbey;    // fork -> abbey door
     std::vector<glm::vec2> trackCircle;   // fork -> stone circle (may be empty)
-    std::vector<std::vector<glm::vec2>> tracks;   // nearest road -> each tower door and the mountain gate
-    std::vector<glm::vec2> riverIn, riverMid, riverOut;   // edge -> moat, moat -> lake, lake -> edge (in flow order)
+    std::vector<std::vector<glm::vec2>> tracks;   // nearest road -> each tower door and the mountain gate; the roads over the passes
+    std::vector<Pass> passes;             // the ways over the mountain ranges
+    std::vector<Patch> swamps, deepwoods; // the swamps and the deep forests
+    std::vector<glm::vec2> riverIn, riverMid, riverOut;   // head lake -> moat, moat -> lake, lake -> sea (in flow order)
+    std::vector<std::vector<glm::vec2>> streams;          // the other rivers: from a lake to the sea
     std::vector<glm::vec2> fords;         // where a road crosses the river
 
     // ---- terrain character ----
     float relief = 1.5f;             // height of the broad undulation
     float hillHeight = 12.f;
     float forestBias = 0, moorBias = 0;
+    // The land is an island. `island` = 0 for the old square land that ends at the edge of the grid.
+    float island = 0;                // meters of sea kept, on average, between the shore and the edge of the grid
+    float coastWobble = 0;           // how far bays and headlands swing about that line
+    float rollHeight = 0;            // height of the rolling hills (0 = none)
+    float spread = 0;                // 0 = the 435 m land, 1 = the land ten times its area: how far apart things are set
+    float landKm2 = 0;               // the island's area in square kilometers (0 = no island)
+    float more() const { return landKm2 > 1.9f ? landKm2 / 1.894f : 1.f; }   // how much more land than the island of ten times: scales how many of a thing there are
 
     // ---- derived ----
     LineIndex paths, rivers;
     std::vector<uint8_t> waterMask; int wmx = 0, wmz = 0;   // coarse cells near water or the castle
+    // mountain ranges. The first one starts at the mountain over the dwarven gate and runs on over the city.
+    std::vector<Range> ranges;
+    std::vector<uint8_t> rangeNear;                         // 16 m cells: a range lies within reach (a quick no for most of the land)
+    std::vector<float> rangeAmt, rangeHgt; int rgx = 0, rgz = 0;   // 4 m cells: how far up the flank (0 foot, 1 crest), crest height
+    void buildRangeGrid();
+    float rangeDist(glm::vec2 q) const;                    // meters outside the foot of the nearest range (negative inside)
+    // How far up the flank (0 foot, 1 crest) and the height of the crest there. pass: 0 away from any pass, 1 on its line.
+    float rangeAmount(float x, float z, float* height = nullptr, float* pass = nullptr) const;
+    LineIndex passLines;
+    float passAmount(glm::vec2 q) const;                   // 0 away from any pass, 1 on its line
+    bool cragged(float x, float z) const;                  // on a range above its wall of crags, and in no pass
+    float swampIn(float x, float z) const;                 // meters inside the nearest swamp (negative outside; a large negative number far away)
+    float deepIn(float x, float z) const;                  // the same for the deep forests
+    float patchDist(const std::vector<Patch>& v, glm::vec2 q) const;   // meters outside the nearest patch as a plain disc (negative inside)
+    std::vector<float> swampGrid, deepGrid; int pgx = 0, pgz = 0;   // the two fields above on a 4 m grid (built with the range grid)
+    std::vector<float> hillMask; int hmx = 0, hmz = 0;      // 8 m cells: 0 where the ground must stay level (sites, water, shore), 1 in open country
     std::vector<CaveCover> covers;
 
     // Cave coordinates are authored relative to the hill centre with the mouth toward -z; this maps them into the world.
@@ -91,7 +131,11 @@ struct Plan {
     float mountainAmount(float x, float z) const;          // 0 outside the mountain, 1 on its top
     float towerDist(glm::vec2 p) const;                    // distance to the nearest tower centre
     float hillAmount(float x, float z) const;              // 0 outside the hill, 1 on its top
-    float lakeDist(float x, float z) const;                // signed distance to the lake shore (negative inside)
+    float lakeDist(float x, float z, int* which = nullptr) const;   // signed distance to the nearest lake shore (negative inside); which: -1 the castle's lake, else index into lakes
+    float coast(float x, float z) const;                   // meters inland from the shoreline (negative out at sea); huge when the land is no island
+    glm::vec2 seaward(float x, float z) const;             // unit vector toward the open sea
+    float rolling(float x, float z) const;                 // height the rolling hills add here
+    void buildHillMask();                                  // needs the sites and the water; called by the planner before the roads are laid
     float torAmount(float x, float z) const;
     float castleBox(float x, float z) const;               // signed distance to the castle platform (a square)
     float townBox(float x, float z) const;                 // signed distance to the outer face of the town wall (huge without a town)
@@ -105,6 +149,7 @@ struct Plan {
     void finish();                                         // builds the derived data after the lines are set
 };
 
+constexpr float kSeaDeep = 5.05f;      // depth of the open sea (its bed lies on a brick boundary)
 constexpr float kMoatBox = 13.5f;      // the castle platform is a square of this half size, the moat lies around it
 
 // Lays out the land for a seed. Calls noise::init(seed). Always succeeds: if no valid layout is found

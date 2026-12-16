@@ -9,6 +9,8 @@ enum MatFlags : uint8_t {
     MF_SOLID   = 1,  // blocks characters and projectiles
     MF_FOLIAGE = 2,  // soft: grass, leaves (rays still hit it)
     MF_EMISSIVE = 4,
+    MF_METAL = 16,    // (not water) polished or worked metal: mirrors the sky and glints in the sun
+    MF_SOFT = 32,     // (not water) skin, fur, cloth: light wraps around it a little
     MF_WATER = 8,     // liquid: not collidable, drawn with moving ripples; bits 4-6 hold the flow direction (45 degree steps)
 };
 
@@ -47,6 +49,9 @@ enum : uint8_t {
     ScaleGreen, ScaleGreenDark, ScaleRed, ScaleRedDark, ScaleSea, ScaleSeaDark,
     SkinGrey, SkinGreyDark, SkinPale, SkinPaleDark, SkinRusset, SkinRussetDark, SkinViolet, SkinVioletDark,
     Chitin, ChitinDark, ChitinRust, ChitinRustDark, WaspYellow, OozeGrey, OozeGreyDark, ShadowStuff, WispGlow, Feather, FeatherDark,
+    // the gothic look: black timber frames, grimy plaster, slate, stained glass
+    Timber, TimberLight, Plaster, PlasterDark, PlasterOchre, PlasterRed, PlasterGrey, Slate, SlateDark, SlateLight,
+    GlassAmber, GlassRed, GlassBlue, GlassDark,
     Count
 };
 }
@@ -59,5 +64,18 @@ struct Material {
 };
 
 const std::array<Material, 256>& materials();
+// The look of the world: 1 = gothic (the default: colder, darker, weathered colours), 0 = the bright colours of
+// the earlier versions. Must be chosen before the first call of materials().
+void setMaterialLook(int look);
+int materialLook();
+inline bool matPlaster(uint8_t m) { return m >= Mat::Plaster && m <= Mat::PlasterGrey; }
+// How a material answers the wind: 0 not at all, 1 rooted (grass, reeds, heather: the two voxels nearest the
+// ground stay put), 2 hanging (leaves, needles, blossom: the whole spray moves).
+inline int matSway(uint8_t m) {
+    using namespace Mat;
+    if ((m >= Grass0 && m <= FlowerWhite) || m == Fern || m == FernLight || m == Reed || m == ReedHead || m == Heather || m == HeatherDark || m == MarshGrass) return 1;
+    if ((m >= Leaf0 && m <= Needle1) || m == Blossom || m == Fruit) return 2;
+    return 0;
+}
 inline bool matWater(uint8_t m) { return m >= Mat::Water0 && m <= Mat::Water7; }
 inline bool matSolid(uint8_t m) { return m != 0 && (materials()[m].flags & MF_SOLID); }

@@ -8,7 +8,7 @@ from the rules' mechanics (`src/game/Stats.*`, game hooks in `src/game/HeroStats
 
 | Rule | In the game |
 | --- | --- |
-| Six abilities, 3d6 each, modifier from -4 (3) to +4 (18) | Rolled per hero. `R` on the selection screen rolls a level 1 hero again |
+| Six abilities, 3d6 each, modifier from -4 (3) to +4 (18) | Rolled per hero. `R` on the selection screen rolls a new hero again. `Up` / `Down` there sets the level it starts at, 1 to 5 (see [CAMPING.md](CAMPING.md)) |
 | Hit die per level: fighter d8, priest d6, thief d4, wizard d4 | One die is rolled at every new level |
 | Armor class: leather 11 + DEX, mail 13 + DEX, plate 15, shield +2, none 10 + DEX | Knight wears plate, priest mail and shield, thief leather, wizard a robe |
 | Attack: d20 + modifier must reach the target's armor class; 1 always misses, 20 always hits | Rolled when a blow, arrow or creature attack reaches its target in the world; a miss shows as grey sparks |

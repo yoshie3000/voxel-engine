@@ -30,6 +30,7 @@ void Game::initStats() {
     if (!loaded) party.create(dice);
     if (opt.level > 1)
         for (auto& s : party.sheet) {
+            s.create(s.cls, dice, std::min(opt.level, rpg::kMaxStart));
             while (s.level < std::min(opt.level, rpg::kMaxLevel)) s.addXp(s.xpToNext() - s.xp, dice);
             if (opt.bot || opt.benchmark) s.chooseForMe();
         }
@@ -62,6 +63,7 @@ void Game::applySheet() {
     defs[AK_PLAYER].maxHp = sheet().maxHp * rpg::kHpScale;
     defs[AK_PLAYER].speed = heroDefs[hero].speed * sheet().speedScale();
     fireCooldownMax = cd[hero] * sheet().cooldownScale();
+    seatDef[hero] = defs[AK_PLAYER];
     buildBar();
 }
 
@@ -77,6 +79,7 @@ bool Game::heroStrikes(Actor& e, rpg::Action act, bool backstab, vec3 from, floa
     if (blessed) { boon.attack += magic.holyBonus; boon.damage += magic.holyBonus; }
     if (act == rpg::ACT_MELEE && magic.cleanseT > 0) boon.dieSides = f.undead ? 6 : 4;
     if (inDark) boon.edge -= 1;                         // a blow struck blind: the worse of two dice
+    combat.quiet = false;
     rpg::Roll roll = sheet().strike(act, backstab, f.armor, dice, boon);
     if (roll.miss && magic.luck > 0) { --magic.luck; roll = sheet().strike(act, backstab, f.armor, dice, boon); rollNote("LUCK: THE ROLL IS MADE AGAIN", vec3(0.75f, 0.7f, 1.0f)); }
     if (magic.hiddenT > 0) magic.hiddenT = 0.01f;       // the blow gives the thief away
@@ -118,6 +121,7 @@ float Game::defendRoll(int foeKind) {
         burst(at, 24, vec3(0.7f, 0.8f, 1.0f), 3.f, 4.f, 0.025f, 0.5f);
         return 0;
     }
+    combat.quiet = false;
     rpg::Roll roll = rpg::foeAttack(foeKind, heroArmor(), dice, foeWhich, foeExtra, magic.glowT > 0 ? 1 : 0);
     if (roll.miss) {
         snprintf(b, sizeof(b), "%s  D20 %d%+d = %d VS AC %d  MISS", name, roll.d20, roll.total - roll.d20, roll.total, roll.need);
@@ -193,35 +197,17 @@ void Game::updateSheet() {
         Loot& l = loot[i];
         float age = time - l.born;
         vec3 d = l.pos - player.pos;
-        if (player.alive && age > 0.6f && length(vec2(d.x, d.z)) < 1.3f && std::fabs(d.y) < 2.2f && !sheet().canCarry(l.what)) {
+        const bool reach = player.alive && age > 0.6f && length(vec2(d.x, d.z)) < 1.3f && std::fabs(d.y) < 2.2f;
+        if (reach && (l.dropped || l.item >= 0)) {                    // put down by the hero: it waits for the backpack screen
+            if (messageT <= 0 && !packOpen) { message = l.what.name + " LIES HERE  (B: BACKPACK)"; messageT = 1.f; }
+            ++i; continue;
+        }
+        if (reach && !sheet().canCarry(l.what)) {
             if (messageT <= 0) { message = "NO GEAR SLOT FREE FOR THE " + l.what.name + "  (B: BACKPACK)"; messageT = 2.f; }
             ++i; continue;
         }
-        if (player.alive && age > 0.6f && length(vec2(d.x, d.z)) < 1.3f && std::fabs(d.y) < 2.2f) {
-            int was = sheet().maxHp;
-            int gained = sheet().collect(l.what, dice);
-            char b[160];
-            if (gained > 0) {
-                if (opt.bot || opt.benchmark) sheet().chooseForMe();
-                applySheet();
-                player.hp = std::min(defs[AK_PLAYER].maxHp, player.hp + (sheet().maxHp - was) * rpg::kHpScale);
-                snprintf(b, sizeof(b), sheet().pending.empty() ? "LEVEL %d!" : "LEVEL %d!  PRESS P TO CHOOSE A TALENT", sheet().level);
-                messageT = 4;
-                burst(player.pos + vec3(0, 1.0f, 0), 70, vec3(1.0f, 0.85f, 0.35f), 3.f, 7.f, 0.03f, 1.3f);
-                flashes.push_back({ player.pos + vec3(0, 1.4f, 0), 10.f, vec3(8, 6.5f, 3) });
-                printf("[hero] %s reaches level %d (HP %d, AC %d)\n", rpg::className(sheet().cls), sheet().level, sheet().maxHp, sheet().armorClass());
-            } else {
-                if (l.what.xp > 0) snprintf(b, sizeof(b), "%s  (%d GP)  +%d XP", l.what.name.c_str(), l.what.gp, l.what.xp);
-                else snprintf(b, sizeof(b), "%s  (%d GP)", l.what.name.c_str(), l.what.gp);
-                messageT = 2.5f;
-            }
-            message = b;
-            burst(l.pos + vec3(0, 0.2f, 0), 16, vec3(1.0f, 0.8f, 0.25f), 2.5f, 5.f, 0.02f, 0.5f);
-            if (opt.bot) printf("[hero] found %s (%d gp, %d xp)\n", l.what.name.c_str(), l.what.gp, l.what.xp);
-            saveHeroes();
-            loot.erase(loot.begin() + i);
-            continue;
-        }
+        if (reach && takeLoot(i, -1)) continue;
+        if (l.dropped) { ++i; continue; }
         if (age > 600.f) { loot.erase(loot.begin() + i); continue; }
         if (!sheetOpen && frand() < 0.06f && particles.size() < 3500)      // a glint, so it can be found in the grass
             particles.push_back({ l.pos + vec3(frand(-0.12f, 0.12f), 0.15f, frand(-0.12f, 0.12f)), vec3(0, frand(0.5f, 1.1f), 0), vec3(1.0f, 0.8f, 0.3f), 0.7f, 0.7f, 0.02f, 5.f, 0.f });
@@ -251,6 +237,25 @@ void Game::drawHeroLine(int fbW, int fbH, float s) {
     for (int a = 0; a < rpg::ABILITY_COUNT; ++a) n += snprintf(buf + n, sizeof(buf) - n, "%s %d  ", rpg::abilityName(a), c.score[a]);
     snprintf(buf + n, sizeof(buf) - n, " HP %d  AC %d%s", c.maxHp, c.armorClass(), c.untouched() ? "    R ROLLS AGAIN" : "");
     float ts = s * 1.6f, w = Renderer::textWidth(buf, ts), x = fbW * 0.5f - w / 2, y = fbH * 0.19f;
+    r->hudRect(x - 6 * s, y - 4 * s, w + 12 * s, 7 * ts + 8 * s, vec4(0, 0, 0, 0.55f));
+    r->hudText(x, y, ts, buf, vec4(0.85f, 0.95f, 1, 1));
+    // the level to set out at, and what it brings
+    y += 7 * ts + 14 * s;
+    if (c.untouched()) {
+        snprintf(buf, sizeof(buf), "STARTING LEVEL  %s %d %s   UP / DOWN CHANGES IT", c.startLevel > 1 ? "<" : " ", c.startLevel, c.startLevel < rpg::kMaxStart ? ">" : " ");
+        float ts2 = s * 2.f; w = Renderer::textWidth(buf, ts2); x = fbW * 0.5f - w / 2;
+        r->hudRect(x - 6 * s, y - 4 * s, w + 12 * s, 7 * ts2 + 8 * s, vec4(0, 0, 0, 0.55f));
+        r->hudText(x, y, ts2, buf, vec4(1, 0.85f, 0.4f, 1));
+        y += 7 * ts2 + 12 * s;
+        int spells = 0;
+        const int picks = (int)c.pending.size();
+        for (int sp = 0; sp < rpg::SPELL_COUNT; ++sp) if (c.knows(sp)) ++spells;
+        n = snprintf(buf, sizeof(buf), "%d TALENT%s", (int)c.talents.size(), c.talents.size() == 1 ? "" : "S");
+        if (c.caster()) n += snprintf(buf + n, sizeof(buf) - n, "   %d SPELLS", spells);
+        if (picks) n += snprintf(buf + n, sizeof(buf) - n, "   %d CHOICE%s ON THE SHEET (P, ONCE YOU HAVE SET OUT)", picks, picks == 1 ? " WAITS" : "S WAIT");
+    } else if (newAskT > 0) snprintf(buf, sizeof(buf), "PRESS N AGAIN TO GIVE UP THIS HERO AND BEGIN A NEW ONE AT LEVEL %d", startPick);
+    else snprintf(buf, sizeof(buf), "A HERO WITH A PAST: LEVEL %d, %d EXPERIENCE.   N BEGINS A NEW ONE AT LEVEL %d  (UP / DOWN)", c.level, c.xp, startPick);
+    ts = s * 1.4f; w = Renderer::textWidth(buf, ts); x = fbW * 0.5f - w / 2;
     r->hudRect(x - 6 * s, y - 4 * s, w + 12 * s, 7 * ts + 8 * s, vec4(0, 0, 0, 0.55f));
     r->hudText(x, y, ts, buf, vec4(0.85f, 0.95f, 1, 1));
 }
