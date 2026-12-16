@@ -1540,9 +1540,12 @@ void buildActorModels(Renderer& r, ActorDef* defs, ActorDef heroes[HERO_COUNT], 
     // for --characters voxel and for the debris they break into.
     if (VoxelModel::meshFigures && !g_assetDir.empty()) {
         struct { const char* file; ActorDef* d; float tall, hang; } list[] = {
-            { "knight.glb", &heroes[HERO_KNIGHT], 2.0f, 0.2f }, { "goblin.glb", &defs[AK_GOBLIN], 1.43f, 0.28f } };
+            { "knight.glb", &heroes[HERO_KNIGHT], 2.0f, 0.2f }, { "wizard.glb", &heroes[HERO_WIZARD], 2.15f, 0.2f },
+            { "thief.glb", &heroes[HERO_THIEF], 1.74f, 0.16f }, { "priest.glb", &heroes[HERO_PRIEST], 1.9f, 0.22f },
+            { "goblin.glb", &defs[AK_GOBLIN], 1.43f, 0.28f }, { "troll.glb", &defs[AK_TROLL], 2.75f, 0.3f } };
         for (auto& e : list) {
             SkinnedData sd;
+            { FILE* f = fopen((g_assetDir + "/characters/" + e.file).c_str(), "rb"); if (!f) continue; fclose(f); }
             if (!loadSkinned(g_assetDir + "/characters/" + e.file, sd)) { fprintf(stderr, "[characters] could not load %s\n", e.file); continue; }
             e.d->skin = r.addSkinned(sd); e.d->skinScale = e.tall; e.d->skinHang = e.hang;
             printf("[characters] %s: %zu triangles, texture %dx%d\n", e.file, sd.indices.size() / 3, sd.texW, sd.texH);

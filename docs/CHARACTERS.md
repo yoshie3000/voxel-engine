@@ -19,4 +19,4 @@ How a character is made:
    the voxel weapons in the hands. `ActorDef::skin`, `skinScale` (height in meters) and `skinHang` set it up in
    `buildActorModels`.
 
-Not done: the other heroes and the bestiary, weapons as meshes, the painted renderer, a simpler mesh at a distance.
+The knight, wizard, thief, priest, goblin and troll are done this way. Not done: the bestiary, weapons as meshes, the painted renderer, a simpler mesh at a distance.

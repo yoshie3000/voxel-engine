@@ -42,19 +42,44 @@ for s, n in ((1, 'L'), (-1, 'R')):
 bpy.ops.object.mode_set(mode='OBJECT')
 # Generated meshes are made of many shells that cross each other, on which Blender's automatic weights fail. So the
 # weights are found on a stand-in with one closed skin (a voxel remesh) and carried over to the real mesh.
-bpy.ops.object.select_all(action='DESELECT')
-ob.select_set(True); bpy.context.view_layer.objects.active = ob
-bpy.ops.object.duplicate()
-proxy = bpy.context.view_layer.objects.active
-proxy.data.remesh_voxel_size = 0.007
-bpy.ops.object.voxel_remesh()
-bpy.ops.object.select_all(action='DESELECT')
-proxy.select_set(True); rig.select_set(True)
-bpy.context.view_layer.objects.active = rig
-bpy.ops.object.parent_set(type='ARMATURE_AUTO')
-unw = sum(1 for v in proxy.data.vertices if not v.groups)
-print('RIG stand-in vertices', len(proxy.data.vertices), 'without weights', unw)
-if unw == len(proxy.data.vertices): raise SystemExit('RIG failed: no weights')
+def stand_in(size):
+    bpy.ops.object.select_all(action='DESELECT')
+    ob.select_set(True); bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.duplicate()
+    px = bpy.context.view_layer.objects.active
+    px.data.remesh_voxel_size = size
+    bpy.ops.object.voxel_remesh()
+    # hollow places inside the model come out as skins of their own, which no bone can see: only the outer skin is kept
+    bm = bmesh.new(); bm.from_mesh(px.data); bm.verts.ensure_lookup_table()
+    seen = set(); parts = []
+    for v in bm.verts:
+        if v.index in seen: continue
+        part = [v]; seen.add(v.index); i = 0
+        while i < len(part):
+            for e in part[i].link_edges:
+                o = e.other_vert(part[i])
+                if o.index not in seen: seen.add(o.index); part.append(o)
+            i += 1
+        parts.append(part)
+    def extent(part):
+        zs = [v.co.z for v in part]; xs = [v.co.x for v in part]
+        return (max(zs) - min(zs)) * (max(xs) - min(xs))
+    parts.sort(key=extent, reverse=True)
+    for part in parts[1:]: bmesh.ops.delete(bm, geom=part, context='VERTS')
+    bm.to_mesh(px.data); bm.free()
+    bpy.ops.object.select_all(action='DESELECT')
+    px.select_set(True); rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.parent_set(type='ARMATURE_AUTO')
+    unw = sum(1 for v in px.data.vertices if not v.groups)
+    print('RIG stand-in at', size, 'vertices', len(px.data.vertices), 'skins', len(parts), 'without weights', unw)
+    if unw == len(px.data.vertices): bpy.data.objects.remove(px); return None
+    return px
+proxy = None
+for size in (0.007, 0.009, 0.012, 0.005, 0.016):
+    proxy = stand_in(size)
+    if proxy: break
+if not proxy: raise SystemExit('RIG failed: no weights')
 bpy.ops.object.select_all(action='DESELECT')
 proxy.select_set(True); bpy.context.view_layer.objects.active = proxy
 bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
