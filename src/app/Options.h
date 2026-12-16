@@ -38,7 +38,7 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
-    bool bendLimbs = true; bool shine = true; bool reflections = false; bool fineFigures = true, bounce = true, figureShading = true; int figureShadows = 8; float bloom = 0.6f; float shafts = 0.f; bool softSun = true; int lightShadows = 2;      // --light-shadows N
+    bool bendLimbs = true; bool shine = true; bool reflections = true; bool shapes = true; bool meshFigures = true; float shapeRange = 5.f; bool fineFigures = true, bounce = true, figureShading = true; int figureShadows = 8; float bloom = 0.6f; float shafts = 0.f; bool softSun = true; int lightShadows = 2;      // --light-shadows N
     bool taa = true; int taaQuality = 1; float scale = 0.f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
     float loadRadius = 66.f;                   // meters around the camera kept at full detail
@@ -100,11 +100,14 @@ struct Options {
             else if (a == "--quit-after") { quitAfter = (float)atof(next()); }
             else if (a == "--paint-bench") { paintBench = (float)atof(next()); }
             else if (a == "--shafts") shafts = (float)atof(next());
+            else if (a == "--characters") meshFigures = std::string(next()) != "voxel";
             else if (a == "--figures") fineFigures = std::string(next()) != "coarse";
             else if (a == "--figure-shading") figureShading = std::string(next()) != "off";
             else if (a == "--limbs") bendLimbs = std::string(next()) != "stiff";
             else if (a == "--shine") shine = std::string(next()) != "off";
             else if (a == "--reflections") reflections = std::string(next()) != "off";
+            else if (a == "--shapes") shapes = std::string(next()) != "off";
+            else if (a == "--shape-range") shapeRange = (float)atof(next());
             else if (a == "--bounce") bounce = std::string(next()) != "off";
             else if (a == "--figure-shadows") figureShadows = atoi(next());
             else if (a == "--bloom") bloom = (float)atof(next());
@@ -150,7 +153,9 @@ struct Options {
                        "  --look NAME        gothic (default: muted colours, cold light, mist) or classic (the bright colours of before)\n"
                        "  --shafts F         light shafts: how strongly sunlit air shows against shaded air (default 0 = none, try 0.5; costs about 5 fps; needs --taa on)\n"
                        "  --figures fine|coarse  heroes, goblin and troll from rounded sculpts in 0.625 cm cubes, and rounded creature bodies (default fine)\n"
-                       "  --reflections on|off     water mirrors banks, trees and walls up to 45 m off; costs frames near water (default off)\n"
+                       "  --reflections on|off     water mirrors banks, trees and walls up to 45 m off; costs a few frames at lakes (default on)\n"
+                       "  --shapes on|off          grass drawn as tapering blades and leaves as tilted plates near the camera (default on)\n"
+                       "  --shape-range M          how far from the camera they are shaped (default 5; 8 costs about 5 fps in the worst moments of forest and swamp)\n"
                        "  --shine on|off           rain-wet ground and worked metal mirror the sky and glint (default on)\n"
                        "  --limbs bend|stiff       knees and elbows bend as figures walk and fight (default bend)\n"
                        "  --figure-shading on|off  heroes and creatures: glinting metal, softer skin and cloth, a rim of sky light (default on)\n"

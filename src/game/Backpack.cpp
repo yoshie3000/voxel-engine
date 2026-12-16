@@ -48,6 +48,7 @@ void Game::initGear() {
 }
 
 vec3 Game::handPos() const {
+    if (lightHandOn) return lightHand;
     const Actor& a = lightActor();          // in a party the light stays with whoever lit it
     vec3 f = yawDir(a.yaw);
     return a.pos + vec3(0, 1.42f, 0) + f * 0.32f - cross(f, UP) * 0.36f;
@@ -84,7 +85,7 @@ void Game::heroLights(FrameParams& p, float daySky) {
 
 void Game::drawGear() {
     if (choosing || opt.gallery || !lightActor().alive) return;
-    if (lights.any() && ail.darkT <= 0 && camp.lie < 0.3f) {
+    if (lights.any() && ail.darkT <= 0 && camp.lie < 0.3f && !lightHandOn) {
         mat4 m = translate(mat4(1), handPos()) * rotate(mat4(1), lightActor().yaw, vec3(0, 1, 0));
         if (lights.lanternLit) r->drawMesh(lanternMesh, m);
         else r->drawMesh(torchMesh, m * rotate(mat4(1), 0.25f, vec3(1, 0, 0)));

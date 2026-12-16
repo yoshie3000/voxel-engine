@@ -99,6 +99,7 @@ void main() {
         int mflags = gMatFlags;
         float ao = 1.0;
         if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(gFineHit ? fineAO(gFineVoxel, n, p * 2.0) : voxelAO(h.voxel, n, p - vec3(gSwayOff)), 1.0, smoothstep(480.0, 640.0, h.t));
+        ao = mix(ao, 1.0, 0.5 * length(gShapeN));      // between shaped blades and leaves more of the sky is seen than between cubes
         bool water = (mflags & 8) != 0 && (uVariant & 1) == 0;
         vec3 sn = n;
         float shallow = 0.0;
@@ -110,23 +111,31 @@ void main() {
             float fres = 0.03 + 0.62 * pow(1.0 - clamp(dot(-rd, sn), 0.0, 1.0), 4.0);
             vec3 skyRefl = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0)));
             float landFres = 0.0;
-            if (uReflect > 0.0 && h.t < 3200.0 && fres > 0.1) {
+            // how much a flat sheet of water would mirror here: the land's image is weighed by this, not by the ripples,
+            // so a tower's outline is not cut into stripes
+            float fresFlat = 0.03 + 0.62 * pow(1.0 - clamp(dot(-rd, n), 0.0, 1.0), 4.0);
+            if (uReflect > 0.0 && h.t < 3200.0 && fresFlat > 0.07) {
                 // What stands beside the water shows in it: one more ray from the water, up to 80 m, lit simply
                 // (sky and sun by the way the surface faces, no shadows). Where it finds nothing the sky stays.
                 bool wasSea = gOpenSea;
                 Hit rh;
                 // (only where the water is seen at a slant, where it mirrors at all; and by a calmer surface than the
                 // ripples drawn, or towers and trees break up into streaks)
-                vec3 rq = reflect(rd, normalize(mix(n, sn, 0.3)));
+                vec3 rq = reflect(rd, normalize(mix(n, sn, 0.1)));
                 rq.y = abs(rq.y);
-                if (traceRay(p + vec3(0.0, 1.5, 0.0), rq, 1800.0, 44, false, rh) && rh.mat != 0u) {
+                gCoarseFrom = 40.0;          // a rough ray: beyond a metre it stops at 5 cm cells
+                bool found = traceRay(p + vec3(0.0, 1.5, 0.0), rq, 1800.0, 32, false, rh);
+                gCoarseFrom = -1.0;
+                if (found && rh.mat != 0u) {
                     vec3 ra, re;
                     materialAt(rh.mat, rh.voxel, ra, re);
                     if ((gMatFlags & 8) == 0) {
                         vec3 rn = dot(rh.n, rh.n) < 0.5 ? -rq : rh.n;
                         // lit as the land itself is (sun, shadow and sky), so a sunlit wall shows pale in the water
                         float wSky = gSky, wVis = gVis;
-                        vec3 lit = shadeSurface(p + vec3(0.0, 1.5, 0.0) + rq * rh.t, rn, ra, re, 1.0);
+                        // (the rough ray stops at the face of a 5 cm cell, which can lie inside the wall: lifted off it, or the sun's
+                        // shadow test lays wavy bands over the image)
+                        vec3 lit = shadeSurface(p + vec3(0.0, 1.5, 0.0) + rq * rh.t + rn * 2.5, rn, ra, re, 1.0);
                         gSky = wSky; gVis = wVis;
                         landFres = 1.0 - smoothstep(1200.0, 1800.0, rh.t);
                         float rfog = 1.0 - exp(-rh.t / 40.0 * uFogDensity);
@@ -136,7 +145,7 @@ void main() {
                 }
                 gOpenSea = wasSea;
             }
-            col = mix(col, skyRefl * mix(vec3(0.62, 0.78, 0.85), vec3(0.6, 0.66, 0.7), uMood) * (0.25 + 0.75 * gSky), max(fres, 0.45 * landFres * smoothstep(0.1, 0.25, fres)) * (1.0 - 0.5 * shallow));
+            col = mix(col, skyRefl * mix(vec3(0.62, 0.78, 0.85), vec3(0.6, 0.66, 0.7), uMood) * (0.25 + 0.75 * gSky), max(fres, 0.5 * landFres * smoothstep(0.07, 0.2, fresFlat)) * (1.0 - 0.5 * shallow));
             col += uSunColor * pow(max(dot(rr, gSunDir), 0.0), 180.0) * gVis * 1.6;
         } else if (uShine > 0.0 && h.t < 2400.0) {
             // Wet land and worked metal answer the light by where you stand: they mirror the sky at a slant and glint

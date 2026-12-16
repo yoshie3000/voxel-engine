@@ -118,6 +118,17 @@ public:
 
     void beginFrame(const FrameParams& p);                         // world pass
     void freeMesh(int mesh);
+    // Characters as skinned textured meshes (SkinnedModel.h). `bones`: model space to world, SJ_COUNT of them.
+    int addSkinned(const struct SkinnedData& d);
+    const glm::vec3* skinJoints(int skin) const { return skins[skin].joint; }
+    const glm::vec3* skinPalms(int skin) const { return skins[skin].palm; }
+    void drawSkinned(int skin, const glm::mat4* bones, glm::vec4 tint = glm::vec4(0));
+    void freeSkinned(int skin);             // lets a model go; its number is given out again by addSkinned
+    int skinsHeld() const { return (int)skins.size() - (int)skinFree.size(); }
+    // A thing held or carried (a weapon, a shield) as its own textured model: from now on `mesh` is drawn as the rigid
+    // model `skin`, set into the voxel mesh's frame by `fit`, wherever and by whomever that mesh is drawn.
+    void setMeshModel(int mesh, int skin, const glm::mat4& fit);
+    void drawRigid(int skin, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
     void drawMeshDepth(int mesh, const glm::mat4& model);   // depth only; follow with drawMesh
     void drawMesh(int mesh, const glm::mat4& model, glm::vec4 tint = glm::vec4(0));
     // The next drawMesh bends its mesh forward by `angle` at `jointY` meters (negative: below the pivot), like a knee
@@ -126,7 +137,9 @@ public:
     // The next drawMesh pushes what hangs below `y` out to front and back by `push` metres per metre below it (cloth over striding legs).
     void flareNext(float y, float push) { if (bendLimbs && !painted) nextFlare = glm::vec2(y, push); }
     bool bendLimbs = true;
-    bool reflections = false;          // water mirrors the land, trees and walls beside it
+    bool shapes = true;                // grass and leaves near the camera are drawn as blades and plates, not whole cubes
+    float shapeRange = 5.f;            // meters
+    bool reflections = true;           // water mirrors the land, trees and walls beside it
     bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
     void drawParticles(const std::vector<ParticleInst>& parts);
     void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
@@ -170,6 +183,12 @@ private:
     glm::ivec3 coarseDim{0}; glm::vec3 worldDim{0};
     struct Mesh { GLuint vao, vbo, ibo; GLsizei count; float voxelsPerMeter; int lod; int paintedBody = -1; };
     std::vector<Mesh> meshes;
+    struct Skin { GLuint vao = 0, vbo = 0, ibo = 0, tex = 0, mr = 0; GLsizei count = 0; glm::vec3 joint[15]; glm::vec3 palm[2]; };
+    std::vector<Skin> skins; std::vector<int> skinFree;
+    struct Held { int skin = -1; glm::mat4 fit; };
+    std::vector<Held> heldModels;            // by mesh id
+    std::vector<std::vector<glm::mat4>> skinPrev, skinCur;   // bones of each drawing of each skin, last frame and this
+    GLuint progSkinned = 0;
     std::vector<int> freeMeshes;
     GLuint cubeVao = 0, cubeVbo = 0, instVbo = 0;
     GLuint hudVao = 0, hudVbo = 0;

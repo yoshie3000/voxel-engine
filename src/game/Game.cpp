@@ -1,3 +1,4 @@
+#include "render/SkinnedModel.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
@@ -78,6 +79,7 @@ void Game::spawnAll() {
         struct Back { WorldInfo* i; vec3 s; ~Back() { i->spawn = s; } } back{ info, spawn0 };
         if (info->townHalf > 0) info->spawn = info->camp;
         float gx = info->spawn.x - 2.6f;
+        printf("[gallery] row starts at (%.1f %.1f %.1f) and runs toward +x\n", gx, info->spawn.y, info->spawn.z + 2.f);
         for (int k = 0; k < AK_COUNT; ++k) {
             Actor a; a.kind = (ActorKind)k; a.hp = defs[k].maxHp; a.yaw = 3.14159f;
             a.pos = vec3(gx, info->spawn.y, info->spawn.z + 2.f);
@@ -103,6 +105,7 @@ void Game::spawnAll() {
             if (groundHeight(*world, a.pos + vec3(0, 2, 0), 0.2f, 1.f, 6.f, g)) a.pos.y = g;
             if (defs[k].flying || defs[k].swims) a.pos.y += 1.0f;
             a.visualY = a.pos.y; a.home = a.pos; a.walkPhase = 0.6f; a.moveAmount = 0.4f;
+            if (only) printf("[gallery] %s stands at (%.1f %.1f %.1f)\n", c.name, a.pos.x, a.pos.y, a.pos.z);
             enemies.push_back(a);
         }
         return;
@@ -1412,6 +1415,52 @@ FrameParams Game::frameParams(float aspect) {
 }
 
 // ---------------------------------------------------------------------------
+// One skinned mesh in a pose: where each bone carries its part of the model, from the same numbers that move the voxel
+// parts. Gives back where each hand and forearm ends up, for what they hold.
+void Game::poseSkin(const ActorDef& d, const mat4& body, const SkinPose& p, const vec4& tint, mat4 handM[2], mat4 foreM[2], float foreLen[2]) {
+        const float S = d.skinScale;
+        const vec3* J = r->skinJoints(d.skin);
+        const mat4 base = body * translate(mat4(1), vec3(0, 0.5f * S, 0)) * scale(mat4(1), vec3(S));
+        auto T = [](vec3 v) { return translate(mat4(1), v); };
+        auto to = [](vec3 u, vec3 v) {              // the turn that takes direction u to direction v
+            u = normalize(u); v = normalize(v);
+            vec3 ax = cross(u, v); float sn = length(ax), cs = dot(u, v);
+            return sn < 1e-5f ? mat4(1) : rotate(mat4(1), std::atan2(sn, cs), ax / sn);
+        };
+        mat4 G[SJ_COUNT];
+        G[SJ_PELVIS] = mat4(1);
+        G[SJ_TORSO] = T(J[SJ_TORSO]) * rotX(p.lean) * rotY(p.twist) * T(-J[SJ_TORSO]);
+        G[SJ_HEAD] = G[SJ_TORSO] * T(J[SJ_HEAD]) * rotX(p.headPitch) * (p.hideHead ? scale(mat4(1), vec3(0.001f)) : mat4(1)) * T(-J[SJ_HEAD]);
+        for (int sd = 0; sd < 2; ++sd) {
+            const int ua = sd ? SJ_UPPERARM_R : SJ_UPPERARM_L, fa = sd ? SJ_FOREARM_R : SJ_FOREARM_L, th = sd ? SJ_THIGH_R : SJ_THIGH_L, sh = sd ? SJ_SHIN_R : SJ_SHIN_L;
+            const int hd = sd ? SJ_HAND_R : SJ_HAND_L, fg = sd ? SJ_FINGERS_R : SJ_FINGERS_L;
+            const float sg = sd ? -1.f : 1.f, arm = p.arm[sd], spr = p.spread[sd], knee = -p.knee[sd], swing = sd ? p.legSwing : -p.legSwing;
+            // the model stands with its arms held out: they are first let hang, then swung as the voxel arm is
+            const mat4 C = to(J[fa] - J[ua], vec3(sg * std::sin(d.skinHang), -std::cos(d.skinHang), 0));
+            const mat4 up = G[SJ_TORSO] * T(J[ua]) * fwd(arm) * rotZ(spr);
+            const mat4 fore = up * T(vec3(C * vec4(J[fa] - J[ua], 0))) * rotX(-p.elbow[sd]);
+            G[ua] = up * C * T(-J[ua]);
+            G[fa] = fore * C * T(-J[fa]);
+            G[hd] = G[fa];
+            // The fingers close toward the palm, which faces the body when the arm hangs, around what the hand holds.
+            const vec3 along = normalize(J[fg] - J[hd]);
+            vec3 palmN = vec3(inverse(C) * vec4(-sg, 0, 0, 0));
+            if (d.skinPalmBack) palmN = vec3(inverse(C) * vec4(0, 0, -1, 0));      // a brute that carries its palms turned back
+            { const vec3 found = r->skinPalms(d.skin)[sd]; if (dot(found, found) > 0.5f) palmN = dot(found, palmN) < 0 ? -found : found; }
+            palmN = normalize(palmN - along * dot(palmN, along));
+            G[fg] = p.holds[sd] ? G[fa] * T(J[fg]) * rotate(mat4(1), d.skinCurl, cross(along, palmN)) * T(-J[fg]) : G[fa];
+            // what it holds lies across the palm just behind the knuckles, half a hand's thickness toward the body
+            const vec3 palm = mix(J[hd], J[fg], 0.72f);
+            handM[sd] = base * fore * T(vec3(C * vec4(palm - J[fa] + palmN * d.skinGrip, 0))) * scale(mat4(1), vec3(1.f / S));
+            foreM[sd] = base * fore; foreLen[sd] = length(J[hd] - J[fa]);
+            G[th] = T(J[th]) * fwd(swing + 0.3f * knee) * T(-J[th]);
+            G[sh] = G[th] * T(J[sh]) * rotX(knee) * T(-J[sh]);
+        }
+        mat4 bones[SJ_COUNT];
+        for (int i = 0; i < SJ_COUNT; ++i) bones[i] = base * G[i];
+        r->drawSkinned(d.skin, bones, tint);
+}
+
 void Game::drawActor(const Actor& a) { drawActor(a, defs[a.kind]); }
 
 void Game::drawActor(const Actor& a, const ActorDef& d) {
@@ -1480,10 +1529,44 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     if (H == HERO_WIZARD) elbR = 0.5f;
     if (H == HERO_PRIEST) elbL = mix(elbL, 0.9f, a.block);
     if (bowDrawn) { elbL = 0; elbR = 1.3f; }
+    // a lit torch or lantern is carried in the left hand of a mesh figure, raised before the body
+    const bool lit = d.skin >= 0 && !r->painted && &a == &lightActor() && lights.any() && ail.darkT <= 0 && !bowDrawn && !opt.gallery && !choosing;
+    if (lit) elbL = 1.25f;
     if (!a.alive) kneeR = kneeL = 0;
     // under a robe to the ankle the wizard takes short steps, so the cloth is not a tent and no boot comes through it
     if (VoxelModel::sculpted && H == HERO_WIZARD && r->bendLimbs) { legSwing *= 0.42f; kneeR *= 0.35f; kneeL *= 0.35f; }
     if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
+    if (d.skin >= 0 && !r->painted) {
+        // One skinned mesh: the same motion, turned into where each bone carries its part of the model.
+        SkinPose sp; sp.lean = lean; sp.twist = twist; sp.headPitch = headPitch - lean * 0.5f; sp.hideHead = ownEyes;
+        sp.arm[0] = armL; sp.arm[1] = armR; sp.spread[0] = spreadL; sp.spread[1] = spreadR; sp.elbow[0] = elbL; sp.elbow[1] = elbR;
+        sp.knee[0] = kneeL; sp.knee[1] = kneeR; sp.legSwing = legSwing;
+        sp.holds[0] = lit || d.offItem >= 0 || d.offhand >= 0; sp.holds[1] = d.weapon >= 0;
+        mat4 handM[2], foreM[2]; float foreLen[2];
+        const float S = d.skinScale;
+        poseSkin(d, body, sp, tint, handM, foreM, foreLen);
+        const mat4& hR = handM[1]; const mat4& hL = handM[0];
+        if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, hR * rotX(weaponA + elbR), tint);
+        if (lit) {          // the light takes the hand: what it held is slung for the while
+            const mat4 upright = hL * rotX(elbL) * rotZ(-spreadL) * fwd(-armL);
+            if (lights.lanternLit) r->drawMesh(lanternMesh, upright * translate(mat4(1), vec3(0, -7.f * VOXEL_SIZE, 0)));
+            else r->drawMesh(torchMesh, upright * rotX(0.25f));
+            lightHand = vec3(hL[3]) + vec3(0, lights.lanternLit ? 0.f : -0.15f, 0); lightHandOn = true;
+        }
+        if (d.offItem >= 0 && !bowDrawn && (!lit || H == HERO_PRIEST)) {
+            if (H == HERO_PRIEST) {                  // strapped to the forearm: at the side when lowered, facing forward when raised
+                const float b = a.block;
+                const mat4 restore = rotX(elbL) * rotZ(-spreadL) * fwd(-armL);
+                r->drawMesh(d.offItem, foreM[0] * translate(mat4(1), vec3(0, -foreLen[0] * 0.6f, 0)) * scale(mat4(1), vec3(1.f / S)) * restore
+                    * translate(mat4(1), vec3((1.f - b) * 7.f * VOXEL_SIZE, 0, b * 7.f * VOXEL_SIZE)) * rotY((1.f - b) * 1.5708f), tint);
+            } else r->drawMesh(d.offItem, hL * rotX(weaponL + elbL), tint);
+        }
+        if (d.offhand >= 0 && (H != HERO_THIEF || bowDrawn) && !lit) {
+            mat4 upB = rotX(elbL) * (bowDrawn ? rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f) : rotZ(-spreadL) * fwd(-armL) * rotX(0.5f) * rotZ(0.25f));
+            r->drawMesh(d.offhand, hL * upB, tint);
+        }
+        return;
+    }
     mat4 torso = body * translate(mat4(1), vec3(0, d.legLen, 0)) * rotX(lean) * rotY(twist);
     // the knight's and priest's cape and the wizard's robe hang from the torso: they swing out over the striding legs
     if (VoxelModel::sculpted && H != HERO_THIEF && a.alive) r->flareNext(-0.03f, std::tan(std::min(std::fabs(legSwing), 1.0f)) * (H == HERO_WIZARD ? 0.95f : 0.68f));
@@ -1531,6 +1614,18 @@ void Game::drawBat(const Actor& a) {
         body = body * rotX(a.onGround ? 1.5f : a.deathT * 8.f);
         up = -1.1f; up2 = -0.9f;                                 // wings folded
     }
+    if (d.skin >= 0 && !r->painted) {            // one skinned model (tools/characters/rig_parts.py): body and two-part wings
+        const vec3* J = r->skinJoints(d.skin);
+        auto about = [&](const vec3& j, const mat4& turn) { return translate(mat4(1), j) * turn * translate(mat4(1), -j); };
+        mat4 G[SJ_COUNT]; for (auto& g : G) g = mat4(1);
+        up = up * 0.7f - 0.05f; up2 *= 0.7f;
+        G[SJ_UPPERARM_L] = about(J[SJ_UPPERARM_L], rotZ(up)); G[SJ_FOREARM_L] = G[SJ_UPPERARM_L] * about(J[SJ_FOREARM_L], rotZ(up2));
+        G[SJ_UPPERARM_R] = about(J[SJ_UPPERARM_R], rotZ(-up)); G[SJ_FOREARM_R] = G[SJ_UPPERARM_R] * about(J[SJ_FOREARM_R], rotZ(-up2));
+        mat4 bones[SJ_COUNT];
+        for (int i = 0; i < SJ_COUNT; ++i) bones[i] = body * scale(mat4(1), vec3(d.skinScale)) * G[i];
+        r->drawSkinned(d.skin, bones, tint);
+        return;
+    }
     r->drawMesh(d.torso, body, tint);
     r->drawMesh(d.head, body * translate(mat4(1), vec3(0, 1.5f * V, 6.f * V)) * rotX(-0.15f), tint);
     mat4 wl = body * translate(mat4(1), vec3(3.5f * V, 2.f * V, 0)) * rotZ(up);
@@ -1572,6 +1667,7 @@ void Game::drawEntities() {
     // Some drivers only ready a mesh's buffers at its first draw, which is a hitch when a band of new creatures
     // walks into view. So every mesh is drawn once, collapsed to a point, a few per frame from the start.
     for (int n = 0; n < 12 && warmNext < r->meshCount(); ++n) r->warmMesh(warmNext++);
+    static const float swingTest = std::getenv("VX_SWING") ? (float)std::atof(std::getenv("VX_SWING")) : -1.f;
     if (choosing || opt.gallery) {
         // the four heroes side by side: on the selection screen, and in the model gallery
         vec3 f = yawDir(info->spawnYaw), rt = normalize(cross(f, UP));
@@ -1592,10 +1688,14 @@ void Game::drawEntities() {
                 if (k == HERO_PRIEST) a.block = smoothstep(1.3f, 1.5f, c) * (1.f - smoothstep(2.1f, 2.3f, c));
                 a.yaw += 0.25f * std::sin(chooseT * 0.9f);
             } else { a.walkPhase = 0.6f; a.moveAmount = opt.gallery ? 0.4f : 0.f; }
+            if (swingTest >= 0 && !choosing) { a.attackT = swingTest * heroDefs[k].attackTime; a.attackSide = 1; a.moveAmount = 0; }   // VX_SWING: freeze a swing for stills
             drawActor(a, heroDefs[k]);
         }
     }
-    if (!choosing) { drawActor(player); if (partyOn) drawParty(); drawGear(); drawCamp(); drawImages(); }
+    lightHandOn = false;
+    if (!choosing) { if (swingTest >= 0 && opt.gallery) { player.attackT = swingTest * heroDefs[hero].attackTime; player.attackSide = 1; }
+        drawActor(player); if (partyOn) drawParty(); drawGear(); drawCamp(); drawImages(); }
+    streamSkins();
     { double t0 = glfwGetTime(); int nv = 0; std::vector<Actor*> vis; for (auto& e : enemies) if (!e.removed && !(variant & 1024) && inView(e)) vis.push_back(&e);
       static double acc = 0, worst = 0; static int fr = 0; double dtv = (glfwGetTime() - t0) * 1000; acc += dtv; worst = std::max(worst, dtv); (void)nv;
       if (++fr % 120 == 0 && getenv("VX_UPLOADS")) { printf("[inview] %.3f ms avg, %.3f worst, %zu visible\n", acc / 120, worst, vis.size()); acc = worst = 0; }
