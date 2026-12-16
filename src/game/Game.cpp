@@ -1614,6 +1614,18 @@ void Game::drawBat(const Actor& a) {
         body = body * rotX(a.onGround ? 1.5f : a.deathT * 8.f);
         up = -1.1f; up2 = -0.9f;                                 // wings folded
     }
+    if (d.skin >= 0 && !r->painted) {            // one skinned model (tools/characters/rig_parts.py): body and two-part wings
+        const vec3* J = r->skinJoints(d.skin);
+        auto about = [&](const vec3& j, const mat4& turn) { return translate(mat4(1), j) * turn * translate(mat4(1), -j); };
+        mat4 G[SJ_COUNT]; for (auto& g : G) g = mat4(1);
+        up = up * 0.7f - 0.05f; up2 *= 0.7f;
+        G[SJ_UPPERARM_L] = about(J[SJ_UPPERARM_L], rotZ(up)); G[SJ_FOREARM_L] = G[SJ_UPPERARM_L] * about(J[SJ_FOREARM_L], rotZ(up2));
+        G[SJ_UPPERARM_R] = about(J[SJ_UPPERARM_R], rotZ(-up)); G[SJ_FOREARM_R] = G[SJ_UPPERARM_R] * about(J[SJ_FOREARM_R], rotZ(-up2));
+        mat4 bones[SJ_COUNT];
+        for (int i = 0; i < SJ_COUNT; ++i) bones[i] = body * scale(mat4(1), vec3(d.skinScale)) * G[i];
+        r->drawSkinned(d.skin, bones, tint);
+        return;
+    }
     r->drawMesh(d.torso, body, tint);
     r->drawMesh(d.head, body * translate(mat4(1), vec3(0, 1.5f * V, 6.f * V)) * rotX(-0.15f), tint);
     mat4 wl = body * translate(mat4(1), vec3(3.5f * V, 2.f * V, 0)) * rotZ(up);

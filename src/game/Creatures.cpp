@@ -65,14 +65,25 @@ void Game::initCreatures() {
         if (getenv("VX_CREATURES")) printf("[creatures] %-18s %6zu triangles close up\n", c.name, t);
         uploadCreatureModel(*r, d, sinks[i]);
         // a skinned textured model, where one has been made: assets/characters/creatures/<name>.glb
-        if (VoxelModel::meshFigures && !g_assetDir.empty() && (c.body == rpg::B_BIPED || c.body == rpg::B_QUAD)) {
+        if (VoxelModel::meshFigures && !g_assetDir.empty() && c.body != rpg::B_ORB) {
             std::string file;
             for (const char* q = c.name; *q; ++q) file += *q == ' ' || *q == '-' || *q == '\'' ? '_' : (char)std::tolower((unsigned char)*q);
             file = g_assetDir + "/characters/creatures/" + file + ".glb";
             SkinnedData sd;
             if (FILE* f = fopen(file.c_str(), "rb")) {
                 fclose(f);
-                if (loadSkinned(file, sd) && !sd.rigid) { d.skin = r->addSkinned(sd); d.skinScale = d.height * 1.05f; ++skinned; }
+                if (loadSkinned(file, sd) && !sd.rigid) {
+                    d.skin = r->addSkinned(sd); d.skinScale = d.height * (c.body == rpg::B_BIRD ? 1.45f : 1.05f); ++skinned;
+                    // Models of the other body plans (tools/characters/rig_parts.py) are 1 unit in their largest extent:
+                    // that extent in metres, wing tip to wing tip or nose to tail.
+                    static const struct { const char* name; float size; } kSize[] = {
+                        { "DARKMANTLE", 0.9f }, { "STINGBAT", 0.85f }, { "VULTURE", 2.2f }, { "GIANT WASP", 1.5f },
+                        { "GIANT DUNG BEETLE", 1.25f }, { "ANKHEG", 2.6f }, { "GIANT SCORPION", 2.3f }, { "GIANT SPIDER", 2.2f },
+                        { "COBRA", 1.3f }, { "GIANT CENTIPEDE", 1.4f }, { "GIANT LEECH", 0.8f }, { "GRAY OOZE", 1.35f },
+                        { "ROT FLOWER", 1.6f }, { "VIOLET FUNGUS", 1.3f }, { "SPIDER SWARM", 0.2f }, { "PIRANHA SWARM", 0.24f },
+                        { "SCARAB SWARM", 0.18f }, { "SHARK", 2.3f }, { "MERFOLK", 2.0f } };
+                    for (auto& e : kSize) if (std::strcmp(c.name, e.name) == 0) d.skinScale = e.size;
+                }
                 else fprintf(stderr, "[characters] could not load %s\n", file.c_str());
             }
         }
@@ -493,6 +504,94 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
     auto draw = [&](int mesh, const mat4& mm) { if (mesh >= 0) r->drawMesh(mesh, mm, tint); };
     const float idle = std::sin(time * 1.7f + a.home.x * 3.f);
 
+    if (d.skin >= 0 && !r->painted && d.body != rpg::B_BIPED && d.body != rpg::B_QUAD && d.body != rpg::B_BIRD) {
+        // One skinned model from tools/characters/rig_parts.py: a chain of bones along the body (or up a plant), each
+        // turning about the middle of its stretch, and bones for what sticks out to the sides (wings, legs, tendrils).
+        static const int CH[8] = { SJ_HEAD, SJ_TORSO, SJ_PELVIS, SJ_THIGH_L, SJ_SHIN_L, SJ_THIGH_R, SJ_SHIN_R, SJ_HAND_R };
+        const float SC = d.skinScale, PI = 3.14159f;
+        const vec3* J = r->skinJoints(d.skin);
+        const mat4 SCm = glm::scale(mat4(1), vec3(SC));
+        auto about = [&](const vec3& j, const mat4& turn) { return T(j) * turn * T(-j); };
+        mat4 G[SJ_COUNT]; for (auto& g : G) g = mat4(1);
+        mat4 base = B;
+        auto send = [&]() { mat4 bones[SJ_COUNT]; for (int i = 0; i < SJ_COUNT; ++i) bones[i] = base * G[i]; r->drawSkinned(d.skin, bones, tint); };
+        const float zh = J[SJ_HEAD].z;
+        switch (d.body) {
+        case rpg::B_WINGED: {
+            float beat = a.alive ? ph * d.m[5] / 19.f : 0.f;
+            float up = 0.1f + 0.6f * std::sin(beat), up2 = 0.5f * std::sin(beat - 0.9f);
+            base = T(a.pos) * rotY(a.yaw) * S(a.size);
+            if (a.alive) base = base * rotX(clamp(-a.vel.y * 0.12f, -0.7f, 0.7f) + 0.12f) * rotZ(0.12f * std::sin(ph * 0.31f));
+            else { base = base * rotX(a.onGround ? 1.5f : a.deathT * 8.f); up = -0.9f; up2 = -0.7f; }
+            base = base * SCm;
+            G[SJ_UPPERARM_L] = about(J[SJ_UPPERARM_L], rotZ(up)); G[SJ_FOREARM_L] = G[SJ_UPPERARM_L] * about(J[SJ_FOREARM_L], rotZ(up2));
+            G[SJ_UPPERARM_R] = about(J[SJ_UPPERARM_R], rotZ(-up)); G[SJ_FOREARM_R] = G[SJ_UPPERARM_R] * about(J[SJ_FOREARM_R], rotZ(-up2));
+            break; }
+        case rpg::B_CRAWLER: {
+            if (dead > 0) base = base * T(0, 0.35f * SC * dead, 0) * rotZ(3.0f * dead);        // on its back, legs in the air
+            base = base * T(0, 0.015f * s * m, 0) * SCm;
+            const mat4 trunk = about(vec3(0, J[SJ_HEAD].y, 0), rotX(-0.1f * atk + 0.15f * strike));
+            for (auto& g : G) g = trunk;
+            // the legs step as two sets: front left with back right, front right with back left
+            auto leg = [&](int b, float side, float phase) {
+                float sw = 0.3f * std::sin(ph + phase) * m, lift = std::max(0.f, std::cos(ph + phase)) * 0.16f * m + dead * 0.5f;
+                G[b] = trunk * about(J[b], rotY(-side * sw) * rotZ(side * lift));
+            };
+            leg(SJ_UPPERARM_L, 1.f, 0.f); leg(SJ_FOREARM_L, 1.f, PI); leg(SJ_UPPERARM_R, -1.f, PI); leg(SJ_FOREARM_R, -1.f, 0.f);
+            break; }
+        case rpg::B_SERPENT: {
+            base = B * rotZ(dead * 1.6f) * T(0, 0, 0.25f * strike) * SCm * T(0, 0, -0.3f);       // the head leads
+            const float amp = d.m[2] * (0.6f + 0.6f * m) / SC, wave = ph + time * 1.2f, k = 7.f;
+            for (int i = 0; i < 8; ++i) {
+                const int b = CH[i];
+                const float t = zh - J[b].z, grow = std::min(1.f, 0.2f + t * 2.5f);
+                const float lat = amp * grow * std::sin(wave - t * k), dl = amp * grow * k * std::cos(wave - t * k);
+                G[b] = T(lat, 0, 0) * about(J[b], rotY(std::atan(dl)));
+            }
+            break; }
+        case rpg::B_FISH: {
+            const float pitch = d.m[2] > 0.5f ? -0.45f + 0.2f * strike : clamp(-a.vel.y * 0.2f, -0.5f, 0.5f);
+            base = T(a.pos) * rotY(a.yaw) * rotZ(dead * 1.5f) * rotX(pitch) * SCm;
+            const float A = 0.16f * (0.35f + 0.65f * std::min(m, 1.f));
+            for (int i = 0; i < 8; ++i) {
+                const int b = CH[i];
+                const float t = zh - J[b].z, lat = A * t * t * std::sin(ph - 3.f * t);
+                const float dl = -A * (2.f * t * std::sin(ph - 3.f * t) - 3.f * t * t * std::cos(ph - 3.f * t));
+                G[b] = T(lat, 0, 0) * about(J[b], rotY(std::atan(dl)));
+            }
+            break; }
+        case rpg::B_PLANT: {
+            base = B * glm::scale(mat4(1), vec3(1, 1.f - 0.7f * dead, 1)) * SCm;
+            const float lean = 0.07f * idle + 0.55f * strike - 0.2f * atk, lean2 = 0.05f * std::sin(time * 1.3f + a.home.z);
+            for (int i = 0; i < 8; ++i) { const int b = CH[i]; G[b] = about(vec3(0), rotX(lean * J[b].y) * rotZ(lean2 * J[b].y)); }
+            // tendrils at the sides writhe
+            const float w = 0.22f * std::sin(time * 1.9f), w2 = 0.25f * std::sin(time * 1.1f + 1.f);
+            G[SJ_UPPERARM_L] = about(J[SJ_UPPERARM_L], rotZ(w + 0.3f * strike) * rotY(w2)); G[SJ_FOREARM_L] = about(J[SJ_FOREARM_L], rotZ(-w) * rotY(-w2));
+            G[SJ_UPPERARM_R] = about(J[SJ_UPPERARM_R], rotZ(w - 0.3f * strike) * rotY(w2)); G[SJ_FOREARM_R] = about(J[SJ_FOREARM_R], rotZ(-w) * rotY(-w2));
+            break; }
+        case rpg::B_BLOB: {
+            float q = 0.07f * std::sin(time * 2.2f + a.home.x) + 0.1f * m * s + 0.12f * strike, flat = 1.f - 0.6f * dead;
+            base = B * glm::scale(mat4(1), vec3(1.f + q, (1.f - q) * flat, 1.f - q * 0.5f)) * SCm;
+            break; }
+        case rpg::B_SWARM: {
+            int n = std::max(3, (int)(d.m[0] * clamp(a.hp / std::max(d.maxHp, 1.f), 0.f, 1.f) + 0.5f));
+            if (!a.alive) n = 3;
+            const bool flies = d.m[2] > 0.1f;
+            for (int i = 0; i < n; ++i) {
+                float k = i * 0.618f - std::floor(i * 0.618f);
+                float rad = d.m[1] * (0.25f + 0.75f * k), ang = i * 2.4f + (time * (0.9f + 0.25f * (i % 4)) + ph * 0.3f) * ((i & 1) ? 1.f : -1.f) / std::max(rad, 0.2f) * 0.5f;
+                float y = flies ? d.m[2] * (0.5f + 0.45f * std::sin(time * 1.9f + i * 1.3f)) + 0.3f : 0.f;
+                if (d.swims) y -= d.m[2] * 0.5f + 0.3f;
+                if (!a.alive) y *= 1.f - dead;
+                base = B * T(std::cos(ang) * rad, y, std::sin(ang) * rad) * rotY(-ang + ((i & 1) ? PI : 0.f)) * rotX(flies ? 0.2f * std::sin(time * 7.f + i) : 0.f) * SCm;
+                send();
+            }
+            return; }
+        default: break;
+        }
+        send();
+        return;
+    }
     switch (d.body) {
     case rpg::B_BIPED: {
         const bool air = d.flying && a.alive;
@@ -592,8 +691,9 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
                 G[up] = G[SJ_PELVIS] * about(J[up], fwd(a));
                 G[low] = G[up] * about(J[low], rotX((up == SJ_UPPERARM_L || up == SJ_UPPERARM_R) ? fold : -fold * 0.6f));
             };
-            leg(SJ_UPPERARM_L, SJ_FOREARM_L, air ? 0.7f : sw + 0.5f * strike);
-            leg(SJ_UPPERARM_R, SJ_FOREARM_R, air ? 0.7f : -sw + 0.5f * strike);
+            const float fore = d.m[8] > 2.5f ? 1.f : 0.25f;        // on a two-legged runner these are its small arms or wings
+            leg(SJ_UPPERARM_L, SJ_FOREARM_L, air ? 0.7f : (sw + 0.5f * strike) * fore);
+            leg(SJ_UPPERARM_R, SJ_FOREARM_R, air ? 0.7f : (-sw + 0.5f * strike) * fore);
             leg(SJ_THIGH_L, SJ_SHIN_L, air ? -0.6f : -sw);
             leg(SJ_THIGH_R, SJ_SHIN_R, air ? -0.6f : sw);
             const float nod = -0.35f * atk + 0.55f * strike + 0.05f * idle - 0.08f * s * m;
