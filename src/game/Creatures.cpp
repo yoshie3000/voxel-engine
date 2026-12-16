@@ -65,7 +65,7 @@ void Game::initCreatures() {
         if (getenv("VX_CREATURES")) printf("[creatures] %-18s %6zu triangles close up\n", c.name, t);
         uploadCreatureModel(*r, d, sinks[i]);
         // a skinned textured model, where one has been made: assets/characters/creatures/<name>.glb
-        if (VoxelModel::meshFigures && !g_assetDir.empty() && c.body == rpg::B_BIPED) {
+        if (VoxelModel::meshFigures && !g_assetDir.empty() && (c.body == rpg::B_BIPED || c.body == rpg::B_QUAD)) {
             std::string file;
             for (const char* q = c.name; *q; ++q) file += *q == ' ' || *q == '-' || *q == '\'' ? '_' : (char)std::tolower((unsigned char)*q);
             file = g_assetDir + "/characters/creatures/" + file + ".glb";
@@ -477,7 +477,9 @@ void Game::updateSwimmer(Actor& a, float dt) {
 // ---------------------------------------------------------------------------
 void Game::drawCreature(const Actor& a, const ActorDef& d) {
     if (a.hideT > 0 && a.alive) return;
-    const float ph = a.walkPhase, s = std::sin(ph), m = std::min(a.moveAmount, 1.2f);
+    // VX_WALK=phase freezes every creature in mid-stride at that phase of its walk, for stills of the gait
+    static const char* walkTest = std::getenv("VX_WALK");
+    const float ph = walkTest ? (float)std::atof(walkTest) : a.walkPhase, s = std::sin(ph), m = walkTest ? 1.f : std::min(a.moveAmount, 1.2f);
     vec4 tint(1.f, 0.15f, 0.1f, clamp(a.hurtT * 2.4f, 0.f, 0.6f));
     float dead = 0;
     if (!a.alive) { dead = ease(a.deathT / 0.7f); tint = vec4(0.02f, 0.02f, 0.02f, clamp((a.deathT - 0.9f) / 0.7f, 0.f, 0.85f)); }
@@ -572,6 +574,38 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
         mat4 body = B;
         if (dead > 0) body = body * rotZ(1.45f * dead) * T(0, d.m[9] * dead, 0);
         float pitch = -0.12f * atk + 0.22f * strike + (air ? -0.1f : 0.f);
+        if (d.skin >= 0 && !r->painted) {
+            // One skinned model (tools/characters/rig_quad.py): trunk, neck, head, tail and two-part legs, moved by the same
+            // numbers as the voxel parts. The bone slots are the two-legged ones: arms = front legs, hand.L = tail.
+            const float SC = d.skinScale;
+            const vec3* J = r->skinJoints(d.skin);
+            const mat4 base = body * T(0, 0.5f * SC + bob, 0) * glm::scale(mat4(1), vec3(SC));
+            auto about = [&](const vec3& j, const mat4& turn) { return T(j) * turn * T(-j); };
+            const vec3 mid = (J[SJ_PELVIS] + J[SJ_TORSO]) * 0.5f;
+            mat4 G[SJ_COUNT];
+            G[SJ_PELVIS] = about(vec3(0, mid.y, mid.z), rotX(pitch));
+            for (int i = 0; i < SJ_COUNT; ++i) G[i] = G[SJ_PELVIS];
+            const float sw = air ? 0.5f : s * 0.5f * m;
+            auto leg = [&](int up, int low, float a) {
+                // the lower leg folds back as the leg swings forward, so the foot clears the ground
+                const float fold = air ? 0.5f : 0.7f * std::max(0.f, a) + 0.15f * std::fabs(a);
+                G[up] = G[SJ_PELVIS] * about(J[up], fwd(a));
+                G[low] = G[up] * about(J[low], rotX((up == SJ_UPPERARM_L || up == SJ_UPPERARM_R) ? fold : -fold * 0.6f));
+            };
+            leg(SJ_UPPERARM_L, SJ_FOREARM_L, air ? 0.7f : sw + 0.5f * strike);
+            leg(SJ_UPPERARM_R, SJ_FOREARM_R, air ? 0.7f : -sw + 0.5f * strike);
+            leg(SJ_THIGH_L, SJ_SHIN_L, air ? -0.6f : -sw);
+            leg(SJ_THIGH_R, SJ_SHIN_R, air ? -0.6f : sw);
+            const float nod = -0.35f * atk + 0.55f * strike + 0.05f * idle - 0.08f * s * m;
+            G[SJ_TORSO] = G[SJ_PELVIS] * about(J[SJ_TORSO], rotX(nod * 0.6f));
+            G[SJ_HEAD] = G[SJ_TORSO] * about(J[SJ_HEAD], rotX(nod * 0.4f));
+            G[SJ_HAND_L] = G[SJ_PELVIS] * about(J[SJ_HAND_L], rotY(0.3f * std::sin(time * 2.3f + ph * 0.5f)) * rotX(0.15f * m));
+            G[SJ_FINGERS_L] = G[SJ_HAND_L];
+            mat4 bones[SJ_COUNT];
+            for (int i = 0; i < SJ_COUNT; ++i) bones[i] = base * G[i];
+            r->drawSkinned(d.skin, bones, tint);
+            break;
+        }
         mat4 trunk = body * T(0, bodyY + bob, 0) * rotX(pitch);
         draw(d.part[0], trunk);
         float sw = air ? 0.5f : s * 0.62f * m;
