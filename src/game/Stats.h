@@ -128,7 +128,7 @@ Roll foeAttack(int actorKind, int armorClass, Rng& rng, int which = -1, int extr
 
 // Treasure is what experience comes from: nothing for poor finds, 1 for a normal one, 3 for a fabulous one.
 struct Treasure { std::string name; int gp = 0, xp = 0; };
-Treasure rollTreasure(int foeLevel, Rng& rng);
+Treasure rollTreasure(int foeLevel, Rng& rng, int lowest = 1);     // lowest: the least the d100 may show (carousing's 80-100)
 int modifier(int score);
 const char* abilityName(int a);         // "STR"
 const char* abilityLongName(int a);     // "STRENGTH"
@@ -165,6 +165,9 @@ struct Sheet {
     bool canCarry(const Treasure& t) const;
     int collect(const Treasure& t, Rng& rng);      // adds it and its experience; returns levels gained
     bool sureCast = false;
+    // What the master-at-arms has taught (TownRules.h): a bit per Lesson, and how often each was tried in vain.
+    uint32_t lessons = 0; int lessonFails[3] = { 0, 0, 0 };
+    bool learned(int l) const { return (lessons >> l & 1) != 0; }
     std::vector<std::string> talents;   // what was gained, in order, for the sheet
     std::vector<Choice> pending;        // talents waiting for the player to pick
 

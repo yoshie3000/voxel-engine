@@ -21,7 +21,7 @@ struct EncounterSpot {
 };
 enum : uint8_t { ES_LAND = 0, ES_DUNGEON = 1, ES_CAVE = 2, ES_TOWER = 3, ES_CITY = 4,
                  ES_CASTLE = 5,      // tier 1 the yard and the grounds, 2 the wall walk, 3 the keep
-                 ES_TOWN = 6 };      // nobody hostile: tier 1 townsfolk, 2 the watch
+                 ES_TOWN = 6 };      // nobody hostile: tier 1 townsfolk, 2 the watch, 3-7 the keepers of the inn, temple, smithy, fighting school, market
 enum : uint8_t { ES_WATER = 1,       // water within a few meters (swimmers)
                  ES_HIGH = 2,        // ceiling at least 4 m up (flyers)
                  ES_LARGE = 4,       // a large room (packs)
@@ -101,7 +101,7 @@ enum : uint8_t { HT_GRASSLAND = 0, HT_FOREST, HT_SWAMP, HT_RIVER, HT_MOUNTAIN, H
 enum : uint8_t { HD_SAFE = 0, HD_UNSAFE, HD_RISKY, HD_DEADLY };
 
 namespace worldgen {
-constexpr int kVersion = 26;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 29;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 constexpr int kFullRegions = 92;   // regions (25.6 m) along one side of the full grid
