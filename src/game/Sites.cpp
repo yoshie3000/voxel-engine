@@ -64,9 +64,20 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
     const bool second = spot == rm.spot2;
     const int a = roomDetail(rm, 0), b = roomDetail(rm, 1);
     auto walker = [](const rpg::Creature& c) { return !(c.traits & (rpg::TR_ROOTED | rpg::TR_AQUATIC)) && c.body != rpg::B_FISH; };
+    // The room's creatures are rolled on the encounter table of the site (cave, tomb, deep tunnels, ruins; a
+    // tower's floors above ground now and then on that of the country around it). Where the table holds nobody
+    // who fits the room's details, the bestiary's choice for that depth stands in.
+    if (!areasReady) initAreas();
+    int own, around; spotTables(spot, own, around);
+    auto pick = [&](int tier, const std::function<bool(const rpg::Creature&)>& fits) {
+        int n = 0;
+        int id = rollResident(own, around, tier, h, n, fits);
+        if (id >= 0) { count = n; return id; }
+        return pickWhere(tier, es, far, h, count, fits);
+    };
     switch (rm.type) {
     case RT_SOLO: {
-        int id = pickWhere(rm.tier + (a == 1 ? 1 : 0), es, far, h, count, [&](const rpg::Creature& c) {
+        int id = pick(rm.tier + (a == 1 ? 1 : 0), [&](const rpg::Creature& c) {
             if (b == 2) return c.trick == rpg::K_BOLT || c.trick == rpg::K_FIREBLAST || c.trick == rpg::K_DARKNESS || c.trick == rpg::K_MEND;   // spellcaster
             if (b == 0) return (c.traits & rpg::TR_AMBUSH) != 0 || c.trick == rpg::K_VANISH || walker(c);                                         // ambusher
             return walker(c);
@@ -75,7 +86,7 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
         return id;
     }
     case RT_MOB: {
-        int id = pickWhere(rm.tier, es, far, h, count, [&](const rpg::Creature& c) {
+        int id = pick(rm.tier, [&](const rpg::Creature& c) {
             if (c.group < 2) return false;
             if (b == 3) return (c.traits & rpg::TR_SMALL) != 0 || c.body == rpg::B_CRAWLER || c.body == rpg::B_SWARM;      // vermin
             if (b == 4 || a == 4) return c.body == rpg::B_BIPED;                                                           // warriors, organized
@@ -87,13 +98,13 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
     }
     case RT_BOSS: {
         if (second) {                                             // the boss's guard
-            int id = pickWhere(rm.tier, es, far, h, count, [&](const rpg::Creature& c) { return c.group >= 2 && walker(c); });
+            int id = pick(rm.tier, [&](const rpg::Creature& c) { return c.group >= 2 && walker(c); });
             count = a == 2 ? clamp(count + 1, 3, 5) : 2;
             return id;
         }
         // the strongest of a dungeon or a cave is the troll the land has always had (spawnAll)
         if (a == 0 && si.kind != ES_TOWER) return -1;
-        int id = pickWhere(rm.tier + 1, es, far, h, count, [&](const rpg::Creature& c) {
+        int id = pick(rm.tier + 1, [&](const rpg::Creature& c) {
             if (!walker(c) || c.foe.level < 2) return false;
             if (a == 3) return c.trick == rpg::K_BOLT || c.trick == rpg::K_FIREBLAST || c.trick == rpg::K_DARKNESS;         // sorcerer
             if (a == 1) return c.trick == rpg::K_MEND || c.foe.undead || c.body == rpg::B_BIPED;                           // religious leader
@@ -111,7 +122,7 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
     case RT_TREASURE:
         if (a != 1) return -1;                                    // guarded by a monster
         count = 1;
-        { int id = pickWhere(rm.tier, es, far, h, count, walker); count = 1; return id; }
+        { int id = pick(rm.tier, walker); count = 1; return id; }
     default: return -1;                                           // empty rooms, traps and hazards hold no one
     }
 }
@@ -169,9 +180,11 @@ void Game::updateSites(float dt) {
     if (in >= 0 && info->rooms[(size_t)in].site != siteNow) {
         siteNow = info->rooms[(size_t)in].site;
         const SiteInfo& si = info->sites[(size_t)siteNow];
-        char b[160];
+        char b[160], sub[96];
         snprintf(b, sizeof(b), "%s  -  %s %s, %s", si.name, worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
-        message = b; messageT = 4.f;
+        if (si.kind == ES_CAVE) snprintf(sub, sizeof(sub), "%s CAVES  -  %s", worldgen::sizeName(si.size), worldgen::dangerName(si.danger));
+        else snprintf(sub, sizeof(sub), "%s  -  %s %s, %s", si.kind == ES_TOWER ? "TOWER" : "DUNGEON", worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
+        showTitle(si.name, sub);                                            // the site's name, large across the screen
         crawlT = 0; crawlRound = 0;
         if (log) printf("[site] entered %s\n", b);
     }

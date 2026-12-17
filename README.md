@@ -89,6 +89,7 @@ river there is a ford.
 ./build/voxelgame --seed 7                 # another land (the default seed is 1337)
 ./build/voxelgame --seed 7 --map land.bmp  # a top-down map of that land in a few seconds, without generating it
 VX_MAP_RELIEF=1 ./build/voxelgame --seed 7 --map relief.bmp   # the same map tinted by height, with the brooks
+VX_MAP_BIOMES=1 ./build/voxelgame --seed 7 --map biomes.bmp   # the same map tinted by biome, with the lairs (docs/BIOMES.md)
 ```
 
 Goblins, skeleton archers and giant bats guard all of it.
@@ -112,6 +113,10 @@ Eighty-six kinds of creature live in the land, and the deeper you go the worse t
 [docs/CREATURES.md](docs/CREATURES.md). The castle, the towers, the dungeon, the caves and the dwarven city are
 crowded with them; on the open land between, what you meet is rolled hex by hex as you travel: see
 [docs/TRAVEL.md](docs/TRAVEL.md).
+
+The land is divided into biomes (plains, forest, mountains, swamp) and encounter areas (dungeon, castle, towers,
+caves, mines). Each is peopled from the rule book's encounter table for its kind, every encounter area has a name
+from the rule book's name table, and the name is shown as you enter: see [docs/BIOMES.md](docs/BIOMES.md).
 
 | Hero | Left click | Right click | Number keys (the hot bar) |
 |---|---|---|---|
@@ -228,7 +233,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full description. In sh
 ./build/voxelgame --bot                    # the hero plays itself: walks the path, fights, enters the cave
 ./build/voxelgame --bot dungeon --hero priest   # in at the abbey door and through the rolled dungeon to its objective room
 ./build/voxelgame --bot tower              # down the stair of the first tower with rooms under it, to their far end
-./build/voxelgame --seed 7 --sites         # the dungeon, the caves and the towers of a seed as the dice fell (docs/SITES.md)
+./build/voxelgame --seed 7 --sites         # the biomes and every encounter area of a seed: names, danger, rooms as the dice fell (docs/SITES.md, docs/BIOMES.md)
 ./build/voxelgame --bot city               # in at the dwarven gate, down the great stair, over the bridge to the forges
 ./build/voxelgame --gallery                # every hero and creature in a row, standing still
 ./build/voxelgame --screenshot out.png --cam 13,13.6,9,40,-12 --no-hud    # positions depend on the seed: see --map

@@ -86,4 +86,14 @@ SiteLayout rollSite(uint32_t seed, uint32_t id, const SiteSpec& spec);
 // Name masks: the first words of the name table that fit a kind of site.
 uint32_t nameMaskFor(SiteKind kind);
 
+// The name of an encounter area: three d20 on the site name table, the first rolled again until it shows a word
+// that suits what stands there (a castle is a castle, a keep or a fortress, never a crypt). These names are what
+// the game shows; they are rolled apart from a site's rooms so that naming never changes a layout.
+// attempt > 0 gives another name for the same place, for when two places of a land would share one.
+enum NameFor : uint8_t { NF_DUNGEON = 0, NF_CAVES, NF_WATCHTOWER, NF_KEEP, NF_SPIRE, NF_CASTLE, NF_MINES, NF_COUNT };
+uint32_t nameMaskOf(int nameFor);
+std::string rollName(uint32_t seed, uint32_t id, uint32_t mask, int attempt = 0);
+// The first word of the table a d20 gives (1..20), for the tests.
+const char* nameWord(int column, int d20);
+
 }  // namespace worldgen

@@ -8,8 +8,9 @@ while travelling, by the rules for overland travel and random encounters. The to
 
 The land is divided into pointy-topped hexes 64 m across (`WorldInfo::hexes`, about 70 of them). Each has
 
-* a **kind of country**, read off the land itself: forest, grassland, swamp (the heather moor and the marsh),
-  riverside (river or lake in a fifth of it) or mountain (the mountain, the cave hill, the tors);
+* a **kind of country**: since the biomes (`docs/BIOMES.md`) this is the biome the hero stands in (plains,
+  forest, mountains, swamp), with the River and Coast table mixed in at the water's edge. The hex's own terrain
+  is only used by lands without a biome grid;
 * a **danger level**, a d6 rolled per hex from the seed: 1 safe, 2-3 unsafe, 4-5 risky, 6 deadly.
   The hex the town stands in is always safe.
 
