@@ -118,7 +118,7 @@ void Game::setMenuPage(int page) {
     gfxOpen = m.page == PG_GRAPHICS;
     if ((m.page == PG_SOUND) != audioOpen) audioEditorKey('o');
     gfxOpen = m.page == PG_GRAPHICS;
-    m.sub = SUB_MAIN; m.askAct = -1;
+    m.sub = SUB_MAIN; m.askAct = -1; m.noteT = 0;       // a page starts without the last page's note
 }
 
 void Game::openMenu(int page) {
