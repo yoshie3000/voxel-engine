@@ -53,7 +53,7 @@ worldgen::Plan gPlan = worldgen::classicPlan(0);
 using worldgen::kMoatBox; using worldgen::kSeaDeep;
 const float& kWorldX = gPlan.sizeX; const float& kWorldZ = gPlan.sizeZ;
 const vec2& kCastle = gPlan.castle;   // centre of the castle
-const float kWaterY = 11.25f;         // river and moat surface
+const float kWaterY = worldgen::kWaterLevel;   // river and moat surface
 const float kSnowLine = 44.f;         // snow lies above this height (the plain is at about 12)
 const float kYardY = 12.3f;           // castle ground level
 const int kWaterTop = (int)std::lround(kWaterY * VPM);   // kWaterY in voxels
@@ -121,9 +121,11 @@ bool gTowerFlat = true;      // off while the plan measures the untouched ground
 
 // Terrain surface height in meters.
 float terrainHeight(float x, float z, float* hillOut = nullptr) {
-    float base = 12.f + gPlan.relief * fbm2(x * 0.03f, z * 0.03f, 4) + 0.45f * fbm2(x * 0.12f, z * 0.12f, 3)
-               + 0.06f * perlin2(x * 0.9f, z * 0.9f);
-    base += gPlan.rolling(x, z);
+    // The island has a height field of its own, worn by water (Landform.cpp): plains, hills, foothills and ranges
+    // are all in it, and only the fine detail is added here. The small test lands keep the old sum of noise.
+    const bool land = !gPlan.landH.empty();
+    float detail = 0.45f * fbm2(x * 0.12f, z * 0.12f, 3) + 0.06f * perlin2(x * 0.9f, z * 0.9f);
+    float base = land ? gPlan.landAt(x, z) + detail : 12.f + gPlan.relief * fbm2(x * 0.03f, z * 0.03f, 4) + detail + gPlan.rolling(x, z);
     // A swamp lies level with the water: hummocks of peat stand a hand or two above it, pools and winding
     // creeks lie under it, nowhere too deep to wade.
     float swamp = 0;
@@ -156,13 +158,33 @@ float terrainHeight(float x, float z, float* hillOut = nullptr) {
         float fl = std::floor(q), fr = q - fl;
         mh = mix(mh, (fl + smoothstep(0.7f, 0.98f, fr)) * step, 0.8f * smoothstep(0.05f, 0.3f, mt));
         mh += mt * 0.2f * perlin2(x * 1.7f, z * 1.7f);
-        h += std::max(mh, 0.f);
+        if (land) {      // the range that runs on from the mountain is in the land already: the higher of the two stands
+            float plain = 12.f + gPlan.relief * fbm2(x * 0.03f, z * 0.03f, 4) + detail;
+            h = std::max(h, plain + std::max(hh, 0.f) + std::max(mh, 0.f));
+        } else h += std::max(mh, 0.f);
         hill = std::max(hill, mt);
     }
     // the mountain ranges: long terraced ridges with peaks and saddles along the crest. Part of the way up, a wall
     // of crags runs round every range: nobody climbs it. A pass cuts the range down to a saddle and breaks the wall.
     float crest = 0, passAmt = 0;
     float ra = gPlan.rangeAmount(x, z, &crest, &passAmt);
+    if (ra > 0.f && land) {
+        // Below the crags the flank is open ground, grassed or wooded, as the water left it. From the crags up it is
+        // bare rock in ledges, and the wall itself stands where it always did.
+        float open = passAmt * std::sqrt(passAmt);
+        float rough = fbm2(x * 0.05f + 7.f, z * 0.05f, 2);
+        float rock = std::max(smoothstep(worldgen::kCragAt - 0.03f, worldgen::kCragAt + 0.02f, ra), smoothstep(37.f, 45.f, h + 5.f * rough)) * (1.f - 0.85f * open);
+        if (rock > 0.f) {
+            float step = 2.6f, q = h / step + 1.0f * perlin2(x * 0.06f + 9.f, z * 0.06f) + 0.3f * perlin2(x * 0.27f, z * 0.27f);
+            float fl = std::floor(q), fr = q - fl;
+            float ledge = (fl + smoothstep(0.7f, 0.98f, fr)) * step - (1.0f * perlin2(x * 0.06f + 9.f, z * 0.06f) + 0.3f * perlin2(x * 0.27f, z * 0.27f)) * step;
+            h = mix(h, ledge, 0.7f * rock);
+            h += rock * 0.2f * perlin2(x * 1.7f, z * 1.7f);
+        }
+        float wall = (5.2f + 3.2f * fbm2(x * 0.02f + 13.f, z * 0.02f, 2)) * (1.f - smoothstep(worldgen::kPassOpen - 0.2f, worldgen::kPassOpen, passAmt));
+        h += wall * smoothstep(worldgen::kCragAt, worldgen::kCragAt + 0.003f, ra);
+        hill = std::max(hill, rock);
+    } else
     if (ra > 0.f) {
         float open = passAmt * std::sqrt(passAmt);                    // the sides of the pass fall away gently: a valley, not a cutting
         float rae = ra * mix(1.f, 0.34f, open);
@@ -264,6 +286,14 @@ float terrainHeight(float x, float z, float* hillOut = nullptr) {
             float hs = mix(prof, h, smoothstep(10.f, 44.f, in));
             h = h < kWaterY ? std::min(h, hs) : hs;
         }
+    }
+    // A brook runs in a bed of its own: cut down to just under its water, with banks that hold it.
+    float bd, by, bw;
+    if (land && h > kWaterY - 0.1f && gPlan.brookAt(x, z, bd, by, bw)) {
+        float bank = 1.f - smoothstep(bw + 1.2f, bw + 3.2f, bd);
+        if (h < by + 0.08f) h = mix(h, by + 0.08f, bank);
+        float bed = std::max(by - (0.2f + 0.1f * bw) + 0.04f * perlin2(x * 1.3f, z * 1.3f), kWaterY - 0.35f);
+        h = mix(std::min(bed, h), h, smoothstep(bw * 0.55f, bw + 0.9f, bd));
     }
     return std::min(h, 78.f);
 }
@@ -1390,6 +1420,7 @@ struct Column {
     uint8_t dry;
     uint8_t water;    // 0 = none, else 1 + flow direction (45 degree steps)
     uint8_t kind;     // 0 grass, 1 reeds, 2 still water that may carry lily pads, 3 heather, 4 marsh grass
+    int16_t wtop;     // voxels: the level of the water of a brook here (0 = the one level of all other water)
 };
 
 // The columns of one tile of the land (a region and a margin of one brick), and the primitives of the whole land
@@ -1568,8 +1599,9 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
                 }
             }
             else if (c.water) {
-                if (wy < kWaterTop) m = (uint8_t)(Mat::Water0 + c.water - 1);
-                else if (wy == kWaterTop && c.kind == 2) m = lilyAt(wx, wz);
+                const int top = c.wtop ? c.wtop : kWaterTop;
+                if (wy < top) m = (uint8_t)(Mat::Water0 + c.water - 1);
+                else if (wy == top && c.kind == 2) m = lilyAt(wx, wz);
             }
             if (hasCave) {
                 float fx = (x + 0.5f) / 4.f, fy = (y + 0.5f) / 4.f, fz = (z + 0.5f) / 4.f;
@@ -2431,6 +2463,7 @@ void placeTrees(Gen& g, uint32_t seed) {
         if (length(p - kSpawn) < 5.f || length(p - mouth) < 8.f || torAmount(x, z) > 0.05f) continue;
         if (hill > 0.15f) {                                              // a few pines on the hill top
             float ra = gPlan.rangeAmount(x, z);
+            if (ra > 0.15f && !gPlan.landH.empty()) continue;            // the island's ranges: this is the bare rock from the crags up (the woods below are placed with the rest)
             if (ra > 0.15f && ra >= hill - 0.01f) {                      // a range: pines clothe its foot, up to the crags
                 if (ra > worldgen::kCragAt - 0.03f || roll > 0.6f || keepClear(x, z, 2.2f)) continue;
                 makeTree(rng, x, z, h, true);
@@ -2445,6 +2478,17 @@ void placeTrees(Gen& g, uint32_t seed) {
         float forest;
         Biome b = biomeAt(x, z, &forest);
         if (keepClear(x, z, 2.2f, b == B_FOREST || b == B_DEEP ? 1.2f : 2.2f) || castleBox(x, z) < 13.5f) continue;
+        float bd, by, bw;
+        if (gPlan.brookAt(x, z, bd, by, bw) && bd < bw + 1.6f) continue;      // no tree stands in a brook
+        // Up the slopes the wood changes: broadleaves give way to pines, the pines thin out, and above the tree line
+        // the ground is bare. (The plain lies at about 12 m.)
+        bool upland = false;
+        if (!gPlan.landH.empty() && h > 25.f) {
+            float line = 40.f + 4.f * fbm2(x * 0.013f + 21.f, z * 0.013f, 2);
+            if (h > line || roll < smoothstep(line - 10.f, line, h)) continue;
+            upland = true;
+            if (b == B_MEADOW || b == B_MOOR) { if ((pick & 7) > 1) continue; makeTree(rng, x, z, h, true); ++n; ++nMeadow; continue; }   // a lone pine on a bare slope
+        }
         if (b == B_SWAMP) {                                              // the swamp: its own trees, dead ones, birches on the firmer ground
             if (gPlan.swampIn(x, z) < 5.f) continue;
             int k = (int)(pick & 7);
@@ -2459,7 +2503,7 @@ void placeTrees(Gen& g, uint32_t seed) {
             // Giants stand in nearly half the places and a few trees of the common size among them; young poles fill
             // the gaps. (Leaves are what a forest costs to hold in memory: this one must not hold many more than the open woods.)
             int k = (int)((pick >> 20) & 15);
-            if (k < 7) makeGiant(rng, x, z, h, ((pick >> 8) & 255) < 84);
+            if (k < 7) makeGiant(rng, x, z, h, ((pick >> 8) & 255) < 84 || upland);
             else if (k < 9) makeTree(rng, x, z, h, ((pick >> 8) & 255) < 110);
             if (((pick >> 16) & 255) < 120) mushrooms(x, z);
             int poles = 2;
@@ -2471,7 +2515,7 @@ void placeTrees(Gen& g, uint32_t seed) {
             ++nDeep;
         } else if (b == B_FOREST) {
             if (roll < 0.12f || (forest < 0.12f && rng.f() > 0.35f + forest * 5.f)) continue;    // the wood thins toward its edge
-            makeTree(rng, x, z, h, ((pick >> 8) & 255) < 102 || hill > 0.5f);
+            makeTree(rng, x, z, h, ((pick >> 8) & 255) < 102 || hill > 0.5f || upland || (h > 19.f && (pick & 1)));
             if (((pick >> 16) & 255) < 90) mushrooms(x, z);
             ++nForest;
         } else if (b == B_MEADOW) {
@@ -2634,7 +2678,7 @@ void buildColumns(Gen& g, int threads) {
                 float mx = (x + 0.5f) / VPM, mz = (z + 0.5f) / VPM;
                 float hill = HL[(size_t)(z - g.o.y + RIM) * hx + (x - g.o.x + RIM)];
                 float h = Hat(x, z);
-                Column c{ h * VPM, S_GRASS, 0, 0, 0, 0, 0 };
+                Column c{ h * VPM, S_GRASS, 0, 0, 0, 0, 0, 0 };
                 bool special = false;
                 if (gPlan.waterNear(mx, mz)) {
                     float dB = castleBox(mx, mz);
@@ -2694,6 +2738,18 @@ void buildColumns(Gen& g, int threads) {
                                 if (((hh >> 16) % 6u) == 0) c.flower = Mat::ReedHead;
                             }
                         }
+                    }
+                }
+                {   // a brook: running water over a bed of gravel, at its own level
+                    float bd, by, bw; vec2 fl;
+                    if (!c.water && !gPlan.brooks.empty() && gPlan.brookAt(mx, mz, bd, by, bw, &fl) && bd < bw + 2.2f) {
+                        int top = (int)std::lround(by * VPM);
+                        if (c.h < (float)top && top > kWaterTop) {
+                            special = true;
+                            c.surf = S_BED; c.kind = 0; c.blade = 0; c.flower = 0;
+                            c.water = (uint8_t)(1 + ((int)std::floor(std::atan2(fl.y, fl.x) / 0.7853982f + 0.5f) & 7));
+                            c.wtop = (int16_t)top;
+                        } else if (!special && bd < bw + 0.75f + 0.25f * perlin2(mx * 0.8f, mz * 0.8f) && c.h < (float)top + 6.f) { special = true; c.surf = S_BED; }      // the wet gravel of its banks
                     }
                 }
                 if (!special && gPlan.townBox(mx, mz) < 0.5f) {             // the streets of the town are cobbled
@@ -2781,7 +2837,7 @@ void buildColumns(Gen& g, int threads) {
         size_t bi = (size_t)(z >> 3) * g.bcx + (x >> 3);
         g.bMin[bi] = std::min(g.bMin[bi], c.h);
         g.bMax[bi] = std::max(g.bMax[bi], std::ceil(c.h) + c.blade);
-        if (c.water) g.bMax[bi] = std::max(g.bMax[bi], (float)kWaterTop + 2.f);
+        if (c.water) g.bMax[bi] = std::max(g.bMax[bi], (float)(c.wtop ? c.wtop : kWaterTop) + 2.f);
     }
     g.bMin3 = g.bMin;
     for (int z = 0; z < g.bcz; ++z) for (int x = 0; x < g.bcx; ++x) {
@@ -3343,6 +3399,11 @@ const Plan& plan(uint32_t seed) {
         for (const worldgen::Patch& t : p.swamps) printf("           swamp at (%.0f, %.0f), about %.0f m across\n", t.c.x, t.c.y, t.r * 2);
         for (const worldgen::Patch& t : p.deepwoods) printf("           deep forest at (%.0f, %.0f), about %.0f m across\n", t.c.x, t.c.y, t.r * 2);
         if (p.landKm2 > 0) printf("           the island measures %.3f square kilometers\n", p.landKm2);
+        if (const char* e = getenv("VX_PROBE")) {          // VX_PROBE="x,z,r": the height of the ground there, and the brooks within r meters (heights as --cam wants them)
+            vec3 q(0); sscanf(e, "%f,%f,%f", &q.x, &q.y, &q.z);
+            printf("[probe] ground at (%.0f, %.0f): %.1f m\n", q.x, q.y, terrainHeight(q.x, q.y) + kLift);
+            for (size_t i = 0; i < p.brooks.size(); i += 6) { const Plan::Brook& b = p.brooks[i]; if (length(b.a - vec2(q.x, q.y)) < q.z) printf("[probe] brook at (%.1f, %.1f): water at %.2f m, %.1f m wide\n", b.a.x, b.a.y, b.ya + kLift, 2.f * b.wa); }
+        }
     }
     return gPlan;
 }
@@ -3935,6 +3996,7 @@ bool writeMap(uint32_t seed, const std::string& path) {
         c = clamp(c, vec3(0.f), vec3(1.f)) * 255.f;
         o[0] = (uint8_t)c.x; o[1] = (uint8_t)c.y; o[2] = (uint8_t)c.z;
     };
+    const bool relief = getenv("VX_MAP_RELIEF") != nullptr;
     std::atomic<int> row{0};
     auto work = [&]() {
         for (int y; (y = row++) < H;) for (int x = 0; x < W; ++x) {
@@ -3950,12 +4012,13 @@ bool writeMap(uint32_t seed, const std::string& path) {
             if (hill > 0.3f || torAmount(mx, mz) > 0.15f) c = vec3(0.52f, 0.5f, 0.47f);
             if (h > kSnowLine) c = vec3(0.92f, 0.94f, 0.97f);
             if (P.cragged(mx, mz) != P.cragged(mx + 2.f * px, mz) || P.cragged(mx, mz) != P.cragged(mx, mz + 2.f * px)) c = vec3(0.2f, 0.17f, 0.15f);    // the wall of crags
-            c *= (0.8f + 0.03f * std::min(h - 12.f, 8.f)) * shade;
+            c *= (0.8f + 0.03f * std::min(h - 12.f, 8.f) + (h > 20.f ? 0.006f * std::min(h - 20.f, 30.f) : 0.f)) * shade;
             if (h >= kWaterY && P.coast(mx, mz) < 16.f && h < kWaterY + 0.6f) c = vec3(0.86f, 0.8f, 0.6f);     // beach
             float dB = castleBox(mx, mz);
             if (dB <= 0.15f) c = dB > -1.6f ? vec3(0.35f) : vec3(0.62f, 0.58f, 0.5f);
             else if (h < kWaterY) c = mix(mix(vec3(0.3f, 0.55f, 0.8f), vec3(0.1f, 0.25f, 0.55f), clamp((kWaterY - h) / 1.2f, 0.f, 1.f)), vec3(0.05f, 0.14f, 0.38f), clamp((kWaterY - h - 1.2f) / 3.5f, 0.f, 1.f));
             else if (distToPath(p) < 1.1f * std::max(1.f, mk * 0.6f)) c = vec3(0.78f, 0.66f, 0.42f);
+            else { float bd, by, bw; if (P.brookAt(mx, mz, bd, by, bw) && bd < std::max(bw, 0.7f * px)) c = vec3(0.25f, 0.5f, 0.85f); }
             if (length((p - kAbbey) / vec2(1.25f, 1.f)) < 8.2f) c = vec3(0.6f, 0.6f, 0.56f);
             float dT = P.townBox(mx, mz);
             if (dT < 0.f) c = dT > -1.6f ? vec3(0.3f) : (((int)(mx * 0.5f) + (int)(mz * 0.5f)) & 1 ? vec3(0.7f, 0.62f, 0.5f) : vec3(0.64f, 0.57f, 0.47f));
@@ -3964,6 +4027,17 @@ bool writeMap(uint32_t seed, const std::string& path) {
             if (P.city) {                                                // the halls under the mountain, drawn faintly
                 vec2 uv = P.worldToCity(p);
                 if (uv.x > 0 && uv.x < worldgen::kCityLen && std::fabs(uv.y) < worldgen::kCityHalf && ((x + y) & 7) == 0) c = mix(c, vec3(0.2f, 0.5f, 1.f), 0.4f);
+            }
+            if (relief) {       // VX_MAP_RELIEF=1: the heights alone, tinted from the plain (green) over the hills (ochre, brown) to the peaks (grey, white)
+                static const vec3 tint[6] = { {0.36f, 0.6f, 0.3f}, {0.6f, 0.72f, 0.38f}, {0.8f, 0.74f, 0.45f}, {0.62f, 0.47f, 0.32f}, {0.6f, 0.58f, 0.56f}, {0.97f, 0.97f, 0.99f} };
+                static const float at[6] = { 11.f, 16.f, 24.f, 34.f, 46.f, 60.f };
+                vec3 t = tint[0];
+                for (int k = 0; k < 5; ++k) if (h > at[k]) t = mix(tint[k], tint[k + 1], clamp((h - at[k]) / (at[k + 1] - at[k]), 0.f, 1.f));
+                float sh = 1.f + 0.7f * clamp((terrainHeight(mx - 1.5f, mz - 1.5f) - terrainHeight(mx + 1.5f, mz + 1.5f)) / 3.f * 1.6f, -1.f, 1.f);
+                float bd, by, bw;
+                bool brook = P.brookAt(mx, mz, bd, by, bw) && bd < std::max(bw, 0.8f * px);
+                c = h < kWaterY || brook ? vec3(0.2f, 0.42f, 0.8f) : t * sh;
+                if (!brook && h >= kWaterY && distToPath(p) < 0.8f * std::max(1.f, mk * 0.6f)) c = vec3(0.35f, 0.25f, 0.2f);
             }
             put(x, y, c);
         }
@@ -3988,7 +4062,7 @@ bool writeMap(uint32_t seed, const std::string& path) {
         }
     }
     disc(kSpawn, 1.4f * mk, vec3(1.f, 1.f, 1.f)); disc(kSpawn, 0.8f * mk, vec3(0.9f, 0.1f, 0.1f));      // the camp
-    {   // the travel hexes: outlines, and a dot at each centre coloured by danger (green safe, yellow unsafe, orange risky, red deadly)
+    if (!relief) {   // the travel hexes: outlines, and a dot at each centre coloured by danger (green safe, yellow unsafe, orange risky, red deadly)
         WorldInfo hi;
         fillHexes(hi, P, seed);
         static const vec3 dcol[4] = { {0.2f, 0.9f, 0.3f}, {1.f, 0.95f, 0.2f}, {1.f, 0.55f, 0.1f}, {0.95f, 0.1f, 0.1f} };

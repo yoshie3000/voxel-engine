@@ -23,9 +23,21 @@ but water deeper than a hero's chest (the sea beyond the shelf, the middle of th
 The strongholds lie far from the town: several hundred meters to the cave hill, the best part of a kilometer
 to the castle.
 
+**The lie of the land** is a height map of the whole island, worked out before anything is built. It is laid out
+from the seed (plains in one part, hill country in another, high ground swelling toward every mountain range) and
+then worn the way real land is: rain is run downhill from every point to the sea, a lake, a river or a swamp, and the
+ground is cut down where much water gathers and the slope is steep, so branching valleys run back into the hills and
+spurs stand between them; slopes too steep to hold slide down as scree. The methods are the published ones of terrain
+modelling (see `docs/ARCHITECTURE.md`). What comes out: grassland that rises into hills, hills that rise into the feet
+of the mountains, and long flanks that climb, wooded or bare, to the crags and the rocky peaks. Where enough water
+gathers a **brook** runs, some ten kilometers of them on the island: they rise on the high ground, come down in
+little falls and level reaches, and end in a lake, a river, a swamp or the sea. They are ankle deep and can be
+crossed anywhere. Up the slopes the woods turn to pine, thin out and stop at a tree line; above it the ground is
+bare, then rock, then snow.
+
 **Mountain ranges** cross the island: a great range some 50 m high with the dwarven gate in its flank, and four
 to six lesser ones, each with side ridges, standing a valley's width apart. Snow lies on their tops. A wall of
-crags runs round every range part of the way up, and nobody climbs it: the ways into and through the mountains
+crags runs round every range two thirds of the way up, where the rock begins, and nobody climbs it: the ways into and through the mountains
 are the **passes**, one to three over each range. A pass is a valley that climbs to a saddle a third of the
 height of the crest and comes down the other side; a road runs over each and joins the roads of the low country
 at both ends. From the saddle the high ground above the crags is open to anyone who leaves the road.
@@ -75,7 +87,8 @@ river there is a ford.
 
 ```sh
 ./build/voxelgame --seed 7                 # another land (the default seed is 1337)
-./build/voxelgame --seed 7 --map land.bmp  # a top-down map of that land in a second, without generating it
+./build/voxelgame --seed 7 --map land.bmp  # a top-down map of that land in a few seconds, without generating it
+VX_MAP_RELIEF=1 ./build/voxelgame --seed 7 --map relief.bmp   # the same map tinted by height, with the brooks
 ```
 
 Goblins, skeleton archers and giant bats guard all of it.
