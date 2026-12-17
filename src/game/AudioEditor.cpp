@@ -22,6 +22,15 @@ int Game::musicArea() const {
     int site = -1;
     if (siteNow >= 0 && siteNow < (int)info->sites.size()) site = info->sites[(size_t)siteNow].kind;      // inside a rolled site
     else if ((heroTier >> 3) > 0) site = heroTier & 7;                                                    // near a place of the castle, the city, a level underground
+    if (site < 0 && areaNow >= 0 && areaNow < (int)info->areas.size())                                     // inside a named area (castle, mines)
+        switch (info->areas[(size_t)areaNow].kind) {
+        case ::AR_DUNGEON: return audio::AR_DUNGEON;
+        case ::AR_CASTLE: return audio::AR_CASTLE;
+        case ::AR_TOWER: return audio::AR_TOWER;
+        case ::AR_CAVES: return audio::AR_CAVE;
+        case ::AR_MINES: return audio::AR_MINE;
+        default: break;
+        }
     switch (site) {
     case ES_DUNGEON: return audio::AR_DUNGEON;
     case ES_CAVE: return audio::AR_CAVE;
@@ -31,8 +40,16 @@ int Game::musicArea() const {
     default: break;
     }
     const int hx = info->hexAt(at.x, at.z);
-    if (hx < 0) return audio::AR_PLAINS;
-    switch (info->hexes[(size_t)hx] & 15) {
+    const int hex = hx < 0 ? -1 : (info->hexes[(size_t)hx] & 15);
+    if (hex == HT_RIVER) return audio::AR_RIVER;          // the biome grid has no river of its own
+    switch (biomeAt(at)) {                                // the same grid that shows the biome's name on entering
+    case BI_FOREST: return audio::AR_FOREST;
+    case BI_SWAMP: return audio::AR_SWAMP;
+    case BI_MOUNTAIN: return audio::AR_MOUNTAINS;
+    case BI_PLAINS: return audio::AR_PLAINS;
+    default: break;                                       // open water or a land without the grid: fall back on the hex
+    }
+    switch (hex) {
     case HT_FOREST: return audio::AR_FOREST;
     case HT_SWAMP: return audio::AR_SWAMP;
     case HT_RIVER: return audio::AR_RIVER;
