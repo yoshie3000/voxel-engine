@@ -147,6 +147,11 @@ public:
 
     void hudRect(float x, float y, float w, float h, glm::vec4 color);
     void hudText(float x, float y, float scale, const std::string& s, glm::vec4 color, bool shadow = true);
+    void hudTri(glm::vec2 a, glm::vec2 b, glm::vec2 c, glm::vec4 color);
+    // Pictures on the HUD (the maps): a texture made from w x h RGBA pixels (id -1: a new one; otherwise that one is
+    // filled again), and a rectangle showing it or a part of it, drawn in order with the rectangles and text around it.
+    int hudTexture(int id, int w, int h, const uint8_t* rgba, bool smooth = true);
+    void hudImage(int tex, float x, float y, float w, float h, glm::vec2 uv0 = glm::vec2(0), glm::vec2 uv1 = glm::vec2(1), glm::vec4 tint = glm::vec4(1));
     static float textWidth(const std::string& s, float scale) { return (float)s.size() * 6.f * scale; }
     void flushHud(int fbW, int fbH);
 
@@ -193,6 +198,10 @@ private:
     GLuint cubeVao = 0, cubeVbo = 0, instVbo = 0;
     GLuint hudVao = 0, hudVbo = 0;
     std::vector<float> hudVerts;
+    GLuint progHudTex = 0;
+    std::vector<GLuint> hudTex;
+    struct HudImg { size_t at; int tex; glm::vec4 rect, uv, tint; };
+    std::vector<HudImg> hudImgs;        // pictures, each drawn after the first `at` floats of hudVerts
     GLuint queries[4] = {0, 0, 0, 0}, queries2[4] = {0, 0, 0, 0};   // world pass, then everything rasterized
     int queryFrame = 0;
     FrameParams cur;

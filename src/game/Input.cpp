@@ -42,6 +42,7 @@ const ActionInfo kActions[ACTION_COUNT] = {
     { "forage",        "FORAGE",                       "THE HERO", B(GLFW_KEY_G) },
     { "change_hero",   "CHANGE HERO, NEXT LEADER",     "THE HERO", B(GLFW_KEY_H, -1, GLFW_GAMEPAD_BUTTON_DPAD_RIGHT) },
     { "view",          "FIRST PERSON OR OVER THE SHOULDER", "THE HERO", B(GLFW_KEY_V, -1, GLFW_GAMEPAD_BUTTON_RIGHT_THUMB) },
+    { "map",           "THE MAP",                      "THE HERO", B(GLFW_KEY_M, -1, GLFW_GAMEPAD_BUTTON_LEFT_BUMPER) },
     { "end_turn",      "END THE TURN",                 "A FIGHT IN TURNS", B(GLFW_KEY_F, -1, GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER) },
     { "next_target",   "NEXT TARGET",                  "A FIGHT IN TURNS", B(GLFW_KEY_E, -1, GLFW_GAMEPAD_BUTTON_X) },
     { "first_aid",     "FIRST AID",                    "A FIGHT IN TURNS", B(GLFW_KEY_M, -1, GLFW_GAMEPAD_BUTTON_LEFT_BUMPER) },

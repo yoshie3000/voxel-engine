@@ -1281,8 +1281,9 @@ void Game::update(float dt) {
     input::poll();
     scriptKeys();
     // The game stands still while the menu is open. Behind the title screen the land is still drawn and paged in.
-    const bool held = updateMenu(dt);
+    const bool held = maps.open ? false : updateMenu(dt);
     if (held && !menu.title) return;
+    if (!held && updateMap()) return;      // ... and while the map is looked at
     if (held) chooseT += dt; else playFrame(dt);
     enemies.erase(std::remove_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.removed; }), enemies.end());
     updateParticles(dt);
@@ -1788,6 +1789,7 @@ void Game::drawEntities() {
 void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& status) {
     float s = std::max(1.f, std::floor(fbH / 540.f));
     if (menu.open) { drawMenu(fbW, fbH); return; }
+    if (maps.open) { drawMap(fbW, fbH, s); return; }
     if (!opt.hud) return;
     char buf[256];
     // performance read-out (always visible: it is how the 60 fps target is verified)
@@ -1892,7 +1894,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             hero == HERO_PRIEST ? "LEFT CLICK HAMMER   HOLD RIGHT CLICK RAISE SHIELD   NUMBER KEYS PRAY (Q HEALS)   H CHANGE HERO" :
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   1 OR Q OIL FLASK   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
-            "L TORCH OR LANTERN   B BACKPACK   Z MAKE CAMP   G FORAGE   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO",
+            "L TORCH OR LANTERN   B BACKPACK   M MAP   Z MAKE CAMP   G FORAGE   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO",
             "P CHARACTER SHEET   V FIRST PERSON / OVER THE SHOULDER   F1 HIDE/SHOW THIS HELP   TAB OR ESC: MENU (CONTROLS, GRAPHICS, SOUND, SAVE, QUIT)",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
         };

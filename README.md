@@ -186,6 +186,7 @@ the mouse and a gamepad (kept in `controls.cfg`). The table shows what the game 
 | Left mouse (on the world) | The sword cuts grass, leaves, wood and soil. Stone only sparks. Notch a trunk and the tree falls toward the notch |
 | L | Light a torch or the lantern, or put it out |
 | B | Backpack: a grid of gear slots to drag things in and out of, the town's market, rest, campfire (see docs/GEAR.md) |
+| M | The map: the world, the biome the hero is in, and the floor plan of the encounter area they stand in (M or Esc closes, 1 2 3 or left and right choose, up and down change the level of a floor plan; see docs/MAPS.md) |
 | Z | Make camp: eat a ration and sleep eight hours (see docs/CAMPING.md) |
 | G | Forage for a ration, once a day |
 | V | Switch between the over-the-shoulder view and the first person view (a party's fight is always seen from above; the chosen view returns when it ends) |

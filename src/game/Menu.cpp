@@ -59,7 +59,7 @@ bool Game::keyDown(int key) const {
 bool Game::actDown(int action) const {
     if (keyInject >= 0 && input::bind(action).code[input::KEYBOARD] == keyInject) return true;
     // while a screen is open the gamepad walks it; only the buttons that open and close screens keep their meaning
-    const bool pad = !screenUp() || action == input::MENU || action == input::PACK || action == input::SHEET;
+    const bool pad = !screenUp() || action == input::MENU || action == input::PACK || action == input::SHEET || action == input::MAP;
     return input::down(action, pad);
 }
 

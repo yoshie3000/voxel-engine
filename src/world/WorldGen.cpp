@@ -4153,8 +4153,79 @@ void printSites(uint32_t seed) {
 }
 
 // A top-down picture of the land a seed gives, without generating any voxels: one pixel per 20 cm.
+// 24-bit BMP, bottom-up, rows padded to 4 bytes
+static bool writeBmp(const std::string& path, int W, int H, const std::vector<uint8_t>& img) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    int rowBytes = (W * 3 + 3) & ~3;
+    uint32_t size = 54 + (uint32_t)rowBytes * H;
+    uint8_t hdr[54] = { 'B', 'M' };
+    auto le = [&](int off, uint32_t v) { hdr[off] = v & 255; hdr[off + 1] = (v >> 8) & 255; hdr[off + 2] = (v >> 16) & 255; hdr[off + 3] = v >> 24; };
+    le(2, size); le(10, 54); le(14, 40); le(18, (uint32_t)W); le(22, (uint32_t)H); hdr[26] = 1; hdr[28] = 24; le(34, (uint32_t)rowBytes * H);
+    fwrite(hdr, 1, 54, f);
+    std::vector<uint8_t> line(rowBytes, 0);
+    for (int y = H - 1; y >= 0; --y) {
+        for (int x = 0; x < W; ++x) { const uint8_t* s = &img[((size_t)y * W + x) * 3]; line[x * 3] = s[2]; line[x * 3 + 1] = s[1]; line[x * 3 + 2] = s[0]; }
+        fwrite(line.data(), 1, rowBytes, f);
+    }
+    fclose(f);
+    return true;
+}
+
+// The colour of one point of the top-down map. px: meters a pixel covers; x, y: the pixel (for the hatched footprints);
+// game: for the maps shown in play (MapScreen.cpp), without the footprints of what lies underground.
+static vec3 mapPixel(const Plan& P, float mx, float mz, float px, int x, int y, bool relief, bool game) {
+    const float mk = px / 0.2f;
+    vec2 p(mx, mz);
+    float hill, h = terrainHeight(mx, mz, &hill);
+    const float sd = game ? std::max(0.4f, px * 0.6f) : 0.4f;       // the in-game maps are coarser: the slope is taken over a pixel's width
+    float shade = 1.f + 0.55f * clamp((terrainHeight(mx - sd, mz - sd) - terrainHeight(mx + sd, mz + sd)) / (2.f * sd) * (P.rollHeight > 0 ? 2.5f : 1.f), -1.f, 1.f);
+    float forest;
+    Biome b = biomeAt(mx, mz, &forest);
+    vec3 c = b == B_FOREST ? vec3(0.16f, 0.36f, 0.14f) : (b == B_MOOR ? vec3(0.45f, 0.34f, 0.45f) : vec3(0.42f, 0.62f, 0.26f));
+    if (b == B_DEEP) c = game ? vec3(0.09f, 0.26f, 0.12f) : vec3(0.05f, 0.2f, 0.09f);
+    if (b == B_SWAMP) c = vec3(0.36f, 0.4f, 0.22f);
+    if (hill > 0.3f || torAmount(mx, mz) > 0.15f) c = vec3(0.52f, 0.5f, 0.47f);
+    if (h > kSnowLine) c = vec3(0.92f, 0.94f, 0.97f);
+    if (P.cragged(mx, mz) != P.cragged(mx + 2.f * px, mz) || P.cragged(mx, mz) != P.cragged(mx, mz + 2.f * px)) c = vec3(0.2f, 0.17f, 0.15f);    // the wall of crags
+    c *= (0.8f + 0.03f * std::min(h - 12.f, 8.f) + (h > 20.f ? 0.006f * std::min(h - 20.f, 30.f) : 0.f)) * shade;
+    if (h >= kWaterY && P.coast(mx, mz) < 16.f && h < kWaterY + 0.6f) c = vec3(0.86f, 0.8f, 0.6f);     // beach
+    float dB = castleBox(mx, mz);
+    if (dB <= 0.15f) c = dB > -1.6f ? vec3(0.35f) : vec3(0.62f, 0.58f, 0.5f);
+    else if (h < kWaterY) c = mix(mix(vec3(0.3f, 0.55f, 0.8f), vec3(0.1f, 0.25f, 0.55f), clamp((kWaterY - h) / 1.2f, 0.f, 1.f)), vec3(0.05f, 0.14f, 0.38f), clamp((kWaterY - h - 1.2f) / 3.5f, 0.f, 1.f));
+    else if (distToPath(p) < (game ? std::max(1.1f, px * 0.8f) : 1.1f * std::max(1.f, mk * 0.6f))) c = vec3(0.78f, 0.66f, 0.42f);
+    else { float bd, by, bw; if (P.brookAt(mx, mz, bd, by, bw) && bd < std::max(bw, 0.7f * px)) c = vec3(0.25f, 0.5f, 0.85f); }
+    if (length((p - kAbbey) / vec2(1.25f, 1.f)) < 8.2f) c = vec3(0.6f, 0.6f, 0.56f);
+    float dT = P.townBox(mx, mz);
+    if (dT < 0.f) c = dT > -1.6f ? vec3(0.3f) : (((int)(mx * 0.5f) + (int)(mz * 0.5f)) & 1 ? vec3(0.7f, 0.62f, 0.5f) : vec3(0.64f, 0.57f, 0.47f));
+    vec2 a = p - kAbbey;                                         // the dungeon's footprint, drawn faintly
+    if (!game && a.x > -24.4f && a.x < 46.4f && a.y > -14.4f && a.y < 21.4f && ((x + y) & 3) == 0) c = mix(c, vec3(0.9f, 0.2f, 0.2f), 0.45f);
+    if (P.city && !game) {                                                // the halls under the mountain, drawn faintly
+        vec2 uv = P.worldToCity(p);
+        if (uv.x > 0 && uv.x < worldgen::kCityLen && std::fabs(uv.y) < worldgen::kCityHalf && ((x + y) & 7) == 0) c = mix(c, vec3(0.2f, 0.5f, 1.f), 0.4f);
+    }
+    if (relief) {       // VX_MAP_RELIEF=1: the heights alone, tinted from the plain (green) over the hills (ochre, brown) to the peaks (grey, white)
+        static const vec3 tint[6] = { {0.36f, 0.6f, 0.3f}, {0.6f, 0.72f, 0.38f}, {0.8f, 0.74f, 0.45f}, {0.62f, 0.47f, 0.32f}, {0.6f, 0.58f, 0.56f}, {0.97f, 0.97f, 0.99f} };
+        static const float at[6] = { 11.f, 16.f, 24.f, 34.f, 46.f, 60.f };
+        vec3 t = tint[0];
+        for (int k = 0; k < 5; ++k) if (h > at[k]) t = mix(tint[k], tint[k + 1], clamp((h - at[k]) / (at[k + 1] - at[k]), 0.f, 1.f));
+        float sh = 1.f + 0.7f * clamp((terrainHeight(mx - 1.5f, mz - 1.5f) - terrainHeight(mx + 1.5f, mz + 1.5f)) / 3.f * 1.6f, -1.f, 1.f);
+        float bd, by, bw;
+        bool brook = P.brookAt(mx, mz, bd, by, bw) && bd < std::max(bw, 0.8f * px);
+        c = h < kWaterY || brook ? vec3(0.2f, 0.42f, 0.8f) : t * sh;
+        if (!brook && h >= kWaterY && distToPath(p) < 0.8f * std::max(1.f, mk * 0.6f)) c = vec3(0.35f, 0.25f, 0.2f);
+    }
+    return c;
+}
+
 bool writeMap(uint32_t seed, const std::string& path) {
     const Plan& P = plan(seed);
+    if (getenv("VX_MAP_GAME")) {       // VX_MAP_GAME=1: the world map as the game shows it (MapScreen.cpp), 1024 pixels across
+        std::vector<uint8_t> rgba, rgb((size_t)1024 * 1024 * 3);
+        drawMap(seed, vec2(0), vec2(P.sizeX, P.sizeZ), 1024, 1024, rgba, (int)std::max(1u, std::thread::hardware_concurrency()));
+        for (size_t i = 0; i < (size_t)1024 * 1024; ++i) for (int k = 0; k < 3; ++k) rgb[i * 3 + k] = rgba[i * 4 + k];
+        return writeBmp(path, 1024, 1024, rgb);
+    }
     const float px = P.sizeX > 600.f ? 0.5f : 0.2f;       // 20 cm a pixel for the small test lands, 50 cm for the island
     const float mk = px / 0.2f;                            // markers grow with the pixel so they stay visible
     int W = (int)(P.sizeX / px), H = (int)(P.sizeZ / px);
@@ -4169,46 +4240,7 @@ bool writeMap(uint32_t seed, const std::string& path) {
     std::atomic<int> row{0};
     auto work = [&]() {
         for (int y; (y = row++) < H;) for (int x = 0; x < W; ++x) {
-            float mx = (x + 0.5f) * px, mz = (y + 0.5f) * px;
-            vec2 p(mx, mz);
-            float hill, h = terrainHeight(mx, mz, &hill);
-            float shade = 1.f + 0.55f * clamp((terrainHeight(mx - 0.4f, mz - 0.4f) - terrainHeight(mx + 0.4f, mz + 0.4f)) / 0.8f * (P.rollHeight > 0 ? 2.5f : 1.f), -1.f, 1.f);
-            float forest;
-            Biome b = biomeAt(mx, mz, &forest);
-            vec3 c = b == B_FOREST ? vec3(0.16f, 0.36f, 0.14f) : (b == B_MOOR ? vec3(0.45f, 0.34f, 0.45f) : vec3(0.42f, 0.62f, 0.26f));
-            if (b == B_DEEP) c = vec3(0.05f, 0.2f, 0.09f);
-            if (b == B_SWAMP) c = vec3(0.36f, 0.4f, 0.22f);
-            if (hill > 0.3f || torAmount(mx, mz) > 0.15f) c = vec3(0.52f, 0.5f, 0.47f);
-            if (h > kSnowLine) c = vec3(0.92f, 0.94f, 0.97f);
-            if (P.cragged(mx, mz) != P.cragged(mx + 2.f * px, mz) || P.cragged(mx, mz) != P.cragged(mx, mz + 2.f * px)) c = vec3(0.2f, 0.17f, 0.15f);    // the wall of crags
-            c *= (0.8f + 0.03f * std::min(h - 12.f, 8.f) + (h > 20.f ? 0.006f * std::min(h - 20.f, 30.f) : 0.f)) * shade;
-            if (h >= kWaterY && P.coast(mx, mz) < 16.f && h < kWaterY + 0.6f) c = vec3(0.86f, 0.8f, 0.6f);     // beach
-            float dB = castleBox(mx, mz);
-            if (dB <= 0.15f) c = dB > -1.6f ? vec3(0.35f) : vec3(0.62f, 0.58f, 0.5f);
-            else if (h < kWaterY) c = mix(mix(vec3(0.3f, 0.55f, 0.8f), vec3(0.1f, 0.25f, 0.55f), clamp((kWaterY - h) / 1.2f, 0.f, 1.f)), vec3(0.05f, 0.14f, 0.38f), clamp((kWaterY - h - 1.2f) / 3.5f, 0.f, 1.f));
-            else if (distToPath(p) < 1.1f * std::max(1.f, mk * 0.6f)) c = vec3(0.78f, 0.66f, 0.42f);
-            else { float bd, by, bw; if (P.brookAt(mx, mz, bd, by, bw) && bd < std::max(bw, 0.7f * px)) c = vec3(0.25f, 0.5f, 0.85f); }
-            if (length((p - kAbbey) / vec2(1.25f, 1.f)) < 8.2f) c = vec3(0.6f, 0.6f, 0.56f);
-            float dT = P.townBox(mx, mz);
-            if (dT < 0.f) c = dT > -1.6f ? vec3(0.3f) : (((int)(mx * 0.5f) + (int)(mz * 0.5f)) & 1 ? vec3(0.7f, 0.62f, 0.5f) : vec3(0.64f, 0.57f, 0.47f));
-            vec2 a = p - kAbbey;                                         // the dungeon's footprint, drawn faintly
-            if (a.x > -24.4f && a.x < 46.4f && a.y > -14.4f && a.y < 21.4f && ((x + y) & 3) == 0) c = mix(c, vec3(0.9f, 0.2f, 0.2f), 0.45f);
-            if (P.city) {                                                // the halls under the mountain, drawn faintly
-                vec2 uv = P.worldToCity(p);
-                if (uv.x > 0 && uv.x < worldgen::kCityLen && std::fabs(uv.y) < worldgen::kCityHalf && ((x + y) & 7) == 0) c = mix(c, vec3(0.2f, 0.5f, 1.f), 0.4f);
-            }
-            if (relief) {       // VX_MAP_RELIEF=1: the heights alone, tinted from the plain (green) over the hills (ochre, brown) to the peaks (grey, white)
-                static const vec3 tint[6] = { {0.36f, 0.6f, 0.3f}, {0.6f, 0.72f, 0.38f}, {0.8f, 0.74f, 0.45f}, {0.62f, 0.47f, 0.32f}, {0.6f, 0.58f, 0.56f}, {0.97f, 0.97f, 0.99f} };
-                static const float at[6] = { 11.f, 16.f, 24.f, 34.f, 46.f, 60.f };
-                vec3 t = tint[0];
-                for (int k = 0; k < 5; ++k) if (h > at[k]) t = mix(tint[k], tint[k + 1], clamp((h - at[k]) / (at[k + 1] - at[k]), 0.f, 1.f));
-                float sh = 1.f + 0.7f * clamp((terrainHeight(mx - 1.5f, mz - 1.5f) - terrainHeight(mx + 1.5f, mz + 1.5f)) / 3.f * 1.6f, -1.f, 1.f);
-                float bd, by, bw;
-                bool brook = P.brookAt(mx, mz, bd, by, bw) && bd < std::max(bw, 0.8f * px);
-                c = h < kWaterY || brook ? vec3(0.2f, 0.42f, 0.8f) : t * sh;
-                if (!brook && h >= kWaterY && distToPath(p) < 0.8f * std::max(1.f, mk * 0.6f)) c = vec3(0.35f, 0.25f, 0.2f);
-            }
-            put(x, y, c);
+            put(x, y, mapPixel(P, (x + 0.5f) * px, (y + 0.5f) * px, px, x, y, relief, false));
         }
     };
     {
@@ -4267,22 +4299,30 @@ bool writeMap(uint32_t seed, const std::string& path) {
     for (vec2 f : P.fords) disc(f, 1.0f * mk, vec3(1.f, 0.5f, 0.f));
     for (const worldgen::TowerSite& t : P.towers) { disc(t.c, 5.2f * std::max(1.f, mk * 0.6f), vec3(0.25f)); disc(t.c, 3.8f * std::max(1.f, mk * 0.6f), t.kind == 0 ? vec3(0.7f) : t.kind == 1 ? vec3(0.8f, 0.7f, 0.5f) : vec3(0.6f, 0.45f, 0.85f)); }
     if (P.city) { disc(P.gate, 2.4f, vec3(0.1f)); disc(P.gate, 1.5f, vec3(1.f, 0.8f, 0.2f)); }
-    // 24-bit BMP, bottom-up, rows padded to 4 bytes
-    FILE* f = fopen(path.c_str(), "wb");
-    if (!f) return false;
-    int rowBytes = (W * 3 + 3) & ~3;
-    uint32_t size = 54 + (uint32_t)rowBytes * H;
-    uint8_t hdr[54] = { 'B', 'M' };
-    auto le = [&](int off, uint32_t v) { hdr[off] = v & 255; hdr[off + 1] = (v >> 8) & 255; hdr[off + 2] = (v >> 16) & 255; hdr[off + 3] = v >> 24; };
-    le(2, size); le(10, 54); le(14, 40); le(18, (uint32_t)W); le(22, (uint32_t)H); hdr[26] = 1; hdr[28] = 24; le(34, (uint32_t)rowBytes * H);
-    fwrite(hdr, 1, 54, f);
-    std::vector<uint8_t> line(rowBytes, 0);
-    for (int y = H - 1; y >= 0; --y) {
-        for (int x = 0; x < W; ++x) { const uint8_t* s = &img[((size_t)y * W + x) * 3]; line[x * 3] = s[2]; line[x * 3 + 1] = s[1]; line[x * 3 + 2] = s[0]; }
-        fwrite(line.data(), 1, rowBytes, f);
-    }
-    fclose(f);
-    return true;
+    return writeBmp(path, W, H, img);
+}
+
+// The same map for the game: the land between two corners (meters) as W x H pixels of RGBA, row 0 at the low z.
+// Reads the plan only, so it may run on a thread of its own once no world is being generated.
+void drawMap(uint32_t seed, vec2 lo, vec2 hi, int W, int H, std::vector<uint8_t>& rgba, int threads) {
+    const Plan& P = plan(seed);
+    rgba.assign((size_t)W * H * 4, 255);
+    const vec2 step = (hi - lo) / vec2((float)W, (float)H);
+    const float px = std::max(step.x, step.y);
+    std::atomic<int> row{0};
+    auto work = [&]() {
+        for (int y; (y = row++) < H;) for (int x = 0; x < W; ++x) {
+            const float mx = lo.x + (x + 0.5f) * step.x, mz = lo.y + (y + 0.5f) * step.y;
+            vec3 c(0.05f, 0.14f, 0.38f);                                   // beyond the grid: the open sea
+            if (mx >= 0 && mz >= 0 && mx < P.sizeX && mz < P.sizeZ) c = mapPixel(P, mx, mz, px, x, y, false, true);
+            c = clamp(c, vec3(0.f), vec3(1.f)) * 255.f;
+            uint8_t* o = &rgba[((size_t)y * W + x) * 4];
+            o[0] = (uint8_t)c.x; o[1] = (uint8_t)c.y; o[2] = (uint8_t)c.z;
+        }
+    };
+    std::vector<std::thread> th;
+    for (int i = 0; i < std::max(1, threads); ++i) th.emplace_back(work);
+    for (auto& t : th) t.join();
 }
 
 namespace {
