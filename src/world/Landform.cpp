@@ -147,13 +147,15 @@ void Plan::buildLand() {
         int which = -1;
         float ld = lakeDist(mx, mz, &which);
         bool wet = co < 8.f || ld < 3.f || water.dist(q) < 4.5f || (!swamps.empty() && swampIn(mx, mz) > 3.f);
-        bool site = castleBox(mx, mz) < 21.f || rectDist(q, abbey + vec2(-40, -30), abbey + vec2(62, 37)) < 1.f || length(q - hill) < 62.f
+        bool site = castleBox(mx, mz) < 21.f
                  || length(q - circle) < 14.f || length(q - spawn) < 12.f || towerDist(q) < 16.f || townBox(mx, mz) < 14.f
                  || rectDist(q, paddock - vec2(10, 10), paddock + vec2(10, 10)) < 1.f || rectDist(q, graveyard - vec2(10, 10), graveyard + vec2(10, 10)) < 1.f;
         for (const Tor& t : tors) site = site || length(q - t.c) < t.outer + 6.f;
-        if (city) {
-            vec2 uv = worldToCity(q);
-            site = site || mountainAmount(mx, mz) > 0.f || (uv.x > -40.f && uv.x < 40.f && std::fabs(uv.y) < 26.f);
+        for (vec2 ab : abbeys) site = site || rectDist(q, ab + vec2(-40, -30), ab + vec2(62, 37)) < 1.f;
+        for (const CaveSite& c : caves) site = site || length(q - c.hill) < 62.f;
+        for (const CitySite& c : cities) {
+            vec2 uv = c.toCity(q);
+            site = site || c.mountainAmount(mx, mz) > 0.f || (uv.x > -40.f && uv.x < 40.f && std::fabs(uv.y) < 26.f);
         }
         if (site) kind[i] = 2;
         else if (wet) { kind[i] = 1; H[i] = std::min(H[i], kWaterLevel + 0.3f); }

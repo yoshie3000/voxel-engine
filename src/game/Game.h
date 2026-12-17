@@ -366,6 +366,7 @@ private:
     void showTitle(const std::string& title, const std::string& sub);
     void drawTitle(int fbW, int fbH, float s);
     int biomeAt(glm::vec3 p) const;        // BI_ in WorldGen.h, or -1 where the land has no biome grid
+    int minesAt(glm::vec3 p) const;        // the area of the mines whose gate is nearest, or -1
     void spotTables(int spot, int& own, int& around) const;
     int rollResident(int own, int around, int tier, uint32_t hash, int& count, const std::function<bool(const rpg::Creature&)>& fits) const;
     void dressLairActor(Actor& a, int spot);

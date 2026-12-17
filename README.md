@@ -14,8 +14,9 @@ Three rules drive the design:
 ![Cave mouth](docs/cave_mouth.png)
 ![Crystal grotto](docs/crystal_grotto.png)
 
-The demo is an island of 3.8 square kilometers (twenty times the earlier 435 m land) in a 2355 m x 2355 m sea,
-144 m from its deepest cave to the sky (94208 x 5760 x 94208 voxels, paged from disk around the hero), and
+The demo is an island of 7.6 square kilometers (forty times the earlier 435 m land) in a 3328 m x 3328 m sea,
+144 m from its deepest cave to the sky (133120 x 5760 x 133120 voxels, paged from disk around the hero). It holds
+a castle, three dungeons under abbey ruins, four cave systems, two dwarven mines and some two dozen towers, and
 **every seed gives a different one**: `--seed N` decides the shoreline, where everything lies, how the hills
 roll and what grows on them. Lakes lie in the open country and drain to the sea by streams; a head lake feeds
 the river to the castle moat. A beach runs all round the island. Rivers, moats and lake shores can be waded,

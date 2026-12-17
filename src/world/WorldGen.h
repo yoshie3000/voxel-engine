@@ -82,7 +82,7 @@ struct WorldInfo {
     std::vector<RoomInfo> rooms;
     glm::vec3 castle{118, 12.3f, 38};     // centre of the castle yard
     float spawnYaw = 0.6f;                // the hero looks down the path
-    glm::vec3 abbeyDoor{29.2f, 14, 114};  // just outside the abbey's west door
+    glm::vec3 abbeyDoor{29.2f, 14, 114};  // just outside the west door of the first abbey
     std::vector<glm::vec3> botCaveRoute, botDungeonRoute;      // waypoints for --bot (y unused)
     std::vector<glm::vec3> botTowerRoute;                      // --bot tower: down the stair of the first tower with rooms under it, to their far end
     std::vector<glm::vec3> botCityRoute;                       // --bot city: in at the dwarven gate, down the great stair, over the bridge
@@ -90,6 +90,10 @@ struct WorldInfo {
     // camera routes through the wild country: under the trees of a deep forest, across a swamp, over a mountain pass
     std::vector<glm::vec3> benchDeep, benchSwamp, benchPass;
     std::vector<glm::vec3> passRoads;                          // the roads over the passes, as waypoints; y = which pass (see VX_BOT_PASS)
+    // Test walks into the further cave systems, dungeons and mines (see VX_BOT_SITE). Each walk begins with a marker
+    // (x = kRoadMark, y = its number: a cave system's index, 10 + a dungeon's, 20 + a mine's) and then lists its waypoints.
+    static constexpr float kRoadMark = -1e6f;
+    std::vector<glm::vec3> siteRoads;
     std::vector<glm::vec3> benchForest, benchCastle, benchSouth;   // camera routes for --benchmark
     int benchCaveStart = 0, benchDungeonStart = 0;             // index of the first point underground
     // The walled town where the hero starts (spawn lies in its square). townHalf = 0: this land has none.
@@ -103,7 +107,7 @@ struct WorldInfo {
     // Biomes: a grid of square cells biomeCell meters across over the whole land (BI_ in the low bits).
     float biomeCell = 16.f; int biomeCols = 0, biomeRows = 0;
     std::vector<uint8_t> biomes;
-    std::vector<AreaInfo> areas;                               // the dungeon, the castle, the towers, the caves and the mines
+    std::vector<AreaInfo> areas;                               // the dungeons, the castle, the towers, the cave systems and the mines
     int biomeCellAt(float x, float z) const {                  // the cell's byte, flags included; -1 where the land has no biome grid
         if (biomes.empty()) return -1;
         int c = (int)std::floor(x / biomeCell), r = (int)std::floor(z / biomeCell);
@@ -130,10 +134,10 @@ enum : uint8_t { HT_GRASSLAND = 0, HT_FOREST, HT_SWAMP, HT_RIVER, HT_MOUNTAIN, H
 enum : uint8_t { HD_SAFE = 0, HD_UNSAFE, HD_RISKY, HD_DEADLY };
 
 namespace worldgen {
-constexpr int kVersion = 30;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 31;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
-constexpr int kFullRegions = 92;   // regions (25.6 m) along one side of the full grid
+constexpr int kFullRegions = 130;   // regions (25.6 m) along one side of the full grid
 int landRegions();                 // regions along one side of the grid (kFullRegions unless VX_REGIONS says otherwise)
 // The voxel grid reaches this far below the generator's y = 0 (see WorldGen.cpp). Multiple of 64.
 constexpr int kLiftVox = 2560;

@@ -17,9 +17,11 @@ struct BuiltSite {
     float y1 = 0;                  // floor of the first level dug into the ground, meters
     int first = 0;                 // tower floors come before this room
     bool cave = false;
+    int inst = 0;                  // which cave system, abbey or tower of the plan
 };
 std::vector<BuiltSite> gBuilt;
-int gAbbeyBuilt = -1, gCaveBuilt = -1;
+int gAbbeyBuilt = -1, gCaveBuilt = -1;     // the first abbey's dungeon; the cave system in use (useCave)
+std::vector<int> gAbbeyBuilts;             // the dungeon of every abbey
 
 int detailOf(const SiteRoom& r, int column) { return worldgen::detailIndex(r.type, column, column ? r.b : r.a); }
 
@@ -466,7 +468,7 @@ void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotS
 void sitePath(const BuiltSite& bs, int from, int to, std::vector<vec3>& out) {
     std::vector<int> rooms = bs.L.path(from, to);
     vec2 U = worldgen::Plan::dirVec(bs.dir), V(-U.y, U.x);
-    auto world = [&](vec2 q, float y) { vec2 w = bs.cave ? gPlan.caveToWorld(q) : bs.origin + U * q.x + V * q.y; return vec3(w.x, y, w.y); };
+    auto world = [&](vec2 q, float y) { vec2 w = bs.cave ? gPlan.caves[(size_t)bs.inst].toWorld(q) : bs.origin + U * q.x + V * q.y; return vec3(w.x, y, w.y); };
     auto floorY = [&](const SiteRoom& r) { return bs.cave ? kCaveY + r.y - 0.55f * r.height : bs.y1 + bs.yw + r.y; };
     for (size_t i = 0; i + 1 < rooms.size(); ++i) {
         const int a = rooms[i], b = rooms[i + 1];
@@ -510,15 +512,15 @@ SiteSpec abbeySpec() {
     // a dungeon is a tomb or a ruin: the type die is rolled until it shows one of them (3, or 5-6)
     return s;
 }
-SiteLayout rollAbbey(uint32_t seed) {
+SiteLayout rollAbbey(uint32_t seed, int index = 0) {
     SiteSpec s = abbeySpec();
-    s.type = (noise::hash3i((int)seed, 3, 5, 0xD6u) % 3u) == 0 ? worldgen::ST_TOMB : worldgen::ST_RUINS;
+    s.type = (noise::hash3i((int)seed, 3 + index * 11, 5, 0xD6u) % 3u) == 0 ? worldgen::ST_TOMB : worldgen::ST_RUINS;
     if (const char* e = getenv("VX_SITE_SIZE")) s.size = clamp(atoi(e), 0, 2);
-    return worldgen::rollSite(seed, 1, s);
+    return worldgen::rollSite(seed, siteId(1, index), s);
 }
-void buildAbbeyDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng) {
+void buildAbbeyDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng, int index) {
     BuiltSite bs;
-    bs.L = rollAbbey(seed);
+    bs.L = rollAbbey(seed, index); bs.inst = index;
     bs.origin = kAbbey; bs.dir = 0; bs.y1 = kDun1; bs.first = 0;
     bs.room.assign(bs.L.rooms.size(), -1);
     bs.site = addSite(info, bs.L, ES_DUNGEON, vec3(kAbbey.x + 8.f, kAbbeyY, kAbbey.y));
@@ -533,7 +535,8 @@ void buildAbbeyDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng) {
     // a low wall round the stairwell in the abbey floor (open at the top of the steps)
     k.box(BS_MASON, 0, 0.6f, ay, -1.4f, 7.2f, ay + 0.55f, -1.0f); k.box(BS_MASON, 0, 0.6f, ay, 1.0f, 7.2f, ay + 0.55f, 1.4f); k.box(BS_MASON, 0, 0.6f, ay, -1.4f, 1.0f, ay + 0.55f, 1.4f);
     k.sconce(4.f, kDun1 + 3.6f, -0.94f, 0.6f);
-    gAbbeyBuilt = (int)gBuilt.size();
+    if (index == 0) gAbbeyBuilt = (int)gBuilt.size();
+    gAbbeyBuilts.push_back((int)gBuilt.size());
     gBuilt.push_back(bs);
     printf("  the abbey's dungeon: %s (%s %s, %s): %zu rooms on %d levels\n", bs.L.name.c_str(), worldgen::sizeName(bs.L.size), worldgen::typeName(bs.L.type), worldgen::dangerName(bs.L.danger), bs.L.rooms.size(), bs.L.levels);
 }
@@ -544,7 +547,7 @@ void buildAbbeyDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng) {
 void registerCaves(WorldInfo& info) {
     if (gCaveLayout.rooms.empty()) return;
     BuiltSite bs;
-    bs.L = gCaveLayout; bs.cave = true; bs.first = 0;
+    bs.L = gCaveLayout; bs.cave = true; bs.first = 0; bs.inst = gCaveNow;
     bs.room.assign(bs.L.rooms.size(), -1);
     bs.site = addSite(info, bs.L, ES_CAVE, vec3(kEntrance.x, kEntrance.y, kEntrance.z));
     for (size_t i = 0; i < bs.L.rooms.size(); ++i) {
@@ -577,7 +580,7 @@ bool towerLandBlocked(const worldgen::TowerSite& t, vec2 w, float rad) {
         if (P.island > 0 && P.coast(w.x, w.y) < 30.f) ++gBlockWhy[0];
         if (P.riverDist(w) < 9.f + rad || P.lakeDist(w.x, w.y) < 9.f + rad) ++gBlockWhy[1];
         if (P.castleBox(w.x, w.y) < 20.f + rad || P.townBox(w.x, w.y) < 10.f + rad) ++gBlockWhy[2];
-        if (length(w - P.hill) < 62.f) ++gBlockWhy[3];
+        if (length(w - P.hillNear(w)) < 62.f) ++gBlockWhy[3];
         if (terrainHeight(w.x, w.y) < t.baseY - 1.2f) ++gBlockWhy[4];
         for (const worldgen::TowerSite& o : P.towers) if (&o != &t && length(w - o.c) < 34.f) ++gBlockWhy[5];
         ++gBlockWhy[7];
@@ -586,9 +589,9 @@ bool towerLandBlocked(const worldgen::TowerSite& t, vec2 w, float rad) {
     if (P.island > 0 && P.coast(w.x, w.y) < 30.f) return true;
     if (P.riverDist(w) < 9.f + rad || P.lakeDist(w.x, w.y) < 9.f + rad) return true;
     if (P.castleBox(w.x, w.y) < 20.f + rad || P.townBox(w.x, w.y) < 10.f + rad) return true;
-    if (length(w - P.hill) < 62.f) return true;
-    { vec2 d = w - P.abbey; if (d.x > -32.f - rad && d.x < 54.f + rad && d.y > -22.f - rad && d.y < 29.f + rad) return true; }
-    if (P.city) { vec2 uv = P.worldToCity(w); if (uv.x > -40.f - rad && uv.x < worldgen::kCityLen + 12.f && std::fabs(uv.y) < worldgen::kCityHalf + 12.f + rad) return true; }
+    if (length(w - P.hillNear(w)) < 62.f) return true;
+    for (vec2 ab : P.abbeys) { vec2 d = w - ab; if (d.x > -32.f - rad && d.x < 54.f + rad && d.y > -22.f - rad && d.y < 29.f + rad) return true; }
+    if (P.cityAt(w, 12.f + rad) >= 0) return true;
     for (const worldgen::TowerSite& o : P.towers) if (&o != &t && length(w - o.c) < 34.f) return true;
     // the ground must not fall away: the rooms lie only a few meters under the tower's foot
     if (terrainHeight(w.x, w.y) < t.baseY - 1.9f) return true;

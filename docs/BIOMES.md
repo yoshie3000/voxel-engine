@@ -67,6 +67,22 @@ comes in from the country outside (the biome's table).
 **On entering** the area's name is shown large across the upper part of the screen with its kind and danger
 below, and stays in the top right corner while the hero is inside.
 
+## Several of a kind
+
+The island holds **three dungeons, four cave systems and two mines** (and, as before, one castle and some two
+dozen towers). Each is an encounter area of its own, with its own name, danger level, rooms and residents:
+
+- **Dungeons.** Every dungeon lies under its own abbey ruin, entered by the stair in the chancel. The dice are
+  rolled apart for each, so one may be a small tomb and the next a ruin of twelve rooms on three levels.
+- **Cave systems.** Every system has a hill of its own with a timbered mouth. The first is the one the road from
+  the town leads to; a track runs from the nearest road to each of the others.
+- **Mines.** The second dwarven city has its gate in the flank of another range (or, where no range offers a
+  place, under a mountain of its own). The two share one plan of halls; who lives there is rolled apart.
+
+They keep well apart: about 400 m and more between two cave hills or two abbeys, 700 m between the two gates.
+A smaller test land (`VX_REGIONS`) takes as many as fit; the full island always has them all.
+`--sites` lists them, and `--map` marks cave mouths (purple), abbey doors (red) and mine gates (yellow).
+
 ## Choices made here
 
 1. The castle uses the Ruins table. The book's Castle District table describes a living city quarter (tax
@@ -77,12 +93,16 @@ below, and stays in the top right corner while the hero is inside.
 5. The River and Coast table has no biome of its own; it is mixed in at the water's edge.
 6. The castle is always named "Castle of the ...", and towers no longer take the castle words of the table.
 7. Lair numbers per hex are the game's own; the book only gives the danger level and the tables.
+8. The second mine repeats the halls of the first (the dwarven city is laid out by hand, not by dice).
+9. The number of towers did not grow with the land.
 
 ## Test switches
 
 | Switch | What it does |
 |---|---|
 | `VX_AREAS=1` | logs every name shown, and the round checks in the castle and the mines |
+| `VX_BOT_SITE=n` with `--bot` | the test walker goes into cave system n (1 to 3), dungeon n - 10 (11, 12) or mine n - 20 (21); the first of each kind are `--bot`, `--bot dungeon`, `--bot city` |
+| `VX_GEN_ONLY="x,z,r;x,z,r"` | builds only the land round the given places (set it when the world is built) |
 | `VX_SITE_TEST=1` | every round check in a site, the castle or the mines brings wandering monsters |
 | `VX_CREATURES=1` | logs who is put at each lair, post and room |
 | `VX_NO_LAIRS=1` | generates a land without lairs (set it when the world is built) |

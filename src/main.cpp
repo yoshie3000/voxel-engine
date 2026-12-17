@@ -150,6 +150,21 @@ int main(int argc, char** argv) {
         if (road.size() > 2) { info.botCaveRoute = road; info.spawn.x = road[0].x; info.spawn.z = road[0].z; opt.hasSpawn = true; printf("[test] walking the road over pass %d, %zu waypoints\n", atoi(e), road.size()); }
         else printf("[test] this land has no pass %d\n", atoi(e));
     }
+    // VX_BOT_SITE=n: the test walker goes into one of the further sites: cave system n (1, 2, 3), dungeon n - 10 (11, 12)
+    // or mine n - 20 (21). The first of each kind are --bot, --bot dungeon and --bot city.
+    if (const char* e = getenv("VX_BOT_SITE")) {
+        std::vector<vec3> road; bool mine = false;
+        for (const vec3& q : info.siteRoads) { if (q.x == WorldInfo::kRoadMark) mine = (int)q.y == atoi(e); else if (mine) road.push_back(q); }
+        const int n = atoi(e);
+        if (road.size() > 2 && n > 10 && n < 20) {              // a dungeon: the stair needs the careful walker of --bot dungeon
+            int k = 0;
+            for (const auto& a : info.areas) if (a.kind == AR_DUNGEON && k++ == n - 10) info.abbeyDoor = a.pos + glm::vec3(-18.8f, 0, 0);
+            info.botDungeonRoute.assign(road.begin() + 1, road.end()); opt.botRoute = 1;
+            printf("[test] walking into site %d, %zu waypoints\n", n, road.size());
+        }
+        else if (road.size() > 2) { info.botCaveRoute = road; info.spawn.x = road[0].x; info.spawn.z = road[0].z; opt.hasSpawn = true; printf("[test] walking into site %d, %zu waypoints\n", n, road.size()); }
+        else printf("[test] this land has no site %d\n", n);
+    }
     // VX_BOT_LINE="x0,z0,x1,z1": the test walker goes straight from one point to the other (to check what stops it).
     if (const char* e = getenv("VX_BOT_LINE")) {
         float x0, z0, x1, z1;

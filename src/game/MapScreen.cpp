@@ -575,7 +575,7 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
         if (info->townHalf > 0) places.push_back({ at(info->town.x, info->town.z), IC_TOWN, dangerColor(0), "THE TOWN", true, !mine(info->town) });
         for (const AreaInfo& a : info->areas) {
             vec3 q = a.pos;
-            if (a.kind == AR_DUNGEON) q = info->abbeyDoor;
+            if (a.kind == AR_DUNGEON) q = a.pos + vec3(-18.8f, 0, 0);      // the abbey's west door (the area's own place is the stair down inside)
             places.push_back({ at(q.x, q.z), a.kind, dangerColor(a.danger), a.name, M.level == 1 || a.kind != AR_TOWER, !mine(q) });
         }
     } else if (A) {

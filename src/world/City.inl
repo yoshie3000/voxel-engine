@@ -42,9 +42,10 @@ const std::vector<CityCave>& cityCaves() {
     return caves;
 }
 
-void buildCityCaves() {
+// The caves of the city in use (Plan::useCity).
+void buildCityCaves(int index) {
     if (!gPlan.city) return;
-    noise::Rng rng(gPlan.seed ^ 0xC4A5Du);
+    noise::Rng rng(gPlan.seed ^ 0xC4A5Du ^ ((uint32_t)index * 0x9E3779B9u));
     // the chasm: a row of tall hollows without a floor, from far below the lava to near the surface
     for (float v = -72.f; v <= 72.01f; v += 8.f) {
         float ju = rng.range(-3.f, 3.f); float ru = rng.range(9.5f, 12.5f); float jy = rng.range(-2.f, 2.f);
@@ -61,9 +62,10 @@ void buildCityCaves() {
     }
 }
 
-void buildCity(WorldInfo& info, uint32_t seed) {
+// Builds the city in use (Plan::useCity). The land's two mines share one plan of halls; each lies under its own mountain.
+void buildCity(WorldInfo& info, uint32_t seed, int index) {
     if (!gPlan.city) return;
-    noise::Rng rng(seed ^ 0xD3A2F5u);
+    noise::Rng rng(seed ^ 0xD3A2F5u ^ ((uint32_t)index * 0x9E3779B9u));
     Kit k(info, rng);
     k.frame(gPlan.gate, gPlan.gateDir ^ 1, 0.f);
     const float G = kCityG, A = kCityA, B = kCityB, C = kCityC;
@@ -268,10 +270,11 @@ void buildCity(WorldInfo& info, uint32_t seed) {
                              { 52.5f, G - 7.5f, 0 }, { 62, G - 13.f, 0 }, { 70.5f, G - 17.5f, 0 }, { 80, A + 5.f, 0 }, { 90, A + 3.f, 0 }, { 99, A + 5.f, -8 },
                              { 103, A + 9.f, -22 }, { 107, A + 11.f, -4 }, { 103, A + 7.f, 16 }, { 108, A + 3.5f, 8 }, { 114, A + 2.6f, 1 }, { 122, A + 2.4f, 0 },
                              { 131, A + 2.8f, 0.5f }, { 140, A + 3.2f, -0.5f }, { 150, A + 2.5f, 0 }, { 159, A + 3.f, 1 }, { 167, A + 4.f, -4 }, { 172, A + 5.f, 6 } };
-        for (vec3 p : cam) info.benchCity.push_back(k.M(p.x, p.y, p.z));
+        if (index == 0) for (vec3 p : cam) info.benchCity.push_back(k.M(p.x, p.y, p.z));
         const vec2 walk[] = { { -14, 0 }, { -2, 0 }, { 8, 0 }, { 22, 0 }, { 35, 0 }, { 44, 0 }, { 52.5f, 0 }, { 62, 0 }, { 70.5f, 0 }, { 80, 0 }, { 88.5f, 0 },
                               { 103, 0 }, { 117, 0 }, { 124, 0 }, { 137, 0 }, { 150, 0 }, { 157, 0 }, { 167, 0 } };
-        for (vec2 p : walk) info.botCityRoute.push_back(k.M(p.x, G, p.y));
+        if (index == 0) for (vec2 p : walk) info.botCityRoute.push_back(k.M(p.x, G, p.y));
+        else { info.siteRoads.push_back(vec3(WorldInfo::kRoadMark, 20.f + index, 0)); for (vec2 p : walk) info.siteRoads.push_back(k.M(p.x, G, p.y)); }
     }
 
     // ---------------- level B ----------------

@@ -41,6 +41,23 @@ struct Range { std::vector<glm::vec2> ridge; float width = 60.f, height = 28.f; 
 struct Pass { glm::vec2 a, c, b; int range = 0; };
 // A stretch of country of one kind (a swamp, a deep forest): roughly a disc, its edge drawn ragged by noise.
 struct Patch { glm::vec2 c; float r = 100.f; };
+// A cave system: the middle of its hill and the frame its tunnels are laid out in (cave coordinates are authored
+// relative to the hill centre with the mouth toward -z; every system is turned, mirrored and bent differently).
+struct CaveSite {
+    glm::vec2 hill{54, 62}; float yaw = 0; bool mirror = false; glm::vec4 warp{0};
+    glm::vec2 dir(glm::vec2 localDir) const;               // rotates a direction (no warp)
+    glm::vec2 toWorld(glm::vec2 local) const;
+    float hillAmount(float x, float z) const;              // 0 outside its hill, 1 on its top
+};
+// A dwarven city (the mines): its gate, which way the gate looks out (0 +x, 1 -x, 2 +z, 3 -z), and the mountain over it.
+struct CitySite {
+    glm::vec2 gate{-1000, -1000}, mountain{-1000, -1000}; int gateDir = 1; float mountainR = 44.f, mountainH = 26.f;
+    glm::vec2 U() const { return gateDir == 0 ? glm::vec2(-1, 0) : gateDir == 1 ? glm::vec2(1, 0) : gateDir == 2 ? glm::vec2(0, -1) : glm::vec2(0, 1); }   // into the mountain
+    glm::vec2 V() const { glm::vec2 u = U(); return glm::vec2(-u.y, u.x); }
+    glm::vec2 toWorld(glm::vec2 uv) const { return gate + U() * uv.x + V() * uv.y; }
+    glm::vec2 toCity(glm::vec2 p) const { return glm::vec2(glm::dot(p - gate, U()), glm::dot(p - gate, V())); }
+    float mountainAmount(float x, float z) const;          // 0 outside its mountain, 1 on its top
+};
 constexpr float kCragAt = 0.7f;        // how far up the flank of a range (0 foot, 1 crest) the wall of crags stands: below it lie slopes anyone can climb
 constexpr float kWaterLevel = 11.25f;  // the level of the sea, the lakes and the rivers (meters, generator height)
 constexpr float kPassHalf = 64.f;      // a pass is a valley this wide to either side of its line (meters); its floor is far narrower
@@ -73,6 +90,21 @@ struct Plan {
     bool city = false;
     glm::vec2 mountain{-1000, -1000}; float mountainR = 44.f, mountainH = 26.f;
     glm::vec2 gate{-1000, -1000}; int gateDir = 1;         // the gate looks out along 0 +x, 1 -x, 2 +z, 3 -z
+
+    // The land holds several cave systems, dungeons (each under an abbey ruin) and mines. The fields above (hill and
+    // the cave frame, abbey, gate and mountain) are the one of each kind that is being built at the moment: the first
+    // of each list unless useCave / useAbbey / useCity chose another. Everything that asks about the land as a whole
+    // (hillAmount, mountainAmount, ...) answers for all of them.
+    std::vector<CaveSite> caves;     // the first is the one the hero's road from the camp leads to
+    std::vector<glm::vec2> abbeys;
+    std::vector<CitySite> cities;
+    void useCave(int i) { const CaveSite& c = caves[(size_t)i]; hill = c.hill; caveYaw = c.yaw; caveMirror = c.mirror; caveWarp = c.warp; }
+    void useAbbey(int i) { abbey = abbeys[(size_t)i]; }
+    void useCity(int i) { const CitySite& c = cities[(size_t)i]; gate = c.gate; mountain = c.mountain; gateDir = c.gateDir; mountainR = c.mountainR; mountainH = c.mountainH; }
+    CaveSite caveNow() const { CaveSite c; c.hill = hill; c.yaw = caveYaw; c.mirror = caveMirror; c.warp = caveWarp; return c; }
+    glm::vec2 hillNear(glm::vec2 q) const;                 // the middle of the nearest cave hill
+    glm::vec2 abbeyNear(glm::vec2 q) const;                // the middle of the nearest abbey
+    int cityAt(glm::vec2 q, float margin) const;           // the city whose gate, forecourt or halls q lies over (within margin), or -1
 
     // ---- lines (xz polylines) ----
     std::vector<glm::vec2> pathCave;      // spawn -> cave mouth
@@ -135,18 +167,18 @@ struct Plan {
     bool brookAt(float x, float z, float& d, float& waterY, float& halfWidth, glm::vec2* flow = nullptr) const;
 
     // Cave coordinates are authored relative to the hill centre with the mouth toward -z; this maps them into the world.
-    glm::vec2 caveToWorld(glm::vec2 local) const;
+    glm::vec2 caveToWorld(glm::vec2 local) const { return caveNow().toWorld(local); }
     glm::vec3 caveToWorld(glm::vec3 local) const { glm::vec2 w = caveToWorld(glm::vec2(local.x, local.z)); return glm::vec3(w.x, local.y, w.y); }
-    glm::vec2 caveDir(glm::vec2 localDir) const;           // rotates a direction (no warp)
+    glm::vec2 caveDir(glm::vec2 localDir) const { return caveNow().dir(localDir); }   // rotates a direction (no warp)
 
     static glm::vec2 dirVec(int d) { return d == 0 ? glm::vec2(1, 0) : d == 1 ? glm::vec2(-1, 0) : d == 2 ? glm::vec2(0, 1) : glm::vec2(0, -1); }
     glm::vec2 cityU() const { return -dirVec(gateDir); }                 // into the mountain
     glm::vec2 cityV() const { glm::vec2 u = cityU(); return glm::vec2(-u.y, u.x); }
     glm::vec2 cityToWorld(glm::vec2 uv) const { return gate + cityU() * uv.x + cityV() * uv.y; }
     glm::vec2 worldToCity(glm::vec2 p) const { return glm::vec2(glm::dot(p - gate, cityU()), glm::dot(p - gate, cityV())); }
-    float mountainAmount(float x, float z) const;          // 0 outside the mountain, 1 on its top
+    float mountainAmount(float x, float z, float* height = nullptr) const;   // 0 outside the mountains over the mines, 1 on a top; height: that mountain's
     float towerDist(glm::vec2 p) const;                    // distance to the nearest tower centre
-    float hillAmount(float x, float z) const;              // 0 outside the hill, 1 on its top
+    float hillAmount(float x, float z) const;              // 0 outside the cave hills, 1 on a top
     float lakeDist(float x, float z, int* which = nullptr) const;   // signed distance to the nearest lake shore (negative inside); which: -1 the castle's lake, else index into lakes
     float coast(float x, float z) const;                   // meters inland from the shoreline (negative out at sea); huge when the land is no island
     glm::vec2 seaward(float x, float z) const;             // unit vector toward the open sea
