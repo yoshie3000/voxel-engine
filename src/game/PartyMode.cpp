@@ -6,6 +6,7 @@
 // seats (Game::seats), each with its own body, spells and ailments. Whoever is to act, or to be struck, is sat
 // in (sitIn): its seat is swapped into `player`. So the blows, spells, dice and creature tricks written for one
 // hero serve all four unchanged.
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/TownRules.h"
 #include "game/GameUtil.h"
@@ -133,6 +134,7 @@ void Game::shareXp(int xp) {
         if (opt.bot || opt.benchmark) c.chooseForMe();
         calcSeatDef(h);
         seats[h].a.hp = std::min(seatDef[h].maxHp, seats[h].a.hp + (c.maxHp - was) * rpg::kHpScale);
+        audio::play(audio::A_LEVEL_UP);
         char b[96]; snprintf(b, sizeof(b), "%s REACHES LEVEL %d", heroDefs[h].name, c.level);
         rollNote(b, kGold);
         printf("[hero] %s reaches level %d (HP %d, AC %d)\n", rpg::className(c.cls), c.level, c.maxHp, c.armorClass());
@@ -176,6 +178,7 @@ bool Game::healParty(const char* what, int hp, const std::string& diceText, bool
         if (partyLog(opt)) printf("[party] %s\n", b);
     }
     flashes.push_back({ player.pos + vec3(0, 1.4f, 0), 12.f, vec3(9, 7.5f, 4) });
+    audio::play(audio::A_HEAL);
     return true;
 }
 
@@ -338,6 +341,7 @@ void Game::startCombat() {
     const vec3 focus = combat.camK > 0.01f ? combat.focus : vec3(player.pos.x, player.visualY, player.pos.z);
     combat = Combat(); combat.zoom = zoom; combat.dist = dist0; combat.camK = camK; combat.focus = focus; combat.cutY = focus.y + 2.6f;
     combat.on = true; combat.leaderWas = hero;
+    audio::play(audio::A_FIGHT_START);
     bool lurker = false;
     for (auto& e : enemies) {
         e.engaged = false;
@@ -555,6 +559,7 @@ void Game::endCombat(const char* why, bool wiped) {
     sitIn(keep, false);
     for (auto& e : enemies) { e.engaged = false; e.turnDone = false; }
     if (!wiped) {
+        audio::play(audio::A_FIGHT_WON);
         // The fight is won or broken off: the fallen are tended and stand up with 1 hit point (docs/PARTY.md).
         for (int h = 0; h < HERO_COUNT; ++h) {
             Actor& a = heroActor(h);

@@ -2,6 +2,7 @@
 // The rules behind the rolls are in Stats.cpp; this file is where they meet the world: who is in reach, what a
 // spell looks like, what it does to a creature. A spell or a blow still has to reach its target in the world;
 // the dice then say whether it takes effect and how hard.
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/Bestiary.h"
 #include "game/GameUtil.h"
@@ -264,6 +265,7 @@ bool Game::castSpell(int sp) {
              roll.crit ? "A 20: DOUBLED" : (roll.ok ? "CAST" : (roll.fumble ? "A 1!" : "FAILS, LOST")));
     rollNote(b, roll.ok ? kMagic : kMiss);
     if (opt.bot) printf("[cast] %s\n", b);
+    audio::playAt(roll.ok ? audio::A_SPELL_CAST : audio::A_SPELL_FAIL, p.pos + vec3(0, 1.4f, 0));
     if (!roll.ok) {                      // the spell is gone until the caster has rested
         lostT[sp] = rpg::kRest;
         if (magic.focus == sp) endFocus();
@@ -296,6 +298,7 @@ void Game::spellEffect(int sp, bool crit, Actor* foe, vec3 place) {
         if (partyOn && healParty(what, hp, dicePart(), sp == rpg::SP_MASS_CURE)) return;
         p.hp = std::min(def.maxHp, p.hp + hp * rpg::kHpScale);
         snprintf(b, sizeof(b), "%s  %s = %d HEALED", what, dicePart().c_str(), hp); rollNote(b, kSafe);
+        audio::play(audio::A_HEAL);
         burst(p.pos + vec3(0, 1.0f, 0), 60, vec3(1.0f, 0.9f, 0.5f), 2.5f, 6.f, 0.03f, 1.1f);
         flashes.push_back({ p.pos + vec3(0, 1.4f, 0), 12.f, vec3(9, 7.5f, 4) });
     };
@@ -456,6 +459,7 @@ void Game::spellStrikes(Actor& e, const Projectile& pr) {
         snprintf(b, sizeof(b), "ACID ARROW  %dD6 = %d TO %s, AND EVERY ROUND YOU FOCUS", times, hp, defs[e.kind].name);
     } else snprintf(b, sizeof(b), "%s  %s%s = %d TO %s", rpg::spell(sp).name, times > 1 ? "2X " : "", sheet().spellDiceText(sp).c_str(), hp, defs[e.kind].name);
     rollNote(b, kHit);
+    audio::playAt(audio::A_SPELL_HIT, pr.pos);
     damageActor(e, hp * rpg::kHpScale, pr.pos, sp == rpg::SP_MAGIC_MISSILE ? 3.5f : 1.5f);
 }
 

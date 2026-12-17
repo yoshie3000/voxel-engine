@@ -183,6 +183,7 @@ and `F4` cycles to a traversal-cost heat map.
 | F4 | Debug view: traversal steps, normals, light volume |
 | F5 / F6 | Sun shadow mode (map, map plus rays, rays, off) / ambient occlusion (fast, full, off) |
 | F2 | Graphics menu: screen resolution, fullscreen, and on/off for smooth edges, torch shadows, soft sun shadows, bounced sunlight, glow, figure shading, light shafts (kept in `graphics.cfg`) |
+| F10 | Music and sound editor: music for each biome and encounter area, a sound for each action (see `docs/AUDIO.md`; kept in `assets/audio/audio.cfg`) |
 | F7 / F8 | Lower / raise internal resolution |
 | F9 | Respawn enemies |
 | R | Respawn after death |

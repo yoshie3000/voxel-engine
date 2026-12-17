@@ -138,6 +138,13 @@ public:
     bool updateGraphicsMenu();
     void changeGraphics(int row, int dir);
     void drawGraphicsMenu(int fbW, int fbH, float s);
+    // Music and sound (AudioEditor.cpp; audio/Audio.h plays them): the editor (F10), and what the game itself makes heard.
+    bool audioOpen = false;
+    bool updateAudioEditor(float dt);
+    void audioEditorKey(char k);
+    void drawAudioEditor(int fbW, int fbH);
+    void audioFrame(float dt);     // once a frame, after update
+    int musicArea() const;         // the area (audio::Area) whose music belongs where the hero is
 
 private:
     void buildModels();
@@ -459,6 +466,9 @@ private:
     void drawService(int fbW, int fbH, float s);
     void drawKeeperHint(int fbW, int fbH, float s);
     void gainXp(int xp);                     // experience that does not come from a treasure taken up
+
+    struct AudioEd { int tab = 0, row[2] = { 3, 3 }, scroll[2] = { 0, 0 }, file = 0, fileScroll = 0; bool right = false, hearing = false; std::string note; float noteT = 0, holdT = 0; } aed;
+    struct Heard { int strikes = -1, step = 0; bool stepKnown = false; float airT = 0, fightT = 0; } snd;     // what audioFrame last saw
 
     // camera
     float camYaw = 0.6f, camPitch = -0.15f, camDist = 2.9f, fov = 62.f;

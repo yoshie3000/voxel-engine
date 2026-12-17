@@ -4,6 +4,7 @@
 #include "render/SkinnedModel.h"
 #include "render/VoxelModel.h"
 #include <cctype>
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
@@ -377,7 +378,7 @@ bool Game::creatureThinks(Actor& a, float dt, bool los, float flat, vec3 to, vec
     }
     if (!def.flying && a.attackT < 0 && a.trickT <= 0 && shoots(c) && los && a.fleeT <= 0
         && flat > (c.trick == rpg::K_SPIT ? 2.5f : 4.5f) && flat < (c.trick == rpg::K_SPIT || c.trick == rpg::K_WEB ? 9.f : 21.f) && std::fabs(to.y) < 6.f) {
-        a.shooting = true; a.attackT = 0; a.attackHitDone = false; a.attackSide = 1;
+        a.shooting = true; a.attackT = 0; a.attackHitDone = false; a.attackSide = 1; audio::playAt(audio::A_FOE_ATTACK, a.pos + vec3(0, 1.f, 0));
         wish = vec3(0);
         return true;
     }
@@ -467,7 +468,7 @@ void Game::updateSwimmer(Actor& a, float dt) {
     vec3 goal; float speed = def.speed;
     if (a.aware) {
         goal = chest;
-        if (dist < def.meleeRange + 0.2f && a.cooldown <= 0 && a.attackT < 0) { a.attackT = 0; a.attackHitDone = false; }
+        if (dist < def.meleeRange + 0.2f && a.cooldown <= 0 && a.attackT < 0) { a.attackT = 0; a.attackHitDone = false; audio::playAt(audio::A_FOE_ATTACK, a.pos + vec3(0, 1.f, 0)); }
     } else {
         float rad = 2.5f + 1.0f * std::sin(t * 0.21f), ang = t * 0.45f * a.strafeDir;
         goal = a.home + vec3(std::cos(ang) * rad, 0.15f * std::sin(t * 0.7f), std::sin(ang) * rad);

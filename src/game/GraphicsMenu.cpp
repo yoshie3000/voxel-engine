@@ -110,6 +110,7 @@ bool Game::updateGraphicsMenu() {
     if (keyPressed(GLFW_KEY_F2)) {
         gfxOpen = !gfxOpen;
         if (gfxOpen && packOpen) setPack(false);
+        if (gfxOpen && audioOpen) audioEditorKey('o');
     }
     if (!gfxOpen) return false;
     if (keyPressed(GLFW_KEY_ESCAPE)) { gfxOpen = false; return true; }

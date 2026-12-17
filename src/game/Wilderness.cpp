@@ -1,6 +1,7 @@
 // Travel over the open land, game side: the clock that runs while the hero is abroad, the checks for random
 // encounters hex by hex, putting what was rolled into the world, and the peace of the walled town.
 // The rules themselves (how often, the tables, distance, activity, reaction) are in Travel.cpp.
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include <cstring>
 #include "game/GameUtil.h"
@@ -50,7 +51,7 @@ void Game::updateTravel(float dt) {
     if (!cam) {
         if (town != wasInTown) {
             wasInTown = town;
-            if (town && time > 2.f) { message = "WITHIN THE TOWN WALLS  -  NOTHING WILL HARM YOU HERE"; messageT = 3.f; }
+            if (town && time > 2.f) { audio::play(audio::A_TOWN_ENTER); message = "WITHIN THE TOWN WALLS  -  NOTHING WILL HARM YOU HERE"; messageT = 3.f; }
             hexNow = -1;
         }
         if (abroad && hx != hexNow) {

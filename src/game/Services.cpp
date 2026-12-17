@@ -2,6 +2,7 @@
 // inside the walls. A click on one of them (or E) talks to them instead of striking a blow, and opens the
 // screen of what they offer; the merchant opens the backpack with the market beside it. The rules are in
 // TownRules.h, and docs/TOWN.md tells them to the player.
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/TownRules.h"
@@ -133,6 +134,7 @@ void Game::openService(int keeper) {
     if (sheetOpen) sheetOpen = false;
     if (packOpen) setPack(false);
     setPack(true);                               // frees the mouse and stops the game, as the backpack does
+    audio::play(audio::A_KEEPER_GREET);
     if (keeper == KP_MARKET) { packNote = "THE MARKET: DRAG A WARE INTO YOUR PACK TO BUY, A TREASURE ONTO THE MARKET TO SELL"; packNoteT = time; return; }
     svc = Service();
     svc.keeper = keeper;
@@ -157,6 +159,7 @@ void Game::gainXp(int xp) {
     player.hp = std::min(defs[AK_PLAYER].maxHp, player.hp + (c.maxHp - was) * rpg::kHpScale);
     char b[96]; snprintf(b, sizeof(b), c.pending.empty() ? "LEVEL %d!" : "LEVEL %d!  PRESS P TO CHOOSE A TALENT", c.level);
     serviceSay(b, kGold);
+    audio::play(audio::A_LEVEL_UP);
     printf("[hero] %s reaches level %d (HP %d, AC %d)\n", rpg::className(c.cls), c.level, c.maxHp, c.armorClass());
 }
 
@@ -221,7 +224,7 @@ std::vector<Game::SvcRow> Game::serviceRows() {
 void Game::serviceAct(const SvcRow& row) {
     rpg::Sheet& c = sheet();
     char b[200];
-    if (!row.can || row.act == A_NONE) { if (row.act != A_NONE) serviceSay("YOU CANNOT PAY FOR THAT, OR HAVE NO NEED OF IT", kBad); return; }
+    if (!row.can || row.act == A_NONE) { if (row.act != A_NONE) { serviceSay("YOU CANNOT PAY FOR THAT, OR HAVE NO NEED OF IT", kBad); audio::play(audio::A_REFUSED); } return; }
     // days go by in town: the clock, the sky, and whatever was burning
     auto days = [&](int n) {
         lights.torchLit = lights.lanternLit = false;
@@ -232,8 +235,9 @@ void Game::serviceAct(const SvcRow& row) {
     switch (row.act) {
     case A_BED: {
         if (camp.asleep) return;
-        for (auto& e : enemies) if (e.alive && e.aware && distance(e.pos, player.pos) < 32.f) { serviceSay("NO REST WITH ENEMIES NEAR", kBad); return; }
+        for (auto& e : enemies) if (e.alive && e.aware && distance(e.pos, player.pos) < 32.f) { serviceSay("NO REST WITH ENEMIES NEAR", kBad); audio::play(audio::A_REFUSED); return; }
         c.pay(rpg::kBedSp);
+        audio::play(audio::A_INN_REST);
         if (townLog(opt)) printf("[town] a meal and a bed for %s\n", coin(rpg::kBedSp).c_str());
         camp.rest.spoil();                       // a new night's rest, whatever was left of an older one
         rest(true);                              // closes this screen
@@ -241,6 +245,7 @@ void Game::serviceAct(const SvcRow& row) {
     case A_CAROUSE: {
         const rpg::CarouseEvent& e = rpg::carouseEvent(row.arg);
         c.gold -= e.costGp;
+        audio::play(audio::A_CAROUSE);
         const rpg::CarouseOutcome o = rpg::carouse(row.arg, dice);
         snprintf(b, sizeof(b), "%s (%d GP):  D8 %d%+d = %d", e.name, e.costGp, o.d8, e.bonus, o.total);
         serviceSay(b, kPlain);
@@ -274,6 +279,7 @@ void Game::serviceAct(const SvcRow& row) {
         break; }
     case A_HEAL: {
         c.gold -= rpg::kHealGp;
+        audio::play(audio::A_TEMPLE);
         player.hp = defs[AK_PLAYER].maxHp;
         if (partyOn) healParty("THE PRIEST'S BLESSING", 999, "", true);
         burst(player.pos + vec3(0, 1.0f, 0), 40, vec3(1.0f, 0.95f, 0.6f), 2.f, 5.f, 0.03f, 1.f);
@@ -281,6 +287,7 @@ void Game::serviceAct(const SvcRow& row) {
         break; }
     case A_CLEANSE: {
         c.gold -= rpg::kCleanseGp;
+        audio::play(audio::A_TEMPLE);
         ail = Ailments();
         c.recover();
         applySheet();
@@ -298,9 +305,10 @@ void Game::serviceAct(const SvcRow& row) {
         if (!c.pack.fits(o.item, 1, c.coins(), c.score[rpg::STR])) {
             if (o.item != rpg::IT_SHIELD && body >= 0) c.pack.add(body, 1);
             c.pack.arrange(c.slotsMax());
-            serviceSay("NO GEAR SLOT FREE FOR IT", kBad); return;
+            serviceSay("NO GEAR SLOT FREE FOR IT", kBad); audio::play(audio::A_REFUSED); return;
         }
         c.gold -= cost;
+        audio::play(audio::A_SMITH);
         c.pack.add(o.item, 1);
         c.pack.arrange(c.slotsMax());
         snprintf(b, sizeof(b), "BOUGHT: %s FOR %d GP.  ARMOR CLASS %d", rpg::item(o.item).name, cost, c.armorClass());
@@ -308,11 +316,13 @@ void Game::serviceAct(const SvcRow& row) {
         break; }
     case A_ARROWS: {
         c.pay(10); c.pack.add(rpg::IT_ARROWS, 20); c.pack.arrange(c.slotsMax());
+        audio::play(audio::A_SMITH);
         serviceSay("BOUGHT: ARROWS (20) FOR 1 GP", kGood);
         break; }
     case A_LESSON: {
         const int i = std::clamp(row.arg, 0, (int)rpg::LESSON_COUNT - 1);
         c.gold -= rpg::kLessonGp;
+        audio::play(audio::A_LESSON);
         const int dc = rpg::lessonDC(c.lessonFails[i]), mod = c.mod(rpg::INT);
         int d = dice.die(20);
         if (d + mod < dc && magic.luck > 0) { --magic.luck; d = dice.die(20); serviceSay("LUCK: THE ROLL IS MADE AGAIN", kLuck); }

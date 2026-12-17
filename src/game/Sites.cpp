@@ -3,6 +3,7 @@
 // nothing, a trap, a hazard, a lone monster, someone to meet, a mob, treasure, or the site's boss. While the
 // hero is inside a site the crawl is counted in rounds, and wandering monsters are checked for as the site's
 // danger level asks, from the d100 table of its kind (Travel.cpp).
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/Travel.h"
@@ -215,6 +216,7 @@ void Game::updateSites(float dt) {
         // -- traps --
         if (r.type == RT_TRAP && !st.sprung && zone && std::fabs(p.y - r.feature.y) < 0.8f) {
             st.sprung = true;
+            audio::playAt(audio::A_TRAP, r.feature);
             const rpg::TrapRule tr = rpg::trapRule(si.danger, b == 4);
             bool safe = heroSaves(rpg::DEX, tr.dc);
             if (!safe && hero == HERO_THIEF) safe = heroSaves(rpg::DEX, tr.dc);       // a thief knows traps: a second try
@@ -248,6 +250,7 @@ void Game::updateSites(float dt) {
             if (!major && a == 2) ail.slowT = std::max(ail.slowT, 0.4f);                            // dense rubble
             if (!major && a == 3 && !st.sprung && std::max(std::fabs(p.x - r.pos.x) / r.half.x, std::fabs(p.z - r.pos.z) / r.half.y) < 0.55f) {
                 st.sprung = true;                                                                   // collapsing walls
+                audio::playAt(audio::A_TRAP, p + vec3(0, 2.2f, 0));
                 burst(p + vec3(0, 2.2f, 0), 60, vec3(0.45f, 0.42f, 0.38f), 2.5f, 0.f, 0.05f, 1.2f);
                 if (heroSaves(rpg::DEX, 12)) { message = "STONE FALLS: YOU DODGE IT (DEX 12)"; }
                 else { hurt(1, 6, p + vec3(0, 2, 0)); message = "STONE FALLS ON YOU (1D6)"; }
@@ -271,6 +274,7 @@ void Game::updateSites(float dt) {
             const bool hidden = own && a == 0;
             if (own && a == 2 && !st.sprung && d < 1.5f) {                                          // the chest is trapped
                 st.sprung = true;
+                audio::playAt(audio::A_TRAP, r.chest);
                 const rpg::TrapRule tr = rpg::trapRule(si.danger, false);
                 bool safe = heroSaves(rpg::DEX, tr.dc) || (hero == HERO_THIEF && heroSaves(rpg::DEX, tr.dc));
                 if (!safe) { hurt(tr.dice, tr.sides, r.chest); ail.poisonT = std::max(ail.poisonT, 12.f); ail.poisonDmg = std::max(ail.poisonDmg, 8.f); }

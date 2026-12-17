@@ -2,6 +2,7 @@
 // the hero's hand and the light it throws on the world, resting and campfires, and what total darkness does
 // to a hero caught in it. The rules themselves (gear slots, what an item is, how long a light burns) are in
 // Gear.cpp.
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
@@ -112,7 +113,9 @@ void Game::lightEvent(int ev, bool quiet) {
         burst(handPos() + vec3(0, 0.3f, 0), 14, vec3(1.0f, 0.6f, 0.15f), 1.5f, 6.f, 0.02f, 0.5f);
         lightWarned = 0;
         saveHeroes();
+        audio::play(audio::A_TORCH_LIT);
     }
+    if (ev == rpg::LE_PUT_OUT) audio::play(audio::A_TORCH_OUT);
     if (say && !quiet) { message = say; messageT = 2.2f; }
     if (say && opt.bot) printf("[gear] %s (torches %d, oil %d)\n", say, c.pack.count(rpg::IT_TORCH), c.pack.count(rpg::IT_OIL));
 }
@@ -143,6 +146,7 @@ void Game::makeCampfire() {
     campfire.pos = vec3(at.x, g, at.z); campfire.left = rpg::kCampfireHours; camp.fireAwayT = 0;
     if (worldWritable) destruction.cut(campfire.pos + vec3(0, 0.3f, 0), 20.f, CUT_PLANT);      // cleared ground for the fire
     message = "THE CAMPFIRE BURNS: EIGHT HOURS OF LIGHT"; messageT = 3.f;
+    audio::playAt(audio::A_CAMPFIRE, campfire.pos);
     saveHeroes();
 }
 

@@ -208,6 +208,6 @@ non-solid in the material table, so characters and arrows pass through them.
 * Terrain is a height field with carved caves, so there are no overhangs outside the caves.
 * The castle and the abbey are not rotated, only moved: the castle gate and the abbey door always face west.
   The cave system keeps its topology (it is turned, mirrored and bent, not regrown).
-* No skeletal animation, no audio, no saving.
+* No skeletal animation, no saving. (Music and sound: `docs/AUDIO.md`.)
 * macOS caps OpenGL at 4.1, which is why the tracer is a fragment shader over texture buffers rather than a
   compute shader. The renderer is isolated in `src/render` so a Metal or Vulkan backend can replace it.

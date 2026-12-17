@@ -1,4 +1,5 @@
 // Voxel engine demo: forest with a cave system, over-the-shoulder action RPG prototype.
+#include "audio/Audio.h"
 #include "render/SkinnedModel.h"
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
@@ -199,6 +200,8 @@ int main(int argc, char** argv) {
     g_assetDir = findAssetDir(argv[0]);
     VoxelModel::meshFigures = opt.meshFigures && !opt.painted;
     if (opt.fineFigures && !opt.painted) { VoxelModel::sculpted = true; VoxelModel::organic = true; }       // must be set before the models are built
+    // Music and sound: not in the measuring and picture-taking runs, unless a test asks for a recording.
+    audio::init(g_assetDir, opt.audio && ((!opt.benchmark && opt.screenshot.empty() && opt.paintBench <= 0) || getenv("VX_AUDIO_DUMP")));
     game.init(window, &world, &info, &lightVol, &renderer, opt, &stream, &lightStore);
     if (opt.painted) paintedWorld.build(world, start);
 
@@ -276,6 +279,7 @@ int main(int argc, char** argv) {
         }
         double tg0 = now();
         game.update(dt);
+        game.audioFrame(dt);
         double tg1 = now();
         if (game.gfxDirty) {       // the graphics menu changed something
             game.gfxDirty = false;
@@ -373,6 +377,7 @@ int main(int argc, char** argv) {
             worstFrame = 0;
         }
     }
+    audio::shutdown();
     glfwDestroyWindow(window);
     glfwTerminate();
     return 0;

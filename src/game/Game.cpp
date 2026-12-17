@@ -1,4 +1,5 @@
 #include "render/SkinnedModel.h"
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
@@ -242,6 +243,7 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
         vec3 to = from - a.pos; to.y = 0;
         if (dot(to, to) > 1e-4f && dot(normalize(to), yawDir(player.yaw)) > 0.1f) {
             dmg *= 0.15f; knock *= 0.3f;
+            audio::playAt(audio::A_SHIELD_BLOCK, a.pos + vec3(0, 1.2f, 0));
             burst(a.pos + vec3(0, 1.2f, 0) + yawDir(player.yaw) * 0.45f, 10, vec3(1.0f, 0.85f, 0.5f), 3.f, 4.f, 0.02f, 0.3f);
         }
     }
@@ -252,6 +254,10 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
     }
     a.hp -= dmg;
     a.hurtT = 0.25f;
+    if (dmg > 0) {       // heard: the wound, or the fall
+        const bool heroic = a.kind == AK_PLAYER; const vec3 mouth = a.pos + vec3(0, defs[a.kind].height * 0.8f, 0);
+        if (a.hp > 0) audio::playAt(heroic ? audio::A_HERO_HURT : audio::A_FOE_HURT, mouth); else audio::playAt(heroic ? audio::A_HERO_DOWN : audio::A_FOE_DIES, mouth);
+    }
     a.aware = true;
     if (&a != &player) {             // struck: it fights back, and so do its fellows
         a.provoked = true; a.sleepT = 0;
@@ -282,10 +288,12 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
 
 void Game::fireArrow(vec3 origin, vec3 dir, float speed, float damage, bool fromPlayer) {
     projectiles.push_back({ origin, normalize(dir) * speed, 0, fromPlayer, false, 10.f, damage });
+    audio::playAt(audio::A_BOW_SHOT, origin);
 }
 
 void Game::explode(vec3 pos, float damage, int rule) {
     if (rule != 2) pendingCarves.push_back(pos);
+    audio::playAt(audio::A_EXPLOSION, pos, rule == 2 ? 0.6f : 1.f);
     pendingIgnites.push_back(vec4(pos, rule == 2 ? 1.2f : 1.5f));
     burst(pos, rule == 2 ? 40 : 70, vec3(1.0f, 0.45f, 0.1f), rule == 2 ? 4.f : 7.f, 6.f, 0.045f, 0.9f);
     flashes.push_back({ pos, rule == 2 ? 9.f : 14.f, vec3(14, 6, 1.5f) });
@@ -321,6 +329,7 @@ void Game::smash(vec3 origin, vec3 dir) {
     if (opt.hasSmash) printf("[smash] hit (%.2f %.2f %.2f) material %d class %d\n", h.pos.x, h.pos.y, h.pos.z, (int)h.mat, (int)cutClass(h.mat));
     CutClass cc = cutClass(h.mat);
     vec3 at = h.pos + dir * 0.07f;
+    audio::playAt(cc == CC_STONE ? audio::A_BREAK_STONE : cc == CC_WOOD ? audio::A_CHOP_WOOD : cc == CC_SOIL ? audio::A_DIG_EARTH : audio::A_CUT_GRASS, h.pos);
     if (cc == CC_STONE) {
         destruction.cut(at, 6.5f, CUT_ALL, true);
         burst(h.pos, 14, materials()[h.mat].albedo, 3.5f, 0, 0.035f, 0.9f);
@@ -546,6 +555,7 @@ void Game::updatePlayer(float dt) {
             if (jumpKey && p.onGround) { p.vel.y = 6.2f; p.onGround = false; }
             if ((keyPressed(GLFW_KEY_LEFT_CONTROL) || keyPressed(GLFW_KEY_C)) && p.onGround && p.cooldown <= 0 && !turn) {
                 p.rollT = 0; p.rollDir = moving ? wish : yawDir(p.yaw); p.attackT = -1; p.cooldown = 0.5f;
+                audio::playAt(audio::A_DODGE, p.pos);
             }
         }
     }
@@ -562,6 +572,7 @@ void Game::updatePlayer(float dt) {
     if (canAct && lmb && (!prevLmb || hero == HERO_WIZARD || hero == HERO_THIEF) && !aiming && !blocking && p.attackT < 0 && p.cooldown <= 0) {
         p.attackT = 0; p.attackHitDone = false; p.attackSide = -p.attackSide;
         if (turn) combat.acted = true;
+        audio::playAt(audio::A_SWING, p.pos + vec3(0, 1.2f, 0));
     }
     if (p.attackT >= 0) {
         p.attackT += dt;
@@ -600,16 +611,22 @@ void Game::updatePlayer(float dt) {
                 float dy = opt.chop ? -0.12f : clamp(aimFwd.y, -0.85f, 0.45f), ch = std::sqrt(1.f - dy * dy);
                 vec3 origin = p.pos + vec3(0, 1.15f, 0);
                 bool sparks = false;
+                int cutWhat = CC_AIR;          // the hardest thing the stroke met decides what is heard
                 for (int k = -3; k <= 3; ++k) {
                     float a = p.yaw + 0.17f * k;
                     vec3 dir(std::sin(a) * ch, dy, std::cos(a) * ch);
                     CutClass cc = destruction.slash(origin, dir, 1.75f, k == 0 ? 3.6f : 3.1f);
                     if (cc == CC_WOOD) chopMiss = -1;
+                    if (cc == CC_WOOD || (cc == CC_STONE && cutWhat != CC_WOOD) || (cc == CC_SOIL && cutWhat != CC_WOOD && cutWhat != CC_STONE) || cutWhat == CC_AIR) cutWhat = cc;
                     if (cc == CC_STONE && !sparks && !any) {
                         RayHit h = world->raycast(origin, dir, 1.9f, true);
                         if (h.hit) burst(h.pos, 10, vec3(1.0f, 0.75f, 0.35f), 3.f, 5.f, 0.02f, 0.35f);
                         sparks = true;
                     }
+                }
+                if (cutWhat != CC_AIR && !(cutWhat == CC_STONE && any)) {
+                    const vec3 at = origin + vec3(std::sin(p.yaw) * ch, dy, std::cos(p.yaw) * ch) * 1.2f;
+                    audio::playAt(cutWhat == CC_WOOD ? audio::A_CHOP_WOOD : cutWhat == CC_STONE ? audio::A_STONE_SPARK : cutWhat == CC_SOIL ? audio::A_DIG_EARTH : audio::A_CUT_GRASS, at);
                 }
             }
         }
@@ -805,7 +822,7 @@ void Game::updateEnemy(Actor& a, float dt) {
             a.yaw = turnToward(a.yaw, want, dt * 6.f);
             if (flat < 5.5f) wish = -dir;
             else if (flat > 15.f || !los) wish = dir;
-            if (a.attackT < 0 && a.cooldown <= 0 && los && flat < 24.f && dot(wish, wish) < 0.01f) { a.attackT = 0; a.attackHitDone = false; }
+            if (a.attackT < 0 && a.cooldown <= 0 && los && flat < 24.f && dot(wish, wish) < 0.01f) { a.attackT = 0; a.attackHitDone = false; audio::playAt(audio::A_FOE_ATTACK, a.pos + vec3(0, 1.f, 0)); }
             if (a.attackT >= 0) {
                 wish = vec3(0);
                 a.attackT += dt;
@@ -829,7 +846,7 @@ void Game::updateEnemy(Actor& a, float dt) {
             if (a.attackT < 0) {
                 a.yaw = turnToward(a.yaw, want, dt * 7.f);
                 if (flat > def.meleeRange * 0.75f) wish = dir;
-                else if (a.cooldown <= 0 && std::fabs(to.y) < 2.0f) { a.attackT = 0; a.attackHitDone = false; a.attackSide = -a.attackSide; }
+                else if (a.cooldown <= 0 && std::fabs(to.y) < 2.0f) { a.attackT = 0; a.attackHitDone = false; a.attackSide = -a.attackSide; audio::playAt(audio::A_FOE_ATTACK, a.pos + vec3(0, 1.f, 0)); }
             } else {
                 a.attackT += dt;
                 if (!a.attackHitDone && a.attackT >= def.attackHit) {
@@ -969,6 +986,7 @@ void Game::updateProjectiles(float dt) {
             if (player.alive && length(c - (p.pos + dr * al)) < 0.55f) {
                 if (p.look == 2) { if (!heroSaves(rpg::STR, 12)) { ail.slowT = std::max(ail.slowT, 4.f); message = "CAUGHT IN A WEB!"; messageT = 1.5f; } }
                 else { foeWhich = 1; damageActor(player, p.damage, p.pos - dr, 2.f, p.kind); foeWhich = -1; }
+                audio::playAt(audio::A_ARROW_HIT, p.pos + dr * al);
                 burst(p.pos + dr * al, 14, col, 3.f, p.look == 3 ? 4.f : 0.f, 0.03f, 0.5f);
                 p.life = 0;
             } else if (hh.hit) { burst(hh.pos, 10, col, 2.f, p.look == 3 ? 4.f : 0.f, 0.03f, 0.5f); p.life = 0; }
@@ -1001,7 +1019,7 @@ void Game::updateProjectiles(float dt) {
             else {
                 if (p.fromPlayer && p.spell >= 0) spellStrikes(*victim, p);
                 else if (p.fromPlayer) heroStrikes(*victim, rpg::ACT_BOW, hero == HERO_THIEF && !victim->aware, p.pos - dir, 2.5f);
-                else { foeWhich = p.kind >= AK_COUNT ? 1 : -1; damageActor(*victim, p.damage, p.pos - dir, 2.5f, p.kind); foeWhich = -1; }
+                else { foeWhich = p.kind >= AK_COUNT ? 1 : -1; damageActor(*victim, p.damage, p.pos - dir, 2.5f, p.kind); foeWhich = -1; audio::playAt(audio::A_ARROW_HIT, hp); }
                 if (p.type == 2) { burst(hp, 22, boltColor(p), 4.f, 6.f, 0.03f, 0.5f); flashes.push_back({ hp, 6.f, boltColor(p) * 6.f }); }
             }
             p.life = 0;
@@ -1010,12 +1028,14 @@ void Game::updateProjectiles(float dt) {
             else if (p.type == 2) {            // a missile of force or acid that found no one: it marks what it struck
                 burst(h.pos, 22, boltColor(p), 4.f, 6.f, 0.03f, 0.5f);
                 flashes.push_back({ h.pos, 6.f, boltColor(p) * 6.f });
+                audio::playAt(audio::A_SPELL_HIT, h.pos);
                 if (worldWritable) destruction.cut(h.pos, 3.0f, CUT_WOOD | CUT_PLANT | CUT_LEAF | CUT_SOIL, true);
                 p.life = 0;
             } else {
                 CutClass cc = cutClass(h.mat);     // arrows splinter wood and dig into soil, stone stops them
                 if (worldWritable && cc == CC_WOOD) destruction.cut(h.pos + dir * 0.04f, 2.6f, CUT_WOOD | CUT_PLANT | CUT_LEAF, true);
                 else if (worldWritable && cc == CC_SOIL) destruction.cut(h.pos, 3.2f, CUT_SOIL | CUT_PLANT);
+                audio::playAt(audio::A_ARROW_STICK, h.pos);
                 p.pos = h.pos - dir * 0.15f; p.stuck = true; p.life = std::min(p.life, 8.f); burst(h.pos, 4, vec3(0.5f, 0.45f, 0.35f), 1.5f, 0, 0.02f, 0.4f);
             }
         } else {
@@ -1118,6 +1138,7 @@ void Game::updateCamera(float dt) {
 void Game::update(float dt) {
     const double hT0 = glfwGetTime();
     if (updateGraphicsMenu()) return;      // the game stands still while the graphics menu is open
+    if (updateAudioEditor(dt)) return;     // ... and while the music and sound editor is
     time += dt;
     if (keyPressed(GLFW_KEY_ESCAPE)) {
         if (packOpen) setPack(false);
@@ -1288,7 +1309,7 @@ void Game::update(float dt) {
     // Fire: a fireball lights what is left around its crater; flames, smoke and sparks rise from what burns.
     if (opt.hasIgnite && time >= 0.5f && time - dt < 0.5f) explode(opt.ignite);
     if (opt.hasSmash && worldWritable && time > 0.5f && std::fmod(time, 0.4f) < dt) { vec3 dv = normalize(opt.smash - camPos); RayHit hh = world->raycast(camPos, dv, 200.f, false); if (hh.hit) smash(hh.pos - dv * 1.0f, dv); }
-    for (auto& ig : pendingIgnites) fire.ignite(vec3(ig), ig.w);
+    for (auto& ig : pendingIgnites) { const size_t was = fire.burning(); fire.ignite(vec3(ig), ig.w); if (fire.burning() > was) audio::playAt(audio::A_FIRE_CATCH, vec3(ig)); }
     pendingIgnites.clear();
     fire.update(dt, worldWritable);
     if (opt.hasIgnite && std::fmod(time, 1.f) < dt) printf("[fire] t=%.1f burning=%zu particles=%zu writable=%d\n", time, fire.burning(), particles.size(), (int)worldWritable);
@@ -1317,6 +1338,7 @@ void Game::update(float dt) {
     destruction.chips.clear();
     for (auto& im : destruction.impacts) {
         burst(im.pos, 16, vec3(0.42f, 0.36f, 0.26f), 2.6f, 0, 0.05f, 1.0f);
+        audio::playAt(audio::A_DEBRIS_LAND, im.pos, clamp(im.speed / 8.f, 0.3f, 1.2f));
         auto crush = [&](Actor& a) {
             if (!a.alive) return;
             vec3 c = a.pos + vec3(0, defs[a.kind].height * 0.5f, 0);
@@ -1326,7 +1348,7 @@ void Game::update(float dt) {
         for (auto& e : enemies) crush(e);
     }
     destruction.impacts.clear();
-    if (destruction.felled) { message = "TIMBER!"; messageT = 2.5f; destruction.felled = 0; }
+    if (destruction.felled) { message = "TIMBER!"; messageT = 2.5f; destruction.felled = 0; audio::playAt(audio::A_TREE_FALL, player.pos + yawDir(player.yaw) * 2.f + vec3(0, 2.f, 0)); }
     refreshSunRects();
 
     if (!pendingLight.valid() && world->editVersion != lightEditVersion && relightTimer <= 0) {
@@ -1739,6 +1761,7 @@ void Game::drawEntities() {
 void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& status) {
     float s = std::max(1.f, std::floor(fbH / 540.f));
     if (gfxOpen) { drawGraphicsMenu(fbW, fbH, s); return; }
+    if (audioOpen) { drawAudioEditor(fbW, fbH); return; }
     if (!opt.hud) return;
     char buf[256];
     // performance read-out (always visible: it is how the 60 fps target is verified)

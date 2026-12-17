@@ -1,6 +1,7 @@
 // The backpack screen: a grid of squares, one to a gear slot (Gear.h), with a picture for every thing carried.
 // Things are dragged with the mouse: from square to square, into the hand that holds the light, out onto the
 // ground and back, and inside the town walls to and from the market.
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "render/VoxelModel.h"
@@ -189,6 +190,7 @@ void scriptMouse(const Lay& L, int frame, vec2& m, bool& down, bool& rdown) {
 void Game::setPack(bool open) {
     if (open == packOpen) return;
     packOpen = open;
+    audio::play(audio::A_PACK);
     if (!open) svc.keeper = 0;                      // a keeper's screen stands in the backpack's place and closes the same way
     drag = PackDrag();
     prevLmb = prevRmb = true;                       // the click that is still down is not a blow
@@ -238,6 +240,7 @@ bool Game::takeLoot(size_t index, int cell) {
             messageT = 4;
             burst(player.pos + vec3(0, 1.0f, 0), 70, vec3(1.0f, 0.85f, 0.35f), 3.f, 7.f, 0.03f, 1.3f);
             flashes.push_back({ player.pos + vec3(0, 1.4f, 0), 10.f, vec3(8, 6.5f, 3) });
+            audio::play(audio::A_LEVEL_UP);
             printf("[hero] %s reaches level %d (HP %d, AC %d)\n", rpg::className(c.cls), c.level, c.maxHp, c.armorClass());
         } else {
             if (l.what.xp > 0) snprintf(b, sizeof(b), "%s  (%d GP)  +%d XP", l.what.name.c_str(), l.what.gp, l.what.xp);
@@ -246,6 +249,7 @@ bool Game::takeLoot(size_t index, int cell) {
         }
         if (opt.bot) printf("[hero] found %s (%d gp, %d xp)\n", l.what.name.c_str(), l.what.gp, l.what.xp);
     }
+    audio::play(audio::A_PICKUP);
     // a new stack goes to the square it was dropped on, if that is free
     if (cell >= 0 && pk.items.size() == before + 1 && pk.canPlace(pk.items.back().item, cell, (int)before)) pk.items.back().cell = cell;
     pk.arrange(c.slotsMax());
@@ -313,8 +317,9 @@ void Game::updatePack() {
     };
     auto sell = [&](int si) {
         const rpg::Stack st = pk.items[si];
-        if (st.item != rpg::IT_VALUABLE) { say("THE MERCHANT BUYS ONLY TREASURE"); return; }
+        if (st.item != rpg::IT_VALUABLE) { say("THE MERCHANT BUYS ONLY TREASURE"); audio::play(audio::A_REFUSED); return; }
         if (!town) { say("A MERCHANT IN TOWN WILL BUY IT"); return; }
+        audio::play(audio::A_SELL);
         char b[96]; snprintf(b, sizeof(b), "SOLD: %s FOR %d GP", st.name.c_str(), st.gp);
         c.earn(st.gp * 10);
         pk.removeAt(si);
@@ -324,9 +329,10 @@ void Game::updatePack() {
         if (!town || w < 0 || w >= kWareCount) return;
         const int it = kWares[w];
         const rpg::ItemInfo& in = rpg::item(it);
-        if (c.purseSp() < in.costSp) { say("YOU CANNOT PAY FOR THAT"); return; }
-        if (!pk.fits(it, in.sold, c.coins(), c.score[rpg::STR])) { say("NO GEAR SLOT FREE FOR IT"); return; }
+        if (c.purseSp() < in.costSp) { say("YOU CANNOT PAY FOR THAT"); audio::play(audio::A_REFUSED); return; }
+        if (!pk.fits(it, in.sold, c.coins(), c.score[rpg::STR])) { say("NO GEAR SLOT FREE FOR IT"); audio::play(audio::A_REFUSED); return; }
         c.pay(in.costSp);
+        audio::play(audio::A_BUY);
         const size_t before = pk.items.size();
         pk.add(it, in.sold);
         if (cell >= 0 && pk.items.size() == before + 1 && pk.canPlace(it, cell, (int)before)) pk.items.back().cell = cell;
