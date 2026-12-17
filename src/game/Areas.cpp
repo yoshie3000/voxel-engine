@@ -85,6 +85,7 @@ int Game::rollResident(int own, int around, int tier, uint32_t h, int& count, co
         if (!rpg::rollResidents(table, r, b, n, roll)) continue;
         for (int i = 0; i < n; ++i) {
             const rpg::Creature& c = rpg::creature(b[i].creature);
+            if (tier > 0 && (c.traits & rpg::TR_PEACEFUL)) continue;                       // harvesters and horses of the country tables do not garrison a stronghold
             if (fits && !fits(c)) continue;
             const int score = want > 0 ? std::abs((int)c.foe.level - want) * 4 + k / 4 : k;       // tier 0: the first roll that fits stands
             if (score < bestScore) { bestScore = score; best = b[i].creature; count = b[i].count; }
@@ -130,7 +131,7 @@ void Game::updateAreas(float dt) {
         if (castleArea >= 0) {
             const AreaInfo& a = info->areas[(size_t)castleArea];
             const float d = std::max(std::fabs(p.x - a.pos.x), std::fabs(p.z - a.pos.z));
-            if (d < a.radius - 17.5f && p.y > a.pos.y - 3.f) in = castleArea;            // on the castle's platform, inside the moat
+            if ((d < a.radius - 17.5f && p.y > a.pos.y - 3.f) || (nearSite == ES_CASTLE && d < a.radius - 5.f)) in = castleArea;       // on the castle's platform, or at its bridge among its guards
             else if (in == castleArea && d > a.radius - 4.f) in = -1;
         }
         if (minesArea >= 0) {
@@ -157,7 +158,7 @@ void Game::updateAreas(float dt) {
         if (b > BI_NONE && b != biomeShown) {
             if (b != biomeSeen) { biomeSeen = b; biomeT = 0; }
             else if ((biomeT += 0.25f) >= 1.5f && !world->raycast(p + vec3(0, 1.6f, 0), UP, 70.f, true).hit) {      // not while under a roof on the way out of a site
-                const bool first = biomeShown < 0 && time < 3.f;
+                const bool first = biomeShown < 0 && time < 3.f && !opt.hasSpawn;       // not for the land the game opens on
                 biomeShown = b;
                 static const char* kThe[BI_COUNT] = { "", "THE PLAINS", "THE FOREST", "THE MOUNTAINS", "THE SWAMP" };
                 const int hx = info->hexAt(p.x, p.z);
@@ -250,7 +251,7 @@ void Game::drawTitle(int fbW, int fbH, float s) {
     for (vec2 o : { vec2(0.09f, 0.09f), vec2(-0.05f, 0.09f) }) r->hudText(cx - w / 2 + o.x * ts, y + o.y * ts, ts, titleText, vec4(0, 0, 0, 0.75f * a));
     r->hudText(cx - w / 2, y, ts, titleText, vec4(1.f, 0.9f, 0.62f, a));
     if (!titleSub.empty()) {
-        const float ss = std::max(s * 1.6f, ts * 0.36f);
+        const float ss = std::max(s * 1.8f, ts * 0.44f);
         const float sw = Renderer::textWidth(titleSub, ss);
         r->hudText(cx - sw / 2 + 0.08f * ss, y + ts * 9.6f + 0.08f * ss, ss, titleSub, vec4(0, 0, 0, 0.7f * a));
         r->hudText(cx - sw / 2, y + ts * 9.6f, ss, titleSub, vec4(0.92f, 0.86f, 0.74f, 0.95f * a));

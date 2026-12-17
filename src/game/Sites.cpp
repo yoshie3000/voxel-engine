@@ -181,7 +181,8 @@ void Game::updateSites(float dt) {
         const SiteInfo& si = info->sites[(size_t)siteNow];
         char b[160], sub[96];
         snprintf(b, sizeof(b), "%s  -  %s %s, %s", si.name, worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
-        snprintf(sub, sizeof(sub), "%s  -  %s %s, %s", si.kind == ES_CAVE ? "CAVES" : (si.kind == ES_TOWER ? "TOWER" : "DUNGEON"), worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
+        if (si.kind == ES_CAVE) snprintf(sub, sizeof(sub), "%s CAVES  -  %s", worldgen::sizeName(si.size), worldgen::dangerName(si.danger));
+        else snprintf(sub, sizeof(sub), "%s  -  %s %s, %s", si.kind == ES_TOWER ? "TOWER" : "DUNGEON", worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
         showTitle(si.name, sub);                                            // the site's name, large across the screen
         crawlT = 0; crawlRound = 0;
         if (log) printf("[site] entered %s\n", b);
