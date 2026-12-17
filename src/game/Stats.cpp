@@ -1,4 +1,5 @@
 #include "game/Stats.h"
+#include "game/TownRules.h"
 #include "game/Bestiary.h"
 #include <algorithm>
 #include <cstdio>
@@ -279,21 +280,26 @@ void Sheet::chooseForMe() {
 // ---------------------------------------------------------------------------
 // derived numbers
 // ---------------------------------------------------------------------------
-// The fighter wears plate, the priest mail and a shield, the thief leather, the wizard a robe.
+// Armor class comes from what is worn, and what is worn is the best armor in the pack that the calling allows:
+// the fighter sets out in plate, the priest in mail with a shield, the thief in leather, the wizard in a robe.
 int Sheet::armorClass() const {
-    switch (cls) {
-    case FIGHTER: return 15 + armorBonus;
-    case PRIEST:  return 13 + 2 + mod(DEX) + armorBonus;
-    case THIEF:   return 11 + mod(DEX) + armorBonus;
-    default:      return 10 + mod(DEX) + armorBonus;
-    }
+    const int body = bodyArmor(pack, cls);
+    int ac = 10 + mod(DEX);
+    if (body == IT_LEATHER) ac = 11 + mod(DEX);
+    else if (body == IT_MAIL || body == IT_MITHRAL_MAIL) ac = 13 + mod(DEX);
+    else if (body == IT_PLATE || body == IT_MITHRAL_PLATE) ac = 15;
+    if (cls != WIZARD && cls != THIEF && pack.count(IT_SHIELD) > 0) ac += 2;
+    return ac + armorBonus;
 }
 const char* Sheet::armorText() const {
-    switch (cls) {
-    case FIGHTER: return "PLATE";
-    case PRIEST:  return "MAIL AND SHIELD + DEX";
-    case THIEF:   return "LEATHER + DEX";
-    default:      return "ROBE + DEX";
+    const bool shield = cls != WIZARD && cls != THIEF && pack.count(IT_SHIELD) > 0;
+    switch (bodyArmor(pack, cls)) {
+    case IT_LEATHER:       return "LEATHER + DEX";
+    case IT_MAIL:          return shield ? "MAIL AND SHIELD + DEX" : "MAIL + DEX";
+    case IT_MITHRAL_MAIL:  return shield ? "MITHRAL MAIL AND SHIELD + DEX" : "MITHRAL MAIL + DEX";
+    case IT_PLATE:         return shield ? "PLATE AND SHIELD" : "PLATE";
+    case IT_MITHRAL_PLATE: return shield ? "MITHRAL PLATE AND SHIELD" : "MITHRAL PLATE";
+    default:               return cls == WIZARD ? "ROBE + DEX" : "NO ARMOR + DEX";
     }
 }
 
@@ -530,11 +536,12 @@ const Find kHigh[] = {      // level 4 and up: about 50 gp
 };
 }  // namespace
 
-Treasure rollTreasure(int foeLevel, Rng& rng) {
+Treasure rollTreasure(int foeLevel, Rng& rng, int lowest) {
     bool high = foeLevel >= 4;
     const Find* table = high ? kHigh : kLow;
     int n = high ? (int)(sizeof(kHigh) / sizeof(Find)) : (int)(sizeof(kLow) / sizeof(Find));
-    int roll = rng.die(100), expected = high ? 50 : 20;
+    lowest = std::clamp(lowest, 1, 100);
+    int roll = lowest - 1 + rng.die(101 - lowest), expected = high ? 50 : 20;
     Treasure t;
     for (int i = 0; i < n; ++i) if (roll <= table[i].upTo) { t.name = table[i].name; t.gp = table[i].gp; break; }
     t.xp = roll >= 92 ? 3 : (t.gp * 2 >= expected ? 1 : 0);      // fabulous, normal, poor
@@ -566,6 +573,7 @@ bool Party::save(const std::string& path) const {
         fprintf(f, "spells %d %u %u %d %d %d\n", c, s.known, s.sure, s.extraSpells[0], s.extraSpells[1], s.extraSpells[2]);
         fprintf(f, "start %d %d  %d %d %d %d %d %d\n", c, s.startLevel, s.rolled[0], s.rolled[1], s.rolled[2], s.rolled[3], s.rolled[4], s.rolled[5]);
         fprintf(f, "food %d %.2f %d\n", c, s.fasting, s.starved);
+        if (s.lessons || s.lessonFails[0] || s.lessonFails[1] || s.lessonFails[2]) fprintf(f, "learn %d %u %d %d %d\n", c, s.lessons, s.lessonFails[0], s.lessonFails[1], s.lessonFails[2]);
         if (s.geared) {
             fprintf(f, "purse %d %d\n", c, s.silver);
             for (auto& st : s.pack.items) fprintf(f, "gear %d %d %d %d %s\n", c, st.item, st.count, st.gp, st.name.c_str());
@@ -628,6 +636,11 @@ bool Party::load(const std::string& path) {
             if (sscanf(line, "food %d %f %d", &c, &h, &lost) != 3 || c < 0 || c >= CLASS_COUNT) continue;
             Sheet& s = p.sheet[c];
             s.fasting = std::clamp(h, 0.f, 10000.f); s.starved = std::clamp(lost, 0, 18);
+        } else if (!strncmp(line, "learn ", 6)) {
+            unsigned m = 0; int x[3] = { 0, 0, 0 };
+            if (sscanf(line, "learn %d %u %d %d %d", &c, &m, &x[0], &x[1], &x[2]) != 5 || c < 0 || c >= CLASS_COUNT) continue;
+            p.sheet[c].lessons = m & 7u;
+            for (int i = 0; i < 3; ++i) p.sheet[c].lessonFails[i] = std::clamp(x[i], 0, 3);
         } else if (!strncmp(line, "purse ", 6)) {
             int sp = 0;
             if (sscanf(line, "purse %d %d", &c, &sp) != 2 || c < 0 || c >= CLASS_COUNT) continue;

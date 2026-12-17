@@ -566,7 +566,7 @@ uint8_t planks(int across, int along, int y) {
 enum BoxStyle : uint8_t { BS_PLAIN, BS_PLANKS_X, BS_PLANKS_Z, BS_CRATE, BS_HAY, BS_BANNER, BS_THATCH, BS_AWNING, BS_GRID, BS_DOOR, BS_WINDOW, BS_PAVED, BS_MASON, BS_PLANKS_Y,
                           BS_DUNGEON, BS_DFLOOR, BS_COFFIN, BS_RUIN,
                           BS_DWARF, BS_DWFLOOR, BS_DWTRIM, BS_ARCH, BS_LAVA, BS_MAGE, BS_SHELF, BS_ANVIL, BS_TIMBER,
-                          BS_FACHWERK, BS_LANCET, BS_CAGE };
+                          BS_FACHWERK, BS_LANCET, BS_CAGE, BS_SIGN };
 enum CylStyle : uint8_t { CS_PLAIN, CS_BARREL, CS_WELL, CS_HAYSTACK, CS_STUMP, CS_MASON, CS_DPILLAR,
                           CS_AIR, CS_PLANKS, CS_MAGE, CS_DCOL, CS_BOWL };
 
@@ -594,6 +594,29 @@ uint8_t mageWall(int y, int along) {
     if (yy == 0 || aa == 0) return Mat::MageStoneDark;
     if (imod(course, 24) == 23) return Mat::MageStoneDark;                 // a dark band every few meters
     return (noise::hash3i(idiv(a, 20), course, 0, 37) & 7) == 0 ? Mat::MageStoneDark : Mat::MageStone;
+}
+
+// The pictures on the placards that hang before the town's inn, temple, smithy, fighting school and market:
+// 16 x 16, two voxels to a point. The board's ground: red, blue, pale, black, green.
+const char* const kSignArt[5][16] = {
+    { "................", "....www.ww......", "...wwwwwwww.....", "..wwwwwwwwww....", "..kkkkkkkkkk....", "..kyyyyyyyykkk..", "..kyyyyyyyyk.kk.", "..kyyyyyyyyk..k.", "..kkkkkkkkkk..k.", "..kyyyyyyyyk..k.", "..kyyyyyyyyk.kk.", "..kyyyyyyyykkk..", "..kyyyyyyyyk....", "..kkkkkkkkkk....", "................", "................" },
+    { "................", ".......yy.......", "..y....yy....y..", "...y...yy...y...", ".......yy.......", ".....yyyyyy.....", "....yy.yy.yy....", ".yyyyyyyyyyyyyy.", ".yyyyyyyyyyyyyy.", "....yy.yy.yy....", ".....yyyyyy.....", ".......yy.......", "...y...yy...y...", "..y....yy....y..", ".......yy.......", "................" },
+    { "................", "..........dd....", ".........dddd...", "........dddddd..", ".......bb.dd....", "......bb........", ".....bb.........", "................", ".kkkkkkkkkkkk...", "..kkkkkkkkkkkkk.", "...kkkkkkkkk....", ".....kkkkkk.....", ".....kkkkkk.....", "....kkkkkkkk....", "...kkkkkkkkkk...", "................" },
+    { "................", ".s............s.", ".ss..........ss.", "..ss........ss..", "...ss......ss...", "....ss....ss....", ".....ss..ss.....", "......ssss......", ".......ss.......", "......ssss......", "..y..ss..ss..y..", "...yss....ssy...", "...syy....yys...", "..bb..y..y..bb..", ".bb..........bb.", "................" },
+    { "................", ".......yy.......", "..yyyyyyyyyyyy..", "..y....yy....y..", "..y....yy....y..", ".y.y...yy...y.y.", ".y.y...yy...y.y.", "y...y..yy..y...y", "yyyyy..yy..yyyyy", ".yyy...yy...yyy.", ".......yy.......", ".......yy.......", ".......yy.......", ".....yyyyyy.....", "....yyyyyyyy....", "................" }
+};
+uint8_t signPoint(int icon, int px, int py) {
+    static const uint8_t ground[5] = { Mat::ClothRedDark, Mat::ClothBlueDark, Mat::Linen, Mat::Black, Mat::ClothGreenDark };
+    icon = clamp(icon, 0, 4);
+    switch (kSignArt[icon][clamp(py, 0, 15)][clamp(px, 0, 15)]) {
+    case 'w': return Mat::White;
+    case 'k': return icon == 0 ? Mat::LeatherDark : Mat::Black;
+    case 'y': return icon == 0 ? Mat::Brass : Mat::Gold;
+    case 'd': return Mat::Iron;
+    case 'b': return Mat::Plank;
+    case 's': return Mat::SteelLight;
+    default:  return ground[icon];
+    }
 }
 
 // What a plaster looks like where the damp has got into it.
@@ -868,6 +891,14 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
             if (pr.mat) return Mat::GlassDark;
             uint32_t h = noise::hash3i(idiv(u + v, 6), idiv(u - v, 6), 0, pr.seed) & 7;
             return h < 4 ? Mat::GlassAmber : (h < 6 ? Mat::GlassRed : Mat::GlassBlue);
+        }
+        case BS_SIGN: {                                           // a painted placard (mat = which picture), the same on both faces
+            int u = longX ? ix - a.x : iz - a.z, w = longX ? b.x - a.x : b.z - a.z, v = iy - a.y, hgt = b.y - a.y;
+            int dp = longX ? iz - a.z : ix - a.x, th = longX ? b.z - a.z : b.x - a.x;
+            if (u < 2 || u >= w - 2 || v < 2 || v >= hgt - 2) return Mat::PlankDark;                  // the frame
+            if (dp > 0 && dp < th - 1) return Mat::PlankDark;
+            if (dp == 0) u = w - 1 - u;                                                              // so that neither face is a mirror image
+            return signPoint(pr.mat, (u - 2) * 16 / std::max(w - 4, 1), 15 - (v - 2) * 16 / std::max(hgt - 4, 1));
         }
         case BS_CAGE: {                                           // an iron gibbet cage with what is left of its tenant
             int ux = ix - a.x, uz = iz - a.z, v = iy - a.y, wx = b.x - a.x, wz = b.z - a.z, hgt = b.y - a.y;

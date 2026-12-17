@@ -2,6 +2,7 @@
 #include "game/Stats.h"
 #include "game/Bestiary.h"
 #include "game/Travel.h"
+#include "game/TownRules.h"
 #include "world/SitePlan.h"
 #include <cmath>
 #include <cstdio>
@@ -371,6 +372,50 @@ int main() {
         CHECK(std::abs(broken[DG_UNSAFE] / (double)N - (1 - 25.0 / 36)) < 0.02);
         CHECK(std::abs(broken[DG_RISKY] / (double)N - (1 - 125.0 / 216)) < 0.02);
         CHECK(std::abs(broken[DG_DEADLY] / (double)N - 0.7209) < 0.02);
+    }
+    {   // the town: carousing, lessons, armor
+        Rng d; d.s = 777;
+        for (int ev = 0; ev < kCarouseEvents; ++ev) {
+            const CarouseEvent& e = carouseEvent(ev);
+            CHECK(e.bonus == ev && e.costGp >= 30 && e.days >= 1);
+            int seen[15] = {};
+            for (int i = 0; i < 4000; ++i) {
+                CarouseOutcome o = carouse(ev, d);
+                CHECK(o.d8 >= 1 && o.d8 <= 8 && o.total == o.d8 + e.bonus);
+                CHECK(o.xp >= 2 && o.xp <= 6 && o.lossPct >= 0 && o.lossPct <= 20);
+                CHECK((o.stocksDays > 0) == (o.total == 2) && o.stocksDays <= 4);
+                CHECK((o.luck > 0) == (o.total == 8 || o.total == 10));
+                CHECK(o.treasureFrom == (o.total == 13 ? 80 : (o.total >= 14 ? 90 : 0)) && o.mustEscape == (o.total >= 14));
+                ++seen[o.total];
+            }
+            for (int k = 1 + ev; k <= 8 + ev; ++k) CHECK(seen[k] > 300);
+        }
+        CHECK(carouseEvent(0).costGp == 30 && carouseEvent(6).costGp == 1800);
+        CHECK(lessonDC(0) == 18 && lessonDC(1) == 15 && lessonDC(2) == 12 && lessonDC(3) == 9 && lessonDC(7) == 9);
+        for (int i = 0; i < 2000; ++i) { Treasure t = rollTreasure(5, d, 80); CHECK(t.gp > 0 && !t.name.empty()); }
+        // armor class comes from what is in the pack: the outfits give what the classes always had
+        for (int c = 0; c < CLASS_COUNT; ++c) {
+            Sheet s; s.create(c, d);
+            const int dex = s.mod(DEX);
+            const int want = c == FIGHTER ? 15 : c == PRIEST ? 15 + dex : c == THIEF ? 11 + dex : 10 + dex;
+            CHECK(s.armorClass() == want + s.armorBonus);
+        }
+        Sheet f; f.create(FIGHTER, d); const int ac = f.armorClass();
+        f.pack.add(IT_SHIELD, 1); CHECK(f.armorClass() == ac + 2);
+        Sheet th; th.create(THIEF, d); const int tac = th.armorClass();
+        th.pack.add(IT_PLATE, 1); CHECK(th.armorClass() == tac);                 // a thief cannot wear plate
+        th.pack.add(IT_MITHRAL_MAIL, 1); CHECK(th.armorClass() == tac + 2);
+        th.pack.add(IT_SHIELD, 1); CHECK(th.armorClass() == tac + 2);            // nor carry a shield
+        Sheet w; w.create(WIZARD, d); const int wac = w.armorClass();
+        w.pack.add(IT_PLATE, 1); CHECK(w.armorClass() == wac);
+        CHECK(bodyArmor(f.pack, FIGHTER) == IT_PLATE && bodyArmor(w.pack, WIZARD) == -1);
+        // lessons are kept with the hero
+        Party p; p.create(d); p.sheet[THIEF].lessons = 5; p.sheet[THIEF].lessonFails[1] = 2; p.sheet[FIGHTER].pack.add(IT_MITHRAL_PLATE, 1);
+        CHECK(p.save("town_test_heroes.txt"));
+        Party q; CHECK(q.load("town_test_heroes.txt"));
+        CHECK(q.sheet[THIEF].learned(LS_WOODCRAFT) && !q.sheet[THIEF].learned(LS_SURGERY) && q.sheet[THIEF].learned(LS_CAMPCRAFT) && q.sheet[THIEF].lessonFails[1] == 2);
+        CHECK(q.sheet[FIGHTER].pack.count(IT_MITHRAL_PLATE) == 1);
+        remove("town_test_heroes.txt");
     }
     printf(fails ? "%d checks FAILED\n" : "all stats checks passed\n", fails);
     // sites: the dice of the site rules (world/SitePlan.h)

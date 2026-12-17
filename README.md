@@ -44,7 +44,8 @@ Six things are in every land, placed by the generator where they fit:
 * **The town:** a walled town in the manner of old German towns: timber-framed houses with their gables to the
   street and upper storeys that jut out, steep slate roofs, an inn, a church with lancet windows and a spire, a
   smithy, a market square with a pillory, slate hats on the wall towers and a gibbet outside the gate. The hero
-  starts here, and nothing hostile comes inside the walls. The whole world is drawn in a gothic mood (muted
+  starts here, and nothing hostile comes inside the walls. An innkeeper, a priest, a smith, a master-at-arms and
+  a merchant serve the hero there, each under a painted placard: click on one to talk (docs/TOWN.md). The whole world is drawn in a gothic mood (muted
   colours, cold light, mist); `--look classic` gives the bright colours of the earlier versions. See
   docs/GOTHIC.md.
 

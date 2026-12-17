@@ -1,6 +1,7 @@
 // Included in WorldGen.cpp. The walled town where the hero starts: a square of curtain wall with a gatehouse,
-// a market square with a well and stalls, an inn, a church, a smithy and houses along two streets that
-// cross at the square. It is built in the manner of an old German town: black timber frames filled with
+// a market square with a well and stalls, an inn, a church, a smithy, a fighting school and houses along two
+// streets that cross at the square. A painted placard hangs before each place that serves the hero, and its
+// keeper stands inside (ES_TOWN spots of tier 3 and up, see Services.cpp). It is built in the manner of an old German town: black timber frames filled with
 // grimy plaster, upper storeys that jut out over the street, steep slate roofs with their gables to the
 // street, a church with lancet windows under a needle spire, witch's hat roofs on the wall towers. Nothing hostile lives here (see Game::updateTravel). The frame has its origin at the
 // centre of the square, u toward the gate and y = 0 at street level.
@@ -36,6 +37,29 @@ void buildTown(WorldInfo& info, uint32_t seed) {
         addPrim(P_LAMP, k.W(u, 0, v), vec3(0), 0, 88, 0, 0, (rng.next() & ~3u) | (uint32_t)dir);
         vec3 m = k.M(u, 1.95f, v);
         info.lights.push_back({ m + vec3(wd.x, 0, wd.y) * 0.28f, kLampLight });
+    };
+
+    // A placard: a painted board 90 cm square that hangs by two chains, its lower edge at y. c: its middle, face: the
+    // way its front looks (both in the frame's u and v), icon: 0 inn, 1 temple, 2 smithy, 3 fighting school, 4 market.
+    auto placard = [&](vec2 c, float y, vec2 face, int icon) {
+        const vec2 al(-face.y, face.x);
+        const vec2 p0 = c - al * 0.45f - face * 0.04f, p1 = c + al * 0.45f + face * 0.04f;
+        k.box(BS_SIGN, (uint8_t)icon, std::min(p0.x, p1.x), y, std::min(p0.y, p1.y), std::max(p0.x, p1.x), y + 0.9f, std::max(p0.y, p1.y));
+        for (int sg = -1; sg <= 1; sg += 2) { vec2 q = c + al * (0.33f * sg); addPrim(P_BEAM, k.W(q.x, y + 0.88f, q.y), k.W(q.x, y + 1.1f, q.y), 0.7f, 0.7f, Mat::Chain, 0, rng.next()); }
+    };
+    // hung from two iron arms that stand out from a wall at w
+    auto wallSign = [&](vec2 w, vec2 face, int icon) {
+        const vec2 al(-face.y, face.x), c = w + face * 0.75f;
+        for (int sg = -1; sg <= 1; sg += 2) { vec2 q = w + al * (0.33f * sg), e = q + face * 0.9f; addPrim(P_BEAM, k.W(q.x, 3.36f, q.y), k.W(e.x, 3.36f, e.y), 1.1f, 1.1f, Mat::Iron, 0, rng.next()); }
+        placard(c, 2.28f, face, icon);
+    };
+    // hung from the arm of a post that stands at w; the board hangs beside it, toward al
+    auto postSign = [&](vec2 w, vec2 al, vec2 face, int icon) {
+        const vec2 e = w + al * 1.4f, b = w + al * 0.55f;
+        addPrim(P_BEAM, k.W(w.x, -0.4f, w.y), k.W(w.x, 3.55f, w.y), 2.4f, 2.4f, Mat::Timber, 0, rng.next());
+        addPrim(P_BEAM, k.W(w.x, 3.38f, w.y), k.W(e.x, 3.38f, e.y), 1.7f, 1.7f, Mat::Timber, 0, rng.next());
+        addPrim(P_BEAM, k.W(w.x, 2.85f, w.y), k.W(b.x, 3.38f, b.y), 1.3f, 1.3f, Mat::Timber, 0, rng.next());
+        placard(w + al * 0.82f, 2.28f, face, icon);
     };
 
     // ---- the curtain wall and its corner towers, each under a witch's hat of slate ----
@@ -81,6 +105,7 @@ void buildTown(WorldInfo& info, uint32_t seed) {
     // ---- houses: a black timber frame filled with plaster on a stone foot, the gable to the street ----
     // door: the side the door is on (0 +u, 1 -u, 2 +v, 3 -v). look: bits 0-2 the plaster (1 white, 2 ochre, 3 red,
     // 4 grey), 8 a second storey that juts out, 16 a ground floor of stone, 32 old tiles, 64 thatch instead of slate.
+    // inside: 1 a hearth, 2 blue bedding, 4 a barrel instead of a crate, 8 no furniture at all.
     auto house = [&](float u0, float v0, float u1, float v1, float wh, int door, int inside, int look) {
         const float t = 0.25f;
         static const uint8_t plasters[5] = { Mat::Plaster, Mat::Plaster, Mat::PlasterOchre, Mat::PlasterRed, Mat::PlasterGrey };
@@ -140,6 +165,7 @@ void buildTown(WorldInfo& info, uint32_t seed) {
             k.light(hu + fu * 2.f, 0.8f, hv + fv * 2.f, vec3(2.6f, 1.2f, 0.35f));
         } else k.light(cu, wh - 0.6f, cv, kLampLight * 0.7f);
         // what the house holds: a bed along a side wall at the far end, a table, a barrel or a crate
+        if (inside & 8) return;                                  // a hall: whoever builds it furnishes it
         const uint8_t cover2 = (inside & 2) ? Mat::ClothBlueDark : Mat::ClothRedDark;
         if (door < 2) {
             float bu = door == 0 ? u0 + t : u1 - t - 1.9f, bv = v1 - t - 0.9f;
@@ -159,7 +185,23 @@ void buildTown(WorldInfo& info, uint32_t seed) {
     };
     // Two streets cross at the square (|u| < 7, |v| < 7); a lane runs inside the wall.
     // quarter toward the gate, +v: tall merchants' houses on the square and the gate street, poorer ones behind
-    house(8.6f, 3.4f, 13.8f, 8.6f, 2.8f, 3, 1 | 4, 1 | 8 | 16);
+    house(8.6f, 3.4f, 13.8f, 8.6f, 2.8f, 3, 1 | 8, 1 | 8 | 16);
+    {   // ... the first of them is the fighting school: a bare hall with pells to strike at, racks of arms and a bench
+        auto pell = [&](float u, float v) {                       // a post wound with straw, a crossbar for arms and a helmet's worth of sacking
+            addPrim(P_BEAM, k.W(u, -0.3f, v), k.W(u, 1.75f, v), 2.2f, 2.2f, Mat::Timber, 0, rng.next());
+            k.cyl(CS_HAYSTACK, 0, u, 0.75f, v, 0.2f, 0.7f);
+            addPrim(P_BEAM, k.W(u - 0.42f, 1.32f, v), k.W(u + 0.42f, 1.32f, v), 1.4f, 1.4f, Mat::PlankDark, 0, rng.next());
+            k.box(BS_PLAIN, Mat::LinenDark, u - 0.12f, 1.5f, v - 0.12f, u + 0.12f, 1.78f, v + 0.12f);
+        };
+        pell(9.7f, 7.3f); pell(12.7f, 7.3f);
+        pell(9.5f, 2.6f);                                          // and one out in the street
+        k.box(BS_PLANKS_Z, Mat::Plank, 8.95f, 0, 4.2f, 9.1f, 0.1f, 6.2f);                       // a rack of blades along the wall
+        for (int i = 0; i < 5; ++i) addPrim(P_BEAM, k.W(9.08f, 0.1f, 4.4f + i * 0.4f), k.W(8.93f, 1.55f, 4.4f + i * 0.4f), 1.0f, 1.0f, (i & 1) ? Mat::Steel : Mat::SteelLight, 0, rng.next());
+        for (int i = 0; i < 3; ++i) addPrim(P_BEAM, k.W(13.42f, 0, 4.4f + i * 0.45f), k.W(13.5f, 2.1f, 4.4f + i * 0.45f), 0.9f, 0.9f, Mat::BowWood, 0, rng.next());   // quarterstaves
+        k.box(BS_PLANKS_Z, Mat::PlankDark, 13.0f, 0, 5.9f, 13.4f, 0.45f, 7.6f);                 // a bench
+        k.light(11.2f, 2.2f, 5.6f, kLampLight * 0.8f);
+        wallSign(vec2(12.75f, 3.2f), vec2(0, -1), 3);
+    }
     house(15.0f, 3.4f, 20.0f, 8.0f, 2.7f, 3, 2, 2 | 8);
     house(9.4f, 10.4f, 14.2f, 15.6f, 2.6f, 1, 1 | 2, 4);
     house(15.6f, 10.0f, 20.2f, 14.4f, 2.6f, 3, 4, 1 | 32);
@@ -204,10 +246,7 @@ void buildTown(WorldInfo& info, uint32_t seed) {
         k.barrel(5.2f, 0, 13.6f); k.barrel(4.3f, 0, 13.7f); k.barrel(3.4f, 0, 13.6f);
         k.box(BS_PLAIN, Mat::Brass, 2.0f, 1.05f, 12.7f, 2.15f, 1.2f, 12.85f); k.box(BS_PLAIN, Mat::Brass, 3.4f, 1.05f, 12.7f, 3.55f, 1.2f, 12.85f);
         k.sconce(4.0f, 2.2f, v0 + 0.4f, 0.8f); k.light(-2.0f, 2.8f, 11.4f, kLampLight * 0.8f);
-        // the sign over the door, on an iron arm
-        addPrim(P_BEAM, k.W(1.1f, 3.05f, v0 - e), k.W(1.1f, 3.05f, v0 - 1.1f), 1.2f, 1.2f, Mat::Iron, 0, rng.next());
-        k.box(BS_PLAIN, Mat::Timber, 0.75f, 2.3f, v0 - 0.96f, 1.45f, 2.9f, v0 - 0.88f);
-        k.box(BS_PLAIN, Mat::BoneDark, 0.95f, 2.48f, v0 - 0.98f, 1.25f, 2.72f, v0 - 0.86f);
+        wallSign(vec2(1.75f, v0 - e), vec2(0, -1), 0);            // the placard beside the door: a tankard
     }
     // ---- the church: a tower over the door on the square, a needle spire, a nave with buttresses and lancet windows ----
     {
@@ -264,6 +303,7 @@ void buildTown(WorldInfo& info, uint32_t seed) {
         k.box(BS_PLAIN, Mat::Iron, (t0 + t1) * 0.5f - 0.04f, th + 9.4f, cv - 0.04f, (t0 + t1) * 0.5f + 0.04f, th + 10.4f, cv + 0.04f);     // the cross on the spire
         k.box(BS_PLAIN, Mat::Iron, (t0 + t1) * 0.5f - 0.04f, th + 10.0f, cv - 0.3f, (t0 + t1) * 0.5f + 0.04f, th + 10.08f, cv + 0.3f);
     }
+    wallSign(vec2(-8.0f, 7.72f), vec2(1, 0), 1);                   // the temple's placard on the tower, beside the door: a sun cross
     // houses beyond the church
     house(-14.2f, 16.6f, -8.8f, 21.2f, 2.6f, 3, 2, 2);
     house(-20.6f, 11.0f, -15.6f, 15.6f, 2.6f, 0, 1, 1 | 8);
@@ -288,6 +328,7 @@ void buildTown(WorldInfo& info, uint32_t seed) {
         for (int i = 0; i < 5; ++i) addPrim(P_BEAM, k.W(u0 + 0.6f + i * 0.4f, 0.1f, v1 - 0.6f), k.W(u0 + 0.6f + i * 0.4f, 1.6f, v1 - 0.35f), 1.0f, 1.0f, (i & 1) ? Mat::Steel : Mat::SteelLight, 0, rng.next());
         k.crate(u1 - 0.6f, 0, v1 - 0.7f, 0.35f); k.barrel(u1 - 0.6f, 0, v1 - 1.7f);
     }
+    postSign(vec2(2.2f, -8.8f), vec2(1, 0), vec2(0, 1), 2);       // the smith's placard on a post in the lane: hammer and anvil
     // a stable beside it
     {
         const float u0 = -7.2f, u1 = 1.2f, v0 = -14.8f, v1 = -10.4f;
@@ -325,6 +366,7 @@ void buildTown(WorldInfo& info, uint32_t seed) {
     stall(-3.6f, -4.9f, 0); stall(0.4f, -5.2f, 1); stall(4.4f, -4.9f, 2);
     k.crate(-5.9f, 0, -5.6f, 0.35f); k.crate(-5.8f, 0, -4.7f, 0.28f); k.barrel(6.2f, 0, -5.6f); k.barrel(2.4f, 0, -5.9f);
     k.box(BS_HAY, 0, 5.2f, 0, 5.4f, 6.4f, 0.5f, 6.2f);
+    postSign(vec2(-6.5f, -3.5f), vec2(1, 0), vec2(0, 1), 4);      // the market's placard: a pair of scales
     {   // the pillory, on its stone step in the middle of the square
         const float pu = -2.2f, pv = 1.8f;
         k.box(BS_MASON, 0, pu - 0.9f, 0, pv - 0.7f, pu + 0.9f, 0.3f, pv + 0.7f);
@@ -343,4 +385,10 @@ void buildTown(WorldInfo& info, uint32_t seed) {
     k.spot(0.4f, 0, -17.0f, 1, ES_TOWN, 0); k.spot(11.6f, 0, -0.8f, 1, ES_TOWN, 0); k.spot(-0.6f, 0, 17.4f, 1, ES_TOWN, 0);
     k.spot(H - 6.4f, 0, 1.9f, 2, ES_TOWN, 0); k.spot(H - 6.4f, 0, -1.9f, 2, ES_TOWN, 0);
     k.spot(H + 3.6f, 0, 2.4f, 2, ES_TOWN, 0);
+    // the keepers, each at their work (tier: 3 the innkeeper, 4 the priest, 5 the smith, 6 the master-at-arms, 7 the merchant)
+    k.spot(2.0f, 0, 13.55f, 3, ES_TOWN, 0);                       // behind the counter
+    k.spot(-17.3f, 0, 6.4f, 4, ES_TOWN, 0);                       // before the altar
+    k.spot(5.6f, 0, -11.2f, 5, ES_TOWN, 0);                       // at the anvil
+    k.spot(11.2f, 0, 6.3f, 6, ES_TOWN, 0);                        // in the hall
+    k.spot(0.4f, 0, -5.95f, 7, ES_TOWN, 0);                       // behind the middle stall
 }

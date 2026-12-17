@@ -16,6 +16,7 @@ enum Item {
     IT_LONGSWORD, IT_LONGBOW, IT_STAFF, IT_DAGGER, IT_SHORTBOW, IT_MACE,
     IT_LEATHER, IT_MAIL, IT_PLATE, IT_SHIELD,
     IT_VALUABLE,          // a treasure found: one slot each, worth its price to a merchant
+    IT_MITHRAL_MAIL, IT_MITHRAL_PLATE,     // the smith's best work (added after the treasure so that saved games keep their numbers)
     ITEM_COUNT
 };
 enum ItemUse { USE_NONE = 0, USE_LIGHT, USE_FUEL, USE_FOOD, USE_AMMO, USE_WEAPON, USE_ARMOR, USE_TREASURE };

@@ -7,6 +7,7 @@
 // in (sitIn): its seat is swapped into `player`. So the blows, spells, dice and creature tricks written for one
 // hero serve all four unchanged.
 #include "game/Game.h"
+#include "game/TownRules.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
 #include <GLFW/glfw3.h>
@@ -417,7 +418,8 @@ void Game::firstAid() {
         if (d < bd) { bd = d; pick = h; }
     }
     if (pick < 0) { message = "NO DYING COMRADE WITHIN REACH"; messageT = 1.2f; return; }
-    const int d = dice.die(20), mod = sheet().mod(rpg::INT);
+    int d = dice.die(20); const int mod = sheet().mod(rpg::INT);
+    if (sheet().learned(rpg::LS_SURGERY)) d = std::max(d, dice.die(20));          // field surgery, learned in town
     const bool ok = d + mod >= 15;
     char b[160]; snprintf(b, sizeof(b), "FIRST AID FOR %s  D20 %d%+d = %d VS 15  %s", heroDefs[pick].name, d, mod, d + mod, ok ? "STABLE" : "NO USE");
     rollNote(b, ok ? kBlue : kGrey);
