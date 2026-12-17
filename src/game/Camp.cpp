@@ -5,6 +5,7 @@
 // The rules are in Travel.h (Rest) and Stats.h (hunger); docs/CAMPING.md tells them to the player.
 #include "audio/Audio.h"
 #include "game/Game.h"
+#include "game/Input.h"
 #include "game/GameUtil.h"
 #include "game/TownRules.h"
 #include "render/VoxelModel.h"
@@ -176,7 +177,7 @@ void Game::updateCamp(float dt) {
     const bool own = !flyMode && !overrideCam;
 
     if (!paused && (own || getenv("VX_CAMP"))) {
-        bool key = keyPressed(GLFW_KEY_Z);
+        bool key = actPressed(input::CAMP);
         static float autoT = 1.5f;         // VX_CAMP: the hero lies down by itself, and again after whatever woke it
         if (getenv("VX_CAMP") && !camp.asleep && (camp.rest.under() || autoT > 0)) {
             bool fight = false;
@@ -185,10 +186,10 @@ void Game::updateCamp(float dt) {
             else if (!fight && player.onGround && camp.lie <= 0) key = true;
         }
         if (key) { if (camp.asleep) wake(false); else rest(); }
-        if (keyPressed(GLFW_KEY_G)) forage();
+        if (actPressed(input::FORAGE)) forage();
         if (camp.asleep && camp.lie > 0.95f && own)
-            for (int k : { GLFW_KEY_W, GLFW_KEY_A, GLFW_KEY_S, GLFW_KEY_D, GLFW_KEY_SPACE })
-                if (glfwGetKey(window, k) == GLFW_PRESS) { wake(false); break; }
+            for (int k : { input::MOVE_FWD, input::MOVE_LEFT, input::MOVE_BACK, input::MOVE_RIGHT, input::JUMP })
+                if (actDown(k)) { wake(false); break; }
     }
 
     // A campfire burns only while someone stays near it.

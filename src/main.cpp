@@ -377,6 +377,7 @@ int main(int argc, char** argv) {
             worstFrame = 0;
         }
     }
+    game.leaving();            // the game in play is kept as the autosave
     audio::shutdown();
     glfwDestroyWindow(window);
     glfwTerminate();

@@ -33,6 +33,7 @@ struct Options {
     bool hasIgnite = false, hasSmash = false; glm::vec3 ignite{0}, smash{0};   // test hooks: start a fire / hammer a spot
     bool party = false, cutaway = true;    // --party: all four heroes, fights in turns; --no-cutaway: the fight camera stays under roofs
     int hero = -1; bool choose = false;    // --hero picks one and skips the selection screen
+    int title = -1;                        // --title, --no-title: the title screen at launch (by default whenever a person plays)
     bool newHeroes = false, sheet = false; int level = 0;    // character statistics: see the help text
     int poolBricks = 3400, poolFine = 520;     // thousands of bricks held in memory (and on the GPU); poolFine of them for 1.25 cm structures
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
@@ -82,6 +83,8 @@ struct Options {
             else if (a == "--chop") chop = true;
             else if (a == "--gallery") gallery = true;
             else if (a == "--choose") choose = true;
+            else if (a == "--title") title = 1;
+            else if (a == "--no-title") title = 0;
             else if (a == "--party") party = true;
             else if (a == "--no-cutaway") cutaway = false;
             else if (a == "--hero") { std::string h = next(); hero = h == "wizard" ? 1 : h == "thief" ? 2 : h == "priest" ? 3 : 0; }
@@ -195,6 +198,8 @@ struct Options {
                        "  --variant N        cost experiments, bit flags: 1 = unused, 2 = traced shadows within 30 m only,\n"
                        "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
                        "  --no-enemies, --no-hud\n"
+                       "  --no-title         skip the title screen (it is skipped anyway when --hero, --bot and the like are given);\n"
+                       "                     --title shows it even then\n"
                        "  --hero NAME        knight, wizard, thief or priest: start as that hero without the selection screen\n"
                        "  --party            full party: all four heroes set out, the others follow the one you lead, and a fight is\n"
                        "                     fought in turns in the order of an initiative roll, seen from above (T on the selection screen)\n"

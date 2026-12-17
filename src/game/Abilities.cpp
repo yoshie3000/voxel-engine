@@ -4,6 +4,7 @@
 // the dice then say whether it takes effect and how hard.
 #include "audio/Audio.h"
 #include "game/Game.h"
+#include "game/Input.h"
 #include "game/Bestiary.h"
 #include "game/GameUtil.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -134,7 +135,7 @@ void Game::updateAbilities(float dt, bool canAct, bool quickKey) {
 
     int want = -1;
     if (!opt.bot) {
-        for (int k = 0; k < (int)bar.size(); ++k) if (keyPressed(k == 9 ? GLFW_KEY_0 : GLFW_KEY_1 + k)) want = k;
+        for (int k = 0; k < (int)bar.size(); ++k) if (k < 10 && actPressed(input::SLOT1 + k)) want = k;
         if (quickKey && want < 0) {        // Q: the fighter's flask, the thief's volley, the wizard's second spell, the priest's healing
             want = 0;
             if (hero == HERO_WIZARD && bar.size() > 1) want = 1;

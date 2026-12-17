@@ -168,32 +168,40 @@ and `F4` cycles to a traversal-cost heat map.
 
 ## Controls
 
+The game opens on a title screen: continue the newest saved game, start a new one, load one, or go to the
+settings pages. In play, **Tab** (or Esc) brings up the menu with four pages: the game (save, load, restart,
+new game, quit), the controls, graphics, and music and sound. See `docs/MENU.md`.
+
+Every key and button of play in the table below can be changed on the menu's CONTROLS page, for the keyboard,
+the mouse and a gamepad (kept in `controls.cfg`). The table shows what the game comes with.
+
 | Input | Action |
 | --- | --- |
+| Tab or Esc | The menu: save, load, restart, quit; controls; graphics; music and sound |
 | W A S D, mouse | Move, look (over-the-shoulder camera) |
-| Shift / Space / Ctrl or C | Sprint / jump / dodge roll (brief invulnerability) |
+| Shift / Space / Ctrl | Sprint / jump / dodge roll (brief invulnerability) |
 | Left click | Sword swing |
 | Hold right click, release | Draw the bow and shoot (longer draw = faster arrow) |
 | 1 to 9, 0, Q | The hot bar: class abilities and spells (the fireball spell blasts a crater out of the voxel world) |
 | Left mouse (on the world) | The sword cuts grass, leaves, wood and soil. Stone only sparks. Notch a trunk and the tree falls toward the notch |
 | L | Light a torch or the lantern, or put it out |
-| B or I | Backpack: a grid of gear slots to drag things in and out of, the town's market, rest, campfire (see docs/GEAR.md) |
+| B | Backpack: a grid of gear slots to drag things in and out of, the town's market, rest, campfire (see docs/GEAR.md) |
 | Z | Make camp: eat a ration and sleep eight hours (see docs/CAMPING.md) |
 | G | Forage for a ration, once a day |
 | V | Switch between the over-the-shoulder view and the first person view (a party's fight is always seen from above; the chosen view returns when it ends) |
-| Tab | Free camera (W A S D, Q/E down/up, Shift fast) |
+| ` (left of 1) | Free camera (W A S D, Q/E down/up, Shift fast) |
 | [ and ] | Turn the clock back and forward |
 | K | Hold the next kind of weather: clear, fair, overcast, rain, storm, then as it comes again (see docs/WEATHER.md) |
 | F1 / F3 | Help / engine statistics |
 | F4 | Debug view: traversal steps, normals, light volume |
 | F5 / F6 | Sun shadow mode (map, map plus rays, rays, off) / ambient occlusion (fast, full, off) |
-| F2 | Graphics menu: screen resolution, fullscreen, and on/off for smooth edges, torch shadows, soft sun shadows, bounced sunlight, glow, figure shading, light shafts (kept in `graphics.cfg`) |
-| F10 | Music and sound editor: music for each biome and encounter area, a sound for each action (see `docs/AUDIO.md`; kept in `assets/audio/audio.cfg`) |
+| F2 | Straight to the menu's graphics page: screen resolution, fullscreen, and on/off for smooth edges, torch shadows, soft sun shadows, bounced sunlight, glow, figure shading, light shafts (kept in `graphics.cfg`) |
+| F10 | Straight to the menu's music and sound page, with the volumes and the editor: music for each biome and encounter area, a sound for each action (see `docs/AUDIO.md`; kept in `assets/audio/audio.cfg`) |
 | F7 / F8 | Lower / raise internal resolution |
 | F9 | Respawn enemies |
 | R | Respawn after death |
-| T (selection screen) | Set out alone or as the full party of four. In a party: H hands the lead to the next hero, fights are played in turns (E next foe, M first aid, Enter or F ends the turn, - and = zoom): see docs/PARTY.md |
-| Esc | Release the mouse, press again to quit |
+| T (selection screen) | Set out alone or as the full party of four. In a party: H hands the lead to the next hero, fights are played in turns (E next foe, M first aid, F ends the turn, - and = zoom): see docs/PARTY.md |
+| Gamepad | Left stick walks, right stick looks; A jump, B dodge, X talk, Y quick ability, right trigger strike, left trigger bow or shield, Start the menu, View the backpack, the cross: light, sheet, camp, change hero |
 
 Enemies: goblins (melee), skeleton archers (ranged, lead their shots and arc their arrows) and a cave troll
 (heavy melee) in the deepest hall.

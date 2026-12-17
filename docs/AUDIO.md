@@ -3,9 +3,9 @@
 The game plays background music by where the hero is, and a sound for what happens. Which files are heard is not in
 the code: it is a table edited inside the game and kept in `assets/audio/audio.cfg`.
 
-## The editor (F10)
+## The editor (the menu's MUSIC AND SOUND page, F10)
 
-F10 opens the editor; the game stands still while it is open. It has two tabs (TAB switches):
+Tab opens the menu, and Q or E leads to its MUSIC AND SOUND page; F10 goes straight there. The game stands still while it is open. The page has two tabs (T switches; the mouse can press tabs, rows, files and the volume bars, and a right click lets a row or a file be heard):
 
 * **Music by area**: one row per biome (plains, forest, mountains, swamp, rivers and lakes, town) and per kind of
   encounter area (dungeon, castle, tower, caves, mines), and one for combat. Combat music takes over from the area's
@@ -24,7 +24,7 @@ F10 opens the editor; the game stands still while it is open. It has two tabs (T
 | - / = | the row's volume, in steps of 5% (0 to 200%) |
 | Backspace | clear the row |
 | R | read the folders again (after copying files in while the game runs) |
-| Left or Esc | back; Esc or F10 on the left list closes the editor |
+| Left or Esc | back; Esc on the left list, Tab or F10 closes the menu |
 
 The first rows of each tab are the volumes of everything, of all music and of all sounds.
 
@@ -90,5 +90,5 @@ Test hooks:
 
 * `VX_AUDIO=1` prints every sound, loop and change of music as it is asked for (also what has nothing assigned).
 * `VX_AUDIO_DUMP=file.wav` opens no device and writes what would be heard to a file, at the game's own clock.
-* `VX_AUDIO_EDITOR="odds..."` presses the editor's keys, one every four frames: `o` F10, `t` Tab, `u` `d` `l` `r`
+* `VX_AUDIO_EDITOR="odds..."` presses the editor's keys, one every four frames: `o` opens or closes the page, `t` T, `u` `d` `l` `r`
   the arrows, `e` Enter, `s` Space, `+` `-` volume, `x` Backspace, `n` R, `q` Esc.

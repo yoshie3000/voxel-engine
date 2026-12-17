@@ -42,7 +42,7 @@ stand as statues take one turn first when they catch the party close by.
   one, nearest first.
 * `M` is first aid to a dying comrade within arm's reach, and uses the action.
 * The turn ends by itself about a second after the action if you stand still, or at once when the move is
-  used up too. `Enter` or `F` ends it early.
+  used up too. `F` ends it early.
 * `-` and `=` (or Page Down / Page Up) move the camera out and in, 6 to 20 m.
 
 **The foes' turn.** All of them move at once. Each goes for the nearest hero who is on their feet and not
