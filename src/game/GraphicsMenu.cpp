@@ -1,4 +1,4 @@
-// The graphics menu (F2): screen resolution, fullscreen, and an on/off switch for each of the picture's refinements.
+// The graphics page of the menu (Tab, or F2 straight to it): screen resolution, fullscreen, and an on/off switch for each of the picture's refinements.
 // The game stands still while it is open. main.cpp applies what was changed (Game::gfxDirty) and keeps it in graphics.cfg.
 #include "game/Game.h"
 #include "render/Renderer.h"
@@ -101,19 +101,8 @@ void Game::changeGraphics(int row, int dir) {
     gfxDirty = true;
 }
 
-// Returns true while the menu is open: the game does not move on then.
-bool Game::updateGraphicsMenu() {
-    if (const char* e = getenv("VX_GFX_MENU")) {      // test hook: 1 opens the menu after a few frames; 2 also changes the resolution and two switches through the menu's own code
-        static int n = 0;
-        if (++n == 12) { gfxOpen = true; if (atoi(e) == 2) { changeGraphics(ROW_RES, -1); changeGraphics(ROW_GLOW, 1); changeGraphics(ROW_SUN, 1); gfxRow = ROW_GLOW; } }
-    }
-    if (keyPressed(GLFW_KEY_F2)) {
-        gfxOpen = !gfxOpen;
-        if (gfxOpen && packOpen) setPack(false);
-        if (gfxOpen && audioOpen) audioEditorKey('o');
-    }
-    if (!gfxOpen) return false;
-    if (keyPressed(GLFW_KEY_ESCAPE)) { gfxOpen = false; return true; }
+// The keys of the graphics page of the menu (Menu.cpp opens and closes it).
+bool Game::graphicsKeys() {
     if (keyPressed(GLFW_KEY_UP) | keyPressed(GLFW_KEY_W)) gfxRow = (gfxRow + ROW_COUNT - 1) % ROW_COUNT;
     if (keyPressed(GLFW_KEY_DOWN) | keyPressed(GLFW_KEY_S)) gfxRow = (gfxRow + 1) % ROW_COUNT;
     const bool back = keyPressed(GLFW_KEY_LEFT) | keyPressed(GLFW_KEY_A);
@@ -123,21 +112,20 @@ bool Game::updateGraphicsMenu() {
     return true;
 }
 
-void Game::drawGraphicsMenu(int fbW, int fbH, float) {
-    if (!gfxOpen) return;
-    const float s = std::max(1.f, std::floor(fbH / 450.f));       // larger than the HUD's letters: this is read, not glanced at
+// Drawn as a page of the menu, which has set the scale and the place (Game::Menu).
+void Game::drawGraphicsMenu(int, int, float) {
+    const float s = menu.s;
     const float ts = s * 1.5f, lh = 18 * s;
     const float pw = 430 * s, ph = (ROW_COUNT * 18 + 78) * s;
-    const float x0 = (fbW - pw) * 0.5f, y0 = (fbH - ph) * 0.5f;
-    r->hudRect(0, 0, (float)fbW, (float)fbH, vec4(0, 0, 0, 0.45f));
-    r->hudRect(x0, y0, pw, ph, vec4(0.05f, 0.06f, 0.08f, 0.92f));
-    r->hudRect(x0, y0, pw, 2 * s, vec4(0.85f, 0.7f, 0.35f, 1));
+    const float x0 = menu.x0 + (700 * s - pw) * 0.5f, y0 = menu.top;
+    r->hudRect(x0, y0, pw, ph, vec4(0.05f, 0.06f, 0.08f, 0.94f));
     r->hudText(x0 + (pw - Renderer::textWidth("GRAPHICS", s * 2)) * 0.5f, y0 + 10 * s, s * 2, "GRAPHICS", vec4(1, 0.85f, 0.4f, 1));
     char buf[64];
     for (int i = 0; i < ROW_COUNT; ++i) {
         const float y = y0 + 36 * s + i * lh;
         const bool sel = i == gfxRow;
         if (sel) r->hudRect(x0 + 8 * s, y - 4 * s, pw - 16 * s, lh - 1 * s, vec4(0.85f, 0.7f, 0.35f, 0.22f));
+        hit(x0 + 8 * s, y - 4 * s, pw - 16 * s, lh - 1 * s, 5 /* HIT_GFX in Menu.cpp */, i);
         bool on = false;
         std::string value;
         switch (i) {
@@ -163,6 +151,6 @@ void Game::drawGraphicsMenu(int fbW, int fbH, float) {
     }
     const float yn = y0 + 36 * s + ROW_COUNT * lh + 8 * s;
     r->hudText(x0 + (pw - Renderer::textWidth(kNotes[gfxRow], s)) * 0.5f, yn, s, kNotes[gfxRow], vec4(0.8f, 0.82f, 0.85f, 1));
-    const char* keys = "UP / DOWN CHOOSE   LEFT / RIGHT OR ENTER CHANGE   ESC OR F2 CLOSE";
+    const char* keys = "UP / DOWN CHOOSE   LEFT / RIGHT, ENTER OR A CLICK CHANGE   ESC CLOSE";
     r->hudText(x0 + (pw - Renderer::textWidth(keys, s)) * 0.5f, yn + 14 * s, s, keys, vec4(1, 0.85f, 0.4f, 0.9f));
 }

@@ -151,4 +151,7 @@ const char* biomeName(int biome);      // "PLAINS", "FOREST", "MOUNTAINS", "SWAM
 const char* areaKindName(int kind);    // "DUNGEON", "CASTLE", "TOWER", "CAVES", "MINES"
 // Writes a top-down map of the land a seed gives (24-bit BMP, 5 pixels per meter) without generating voxels.
 bool writeMap(uint32_t seed, const std::string& path);
+// The map shown in play (game/MapScreen.cpp): the land between two corners (meters) as W x H pixels of RGBA, row 0 at
+// the low z. Reads the seed's plan only; may run on its own thread while the game goes on.
+void drawMap(uint32_t seed, glm::vec2 lo, glm::vec2 hi, int W, int H, std::vector<uint8_t>& rgba, int threads = 2);
 }

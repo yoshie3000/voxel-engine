@@ -3,6 +3,7 @@
 // The rules themselves are in Stats.cpp.
 #include "audio/Audio.h"
 #include "game/Game.h"
+#include "game/Input.h"
 #include "game/Bestiary.h"
 #include "render/VoxelModel.h"
 #include "world/Materials.h"
@@ -216,7 +217,7 @@ void Game::updateSheet() {
             particles.push_back({ l.pos + vec3(frand(-0.12f, 0.12f), 0.15f, frand(-0.12f, 0.12f)), vec3(0, frand(0.5f, 1.1f), 0), vec3(1.0f, 0.8f, 0.3f), 0.7f, 0.7f, 0.02f, 5.f, 0.f });
         ++i;
     }
-    if (!packOpen && keyPressed(GLFW_KEY_P)) { sheetOpen = !sheetOpen; prevLmb = true; }
+    if (!packOpen && actPressed(input::SHEET)) { sheetOpen = !sheetOpen; prevLmb = true; }
     if (!sheetOpen || sheet().pending.empty()) return;
     int n = (int)sheet().pending.front().options.size();
     for (int k = 0; k < n && k < 9; ++k)

@@ -132,6 +132,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     }
     progHud = compile("hud.vert", "hud.frag", false);
+    progHudTex = compile("hud_tex.vert", "hud_tex.frag", false);
     if (!progTrace || !progEntity || !progParticle || !progPost || !progHud) return false;
 
     glGenVertexArrays(1, &vaoEmpty);
@@ -1070,6 +1071,30 @@ void Renderer::hudRect(float x, float y, float w, float h, vec4 c) {
     hudVerts.insert(hudVerts.end(), v, v + 36);
 }
 
+void Renderer::hudTri(vec2 a, vec2 b, vec2 c, vec4 col) {
+    float v[] = { a.x, a.y, col.r, col.g, col.b, col.a,  b.x, b.y, col.r, col.g, col.b, col.a,  c.x, c.y, col.r, col.g, col.b, col.a };
+    hudVerts.insert(hudVerts.end(), v, v + 18);
+}
+
+int Renderer::hudTexture(int id, int w, int h, const uint8_t* rgba, bool smooth) {
+    if (id < 0 || id >= (int)hudTex.size()) { GLuint t = 0; glGenTextures(1, &t); hudTex.push_back(t); id = (int)hudTex.size() - 1; }
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, hudTex[(size_t)id]);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smooth ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return id;
+}
+
+void Renderer::hudImage(int tex, float x, float y, float w, float h, vec2 uv0, vec2 uv1, vec4 tint) {
+    if (tex < 0 || tex >= (int)hudTex.size()) return;
+    hudImgs.push_back({ hudVerts.size(), tex, vec4(x, y, w, h), vec4(uv0, uv1), tint });
+}
+
 static const uint8_t* glyph(char ch) {
     struct G { char c; uint8_t r[7]; };
     static const G table[] = {
@@ -1122,21 +1147,44 @@ void Renderer::hudText(float x, float y, float s, const std::string& str, vec4 c
 }
 
 void Renderer::flushHud(int fbW, int fbH) {
-    if (hudVerts.empty()) return;
+    if (hudVerts.empty() && hudImgs.empty()) return;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, fbW, fbH);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glUseProgram(progHud);
-    glUniform2f(U(progHud, "uScreen"), (float)fbW, (float)fbH);
+    const size_t have = hudVerts.size();
+    if (hudVerts.size() < 36) hudVerts.resize(36, 0.f);      // the buffer is never empty while its arrays are enabled
     glBindVertexArray(hudVao);
     glBindBuffer(GL_ARRAY_BUFFER, hudVbo);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(hudVerts.size() * 4), hudVerts.data(), GL_STREAM_DRAW);
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(hudVerts.size() / 6));
+    // rectangles and text up to each picture, the picture, and so on: everything lies over what was drawn before it
+    size_t from = 0;
+    auto flat = [&](size_t to) {
+        if (to <= from) return;
+        glUseProgram(progHud);
+        glUniform2f(U(progHud, "uScreen"), (float)fbW, (float)fbH);
+        glDrawArrays(GL_TRIANGLES, (GLint)(from / 6), (GLsizei)((to - from) / 6));
+        from = to;
+    };
+    for (const HudImg& im : hudImgs) {
+        flat(im.at);
+        glUseProgram(progHudTex);
+        glUniform2f(U(progHudTex, "uScreen"), (float)fbW, (float)fbH);
+        glUniform4fv(U(progHudTex, "uRect"), 1, &im.rect.x);
+        glUniform4fv(U(progHudTex, "uUv"), 1, &im.uv.x);
+        glUniform4fv(U(progHudTex, "uTint"), 1, &im.tint.x);
+        glUniform1i(U(progHudTex, "uTex"), 0);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, hudTex[(size_t)im.tex]);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    flat(have);
+    glBindVertexArray(0);
     glDisable(GL_BLEND);
-    hudVerts.clear();
+    hudVerts.clear(); hudImgs.clear();
 }
 
 // ---------------------------------------------------------------------------

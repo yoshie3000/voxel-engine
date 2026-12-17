@@ -4,6 +4,7 @@
 // Gear.cpp.
 #include "audio/Audio.h"
 #include "game/Game.h"
+#include "game/Input.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
 #include "game/Travel.h"
@@ -224,10 +225,10 @@ void Game::updateGear(float dt) {
         if (const char* e = getenv("VX_SERVICE")) serviceScript(e);
     }
     if (c.pack.cap != c.slotsMax()) c.pack.arrange(c.slotsMax());      // more Strength, more squares
-    if (!sheetOpen && (keyPressed(GLFW_KEY_B) || keyPressed(GLFW_KEY_I))) setPack(!packOpen);
+    if (!sheetOpen && actPressed(input::PACK)) setPack(!packOpen);
     if (packOpen) { if (svc.keeper) updateService(); else updatePack(); return; }
     if (sheetOpen) return;
-    if (keyPressed(GLFW_KEY_L) && player.alive) pressLight(false);
+    if (actPressed(input::LIGHT) && player.alive) pressLight(false);
 
     // what burns, burns down
     const bool was = lights.any();

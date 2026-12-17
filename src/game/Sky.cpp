@@ -7,6 +7,7 @@
 // few seconds (a fixed dither pattern, so no pixel ever reads both maps), and the next one is begun.
 // With the clock standing still (benchmarks, screenshots) nothing of this runs.
 #include "game/Game.h"
+#include "game/Input.h"
 #include "game/GameUtil.h"
 #include <GLFW/glfw3.h>
 #include <atomic>
@@ -49,8 +50,8 @@ vec3 Game::lightDirection(float hours) const {
 }
 
 void Game::updateSky(float dt) {
-    if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS) dayHours -= dt * 2.f;
-    if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) dayHours += dt * 2.f;
+    if (actDown(input::CLOCK_BACK)) dayHours -= dt * 2.f;
+    if (actDown(input::CLOCK_FWD)) dayHours += dt * 2.f;
     if (!choosing && !sheetOpen && !packOpen && !opt.gallery) dayHours += dt * dayRate;
     updateWeather(choosing || sheetOpen || packOpen ? 0.f : dt);
     while (dayHours >= 24.f) { dayHours -= 24.f; ++dayNumber; }
@@ -95,7 +96,7 @@ void Game::updateSky(float dt) {
 // ---------------------------------------------------------------------------
 void Game::updateWeather(float dt) {
     static const bool log = getenv("VX_WEATHER") != nullptr;
-    if (keyPressed(GLFW_KEY_K)) {             // K: hold the next kind of weather; after the storm, let it run again
+    if (actPressed(input::WEATHER)) {             // K: hold the next kind of weather; after the storm, let it run again
         const int k = !wx.held ? weather::Clear : (wx.kind + 1 < weather::KindCount ? wx.kind + 1 : -1);
         wx.hold(k);
         static const char* nm[] = { "CLEAR", "FAIR", "OVERCAST", "RAIN", "STORM" };
@@ -190,7 +191,7 @@ void Game::updateSunMaps(float dt) {
         if (!flying) {
             // aim at where the light will stand when this map has been in use for a little while
             float lead = dayRate * (sunBakeSeconds + kFadeSeconds + 3.f);
-            if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) lead = 0;
+            if (actDown(input::CLOCK_BACK) || actDown(input::CLOCK_FWD)) lead = 0;
             B.init(*world, lightDirection(dayHours + lead));
             B.center = B.texelOf(camPos * VOXELS_PER_METER);
             r->setSunMap(back, B);

@@ -8,6 +8,7 @@
 // hero serve all four unchanged.
 #include "audio/Audio.h"
 #include "game/Game.h"
+#include "game/Input.h"
 #include "game/TownRules.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
@@ -290,10 +291,10 @@ void Game::updateFollowers(float dt) {
 void Game::updateParty(float dt) {
     combat.bannerT -= dt; combat.graceT -= dt;
     if (getenv("VX_SHOTS") && time >= 5.f && time - dt < 5.f) ++shotRequest;      // test hook: the party on the road
-    if (keyPressed(GLFW_KEY_MINUS) || keyPressed(GLFW_KEY_PAGE_DOWN)) combat.zoom = std::min(20.f, combat.zoom + 2.f);
-    if (keyPressed(GLFW_KEY_EQUAL) || keyPressed(GLFW_KEY_PAGE_UP)) combat.zoom = std::max(6.f, combat.zoom - 2.f);
-    const bool endKey = keyPressed(GLFW_KEY_ENTER) | keyPressed(GLFW_KEY_KP_ENTER) | keyPressed(GLFW_KEY_F);
-    const bool nextKey = keyPressed(GLFW_KEY_E), aidKey = keyPressed(GLFW_KEY_M);
+    if (actPressed(input::ZOOM_OUT)) combat.zoom = std::min(20.f, combat.zoom + 2.f);
+    if (actPressed(input::ZOOM_IN)) combat.zoom = std::max(6.f, combat.zoom - 2.f);
+    const bool endKey = actPressed(input::END_TURN);
+    const bool nextKey = actPressed(input::NEXT_TARGET), aidKey = actPressed(input::FIRST_AID);
     if (combat.on) {
         if (combat.phase == 1 && combat.order[(size_t)combat.turn] != TURN_FOES) {
             if (endKey) combat.wantEnd = true;
@@ -932,7 +933,7 @@ void Game::drawPartyHud(int fbW, int fbH, float s) {
         r->hudRect(cx - bw / 2, y + 7 * ts + 3 * s, bw, 3 * s, vec4(0.2f, 0.2f, 0.2f, 0.9f));
         r->hudRect(cx - bw / 2, y + 7 * ts + 3 * s, bw * f1, 3 * s, combat.moved <= rpg::kNear ? vec4(0.5f, 0.9f, 0.5f, 1) : vec4(1, 0.75f, 0.3f, 1));
         r->hudRect(cx - s * 0.5f, y + 7 * ts + 1 * s, s, 7 * s, vec4(1, 1, 1, 0.9f));
-        const char* keys = "WASD MOVE   LEFT / RIGHT CLICK AND THE NUMBER KEYS ACT ON THE MARKED FOE   E NEXT FOE   M FIRST AID   ENTER OR F ENDS THE TURN   - = ZOOM";
+        const char* keys = "WASD MOVE   LEFT / RIGHT CLICK AND THE NUMBER KEYS ACT ON THE MARKED FOE   E NEXT FOE   M FIRST AID   F ENDS THE TURN   - = ZOOM";
         r->hudText(cx - Renderer::textWidth(keys, s) / 2, y + 7 * ts + 9 * s, s, keys, vec4(1, 1, 1, 0.85f));
     }
 }

@@ -1,5 +1,5 @@
 // Music and sound in the game: where the hero is decides the music, what the hero's feet, the fires and the weather
-// do is heard (audioFrame), and the editor (F10) in which music is set biome by biome and encounter area by encounter
+// do is heard (audioFrame), and the editor (a page of the menu, Tab or F10) in which music is set biome by biome and encounter area by encounter
 // area, and a sound for every action. The tables and the playing are in audio/Audio.h; the editor keeps them in
 // assets/audio/audio.cfg. The game stands still while the editor is open.
 #include "audio/Audio.h"
@@ -205,24 +205,37 @@ void Game::audioEditorKey(char k) {
     }
 }
 
-// Returns true while the editor is open: the game does not move on then.
+// The bar of a volume row set by the mouse.
+void Game::audioRowVolume(float v) {
+    std::vector<EdRow> rows = rowsOf(aed.tab);
+    const int row = clamp(aed.row[aed.tab], 0, (int)rows.size() - 1);
+    if (rows[(size_t)row].kind != ROW_VOLUME) return;
+    volumeOf(rows[(size_t)row].index) = clamp(std::round(v * 20.f) / 20.f, 0.f, 2.f);
+    audio::changed(); audio::save();
+}
+
+// The keys of the music and sound page of the menu (Menu.cpp opens and closes it).
 bool Game::updateAudioEditor(float dt) {
     AudioEd& e = aed;
     e.noteT -= dt;
     if (const char* script = getenv("VX_AUDIO_EDITOR")) {      // test hook: the keys above, one every few frames
         static int frame = 0; static size_t at = 0;
-        if (++frame >= 12 && frame % 4 == 0 && script[at]) audioEditorKey(script[at++]);
+        if (++frame >= 12 && frame % 4 == 0 && script[at]) {
+            const char c = script[at++];
+            if (c != 'o') audioEditorKey(c);
+            else if (menu.open) { menu.title = false; closeMenu(); }
+            else openMenu(PG_SOUND);
+        }
     }
-    if (keyPressed(GLFW_KEY_F10)) audioEditorKey('o');
     if (!audioOpen) return false;
     struct Key { int key; char cmd; };
     static const Key keys[] = {
-        { GLFW_KEY_ESCAPE, 'q' }, { GLFW_KEY_TAB, 't' }, { GLFW_KEY_UP, 'u' }, { GLFW_KEY_W, 'u' }, { GLFW_KEY_DOWN, 'd' }, { GLFW_KEY_S, 'd' },
+        { GLFW_KEY_ESCAPE, 'q' }, { GLFW_KEY_T, 't' }, { GLFW_KEY_UP, 'u' }, { GLFW_KEY_W, 'u' }, { GLFW_KEY_DOWN, 'd' }, { GLFW_KEY_S, 'd' },
         { GLFW_KEY_LEFT, 'l' }, { GLFW_KEY_A, 'l' }, { GLFW_KEY_RIGHT, 'r' }, { GLFW_KEY_D, 'r' }, { GLFW_KEY_ENTER, 'e' }, { GLFW_KEY_KP_ENTER, 'e' },
         { GLFW_KEY_SPACE, 's' }, { GLFW_KEY_EQUAL, '+' }, { GLFW_KEY_KP_ADD, '+' }, { GLFW_KEY_MINUS, '-' }, { GLFW_KEY_KP_SUBTRACT, '-' },
         { GLFW_KEY_BACKSPACE, 'x' }, { GLFW_KEY_DELETE, 'x' }, { GLFW_KEY_R, 'n' } };
     // held arrows walk the lists
-    const bool up = glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS, down = glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS;
+    const bool up = keyDown(GLFW_KEY_UP), down = keyDown(GLFW_KEY_DOWN);
     e.holdT = up != down ? e.holdT + dt : 0.f;
     for (const Key& k : keys) if (keyPressed(k.key)) audioEditorKey(k.cmd);
     if (e.holdT > 0.4f) { e.holdT -= 0.07f; audioEditorKey(up ? 'u' : 'd'); }
@@ -231,14 +244,13 @@ bool Game::updateAudioEditor(float dt) {
 
 void Game::drawAudioEditor(int fbW, int fbH) {
     if (!audioOpen) return;
+    (void)fbW; (void)fbH;
     AudioEd& e = aed;
-    const float s = std::max(1.f, std::floor(std::min(fbH / 350.f, fbW / 720.f)));
+    const float s = menu.s;                    // a page of the menu (Menu.cpp), which has set the scale and the place
     const float lh = 12 * s, pw = 700 * s, ph = 338 * s, leftW = 410 * s;
-    const float x0 = std::floor((fbW - pw) * 0.5f), y0 = std::floor((fbH - ph) * 0.5f);
+    const float x0 = menu.x0, y0 = menu.top;
     const vec4 gold(1, 0.85f, 0.4f, 1), plain(0.8f, 0.82f, 0.85f, 1), dim(0.55f, 0.57f, 0.6f, 1), white(1), green(0.55f, 0.9f, 0.55f, 1), red(0.9f, 0.5f, 0.45f, 1);
-    r->hudRect(0, 0, (float)fbW, (float)fbH, vec4(0, 0, 0, 0.45f));
     r->hudRect(x0, y0, pw, ph, vec4(0.05f, 0.06f, 0.08f, 0.94f));
-    r->hudRect(x0, y0, pw, 2 * s, vec4(0.85f, 0.7f, 0.35f, 1));
     r->hudText(x0 + 12 * s, y0 + 9 * s, s * 2, "MUSIC AND SOUND", gold);
     // the two tabs
     const char* tabs[2] = { "MUSIC BY AREA", "SOUNDS BY ACTION" };
@@ -247,9 +259,10 @@ void Game::drawAudioEditor(int fbW, int fbH) {
         const float w = Renderer::textWidth(tabs[t], s * 1.5f) + 16 * s;
         r->hudRect(tx, y0 + 8 * s, w, 16 * s, t == e.tab ? vec4(0.85f, 0.7f, 0.35f, 0.3f) : vec4(1, 1, 1, 0.05f));
         r->hudText(tx + 8 * s, y0 + 11 * s, s * 1.5f, tabs[t], t == e.tab ? white : dim);
+        hit(tx, y0 + 8 * s, w, 16 * s, 6 /* HIT_AUD_TAB in Menu.cpp */, t);
         tx += w + 6 * s;
     }
-    r->hudText(tx + 6 * s, y0 + 13 * s, s, "TAB SWITCHES", dim);
+    r->hudText(tx + 6 * s, y0 + 13 * s, s, "T SWITCHES", dim);
 
     const std::vector<EdRow> rows = rowsOf(e.tab);
     const int row = clamp(e.row[e.tab], 0, (int)rows.size() - 1);
@@ -268,6 +281,7 @@ void Game::drawAudioEditor(int fbW, int fbH) {
         const bool sel = i == row;
         if (rw.kind == ROW_HEAD) { r->hudText(x0 + 12 * s, y + 2 * s, s, rw.label, gold); r->hudRect(x0 + 12 * s + Renderer::textWidth(rw.label, s) + 6 * s, y + 5 * s, leftW - 30 * s - Renderer::textWidth(rw.label, s), s, vec4(0.85f, 0.7f, 0.35f, 0.35f)); continue; }
         if (sel) r->hudRect(x0 + 8 * s, y - 1 * s, leftW - 12 * s, lh - 1 * s, vec4(0.85f, 0.7f, 0.35f, e.right ? 0.12f : 0.25f));
+        hit(x0 + 8 * s, y - 1 * s, leftW - 12 * s, lh - 1 * s, 7 /* HIT_AUD_ROW */, i, rw.kind == ROW_VOLUME ? 1 : 0);
         r->hudText(x0 + 18 * s, y + 2 * s, s, rw.label, sel ? white : plain);
         const float vol = rw.kind == ROW_VOLUME ? volumeOf(rw.index) : slotOf(e.tab, rw).volume;
         snprintf(buf, sizeof(buf), "%3d%%", (int)std::lround(vol * 100));
@@ -321,6 +335,7 @@ void Game::drawAudioEditor(int fbW, int fbH) {
             const float y = top + (i - fs + 2) * lh;
             const bool on = std::find(slot->files.begin(), slot->files.end(), files[(size_t)i]) != slot->files.end(), gone = (size_t)i >= there;
             if (i == sel && e.right) r->hudRect(rx - 4 * s, y - 1 * s, rw2 + 4 * s, lh - 1 * s, vec4(0.85f, 0.7f, 0.35f, 0.25f));
+            hit(rx - 4 * s, y - 1 * s, rw2 + 4 * s, lh - 1 * s, 8 /* HIT_AUD_FILE */, i);
             r->hudText(rx, y + 2 * s, s, on ? "[X]" : "[ ]", on ? green : dim);
             r->hudText(rx + 24 * s, y + 2 * s, s, fit(files[(size_t)i], gone ? 30 : 39) + (gone ? " (MISSING)" : ""), gone ? red : (i == sel && e.right ? white : plain));
         }
@@ -349,5 +364,5 @@ void Game::drawAudioEditor(int fbW, int fbH) {
     r->hudText(x0 + 12 * s, y, s, e.right ? "UP / DOWN CHOOSE A FILE   ENTER GIVE OR TAKE IT   SPACE HEAR IT   LEFT OR ESC BACK   - / = VOLUME"
                                           : "UP / DOWN CHOOSE   RIGHT OR ENTER ITS FILES   SPACE HEAR IT   - / = VOLUME   BACKSPACE CLEAR   R READ FOLDERS", gold);
     y += lh;
-    r->hudText(x0 + 12 * s, y, s, "TAB MUSIC OR SOUNDS   ESC OR F10 CLOSE.   EVERY CHANGE IS SAVED TO ASSETS/AUDIO/AUDIO.CFG", vec4(1, 0.85f, 0.4f, 0.75f));
+    r->hudText(x0 + 12 * s, y, s, "T MUSIC OR SOUNDS   CLICK: CHOOSE, GIVE OR TAKE   RIGHT CLICK: HEAR   SAVED TO ASSETS/AUDIO/AUDIO.CFG", vec4(1, 0.85f, 0.4f, 0.75f));
 }

@@ -1,6 +1,7 @@
 #include "render/SkinnedModel.h"
 #include "audio/Audio.h"
 #include "game/Game.h"
+#include "game/Input.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
 #include "world/Materials.h"
@@ -33,6 +34,11 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     setHero(o.hero >= 0 ? o.hero : HERO_KNIGHT);
     initParty();
     choosing = o.choose || (o.hero < 0 && !o.benchmark && o.screenshot.empty() && !o.bot && !o.chop && !o.gallery && !o.fly && !o.hasCam);
+    input::init(window);
+    if (input::load("controls.cfg")) printf("controls read from controls.cfg\n");
+    // The title screen stands before the game whenever a person is to play; told to (--title), before anything.
+    const bool wantTitle = o.title >= 0 ? o.title == 1 : (choosing && !o.choose);
+    if (wantTitle) { choosing = true; menu.title = menu.open = true; menu.wasCaptured = true; readSlots(); menu.row = 1; for (auto& sl : menu.slots) if (sl.there && sl.fits) menu.row = 0; }
     {
         double t0 = glfwGetTime();
         vec3 start = o.hasCam ? o.cam.pos : info->spawn;
@@ -70,6 +76,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
         if (glfwRawMouseMotionSupported()) glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
         mouseCaptured = true;
     }
+    if (menu.open && mouseCaptured) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); mouseCaptured = false; }
     lightEditVersion = world->editVersion;
 }
 
@@ -216,7 +223,7 @@ void Game::jumpTo(vec3 pos) {
 }
 
 bool Game::keyPressed(int key) {
-    bool down = glfwGetKey(window, key) == GLFW_PRESS;
+    bool down = keyDown(key);
     bool pressed = down && !prevKeys[key];
     prevKeys[key] = down;
     return pressed;
@@ -457,8 +464,8 @@ void Game::updatePlayer(float dt) {
         }
         aimPos = eye - aimFwd * 1.5f;
     }
-    bool lmb = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-    bool rmb = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+    bool lmb = actDown(input::ATTACK);
+    bool rmb = actDown(input::AIM);
     if (!p.alive) {
         p.deathT += dt;
         p.vel.x *= 0.9f; p.vel.z *= 0.9f;
@@ -466,7 +473,7 @@ void Game::updatePlayer(float dt) {
         bool wiped = !combat.on;                 // in a party the others carry on; R is for when all four are down
         if (partyOn) for (int h = 0; h < HERO_COUNT; ++h) wiped = wiped && !heroUp(h);
         if (!wiped) { prevLmb = lmb; prevRmb = rmb; return; }
-        if (keyPressed(GLFW_KEY_R) || (opt.bot && p.deathT > 3.f)) { vec3 at = p.pos; respawnPlayer(); if (opt.bot) { player.pos = at; player.visualY = at.y; ++botDeaths; } message.clear(); messageT = 0; }
+        if (keyPressed(GLFW_KEY_R) || actPressed(input::INTERACT) || (opt.bot && p.deathT > 3.f)) { vec3 at = p.pos; respawnPlayer(); if (opt.bot) { player.pos = at; player.visualY = at.y; ++botDeaths; } message.clear(); messageT = 0; }
         prevLmb = lmb; prevRmb = rmb;
         return;
     }
@@ -479,18 +486,20 @@ void Game::updatePlayer(float dt) {
     // In town a click on one of the keepers talks to them: it opens their service, and no blow is struck.
     if (Actor* k = (mouseCaptured || opt.bot) && !flyMode && !overrideCam && !combat.on ? keeperAimed() : nullptr) {
         keeperHint = k->keeper; keeperHintT = time;
-        if ((lmb && !prevLmb) || (rmb && !prevRmb) || keyPressed(GLFW_KEY_E)) { p.draw = 0; p.vel.x = p.vel.z = 0; openService(k->keeper); prevLmb = prevRmb = true; return; }
+        if ((lmb && !prevLmb) || (rmb && !prevRmb) || actPressed(input::INTERACT)) { p.draw = 0; p.vel.x = p.vel.z = 0; openService(k->keeper); prevLmb = prevRmb = true; return; }
         lmb = rmb = false;
     }
     vec3 f = yawDir(camYaw), right = cross(f, UP);
     vec3 wish(0);
     if (!flyMode && !overrideCam) {
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) wish += f;
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) wish -= f;
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) wish += right;
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) wish -= right;
+        if (actDown(input::MOVE_FWD)) wish += f;
+        if (actDown(input::MOVE_BACK)) wish -= f;
+        if (actDown(input::MOVE_RIGHT)) wish += right;
+        if (actDown(input::MOVE_LEFT)) wish -= right;
+        const vec2 stick = input::moveStick();            // a gamepad's left stick walks
+        wish += f * stick.y + right * stick.x;
     }
-    bool jumpKey = keyPressed(GLFW_KEY_SPACE), fireKey = keyPressed(GLFW_KEY_Q);
+    bool jumpKey = actPressed(input::JUMP), fireKey = actPressed(input::QUICK);
     if (opt.bot && !flyMode && !overrideCam) botInput(wish, lmb, rmb, jumpKey, fireKey);
     if (ail.pullT > 0) { vec3 to = ail.pullTo - p.pos; to.y = 0; if (length(to) > 0.8f) wish = normalize(to); jumpKey = false; }     // drawn by a song
     if (ail.stunT > 0) { wish = vec3(0); lmb = rmb = jumpKey = fireKey = false; }                                               // cannot move a limb
@@ -532,7 +541,7 @@ void Game::updatePlayer(float dt) {
     bool blocking = rmb && hero == HERO_PRIEST && !flyMode && !overrideCam && p.rollT < 0 && p.attackT < 0;
     p.block = approach(p.block, blocking ? 1.f : 0.f, dt * 9.f);
     if (hero == HERO_WIZARD && rmb && !prevRmb) fireKey = true;                  // the wizard's right hand casts the second spell on the bar
-    bool sprint = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS && !aiming && !turn;
+    bool sprint = actDown(input::SPRINT) && !aiming && !turn;
     float speed = def.speed * (aiming || blocking ? 0.5f : (sprint ? 1.5f : 1.f)) * (p.attackT >= 0 ? (hero == HERO_THIEF ? 0.8f : 0.45f) : 1.f) * (ail.slowT > 0 ? 0.45f : 1.f);
 
     // lava burns whoever stands on it
@@ -553,7 +562,7 @@ void Game::updatePlayer(float dt) {
         p.vel.z += (target.z - p.vel.z) * std::min(1.f, acc * dt);
         if (!flyMode && !overrideCam) {
             if (jumpKey && p.onGround) { p.vel.y = 6.2f; p.onGround = false; }
-            if ((keyPressed(GLFW_KEY_LEFT_CONTROL) || keyPressed(GLFW_KEY_C)) && p.onGround && p.cooldown <= 0 && !turn) {
+            if (actPressed(input::DODGE) && p.onGround && p.cooldown <= 0 && !turn) {
                 p.rollT = 0; p.rollDir = moving ? wish : yawDir(p.yaw); p.attackT = -1; p.cooldown = 0.5f;
                 audio::playAt(audio::A_DODGE, p.pos);
             }
@@ -1072,12 +1081,18 @@ void Game::updateCamera(float dt) {
     double mx, my;
     glfwGetCursorPos(window, &mx, &my);
     if (haveMouse && mouseCaptured) {
-        float sens = 0.0022f * (player.draw > 0 ? 0.6f : 1.f);
-        float dx = (float)(mx - lastMx) * sens, dy = (float)(my - lastMy) * sens;
+        float sens = 0.0022f * (player.draw > 0 ? 0.6f : 1.f) * input::settings().mouseSens;
+        float dx = (float)(mx - lastMx) * sens, dy = (float)(my - lastMy) * sens * (input::settings().mouseInvertY ? -1.f : 1.f);
         if (flyMode) { flyCam.yaw -= dx; flyCam.pitch = clamp(flyCam.pitch - dy, -1.5f, 1.5f); }
         else { camYaw -= dx; camPitch = clamp(camPitch - dy, -1.2f, 1.1f); }
     }
     lastMx = mx; lastMy = my; haveMouse = true;
+    if (!screenUp()) {                                     // a gamepad's right stick looks around
+        const vec2 look = input::lookStick() * (2.6f * dt * input::settings().padSens * (player.draw > 0 ? 0.6f : 1.f));
+        const float dy = look.y * 0.7f * (input::settings().padInvertY ? -1.f : 1.f);
+        if (flyMode) { flyCam.yaw -= look.x; flyCam.pitch = clamp(flyCam.pitch + dy, -1.5f, 1.5f); }
+        else { camYaw -= look.x; camPitch = clamp(camPitch + dy, -1.2f, 1.1f); }
+    }
 
     auto dirFrom = [](float yaw, float pitch) { return vec3(std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)); };
     if (choosing && !overrideCam) {            // the heroes stand in a row before the camera
@@ -1093,11 +1108,12 @@ void Game::updateCamera(float dt) {
     }
     if (flyMode) {
         vec3 f = dirFrom(flyCam.yaw, flyCam.pitch), rt = normalize(cross(f, UP));
-        float sp = (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ? 25.f : 7.f) * dt;
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) flyCam.pos += f * sp;
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) flyCam.pos -= f * sp;
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) flyCam.pos += rt * sp;
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) flyCam.pos -= rt * sp;
+        float sp = (actDown(input::SPRINT) ? 25.f : 7.f) * dt;
+        if (actDown(input::MOVE_FWD)) flyCam.pos += f * sp;
+        if (actDown(input::MOVE_BACK)) flyCam.pos -= f * sp;
+        if (actDown(input::MOVE_RIGHT)) flyCam.pos += rt * sp;
+        if (actDown(input::MOVE_LEFT)) flyCam.pos -= rt * sp;
+        { const vec2 stick = input::moveStick(); flyCam.pos += (f * stick.y + rt * stick.x) * sp; }
         if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) flyCam.pos += UP * sp;
         if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) flyCam.pos -= UP * sp;
         camPos = flyCam.pos; camFwd = f; fov = 62.f;
@@ -1135,26 +1151,26 @@ void Game::updateCamera(float dt) {
 }
 
 // ---------------------------------------------------------------------------
-void Game::update(float dt) {
-    const double hT0 = glfwGetTime();
-    if (updateGraphicsMenu()) return;      // the game stands still while the graphics menu is open
-    if (updateAudioEditor(dt)) return;     // ... and while the music and sound editor is
+// One frame of play: everything that stands still while the menu is open.
+void Game::playFrame(float dt) {
     time += dt;
-    if (keyPressed(GLFW_KEY_ESCAPE)) {
+    // Where a restart goes back to: the moment the hero set out, or the saved game that was loaded.
+    if (!choosing && !startSaved && (keepHeroes || getenv("VX_KEYS")) && canSave()) { startSaved = true; saveGame("start"); }
+    if (keyPressed(GLFW_KEY_ESCAPE)) {         // out of the backpack; otherwise the menu
         if (packOpen) setPack(false);
-        else if (mouseCaptured) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); mouseCaptured = false; }
-        else glfwSetWindowShouldClose(window, GLFW_TRUE);
+        else if (sheetOpen) sheetOpen = false;
+        else { openMenu(PG_GAME); return; }
     }
     if (!mouseCaptured && !packOpen && !overrideCam && opt.screenshot.empty() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED); mouseCaptured = true; haveMouse = false; prevLmb = true;
     }
-    if (keyPressed(GLFW_KEY_TAB)) { flyMode = !flyMode; if (flyMode) { flyCam.pos = camPos; flyCam.yaw = camYaw; flyCam.pitch = camPitch; } }
-    if (keyPressed(GLFW_KEY_V) && !choosing && !packOpen) {
+    if (actPressed(input::FREE_CAM)) { flyMode = !flyMode; if (flyMode) { flyCam.pos = camPos; flyCam.yaw = camYaw; flyCam.pitch = camPitch; } }
+    if (actPressed(input::VIEW) && !choosing && !packOpen) {
         firstPerson = !firstPerson;
         const bool fight = partyOn && combat.on;       // the fight is seen from above: the choice holds from its end
         message = firstPerson ? (fight ? "FIRST PERSON VIEW AFTER THE FIGHT" : "FIRST PERSON VIEW") : (fight ? "OVER THE SHOULDER VIEW AFTER THE FIGHT" : "OVER THE SHOULDER VIEW"); messageT = 1.5f;
     }
-    if (keyPressed(GLFW_KEY_F1)) helpT = helpT > 0 ? 0.f : 1e9f;
+    if (actPressed(input::HELP)) helpT = helpT > 0 ? 0.f : 1e9f;
     if (keyPressed(GLFW_KEY_F3)) showDebug = !showDebug;
     if (keyPressed(GLFW_KEY_F4)) debugMode = (debugMode + 1) % 4;
     if (keyPressed(GLFW_KEY_F5)) shadowMode = (shadowMode + 1) % 4;
@@ -1189,7 +1205,7 @@ void Game::update(float dt) {
             message = std::string("THE ") + defs[AK_PLAYER].name + (partyOn ? " LEADS THE PARTY OUT" : " SETS OUT"); messageT = 3;
             if (!sheet().pending.empty()) { message += "  -  P: CHOOSE YOUR TALENTS AND SPELLS"; messageT = 6; }
         } else prevLmb = click;
-    } else if (keyPressed(GLFW_KEY_H) && !opt.gallery) {       // change hero where you stand; in a party, the next one leads
+    } else if (actPressed(input::HERO) && !opt.gallery) {       // change hero where you stand; in a party, the next one leads
         if (partyOn) nextLeader();
         else { setHero((hero + 1) % HERO_COUNT); message = defs[AK_PLAYER].name; messageT = 1.5f; }
     }
@@ -1258,6 +1274,17 @@ void Game::update(float dt) {
         if (partyOn) updateFollowers(h);
         updateProjectiles(h);
     }
+}
+
+void Game::update(float dt) {
+    const double hT0 = glfwGetTime();
+    input::poll();
+    scriptKeys();
+    // The game stands still while the menu is open. Behind the title screen the land is still drawn and paged in.
+    const bool held = maps.open ? false : updateMenu(dt);
+    if (held && !menu.title) return;
+    if (!held && updateMap()) return;      // ... and while the map is looked at
+    if (held) chooseT += dt; else playFrame(dt);
     enemies.erase(std::remove_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.removed; }), enemies.end());
     updateParticles(dt);
     updateCamera(dt);
@@ -1761,8 +1788,8 @@ void Game::drawEntities() {
 
 void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const std::string& status) {
     float s = std::max(1.f, std::floor(fbH / 540.f));
-    if (gfxOpen) { drawGraphicsMenu(fbW, fbH, s); return; }
-    if (audioOpen) { drawAudioEditor(fbW, fbH); return; }
+    if (menu.open) { drawMenu(fbW, fbH); return; }
+    if (maps.open) { drawMap(fbW, fbH, s); return; }
     if (!opt.hud) return;
     char buf[256];
     // performance read-out (always visible: it is how the 60 fps target is verified)
@@ -1867,12 +1894,12 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             hero == HERO_PRIEST ? "LEFT CLICK HAMMER   HOLD RIGHT CLICK RAISE SHIELD   NUMBER KEYS PRAY (Q HEALS)   H CHANGE HERO" :
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   1 OR Q OIL FLASK   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
-            "L TORCH OR LANTERN   B BACKPACK   Z MAKE CAMP   G FORAGE   TAB FREE CAMERA   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F2 GRAPHICS   F5 SHADOWS   F6 AO",
-            "P CHARACTER SHEET   V FIRST PERSON / OVER THE SHOULDER   F1 HIDE/SHOW THIS HELP   F9 RESPAWN ENEMIES   ESC RELEASE MOUSE / QUIT",
+            "L TORCH OR LANTERN   B BACKPACK   M MAP   Z MAKE CAMP   G FORAGE   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO",
+            "P CHARACTER SHEET   V FIRST PERSON / OVER THE SHOULDER   F1 HIDE/SHOW THIS HELP   TAB OR ESC: MENU (CONTROLS, GRAPHICS, SOUND, SAVE, QUIT)",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
         };
         for (int i = 0; i < 5; ++i)
             r->hudText(cx - Renderer::textWidth(lines[i], s) / 2, fbH - (78 - i * 10) * s, s, lines[i], vec4(1, 1, 1, 0.92f));
     }
-    if (flyMode) r->hudText(cx - Renderer::textWidth("FREE CAMERA (TAB TO RETURN)  WASD + Q/E, SHIFT = FAST", s) / 2, 28 * s, s, "FREE CAMERA (TAB TO RETURN)  WASD + Q/E, SHIFT = FAST", vec4(0.7f, 0.9f, 1, 1));
+    if (flyMode) r->hudText(cx - Renderer::textWidth("FREE CAMERA (THE SAME KEY RETURNS)  WASD + Q/E, SHIFT = FAST", s) / 2, 28 * s, s, "FREE CAMERA (THE SAME KEY RETURNS)  WASD + Q/E, SHIFT = FAST", vec4(0.7f, 0.9f, 1, 1));
 }

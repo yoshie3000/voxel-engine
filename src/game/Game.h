@@ -123,6 +123,7 @@ public:
               WorldStream* stream, LightStore* lightStore);
     glm::vec3 viewPos() const { return camPos; }
     void update(float dt);
+    void playFrame(float dt);
     FrameParams frameParams(float aspect);
     void drawEntities();
     bool inView(Actor& a);
@@ -136,16 +137,43 @@ public:
     GraphicsSettings gfx;          // the graphics menu's settings; main.cpp applies them when gfxDirty is set
     bool gfxDirty = false, gfxOpen = false;
     int gfxRow = 0;
-    bool updateGraphicsMenu();
     void changeGraphics(int row, int dir);
     void drawGraphicsMenu(int fbW, int fbH, float s);
     // Music and sound (AudioEditor.cpp; audio/Audio.h plays them): the editor (F10), and what the game itself makes heard.
     bool audioOpen = false;
     bool updateAudioEditor(float dt);
     void audioEditorKey(char k);
+    void audioRowVolume(float v);
     void drawAudioEditor(int fbW, int fbH);
     void audioFrame(float dt);     // once a frame, after update
     int musicArea() const;         // the area (audio::Area) whose music belongs where the hero is
+    // The menu (Menu.cpp): Tab brings up its pages (the game, the controls, graphics, music and sound); at launch it
+    // stands before the game as the title screen. The graphics menu and the audio editor above are two of its pages.
+    bool menuUp() const { return menu.open; }
+    void leaving();                // the window is being closed: the game in play is kept as the autosave
+    // The maps (MapScreen.cpp): the world, the biome the hero is in, the encounter area they stand in. M opens them as
+    // a screen of their own; drawMapPage and mapKeys let a menu show them as one of its pages.
+    struct MapPic { int tex = -1, w = 0, h = 0; glm::vec2 lo{0}, hi{0}; bool ready = false, busy = false; std::future<std::vector<uint8_t>> job; };   // a picture and the land it shows (meters)
+    struct MapNode { int32_t x, z; int16_t y; uint8_t level, flags; };       // a 20 cm square of floor that can be walked to
+    enum : uint8_t { MN_OPEN = 1 /* under the open sky */, MN_WATER = 2 };
+    struct Maps {
+        bool open = false, started = false, wasCaptured = false, biomeAsked = false;
+        int level = 1;                           // 0 the world, 1 the biome, 2 the area
+        MapPic world, biome, area;
+        int biomeKind = 0, biomeKey = -1; bool biomeWhole = true;
+        std::vector<uint8_t> biomeMask;          // the cells of the biome grid that make up the hero's stretch of country
+        int areaIndex = -1, viewLevel = 0, heroLevel = 0, areaStep = 1;
+        std::vector<MapNode> nodes; std::vector<float> levelY; glm::ivec2 areaLo{0};
+        std::string script; float scriptAt = 3.f; int scriptWait = 0;       // test hook, see updateMap
+    } maps;
+    bool updateMap();              // once a frame; true while the map is open (the game stands still behind it)
+    void drawMap(int fbW, int fbH, float s);
+    void drawMapPage(float x, float y, float w, float h, float s);
+    bool mapKeys();                // the open map's keys; true when it was closed
+    void openMap(int level);       // -1: the closest map there is
+    void closeMap();
+    bool mapAllowed() const;
+    int mapArea() const;           // the encounter area the hero stands in, or -1
 
 private:
     void buildModels();
@@ -171,6 +199,57 @@ private:
     void burst(glm::vec3 pos, int n, glm::vec3 color, float speed, float emissive, float size = 0.03f, float life = 0.8f);
     void drawActor(const Actor& a);
     bool keyPressed(int key);
+    // Controls (Input.h): an action's key, mouse button or gamepad button. While a screen is open the gamepad walks
+    // the screen (keyDown answers for its cross and buttons as for the arrows, enter and escape) and plays no action.
+    bool keyDown(int key) const;
+    bool actDown(int action) const;
+    bool actPressed(int action);
+    bool screenUp() const { return menu.open || maps.open || packOpen || sheetOpen || choosing; }
+    void syncInput();              // whatever is held now is not a fresh press
+    bool prevAct[64] = {};
+    int keyInject = -1;            // VX_KEYS: the key a test script holds this frame
+    void scriptKeys();
+
+    enum { PG_GAME = 0, PG_CONTROLS, PG_GRAPHICS, PG_SOUND, PG_COUNT };
+    enum { SUB_MAIN = 0, SUB_SAVE, SUB_LOAD };
+    struct MenuHit { float x, y, w, h; int kind, a, b; };
+    struct MenuRow { std::string label, note; int act = 0; bool can = true; };
+    struct SlotInfo { std::string id, label, summary, when; long long stamp = 0; bool there = false, fits = true; };
+    struct Menu {
+        bool open = false, title = false, wasCaptured = false;
+        int page = 0, row = 0, sub = 0, slot = 0, frame = 0;
+        int askAct = -1, askArg = -1; float askT = 0;      // an act that must be asked for twice
+        std::string note; float noteT = 0;
+        int crow = 1, ccol = 0, cscroll = 0; bool capture = false; int captureFrame = 0; float captureT = 0, holdT = 0;
+        glm::vec2 mouse{0}, mouseWas{-1}; bool lmbWas = true, rmbWas = true;
+        std::vector<MenuHit> hits;                         // what the last frame drew that the mouse can press
+        std::vector<SlotInfo> slots;
+        float s = 2, x0 = 0, y0 = 0, top = 0;              // the layout of the frame being drawn: scale, corner, where a page begins
+    } menu;
+    bool updateMenu(float dt);
+    void openMenu(int page);
+    void closeMenu();
+    void setMenuPage(int page);
+    void menuNote(const std::string& text) { menu.note = text; menu.noteT = 4.f; }
+    std::vector<MenuRow> menuRows() const;
+    void menuAct(int act);
+    void menuHit(const MenuHit& h, int how);              // how: 0 the mouse is over it, 1 a click, 2 a right click
+    void updateGamePage();
+    void updateControlsPage(float dt);
+    bool graphicsKeys();
+    void drawMenu(int fbW, int fbH);
+    void drawGamePage(int fbW, int fbH);
+    void drawControlsPage();
+    void hit(float x, float y, float w, float h, int kind, int a = 0, int b = 0) { menu.hits.push_back({ x, y, w, h, kind, a, b }); }
+    // Saved games (SaveGame.cpp): the heroes' sheets and where the adventure stands, one pair of files to a slot.
+    bool startSaved = false;                     // the state to restart from has been written
+    bool canSave(std::string* why = nullptr) const;
+    bool saveGame(const std::string& slot);
+    bool loadGame(const std::string& slot, std::string* why = nullptr);
+    void newGame();
+    void toTitle();
+    void readSlots();
+    std::string saveSummary() const;
     void botInput(glm::vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire);
     bool botHop = false; int botWaypoint = 0, botDeaths = 0; float botOverT = 0, botSkipFliersT = 0, botStuckT = 0, botLogT = 0, botBlockedT = 0, botRouteT = 0; glm::vec3 botLastPos{0};
 
@@ -278,6 +357,10 @@ private:
     int biomeSeen = -1, biomeShown = -1;
     float biomeT = 0, areaTickT = 0, areaOutT = 0, areaCrawlT = 0;
     std::string titleText, titleSub; float titleT = 0;
+    void startMaps();
+    void buildBiomeMap();
+    void buildAreaMap();
+    void paintAreaMap();
     void initAreas();
     void updateAreas(float dt);
     void showTitle(const std::string& title, const std::string& sub);
