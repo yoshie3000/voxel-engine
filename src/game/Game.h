@@ -146,6 +146,29 @@ public:
     void drawAudioEditor(int fbW, int fbH);
     void audioFrame(float dt);     // once a frame, after update
     int musicArea() const;         // the area (audio::Area) whose music belongs where the hero is
+    // The maps (MapScreen.cpp): the world, the biome the hero is in, the encounter area they stand in. M opens them as
+    // a screen of their own; drawMapPage and mapKeys let a menu show them as one of its pages.
+    struct MapPic { int tex = -1, w = 0, h = 0; glm::vec2 lo{0}, hi{0}; bool ready = false, busy = false; std::future<std::vector<uint8_t>> job; };   // a picture and the land it shows (meters)
+    struct MapNode { int32_t x, z; int16_t y; uint8_t level, flags; };       // a 20 cm square of floor that can be walked to
+    enum : uint8_t { MN_OPEN = 1 /* under the open sky */, MN_WATER = 2 };
+    struct Maps {
+        bool open = false, started = false, wasCaptured = false, biomeAsked = false;
+        int level = 1;                           // 0 the world, 1 the biome, 2 the area
+        MapPic world, biome, area;
+        int biomeKind = 0, biomeKey = -1; bool biomeWhole = true;
+        std::vector<uint8_t> biomeMask;          // the cells of the biome grid that make up the hero's stretch of country
+        int areaIndex = -1, viewLevel = 0, heroLevel = 0, areaStep = 1;
+        std::vector<MapNode> nodes; std::vector<float> levelY; glm::ivec2 areaLo{0};
+        std::string script; float scriptAt = 3.f; int scriptWait = 0;       // test hook, see updateMap
+    } maps;
+    bool updateMap();              // once a frame; true while the map is open (the game stands still behind it)
+    void drawMap(int fbW, int fbH, float s);
+    void drawMapPage(float x, float y, float w, float h, float s);
+    bool mapKeys();                // the open map's keys; true when it was closed
+    void openMap(int level);       // -1: the closest map there is
+    void closeMap();
+    bool mapAllowed() const;
+    int mapArea() const;           // the encounter area the hero stands in, or -1
 
 private:
     void buildModels();
@@ -278,6 +301,10 @@ private:
     int biomeSeen = -1, biomeShown = -1;
     float biomeT = 0, areaTickT = 0, areaOutT = 0, areaCrawlT = 0;
     std::string titleText, titleSub; float titleT = 0;
+    void startMaps();
+    void buildBiomeMap();
+    void buildAreaMap();
+    void paintAreaMap();
     void initAreas();
     void updateAreas(float dt);
     void showTitle(const std::string& title, const std::string& sub);

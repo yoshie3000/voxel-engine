@@ -177,6 +177,7 @@ and `F4` cycles to a traversal-cost heat map.
 | 1 to 9, 0, Q | The hot bar: class abilities and spells (the fireball spell blasts a crater out of the voxel world) |
 | Left mouse (on the world) | The sword cuts grass, leaves, wood and soil. Stone only sparks. Notch a trunk and the tree falls toward the notch |
 | L | Light a torch or the lantern, or put it out |
+| M | The map: the world, the biome the hero is in, and the floor plan of the encounter area they stand in (1 2 3 or left and right choose, up and down change the level of a floor plan; see docs/MAPS.md) |
 | B or I | Backpack: a grid of gear slots to drag things in and out of, the town's market, rest, campfire (see docs/GEAR.md) |
 | Z | Make camp: eat a ration and sleep eight hours (see docs/CAMPING.md) |
 | G | Forage for a ration, once a day |
