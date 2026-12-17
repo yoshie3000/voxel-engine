@@ -371,6 +371,31 @@ uint32_t nameMaskFor(SiteKind kind) {
     }
 }
 
+uint32_t nameMaskOf(int nameFor) {
+    auto bits = [](std::initializer_list<int> d20) { uint32_t m = 0; for (int d : d20) m |= 1u << (d - 1); return m; };
+    switch (nameFor) {
+        case NF_CAVES: return bits({ 4, 6 });                                   // caves, warrens
+        case NF_WATCHTOWER: return bits({ 3, 9 });                              // tower, ruin
+        case NF_KEEP: return bits({ 17, 15 });                                  // keep, fortress
+        case NF_SPIRE: return bits({ 3, 11 });                                  // tower, citadel
+        case NF_CASTLE: return bits({ 13 });                                    // castle
+        case NF_MINES: return bits({ 1, 10 });                                  // mines, tunnels
+        default: return bits({ 2, 5, 7, 8, 12, 14, 18, 19, 20 });               // abbey, barrow, crypt, monastery, tomb, temple, dungeon, necropolis, shrine
+    }
+}
+std::string rollName(uint32_t seed, uint32_t id, uint32_t mask, int attempt) {
+    Rng dice(mix(seed * 0x9E3779B1u + id * 0xC2B2AE35u + (uint32_t)attempt * 0x27D4EB2Fu + 0x4E414D45u));
+    if (!(mask & 0xFFFFFu)) mask = 0xFFFFFu;
+    int a = dice.die(20);
+    for (int k = 0; k < 400 && !(mask >> (a - 1) & 1u); ++k) a = dice.die(20);
+    int b = dice.die(20), c = dice.die(20);
+    return std::string(kName1[a - 1]) + " OF THE " + kName2[b - 1] + " " + kName3[c - 1];
+}
+const char* nameWord(int column, int d20) {
+    if (d20 < 1 || d20 > 20) return "";
+    return column == 0 ? kName1[d20 - 1] : (column == 1 ? kName2[d20 - 1] : kName3[d20 - 1]);
+}
+
 std::vector<int> SiteLayout::path(int from, int to) const {
     std::vector<int> prev(rooms.size(), -1), order;
     std::vector<char> seen(rooms.size(), 0);

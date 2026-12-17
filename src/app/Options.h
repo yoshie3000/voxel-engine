@@ -49,6 +49,7 @@ struct Options {
     std::string weather;                       // --weather: empty = the default for the kind of run
     int sway = 3; float swayRange = 14.f;      // --sway: what the wind moves in the ray tracer (bit 0 grass, bit 1 leaves), --sway-range
     bool cloudShadows = true; int rainDrops = 9000;
+    bool audio = true;                         // --no-audio: no music and no sound
     float startHour = -1, dayMinutes = -1;     // --time, --day-minutes (below zero: the default for the kind of run)
 
     bool parse(int argc, char** argv) {
@@ -124,6 +125,7 @@ struct Options {
             else if (a == "--time") startHour = (float)atof(next());
             else if (a == "--day-minutes") dayMinutes = (float)atof(next());
             else if (a == "--weather") weather = next();
+            else if (a == "--no-audio") audio = false;
             else if (a == "--no-sway") sway = 0;
             else if (a == "--sway") { std::string m = next(); sway = m == "off" ? 0 : m == "leaves" ? 2 : m == "grass" ? 1 : 3; }
             else if (a == "--sway-range") swayRange = (float)atof(next());
@@ -184,6 +186,7 @@ struct Options {
                        "  --sway WHAT        what the wind moves in the ray tracer: all (default), leaves, grass, off (--no-sway)\n"
                        "  --sway-range M     meters from the camera within which it does (default 14)\n"
                        "  --no-cloud-shadows clouds do not shade the land; --rain-drops N: streaks in the heaviest rain (default 9000)\n"
+                       "  --no-audio         no music and no sound (F10 in the game: the music and sound editor)\n"
                        "  --fly              start in free camera mode\n"
                        "  --first-person     start in the first person view (V switches between it and over the shoulder)\n"
                        "  --cam x,y,z,yaw,pitch    free camera start pose (meters, degrees)\n"

@@ -152,7 +152,7 @@ void addBand(Encounter& e, const char* name, int n, int m, Rng& d) {
 }
 }  // namespace
 
-const char* terrainName(int t) { static const char* n[TE_COUNT] = { "GRASSLAND", "FOREST", "SWAMP", "RIVERSIDE", "MOUNTAIN" }; return n[t < 0 || t >= TE_COUNT ? 0 : t]; }
+const char* terrainName(int t) { static const char* n[TE_COUNT] = { "PLAINS", "FOREST", "SWAMP", "RIVERSIDE", "MOUNTAINS" }; return n[t < 0 || t >= TE_COUNT ? 0 : t]; }
 const char* dangerName(int d) { static const char* n[4] = { "SAFE", "UNSAFE", "RISKY", "DEADLY" }; return n[d & 3]; }
 int checkHours(int danger) { return danger == DG_UNSAFE ? 3 : (danger == DG_RISKY ? 2 : (danger == DG_DEADLY ? 1 : 0)); }
 
@@ -183,6 +183,32 @@ int rollAttitude(Rng& d, int chaMod, bool alwaysHostile) {
 }
 const char* activityName(int a) { static const char* n[6] = { "HUNTING", "EATING", "NESTING", "AT PLAY", "ON GUARD", "ASLEEP" }; return n[a < 0 || a > 5 ? 0 : a]; }
 const char* attitudeName(int a) { static const char* n[5] = { "HOSTILE", "SUSPICIOUS", "NEUTRAL", "CURIOUS", "FRIENDLY" }; return n[a < 0 || a > 4 ? 0 : a]; }
+
+int biomeTerrain(int biome) { return biome == 2 ? TE_FOREST : (biome == 3 ? TE_MOUNTAIN : (biome == 4 ? TE_SWAMP : TE_GRASSLAND)); }
+int biomeTable(int biome, bool waterside, Rng& d) { return waterside && d.die(6) <= 3 ? (int)TE_RIVER : biomeTerrain(biome); }
+bool rollResidents(int table, Rng& d, Band out[2], int& bands, int& roll) {
+    bands = 0; roll = 0;
+    if (table < 0 || table >= TE_COUNT + SI_COUNT) return false;
+    for (int tries = 0; tries < 40; ++tries) {
+        int r = d.die(100);
+        const Line* l = r == 98 || r == 99 ? nullptr : lineFor(table, r);
+        if (!l) continue;
+        Encounter e;
+        addBand(e, l->a, l->an, l->am, d);
+        addBand(e, l->b, l->bn, l->bm, d);
+        if (e.bands == 0) continue;
+        for (int i = 0; i < e.bands && i < 2; ++i) out[bands++] = e.band[i];
+        roll = r;
+        return true;
+    }
+    return false;
+}
+bool onTable(int table, int creature) {
+    if (table < 0 || table >= TE_COUNT + SI_COUNT || creature < 0) return false;
+    const Table& t = kTables[table];
+    for (int i = 0; i < t.n; ++i) for (const char* n : { t.l[i].a, t.l[i].b }) if (n && creatureByName(n) == creature) return true;
+    return false;
+}
 
 namespace { bool rollTable(int terrain, Rng& d, int chaMod, Encounter& out); }
 bool rollEncounter(int terrain, Rng& d, int chaMod, Encounter& out) {

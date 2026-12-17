@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 // Gameplay layer of the demo: over-the-shoulder camera, player and enemy
 // melee/ranged combat, projectiles, particles and HUD.
 #include <deque>
@@ -138,6 +139,13 @@ public:
     bool updateGraphicsMenu();
     void changeGraphics(int row, int dir);
     void drawGraphicsMenu(int fbW, int fbH, float s);
+    // Music and sound (AudioEditor.cpp; audio/Audio.h plays them): the editor (F10), and what the game itself makes heard.
+    bool audioOpen = false;
+    bool updateAudioEditor(float dt);
+    void audioEditorKey(char k);
+    void drawAudioEditor(int fbW, int fbH);
+    void audioFrame(float dt);     // once a frame, after update
+    int musicArea() const;         // the area (audio::Area) whose music belongs where the hero is
 
 private:
     void buildModels();
@@ -263,6 +271,21 @@ private:
     std::vector<int> spotRoom;             // the room an encounter spot belongs to, or -1
     int siteNow = -1, roomNow = -1, crawlRound = 0, crawlChecks = 0, crawlMet = 0;
     float crawlT = 0, siteCheckT = 0;
+    // Biomes and encounter areas (Areas.cpp): who lives where by the rules' tables, and the name shown on entering.
+    std::vector<int> spotArea;             // the encounter area a spot belongs to (index into WorldInfo::areas), or -1
+    bool areasReady = false;
+    int castleArea = -1, minesArea = -1, areaNow = -1, areaRound = 0;
+    int biomeSeen = -1, biomeShown = -1;
+    float biomeT = 0, areaTickT = 0, areaOutT = 0, areaCrawlT = 0;
+    std::string titleText, titleSub; float titleT = 0;
+    void initAreas();
+    void updateAreas(float dt);
+    void showTitle(const std::string& title, const std::string& sub);
+    void drawTitle(int fbW, int fbH, float s);
+    int biomeAt(glm::vec3 p) const;        // BI_ in WorldGen.h, or -1 where the land has no biome grid
+    void spotTables(int spot, int& own, int& around) const;
+    int rollResident(int own, int around, int tier, uint32_t hash, int& count, const std::function<bool(const rpg::Creature&)>& fits) const;
+    void dressLairActor(Actor& a, int spot);
     void initSites();
     void updateSites(float dt);
     int roomCreature(int spot, uint32_t hash, int& count);
@@ -459,6 +482,9 @@ private:
     void drawService(int fbW, int fbH, float s);
     void drawKeeperHint(int fbW, int fbH, float s);
     void gainXp(int xp);                     // experience that does not come from a treasure taken up
+
+    struct AudioEd { int tab = 0, row[2] = { 3, 3 }, scroll[2] = { 0, 0 }, file = 0, fileScroll = 0; bool right = false, hearing = false; std::string note; float noteT = 0, holdT = 0; } aed;
+    struct Heard { int strikes = -1, step = 0; bool stepKnown = false; float airT = 0, fightT = 0; } snd;     // what audioFrame last saw
 
     // camera
     float camYaw = 0.6f, camPitch = -0.15f, camDist = 2.9f, fov = 62.f;

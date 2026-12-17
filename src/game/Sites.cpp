@@ -3,6 +3,7 @@
 // nothing, a trap, a hazard, a lone monster, someone to meet, a mob, treasure, or the site's boss. While the
 // hero is inside a site the crawl is counted in rounds, and wandering monsters are checked for as the site's
 // danger level asks, from the d100 table of its kind (Travel.cpp).
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/Travel.h"
@@ -63,9 +64,20 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
     const bool second = spot == rm.spot2;
     const int a = roomDetail(rm, 0), b = roomDetail(rm, 1);
     auto walker = [](const rpg::Creature& c) { return !(c.traits & (rpg::TR_ROOTED | rpg::TR_AQUATIC)) && c.body != rpg::B_FISH; };
+    // The room's creatures are rolled on the encounter table of the site (cave, tomb, deep tunnels, ruins; a
+    // tower's floors above ground now and then on that of the country around it). Where the table holds nobody
+    // who fits the room's details, the bestiary's choice for that depth stands in.
+    if (!areasReady) initAreas();
+    int own, around; spotTables(spot, own, around);
+    auto pick = [&](int tier, const std::function<bool(const rpg::Creature&)>& fits) {
+        int n = 0;
+        int id = rollResident(own, around, tier, h, n, fits);
+        if (id >= 0) { count = n; return id; }
+        return pickWhere(tier, es, far, h, count, fits);
+    };
     switch (rm.type) {
     case RT_SOLO: {
-        int id = pickWhere(rm.tier + (a == 1 ? 1 : 0), es, far, h, count, [&](const rpg::Creature& c) {
+        int id = pick(rm.tier + (a == 1 ? 1 : 0), [&](const rpg::Creature& c) {
             if (b == 2) return c.trick == rpg::K_BOLT || c.trick == rpg::K_FIREBLAST || c.trick == rpg::K_DARKNESS || c.trick == rpg::K_MEND;   // spellcaster
             if (b == 0) return (c.traits & rpg::TR_AMBUSH) != 0 || c.trick == rpg::K_VANISH || walker(c);                                         // ambusher
             return walker(c);
@@ -74,7 +86,7 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
         return id;
     }
     case RT_MOB: {
-        int id = pickWhere(rm.tier, es, far, h, count, [&](const rpg::Creature& c) {
+        int id = pick(rm.tier, [&](const rpg::Creature& c) {
             if (c.group < 2) return false;
             if (b == 3) return (c.traits & rpg::TR_SMALL) != 0 || c.body == rpg::B_CRAWLER || c.body == rpg::B_SWARM;      // vermin
             if (b == 4 || a == 4) return c.body == rpg::B_BIPED;                                                           // warriors, organized
@@ -86,13 +98,13 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
     }
     case RT_BOSS: {
         if (second) {                                             // the boss's guard
-            int id = pickWhere(rm.tier, es, far, h, count, [&](const rpg::Creature& c) { return c.group >= 2 && walker(c); });
+            int id = pick(rm.tier, [&](const rpg::Creature& c) { return c.group >= 2 && walker(c); });
             count = a == 2 ? clamp(count + 1, 3, 5) : 2;
             return id;
         }
         // the strongest of a dungeon or a cave is the troll the land has always had (spawnAll)
         if (a == 0 && si.kind != ES_TOWER) return -1;
-        int id = pickWhere(rm.tier + 1, es, far, h, count, [&](const rpg::Creature& c) {
+        int id = pick(rm.tier + 1, [&](const rpg::Creature& c) {
             if (!walker(c) || c.foe.level < 2) return false;
             if (a == 3) return c.trick == rpg::K_BOLT || c.trick == rpg::K_FIREBLAST || c.trick == rpg::K_DARKNESS;         // sorcerer
             if (a == 1) return c.trick == rpg::K_MEND || c.foe.undead || c.body == rpg::B_BIPED;                           // religious leader
@@ -110,7 +122,7 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
     case RT_TREASURE:
         if (a != 1) return -1;                                    // guarded by a monster
         count = 1;
-        { int id = pickWhere(rm.tier, es, far, h, count, walker); count = 1; return id; }
+        { int id = pick(rm.tier, walker); count = 1; return id; }
     default: return -1;                                           // empty rooms, traps and hazards hold no one
     }
 }
@@ -168,9 +180,11 @@ void Game::updateSites(float dt) {
     if (in >= 0 && info->rooms[(size_t)in].site != siteNow) {
         siteNow = info->rooms[(size_t)in].site;
         const SiteInfo& si = info->sites[(size_t)siteNow];
-        char b[160];
+        char b[160], sub[96];
         snprintf(b, sizeof(b), "%s  -  %s %s, %s", si.name, worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
-        message = b; messageT = 4.f;
+        if (si.kind == ES_CAVE) snprintf(sub, sizeof(sub), "%s CAVES  -  %s", worldgen::sizeName(si.size), worldgen::dangerName(si.danger));
+        else snprintf(sub, sizeof(sub), "%s  -  %s %s, %s", si.kind == ES_TOWER ? "TOWER" : "DUNGEON", worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
+        showTitle(si.name, sub);                                            // the site's name, large across the screen
         crawlT = 0; crawlRound = 0;
         if (log) printf("[site] entered %s\n", b);
     }
@@ -215,6 +229,7 @@ void Game::updateSites(float dt) {
         // -- traps --
         if (r.type == RT_TRAP && !st.sprung && zone && std::fabs(p.y - r.feature.y) < 0.8f) {
             st.sprung = true;
+            audio::playAt(audio::A_TRAP, r.feature);
             const rpg::TrapRule tr = rpg::trapRule(si.danger, b == 4);
             bool safe = heroSaves(rpg::DEX, tr.dc);
             if (!safe && hero == HERO_THIEF) safe = heroSaves(rpg::DEX, tr.dc);       // a thief knows traps: a second try
@@ -248,6 +263,7 @@ void Game::updateSites(float dt) {
             if (!major && a == 2) ail.slowT = std::max(ail.slowT, 0.4f);                            // dense rubble
             if (!major && a == 3 && !st.sprung && std::max(std::fabs(p.x - r.pos.x) / r.half.x, std::fabs(p.z - r.pos.z) / r.half.y) < 0.55f) {
                 st.sprung = true;                                                                   // collapsing walls
+                audio::playAt(audio::A_TRAP, p + vec3(0, 2.2f, 0));
                 burst(p + vec3(0, 2.2f, 0), 60, vec3(0.45f, 0.42f, 0.38f), 2.5f, 0.f, 0.05f, 1.2f);
                 if (heroSaves(rpg::DEX, 12)) { message = "STONE FALLS: YOU DODGE IT (DEX 12)"; }
                 else { hurt(1, 6, p + vec3(0, 2, 0)); message = "STONE FALLS ON YOU (1D6)"; }
@@ -271,6 +287,7 @@ void Game::updateSites(float dt) {
             const bool hidden = own && a == 0;
             if (own && a == 2 && !st.sprung && d < 1.5f) {                                          // the chest is trapped
                 st.sprung = true;
+                audio::playAt(audio::A_TRAP, r.chest);
                 const rpg::TrapRule tr = rpg::trapRule(si.danger, false);
                 bool safe = heroSaves(rpg::DEX, tr.dc) || (hero == HERO_THIEF && heroSaves(rpg::DEX, tr.dc));
                 if (!safe) { hurt(tr.dice, tr.sides, r.chest); ail.poisonT = std::max(ail.poisonT, 12.f); ail.poisonDmg = std::max(ail.poisonDmg, 8.f); }

@@ -1,6 +1,7 @@
 // The game's side of the character statistics: which sheet the player wears, how its numbers
 // reach the Actor, the rolls behind every blow, experience for kills, and the character sheet.
 // The rules themselves are in Stats.cpp.
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/Bestiary.h"
 #include "render/VoxelModel.h"
@@ -98,6 +99,7 @@ bool Game::heroStrikes(Actor& e, rpg::Action act, bool backstab, vec3 from, floa
     if (roll.miss) {                                   // it saw the blow coming all the same
         e.aware = true;
         burst(at, 6, vec3(0.7f, 0.7f, 0.75f), 2.5f, 1.5f, 0.02f, 0.3f);
+        audio::playAt(audio::A_MISS, at);
         return false;
     }
     if (roll.crit) {
@@ -105,6 +107,7 @@ bool Game::heroStrikes(Actor& e, rpg::Action act, bool backstab, vec3 from, floa
         burst(at, 22, vec3(1.0f, 0.9f, 0.5f), 5.f, 6.f, 0.03f, 0.45f);
     }
     if (boon.dieSides) e.burnT = rpg::kRound;
+    audio::playAt(audio::A_HIT, at, roll.crit ? 1.3f : 1.f);
     damageActor(e, roll.damage, from, knock);
     return true;
 }

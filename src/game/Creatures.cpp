@@ -4,6 +4,7 @@
 #include "render/SkinnedModel.h"
 #include "render/VoxelModel.h"
 #include <cctype>
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/Bestiary.h"
@@ -163,9 +164,24 @@ void Game::updateEncounters(float dt) {
                 st.creature = rpg::creatureByName(es.tier == 2 ? "GUARD" : "PEASANT");       // tier 3 and up: a keeper (Services.cpp)
                 count = es.tier >= 2 ? 1 : 1 + (int)(h & 1u);
             } else {
-                st.creature = rpg::pickEncounter(es.tier, es.site, es.flags, distance(es.pos, info->spawn), h, count);
+                // Who lives here is rolled on the encounter table of the place: a lair on that of its biome, a post in
+                // the castle, the mines or a site on that of its area (Areas.cpp). Roosts in the air keep the bestiary's
+                // own choice of flyers, and so does any place whose table holds nobody who could stand there.
                 const bool big = (es.flags & ES_LARGE) || es.site == ES_CITY;
-                if (!big && count > 3) count = 3;
+                if (!areasReady) initAreas();
+                int own, around; spotTables((int)i, own, around);
+                if (own >= 0 && !(es.flags & ES_AIR)) {
+                    const bool lair = (es.flags & ES_LAIR) != 0;
+                    st.creature = rollResident(own, around, es.tier, h, count, [&](const rpg::Creature& c) {
+                        if ((c.traits & rpg::TR_AQUATIC) || c.body == rpg::B_FISH) return false;
+                        if (!lair && (c.traits & rpg::TR_FLY) && !(es.flags & ES_HIGH)) return false;
+                        return true;
+                    });
+                    if (st.creature >= 0) count = std::max(1, std::min(count, lair ? 6 : (big ? 6 : 4)));
+                }
+                if (st.creature < 0 && (es.flags & ES_LAIR)) { st.cleared = true; continue; }
+                if (st.creature < 0) st.creature = rpg::pickEncounter(es.tier, es.site, es.flags & ~ES_LAIR, distance(es.pos, info->spawn), h, count);
+                if (!big && count > 3 && !(es.flags & ES_LAIR)) count = 3;
                 // The castle, the towers, the dungeon, the caves and the city are crowded: every place holds more.
                 if (!open && st.creature >= 0 && !(es.flags & ES_AIR)) {
                     const rpg::Creature& pc = rpg::creature(st.creature);
@@ -212,6 +228,7 @@ void Game::updateEncounters(float dt) {
                 Actor& fresh = spawnCreature(kind, p, (int)i);
                 if (town && es.tier == 1) fresh.unarmed = true;              // townsfolk go about without a weapon
                 if (es.flags & ES_ROOM) dressRoomActor(fresh, (int)i, k);
+                else if (es.flags & ES_LAIR) dressLairActor(fresh, (int)i);
                 ++made; ++live;
                 break;
             }
@@ -225,7 +242,7 @@ void Game::updateEncounters(float dt) {
     if (key != heroTier) { heroTier = key; tierT = 0; }
     else if (key != shownTier && (tierT += 0.4f) > 1.5f) {
         shownTier = key;
-        if (tierNow > 0 && siteNow >= 1 && siteNow <= 5 && messageT <= 0) { char buf[48]; snprintf(buf, sizeof(buf), "%s %d", kSiteName[siteNow], tierNow); message = buf; messageT = 2.5f; }
+        if (tierNow > 0 && siteNow >= 1 && siteNow <= 5 && messageT <= 0 && titleT <= 1.5f) { char buf[48]; snprintf(buf, sizeof(buf), "%s %d", kSiteName[siteNow], tierNow); message = buf; messageT = 2.5f; }
     }
 }
 
@@ -377,7 +394,7 @@ bool Game::creatureThinks(Actor& a, float dt, bool los, float flat, vec3 to, vec
     }
     if (!def.flying && a.attackT < 0 && a.trickT <= 0 && shoots(c) && los && a.fleeT <= 0
         && flat > (c.trick == rpg::K_SPIT ? 2.5f : 4.5f) && flat < (c.trick == rpg::K_SPIT || c.trick == rpg::K_WEB ? 9.f : 21.f) && std::fabs(to.y) < 6.f) {
-        a.shooting = true; a.attackT = 0; a.attackHitDone = false; a.attackSide = 1;
+        a.shooting = true; a.attackT = 0; a.attackHitDone = false; a.attackSide = 1; audio::playAt(audio::A_FOE_ATTACK, a.pos + vec3(0, 1.f, 0));
         wish = vec3(0);
         return true;
     }
@@ -467,7 +484,7 @@ void Game::updateSwimmer(Actor& a, float dt) {
     vec3 goal; float speed = def.speed;
     if (a.aware) {
         goal = chest;
-        if (dist < def.meleeRange + 0.2f && a.cooldown <= 0 && a.attackT < 0) { a.attackT = 0; a.attackHitDone = false; }
+        if (dist < def.meleeRange + 0.2f && a.cooldown <= 0 && a.attackT < 0) { a.attackT = 0; a.attackHitDone = false; audio::playAt(audio::A_FOE_ATTACK, a.pos + vec3(0, 1.f, 0)); }
     } else {
         float rad = 2.5f + 1.0f * std::sin(t * 0.21f), ang = t * 0.45f * a.strafeDir;
         goal = a.home + vec3(std::cos(ang) * rad, 0.15f * std::sin(t * 0.7f), std::sin(ang) * rad);

@@ -3,6 +3,7 @@
 // comes breaks the rest, and a Constitution check says whether the hero can lie down again afterwards.
 // Also here: the campfire that dies when nobody stays by it, hunger, and foraging for food.
 // The rules are in Travel.h (Rest) and Stats.h (hunger); docs/CAMPING.md tells them to the player.
+#include "audio/Audio.h"
 #include "game/Game.h"
 #include "game/GameUtil.h"
 #include "game/TownRules.h"
@@ -135,6 +136,7 @@ void Game::forage() {
     if (foragedDay[hero] == dayNumber) { say("YOU HAVE FORAGED TODAY ALREADY"); return; }
     if (!c.pack.fits(rpg::IT_RATIONS, 1, c.coins(), c.score[rpg::STR])) { say("NO GEAR SLOT FREE FOR WHAT YOU MIGHT FIND"); return; }
     foragedDay[hero] = dayNumber;
+    audio::play(audio::A_FORAGE);
     const bool found = heroSaves(rpg::INT, kForageDC, c.learned(rpg::LS_WOODCRAFT));
     if (found) { c.pack.add(rpg::IT_RATIONS, 1); say("YOU FORAGE A DAY'S FOOD: ROOTS, NUTS AND BERRIES"); }
     else say("YOU FIND NOTHING FIT TO EAT TODAY");
