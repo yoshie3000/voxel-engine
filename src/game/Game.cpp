@@ -1205,6 +1205,7 @@ void Game::update(float dt) {
     if (!opt.gallery && !choosing && !sheetOpen && !packOpen) {
         // A fight in turns stops the land's clock: nothing new wanders in, and an ailment gnaws on its hero's own turns.
         if (!combat.on) { updateEncounters(dt); updateTravel(dt); updateSites(dt); }
+        updateAreas(dt);
         if (!combat.on || (combat.phase == 1 && combat.order[(size_t)combat.turn] != TURN_FOES)) updateAilments(dt);
         if (partyOn) updateParty(dt);
     }
@@ -1830,6 +1831,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     snprintf(buf, sizeof(buf), "KILLS %d   ENEMIES LEFT %d", kills, (int)std::count_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.alive; }));
     r->hudText(fbW - Renderer::textWidth(buf, s) - 10 * s, fbH - 16 * s, s, buf, vec4(1, 1, 1, 0.9f));
 
+    drawTitle(fbW, fbH, s);
     if (messageT > 0 && !message.empty()) {
         float ms = s * 3;
         r->hudText(cx - Renderer::textWidth(message, ms) / 2, fbH * 0.3f, ms, message, vec4(1, 0.85f, 0.4f, 1));

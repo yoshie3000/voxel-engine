@@ -28,7 +28,8 @@ enum : uint8_t { ES_WATER = 1,       // water within a few meters (swimmers)
                  ES_FIRE = 8,        // a forge or open fire nearby
                  ES_AIR = 16 };      // pos is a roost in the air, not a floor
 
-enum : uint8_t { ES_ROOM = 32 };    // the place is a room of a rolled site: what it holds is decided by the room (WorldInfo::rooms)
+enum : uint8_t { ES_ROOM = 32 };
+enum : uint8_t { ES_LAIR = 64 };    // a lair in the open country: who lives there is rolled on the encounter table of its biome    // the place is a room of a rolled site: what it holds is decided by the room (WorldInfo::rooms)
 
 // An adventuring site rolled by the rules (world/SitePlan.h): its name, how large and how dangerous it is.
 struct SiteInfo {
@@ -52,6 +53,24 @@ struct RoomInfo {
     uint8_t site, type, a, b, roll, flags;   // RoomType, the two detail d6, the d10; flags: RF_
 };
 enum : uint8_t { RF_OBJECTIVE = 1, RF_CAVE = 2, RF_ENTRANCE = 4, RF_FLOOR = 8 /* a tower's floor */ };
+
+// The land is divided into biomes by its terrain, and into encounter areas: the places adventures happen in.
+enum : uint8_t { BI_NONE = 0 /* open water */, BI_PLAINS, BI_FOREST, BI_MOUNTAIN, BI_SWAMP, BI_COUNT,
+                 BI_WATERSIDE = 8 };     // flag: a river, a lake or the sea is within a few meters
+enum : uint8_t { AR_DUNGEON = 0, AR_CASTLE, AR_TOWER, AR_CAVES, AR_MINES, AR_COUNT };
+// An encounter area: its name by the rules' name table, how dangerous it is, and the encounter table its
+// creatures are rolled on (a SiteType: cave, tomb, deep tunnels, ruins).
+struct AreaInfo {
+    char name[48];
+    glm::vec3 pos;                 // the way in (the castle: the middle of the yard), meters
+    float radius;                  // how far the area reaches from pos, roughly
+    uint8_t kind;                  // AR_
+    uint8_t danger;                // HD_UNSAFE, HD_RISKY or HD_DEADLY
+    uint8_t table;                 // SiteType
+    uint8_t biome;                 // the biome it stands in (BI_)
+    int16_t site;                  // index into WorldInfo::sites, or -1 (the castle and the mines are not rolled room by room)
+    int16_t pad;
+};
 
 struct WorldInfo {
     glm::vec3 spawn{16, 14, 12};          // meters
@@ -81,6 +100,16 @@ struct WorldInfo {
     float hexAcross = 64.f; int hexCols = 0, hexRows = 0;
     float seaY = 0;                       // height of the sea around the island in meters, 0 = the land has no sea
     std::vector<uint8_t> hexes;                                // terrain (HT_) in the low four bits, danger (HD_) above
+    // Biomes: a grid of square cells biomeCell meters across over the whole land (BI_ in the low bits).
+    float biomeCell = 16.f; int biomeCols = 0, biomeRows = 0;
+    std::vector<uint8_t> biomes;
+    std::vector<AreaInfo> areas;                               // the dungeon, the castle, the towers, the caves and the mines
+    int biomeCellAt(float x, float z) const {                  // the cell's byte, flags included; -1 where the land has no biome grid
+        if (biomes.empty()) return -1;
+        int c = (int)std::floor(x / biomeCell), r = (int)std::floor(z / biomeCell);
+        if (c < 0 || r < 0 || c >= biomeCols || r >= biomeRows) return BI_NONE;
+        return biomes[(size_t)r * biomeCols + c];
+    }
     glm::vec2 hexCentre(int col, int row) const { return glm::vec2((col + ((row & 1) ? 0.5f : 0.f)) * hexAcross, row * hexAcross * 0.8660254f); }
     int hexAt(float x, float z) const {                        // index into hexes, or -1
         if (hexes.empty()) return -1;
@@ -101,7 +130,7 @@ enum : uint8_t { HT_GRASSLAND = 0, HT_FOREST, HT_SWAMP, HT_RIVER, HT_MOUNTAIN, H
 enum : uint8_t { HD_SAFE = 0, HD_UNSAFE, HD_RISKY, HD_DEADLY };
 
 namespace worldgen {
-constexpr int kVersion = 29;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 30;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 constexpr int kFullRegions = 92;   // regions (25.6 m) along one side of the full grid
@@ -118,6 +147,8 @@ std::vector<uint8_t> serializeInfo(const WorldInfo& info);
 bool deserializeInfo(const std::vector<uint8_t>& data, WorldInfo& info);
 // Prints the sites a seed gives (name, size, danger, every room and what its die showed) without generating voxels.
 void printSites(uint32_t seed);
+const char* biomeName(int biome);      // "PLAINS", "FOREST", "MOUNTAINS", "SWAMP"
+const char* areaKindName(int kind);    // "DUNGEON", "CASTLE", "TOWER", "CAVES", "MINES"
 // Writes a top-down map of the land a seed gives (24-bit BMP, 5 pixels per meter) without generating voxels.
 bool writeMap(uint32_t seed, const std::string& path);
 }

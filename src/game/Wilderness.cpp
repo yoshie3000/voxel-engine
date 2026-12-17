@@ -44,9 +44,13 @@ void Game::updateTravel(float dt) {
     if (!cam && !player.alive) return;
     int hx = info->hexAt(focus.x, focus.z);
     if (hx < 0) return;
-    const int terrain = info->hexes[hx] & 15, danger = info->hexes[hx] >> 4;
+    // the kind of country is the biome the hero stands in (the hex keeps the danger level); lands without a biome
+    // grid fall back on the hex's own terrain
+    const int biomeCell = info->biomeCellAt(focus.x, focus.z);
+    const int terrain = biomeCell > 0 && (biomeCell & 7) != BI_NONE ? rpg::biomeTerrain(biomeCell & 7) : (info->hexes[hx] & 15);
+    const int danger = info->hexes[hx] >> 4;
     const bool town = inTown(focus, 6.f);
-    const bool abroad = !town && (heroTier & 7) == 0 && siteNow < 0;
+    const bool abroad = !town && (heroTier & 7) == 0 && siteNow < 0 && areaNow < 0;
     if (!cam) {
         if (town != wasInTown) {
             wasInTown = town;
@@ -55,7 +59,7 @@ void Game::updateTravel(float dt) {
         }
         if (abroad && hx != hexNow) {
             hexNow = hx;
-            if (messageT <= 0) { char b[64]; snprintf(b, sizeof(b), "%s  -  %s COUNTRY", rpg::terrainName(terrain), rpg::dangerName(danger)); message = b; messageT = 2.5f; }
+            if (messageT <= 0 && titleT <= 0 && biomeShown >= 0) { char b[64]; snprintf(b, sizeof(b), "%s  -  %s COUNTRY", rpg::terrainName(terrain), rpg::dangerName(danger)); message = b; messageT = 2.5f; }
             if (log) printf("[travel] day %d hour %d: into %s hex %d (%s)\n", 1 + (int)(travelHours / 24.f), (int)std::fmod(travelHours, 24.f), rpg::terrainName(terrain), hx, rpg::dangerName(danger));
         }
     }
@@ -83,7 +87,9 @@ void Game::updateTravel(float dt) {
     for (auto& e : enemies) if (e.alive && e.spot <= kWildSpot) ++live;    // wandering bands have a count of their own
     if (live >= 16) { if (log) printf("[travel] too many creatures about already (%zu)\n", live); return; }
     rpg::Encounter enc;
-    if (!rpg::rollEncounter(terrain, dice, sheet().mod(rpg::CHA), enc)) return;
+    // by a river, a lake or the sea the river and coast table is used half the time
+    const int table = biomeCell > 0 && (biomeCell & BI_WATERSIDE) && dice.die(6) <= 3 ? (int)rpg::TE_RIVER : terrain;
+    if (!rpg::rollEncounter(table, dice, sheet().mod(rpg::CHA), enc)) return;
 
     // ---- where: close, near or far, by preference out of sight ----
     static const float dMin[3] = { 4.5f, 9.f, 20.f }, dMax[3] = { 6.f, 12.f, 27.f };
@@ -160,6 +166,13 @@ void Game::drawTravelHud(int fbW, int fbH, float s) {
         snprintf(b, sizeof(b), "%s  %s   DAY %d  %02d:%02d", si.name, worldgen::dangerName(si.danger), day, hour, minute);
         static const vec4 dcol[4] = { vec4(0.55f, 1, 0.55f, 0.9f), vec4(1, 0.95f, 0.45f, 0.9f), vec4(1, 0.65f, 0.3f, 0.9f), vec4(1, 0.4f, 0.35f, 0.95f) };
         r->hudText(fbW - Renderer::textWidth(b, s * 1.2f) - 10 * s, 8 * s, s * 1.2f, b, dcol[si.danger & 3]);
+        return;
+    }
+    if (areaNow >= 0 && !overrideCam && !flyMode) {                       // inside the castle or the mines: the area's name and its danger
+        const AreaInfo& ar = info->areas[(size_t)areaNow];
+        snprintf(b, sizeof(b), "%s  %s   DAY %d  %02d:%02d", ar.name, rpg::dangerName(ar.danger), day, hour, minute);
+        static const vec4 dcol[4] = { vec4(0.55f, 1, 0.55f, 0.9f), vec4(1, 0.95f, 0.45f, 0.9f), vec4(1, 0.65f, 0.3f, 0.9f), vec4(1, 0.4f, 0.35f, 0.95f) };
+        r->hudText(fbW - Renderer::textWidth(b, s * 1.2f) - 10 * s, 8 * s, s * 1.2f, b, dcol[ar.danger & 3]);
         return;
     }
     if (hudTown) snprintf(b, sizeof(b), "THE TOWN  SAFE   DAY %d  %02d:%02d", day, hour, minute);

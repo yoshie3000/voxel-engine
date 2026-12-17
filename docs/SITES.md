@@ -61,7 +61,8 @@ the rooms in play, the wandering-monster tables are in `src/game/Travel.cpp`. `W
 | Boss | a hall with a dais. The boss has double hit points and is larger; "guarded by minions" brings three to five guards, the others two. "Supreme sorcerer" and "religious leader" pick a creature that fits. |
 
 The objective room always holds the site's hoard (three treasure rolls two levels above the room's depth).
-Creatures are those of the bestiary for the room's depth, as before; only which room holds what has changed.
+Creatures are rolled on the encounter table of the site's kind (see `docs/BIOMES.md`); the room's depth decides
+which of the table's creatures is preferred.
 
 **Wandering monsters.** Inside a site the crawl is counted in rounds. A check falls due every third round in an
 unsafe site, every second in a risky one, every round in a deadly one; a 1 on a d6 brings a roll on the d100
@@ -74,7 +75,8 @@ These are choices made to fit a real-time 3D land. Each is easy to change.
 
 1. **The kind of site is not rolled.** The cave hill is always a Cave, towers are always Ruins, the abbey's
    dungeon is a Tomb one time in three and Ruins otherwise. "Deep tunnels" is kept for a later mine.
-2. **The first word of the name is rolled again until it fits** (a tower is never "Mines of the ...").
+2. **The first word of the name is rolled again until it fits** (a tower is never "Mines of the ..."). The names
+   are now rolled for all encounter areas together, the castle and the mines included: see `docs/BIOMES.md`.
 3. **The entrance.** The room the way in leads to is the first die. If that die holds the highest roll, it
    swaps with the last die, so the boss never stands at the door. Ties for the highest go to the later die.
 4. **A round of crawling is 20 seconds** of exploring outside a fight. The book counts rounds by turns at the

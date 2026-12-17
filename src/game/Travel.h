@@ -57,6 +57,17 @@ struct Encounter {
 // (a creature above level 3, a storm, a landmark) are rolled again; false if nothing came of it.
 bool rollEncounter(int terrain, Rng& d, int chaMod, Encounter& out);
 
+// The table of a biome (BI_ in WorldGen.h: 1 plains, 2 forest, 3 mountains, 4 swamp). By a river, a lake or the
+// sea the river and coast table is used half the time.
+int biomeTerrain(int biome);
+int biomeTable(int biome, bool waterside, Rng& d);
+// Residents: one roll on a table (0..TE_COUNT-1 a kind of country, TE_COUNT + SI_ a kind of site) for those who
+// live at a place rather than wander into it. Gives the parties of the line (up to two) with their numbers rolled.
+// Lines the game cannot show are rolled again, and so is 98-99; false if nothing came of it.
+bool rollResidents(int table, Rng& d, Band out[2], int& bands, int& roll);
+// True if a creature stands on any line of the table.
+bool onTable(int table, int creature);
+
 // Inside a dungeon, a cave or a tower the same check is made by crawling rounds instead of hours: every third
 // round where the site is unsafe, every second where it is risky, every round where it is deadly. A round of
 // exploring lasts kCrawlRound seconds here (the rules count a round as one turn of everyone at the table).

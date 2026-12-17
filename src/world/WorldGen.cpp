@@ -3603,6 +3603,7 @@ static void liftInfo(WorldInfo& info) {
     up(info.botCityRoute); up(info.benchCity); up(info.botTowerRoute);
     for (auto& e : info.encounters) e.pos.y += L;
     for (auto& s : info.sites) s.pos.y += L;
+    for (auto& a : info.areas) a.pos.y += L;
     for (auto& r : info.rooms) { r.pos.y += L; r.feature.y += L; r.chest.y += L; }
 }
 
@@ -3646,6 +3647,157 @@ static void fillHexes(WorldInfo& info, const Plan& P, uint32_t seed) {
     if (P.hasTown) {                                                     // the hex the town stands in is safe
         int hx = info.hexAt(P.town.x, P.town.y);
         if (hx >= 0) info.hexes[hx] = (uint8_t)((info.hexes[hx] & 15) | (HD_SAFE << 4));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// biomes and encounter areas
+// ---------------------------------------------------------------------------
+// The biome of a point, read off the land itself: mountains where a range, the mountain over the dwarven gate or
+// the cave hill rises; swamp in the fens; forest under the trees; plains for everything else that is dry land
+// (meadow and heath). Open water has none.
+static int biomeOf(const Plan& P, float x, float z) {
+    if (x < 1 || z < 1 || x > P.sizeX - 1 || z > P.sizeZ - 1 || P.coast(x, z) < 0.f) return BI_NONE;
+    Biome b = biomeAt(x, z);
+    if (b == B_SWAMP) return BI_SWAMP;
+    if (P.mountainAmount(x, z) > 0.12f || P.rangeAmount(x, z) > 0.12f || hillAmount(x, z) > 0.2f) return BI_MOUNTAIN;
+    if (lakeDist(x, z) < 0.f) return BI_NONE;
+    return b == B_FOREST || b == B_DEEP ? BI_FOREST : BI_PLAINS;
+}
+static void fillBiomes(WorldInfo& info, const Plan& P) {
+    const float S = info.biomeCell;
+    const int W = info.biomeCols = (int)std::ceil(P.sizeX / S), H = info.biomeRows = (int)std::ceil(P.sizeZ / S);
+    info.biomes.assign((size_t)W * H, BI_NONE);
+    // how much of each cell stands under trees: woods come in copses and clearings, so whether a cell is forest
+    // or plains is decided by the country around it (two cells each way), not by the cell alone
+    std::vector<float> wood((size_t)W * H, 0.f);
+    static const vec2 off[5] = { {0, 0}, {-0.3f, -0.3f}, {0.3f, -0.3f}, {-0.3f, 0.3f}, {0.3f, 0.3f} };
+    for (int r = 0; r < H; ++r) for (int c = 0; c < W; ++c) {
+        const vec2 ctr((c + 0.5f) * S, (r + 0.5f) * S);
+        int n[BI_COUNT] = { 0 };
+        for (vec2 o : off) ++n[biomeOf(P, ctr.x + o.x * S, ctr.y + o.y * S)];
+        int best = biomeOf(P, ctr.x, ctr.y);                               // the middle of the cell decides a tie
+        for (int b : { (int)BI_MOUNTAIN, (int)BI_SWAMP }) if (n[b] > n[best] || (best == BI_NONE && n[b] >= 2)) best = b;
+        if (best != BI_MOUNTAIN && best != BI_SWAMP) {
+            const int dry = n[BI_PLAINS] + n[BI_FOREST];
+            best = dry >= 2 ? BI_PLAINS : BI_NONE;
+            if (dry > 0) wood[(size_t)r * W + c] = (float)n[BI_FOREST] / dry;
+        }
+        info.biomes[(size_t)r * W + c] = (uint8_t)best;
+    }
+    for (int r = 0; r < H; ++r) for (int c = 0; c < W; ++c) {
+        uint8_t& v = info.biomes[(size_t)r * W + c];
+        if (v == BI_PLAINS) {
+            float sum = 0, wsum = 0;
+            for (int dr = -2; dr <= 2; ++dr) for (int dc = -2; dc <= 2; ++dc) {
+                const int rr = r + dr, cc = c + dc;
+                if (rr < 0 || cc < 0 || rr >= H || cc >= W) continue;
+                const uint8_t o = info.biomes[(size_t)rr * W + cc] & 7;
+                if (o != BI_PLAINS && o != BI_FOREST) continue;            // rock, fen and water have no say
+                const float w = 1.f / (1.f + (float)(dr * dr + dc * dc));
+                sum += wood[(size_t)rr * W + cc] * w; wsum += w;
+            }
+            if (wsum > 0 && sum / wsum > 0.27f) v = BI_FOREST;
+        }
+    }
+    for (int r = 0; r < H; ++r) for (int c = 0; c < W; ++c) {
+        uint8_t& v = info.biomes[(size_t)r * W + c];
+        if (v == BI_NONE) continue;
+        const vec2 q = clamp(vec2((c + 0.5f) * S, (r + 0.5f) * S), vec2(1.f), vec2(P.sizeX - 1.f, P.sizeZ - 1.f));
+        if (lakeDist(q.x, q.y) < 9.f || P.riverDist(q) < 10.f || P.coast(q.x, q.y) < 10.f) v |= BI_WATERSIDE;
+    }
+}
+
+// The names of a land's encounter areas, by the rules' name table: no two places of one land share a name.
+struct AreaNames { std::string dungeon, caves, castle, mines; std::vector<std::string> towers; };
+static AreaNames areaNames(uint32_t seed, const Plan& P) {
+    AreaNames n;
+    std::vector<std::string> used;
+    auto name = [&](uint32_t id, int nameFor) {
+        for (int attempt = 0;; ++attempt) {
+            std::string s = worldgen::rollName(seed, id, worldgen::nameMaskOf(nameFor), attempt);
+            if (attempt >= 60 || std::find(used.begin(), used.end(), s) == used.end()) { used.push_back(s); return s; }
+        }
+    };
+    n.dungeon = name(1, worldgen::NF_DUNGEON);
+    n.caves = name(2, worldgen::NF_CAVES);
+    n.castle = name(3, worldgen::NF_CASTLE);
+    n.mines = name(4, worldgen::NF_MINES);
+    for (size_t i = 0; i < P.towers.size(); ++i)
+        n.towers.push_back(name(100 + (uint32_t)i, P.towers[i].kind == 0 ? worldgen::NF_WATCHTOWER : (P.towers[i].kind == 1 ? worldgen::NF_KEEP : worldgen::NF_SPIRE)));
+    return n;
+}
+static int nearestTower(const Plan& P, vec2 q) {
+    int best = -1; float bd = 1e30f;
+    for (size_t i = 0; i < P.towers.size(); ++i) { float d = length(P.towers[i].c - q); if (d < bd) { bd = d; best = (int)i; } }
+    return best;
+}
+static int dangerD6(uint32_t seed, uint32_t id) {                          // d6: 1-3 unsafe, 4-5 risky, 6 deadly
+    int d6 = 1 + (int)(noise::hash3i((int)id, 77, (int)seed, 0xA4EAu) % 6u);
+    return d6 <= 3 ? HD_UNSAFE : (d6 <= 5 ? HD_RISKY : HD_DEADLY);
+}
+// The encounter areas of the land: every rolled site (the dungeon, the caves, the towers), the castle and the
+// mines under the mountain. Gives each its name; the rolled sites take theirs from here too.
+static void fillAreas(WorldInfo& info, const Plan& P, uint32_t seed) {
+    const AreaNames names = areaNames(seed, P);
+    info.areas.clear();
+    auto biomeAtPos = [&](vec2 q) { int b = info.biomeCellAt(q.x, q.y); return (uint8_t)(b < 0 ? BI_NONE : (b & 7)); };
+    auto add = [&](const std::string& name, vec3 pos, float radius, int kind, int danger, int table, int site) {
+        AreaInfo a{};
+        snprintf(a.name, sizeof(a.name), "%s", name.c_str());
+        a.pos = pos; a.radius = radius; a.kind = (uint8_t)kind; a.danger = (uint8_t)danger; a.table = (uint8_t)table;
+        a.biome = biomeAtPos(vec2(pos.x, pos.z)); a.site = (int16_t)site;
+        info.areas.push_back(a);
+    };
+    for (size_t i = 0; i < info.sites.size(); ++i) {
+        SiteInfo& si = info.sites[i];
+        const std::string* nm = &names.dungeon; int kind = AR_DUNGEON; float radius = 45.f;
+        if (si.kind == ES_CAVE) { nm = &names.caves; kind = AR_CAVES; radius = 60.f; }
+        else if (si.kind == ES_TOWER) {
+            int t = nearestTower(P, vec2(si.pos.x, si.pos.z));
+            if (t >= 0) nm = &names.towers[(size_t)t];
+            kind = AR_TOWER; radius = 30.f;
+        }
+        snprintf(si.name, sizeof(si.name), "%s", nm->c_str());
+        add(*nm, si.pos, radius, kind, si.danger, si.type, (int)i);
+    }
+    add(names.castle, vec3(P.castle.x, kYardY, P.castle.y), worldgen::kMoatBox + 18.f, AR_CASTLE, dangerD6(seed, 3), worldgen::ST_RUINS, -1);
+    if (P.city) add(names.mines, vec3(P.gate.x, worldgen::kGateY, P.gate.y), worldgen::kCityLen, AR_MINES, dangerD6(seed, 4), worldgen::ST_TUNNELS, -1);
+}
+
+// Lairs: the creatures that live in the open country. Every hex outside the safe ones may hold one or two, by
+// its danger (unsafe: one in three has a lair; risky: two in three; deadly: one, and a second half the time).
+// Who lives in a lair is rolled on the encounter table of the biome it lies in when the hero first comes near.
+static void fillLairs(WorldInfo& info, const Plan& P, uint32_t seed) {
+    if (info.hexes.empty() || getenv("VX_NO_LAIRS")) return;
+    const float A = info.hexAcross;
+    for (int r = 0; r < info.hexRows; ++r) for (int c = 0; c < info.hexCols; ++c) {
+        const int danger = info.hexes[(size_t)r * info.hexCols + c] >> 4;
+        if (danger == HD_SAFE) continue;
+        const uint32_t h = noise::hash3i(c, r, (int)seed, 0x1A1Bu);
+        const int d6 = 1 + (int)(h % 6u);
+        const int want = danger == HD_UNSAFE ? (d6 <= 2 ? 1 : 0) : (danger == HD_RISKY ? (d6 <= 4 ? 1 : 0) : 1 + (d6 <= 3 ? 1 : 0));
+        noise::Rng rng(h ^ 0x51ED270Bu);
+        const vec2 ctr = info.hexCentre(c, r);
+        vec2 first(-1e9f);
+        for (int k = 0, made = 0; k < 24 && made < want; ++k) {
+            const float an = rng.range(0.f, 6.2832f), rad = rng.range(0.f, A * 0.42f);
+            const vec2 q = ctr + vec2(std::cos(an), std::sin(an)) * rad;
+            if (q.x < 8 || q.y < 8 || q.x > P.sizeX - 8 || q.y > P.sizeZ - 8 || P.coast(q.x, q.y) < 6.f) continue;
+            if (info.hexAt(q.x, q.y) != r * info.hexCols + c) continue;
+            const int b = info.biomeCellAt(q.x, q.y);
+            if (b < 0 || (b & 7) == BI_NONE) continue;
+            const float y = terrainHeight(q.x, q.y);
+            if (y < kWaterY + 0.35f || lakeDist(q.x, q.y) < 2.5f || P.riverDist(q) < 4.f) continue;
+            if (keepClear(q.x, q.y, 6.f, 4.f)) continue;                // not on a road, a shore or somebody's doorstep
+            if (P.cragged(q.x, q.y)) continue;
+            if (P.hasTown && P.townBox(q.x, q.y) < 45.f) continue;                 // nothing lairs under the town walls
+            if (castleBox(q.x, q.y) < 30.f || length(q - kAbbey) < 30.f || P.towerDist(q) < 22.f || length(q - kSpawn) < 40.f) continue;
+            if (std::fabs(terrainHeight(q.x + 1.5f, q.y) - terrainHeight(q.x - 1.5f, q.y)) > 1.6f || std::fabs(terrainHeight(q.x, q.y + 1.5f) - terrainHeight(q.x, q.y - 1.5f)) > 1.6f) continue;   // not on a steep flank
+            if (length(q - first) < 22.f) continue;
+            info.encounters.push_back({ vec3(q.x, y + 0.3f, q.y), 0, ES_LAND, (uint8_t)(ES_LAIR | ((b & BI_WATERSIDE) ? ES_WATER : 0)) });
+            if (made++ == 0) first = q;
+        }
     }
 }
 
@@ -3862,6 +4014,9 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
         }
     }
     fillHexes(info, P, seed);
+    fillBiomes(info, P);
+    fillAreas(info, P, seed);
+    fillLairs(info, P, seed);
 
     // ---- routes for the automated player ----
     info.botCaveRoute.clear();
@@ -3957,11 +4112,25 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
 }
 
 // The sites a seed gives, as the dice fell.
+const char* biomeName(int b) { static const char* n[BI_COUNT] = { "WATER", "PLAINS", "FOREST", "MOUNTAINS", "SWAMP" }; return n[b < 0 || b >= BI_COUNT ? 0 : b]; }
+const char* areaKindName(int k) { static const char* n[AR_COUNT] = { "DUNGEON", "CASTLE", "TOWER", "CAVES", "MINES" }; return n[k < 0 || k >= AR_COUNT ? 0 : k]; }
 void printSites(uint32_t seed) {
     const Plan& P = plan(seed);
-    auto show = [](const char* what, const worldgen::SiteLayout& L, int floors) {
+    const AreaNames names = areaNames(seed, P);
+    {   // the biomes, as shares of the dry land, and the two areas that are not rolled room by room
+        WorldInfo bi; fillHexes(bi, P, seed); fillBiomes(bi, P); fillLairs(bi, P, seed);
+        int n[BI_COUNT] = { 0 }, land = 0;
+        for (uint8_t b : bi.biomes) { ++n[b & 7]; if (b & 7) ++land; }
+        printf("biomes (%.0f m cells):", bi.biomeCell);
+        for (int b = BI_PLAINS; b < BI_COUNT; ++b) printf("  %s %d%%", worldgen::biomeName(b), land ? (n[b] * 100 + land / 2) / land : 0);
+        printf("\nlairs in the open country: %zu\n", bi.encounters.size());
+        auto where = [&](vec2 q) { int b = bi.biomeCellAt(q.x, q.y); return worldgen::biomeName(b < 0 ? 0 : (b & 7)); };
+        printf("the castle at (%.0f, %.0f): %s  (%s, encounter table: ruins; stands in the %s)\n", P.castle.x, P.castle.y, names.castle.c_str(), worldgen::dangerName(dangerD6(seed, 3)), where(P.castle));
+        if (P.city) printf("the mines, gate at (%.0f, %.0f): %s  (%s, encounter table: deep tunnels; under the %s)\n", P.gate.x, P.gate.y, names.mines.c_str(), worldgen::dangerName(dangerD6(seed, 4)), where(P.gate));
+    }
+    auto show = [](const char* what, const worldgen::SiteLayout& L, int floors, const std::string& name) {
         if (L.rooms.empty()) { printf("%s: no layout\n", what); return; }
-        printf("%s: %s  (%s %s, %s, %zu rooms on %d levels)\n", what, L.name.c_str(), worldgen::sizeName(L.size), worldgen::typeName(L.type), worldgen::dangerName(L.danger), L.rooms.size(), L.levels + floors);
+        printf("%s: %s  (%s %s, %s, %zu rooms on %d levels)\n", what, name.c_str(), worldgen::sizeName(L.size), worldgen::typeName(L.type), worldgen::dangerName(L.danger), L.rooms.size(), L.levels + floors);
         for (size_t i = 0; i < L.rooms.size(); ++i) {
             const worldgen::SiteRoom& r = L.rooms[i];
             const char* a = worldgen::detailName(r.type, 0, r.a); const char* b = worldgen::detailName(r.type, 1, r.b);
@@ -3970,14 +4139,14 @@ void printSites(uint32_t seed) {
             printf("    room %2zu  %-15s d10 %2d  %-13s %s%s%s%s\n", i + 1, where, r.roll, worldgen::roomTypeName(r.type), a, *b ? ", " : "", b, r.objective ? "   <- the site's objective" : "");
         }
     };
-    show("the abbey's dungeon", rollAbbey(seed), 0);
-    show("the caves", gCaveLayout, 0);
+    show("the abbey's dungeon", rollAbbey(seed), 0, names.dungeon);
+    show("the caves", gCaveLayout, 0, names.caves);
     for (size_t i = 0; i < P.towers.size(); ++i) {
         const worldgen::TowerSite& t = P.towers[i];
         char what[64]; snprintf(what, sizeof(what), "%s at (%.0f, %.0f)", t.kind == 0 ? "watchtower" : t.kind == 1 ? "keep" : "spire", t.c.x, t.c.y);
         const int F = towerFloorsBuilt(t);
         for (int& w : gBlockWhy) w = 0;
-        show(what, rollTower(seed, (int)i, t, F), F);
+        show(what, rollTower(seed, (int)i, t, F), F, names.towers[i]);
         if (getenv("VX_SITE_DEBUG")) printf("    blocked: coast %d water %d castle/town %d hill %d ground %d towers %d of %d; ground at entry %.1f vs base %.1f\n", gBlockWhy[0], gBlockWhy[1], gBlockWhy[2], gBlockWhy[3], gBlockWhy[4], gBlockWhy[5], gBlockWhy[7],
             terrainHeight(t.c.x - Plan::dirVec(t.dir).x * 9.5f, t.c.y - Plan::dirVec(t.dir).y * 9.5f), t.baseY);
     }
@@ -4062,6 +4231,19 @@ bool writeMap(uint32_t seed, const std::string& path) {
         }
     }
     disc(kSpawn, 1.4f * mk, vec3(1.f, 1.f, 1.f)); disc(kSpawn, 0.8f * mk, vec3(0.9f, 0.1f, 0.1f));      // the camp
+    const bool biomes = !relief && getenv("VX_MAP_BIOMES") != nullptr;
+    if (biomes) {    // VX_MAP_BIOMES=1: the land tinted by its biome (plains yellow-green, forest dark green, mountains grey-brown, swamp violet)
+        WorldInfo bi; fillBiomes(bi, P);
+        static const vec3 bcol[BI_COUNT] = { {0.2f, 0.4f, 0.75f}, {0.72f, 0.8f, 0.3f}, {0.1f, 0.42f, 0.12f}, {0.6f, 0.52f, 0.46f}, {0.55f, 0.3f, 0.62f} };
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+            const float mx = (x + 0.5f) * px, mz = (y + 0.5f) * px;
+            const int b = bi.biomeCellAt(mx, mz) & 7;
+            if (b == BI_NONE) continue;
+            uint8_t* o = &img[((size_t)y * W + x) * 3];
+            const bool edge = b != (bi.biomeCellAt(mx + px, mz) & 7) || b != (bi.biomeCellAt(mx, mz + px) & 7);
+            for (int k = 0; k < 3; ++k) o[k] = (uint8_t)(edge ? 20 : o[k] * 0.4f + bcol[b][k] * 255.f * 0.6f);
+        }
+    }
     if (!relief) {   // the travel hexes: outlines, and a dot at each centre coloured by danger (green safe, yellow unsafe, orange risky, red deadly)
         WorldInfo hi;
         fillHexes(hi, P, seed);
@@ -4071,7 +4253,11 @@ bool writeMap(uint32_t seed, const std::string& path) {
             int a = hi.hexAt(mx, mz);
             if (a != hi.hexAt(mx + px, mz) || a != hi.hexAt(mx, mz + px)) { uint8_t* o = &img[((size_t)y * W + x) * 3]; o[0] = (uint8_t)(o[0] * 0.45f); o[1] = (uint8_t)(o[1] * 0.45f); o[2] = (uint8_t)(o[2] * 0.45f); }
         }
-        for (int r = 0; r < hi.hexRows; ++r) for (int c = 0; c < hi.hexCols; ++c) { vec2 q = hi.hexCentre(c, r); if (P.coast(q.x, q.y) < 0.f) continue; disc(q, 2.2f * mk, vec3(0.05f)); disc(q, 1.6f * mk, dcol[hi.hexes[(size_t)r * hi.hexCols + c] >> 4]); }
+        if (biomes) {                                                    // the lairs of the open country, as dark dots with a pale ring
+            fillBiomes(hi, P); fillLairs(hi, P, seed);
+            for (const EncounterSpot& e : hi.encounters) { disc(vec2(e.pos.x, e.pos.z), 2.6f * mk, vec3(1.f, 0.95f, 0.85f)); disc(vec2(e.pos.x, e.pos.z), 1.7f * mk, vec3(0.45f, 0.05f, 0.05f)); }
+        }
+        if (!biomes) for (int r = 0; r < hi.hexRows; ++r) for (int c = 0; c < hi.hexCols; ++c) { vec2 q = hi.hexCentre(c, r); if (P.coast(q.x, q.y) < 0.f) continue; disc(q, 2.2f * mk, vec3(0.05f)); disc(q, 1.6f * mk, dcol[hi.hexes[(size_t)r * hi.hexCols + c] >> 4]); }
     }
     for (int i = 0; i < 11; ++i) { float an = i * 6.2832f / 11 + 0.2f; disc(kCircle + vec2(std::cos(an), std::sin(an)) * 4.9f, 0.5f, vec3(0.85f)); }
     for (vec2 q : { P.paddock, P.graveyard }) for (float t = -7.f; t <= 7.f; t += 0.1f) for (int k = 0; k < 4; ++k) {
@@ -4121,6 +4307,7 @@ template <class B, class I> void infoFields(B& b, I& i, bool write) {
     fv(i.botCityRoute); fv(i.benchCity); fv(i.botTowerRoute);
     f(i.town); f(i.townHalf); f(i.camp); f(i.hexAcross); f(i.hexCols); f(i.hexRows); fv(i.hexes); f(i.seaY);
     fv(i.sites); fv(i.rooms);
+    f(i.biomeCell); f(i.biomeCols); f(i.biomeRows); fv(i.biomes); fv(i.areas);
 }
 }
 

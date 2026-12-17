@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <string>
 #include <vector>
 using namespace rpg;
 static int fails = 0;
@@ -501,6 +502,46 @@ int main() {
             lucky += rollInitiative(flat, three, adv, 0, r2).first == 0;
         }
         CHECK(lucky > plain + 200);
+    }
+    // biomes and encounter areas: names by the name table, residents by the encounter tables
+    {
+        using namespace worldgen;
+        static const char* first[NF_COUNT][3] = { { "ABBEY", "CRYPT", "TOMB" }, { "CAVES", "WARRENS", nullptr }, { "TOWER", "RUIN", nullptr }, { "KEEP", "FORTRESS", nullptr },
+                                                  { "TOWER", "CITADEL", nullptr }, { "CASTLE", nullptr, nullptr }, { "MINES", "TUNNELS", nullptr } };
+        for (int nf = 0; nf < NF_COUNT; ++nf) {
+            const uint32_t mask = nameMaskOf(nf);
+            for (const char* w : first[nf]) { if (!w) continue; bool on = false; for (int d = 1; d <= 20; ++d) if ((mask >> (d - 1) & 1u) && std::string(nameWord(0, d)) == w) on = true; CHECK(on); }
+            for (uint32_t id = 0; id < 200; ++id) {
+                const std::string n = rollName(7, id, mask), again = rollName(7, id, mask), other = rollName(7, id, mask, 1);
+                CHECK(n == again && n.find(" OF THE ") != std::string::npos && n.size() < 48);
+                bool fits = false;
+                for (int d = 1; d <= 20; ++d) if ((mask >> (d - 1) & 1u) && n.rfind(std::string(nameWord(0, d)) + " ", 0) == 0) fits = true;
+                CHECK(fits);
+                (void)other;
+            }
+        }
+        CHECK(rollName(7, 3, nameMaskOf(NF_CASTLE)).rfind("CASTLE OF THE ", 0) == 0);
+        // the table of each biome (1 plains, 2 forest, 3 mountains, 4 swamp)
+        CHECK(biomeTerrain(1) == TE_GRASSLAND && biomeTerrain(2) == TE_FOREST && biomeTerrain(3) == TE_MOUNTAIN && biomeTerrain(4) == TE_SWAMP);
+        Rng r; r.s = 99;
+        int river = 0;
+        for (int i = 0; i < 2000; ++i) { CHECK(biomeTable(2, false, r) == TE_FOREST); river += biomeTable(2, true, r) == TE_RIVER; }
+        CHECK(river > 800 && river < 1200);
+        // residents: every table gives someone, always a creature that stands on that table, in numbers the dice allow
+        for (int t = 0; t < TE_COUNT + SI_COUNT; ++t) {
+            int got = 0;
+            for (int i = 0; i < 500; ++i) {
+                Band b[2]; int n = 0, roll = 0;
+                if (!rollResidents(t, r, b, n, roll)) continue;
+                ++got;
+                CHECK(n >= 1 && n <= 2 && roll >= 1 && roll <= 100 && roll != 98 && roll != 99);
+                for (int k = 0; k < n; ++k) CHECK(onTable(t, b[k].creature) && b[k].count >= 1 && b[k].count <= 40);
+            }
+            CHECK(got == 500);
+        }
+        CHECK(onTable(TE_FOREST, creatureByName("WOLF")) && !onTable(TE_FOREST, creatureByName("ZOMBIE")) && onTable(TE_SWAMP, creatureByName("ZOMBIE")));
+        CHECK(onTable(TE_COUNT + SI_TUNNELS, creatureByName("DUERGAR")) && onTable(TE_COUNT + SI_RUINS, creatureByName("ANIMATED ARMOR")));
+        printf(fails ? "%d checks FAILED\n" : "biome and area checks passed\n", fails);
     }
     return fails ? 1 : 0;
 }

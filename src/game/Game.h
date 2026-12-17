@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 // Gameplay layer of the demo: over-the-shoulder camera, player and enemy
 // melee/ranged combat, projectiles, particles and HUD.
 #include <deque>
@@ -263,6 +264,21 @@ private:
     std::vector<int> spotRoom;             // the room an encounter spot belongs to, or -1
     int siteNow = -1, roomNow = -1, crawlRound = 0, crawlChecks = 0, crawlMet = 0;
     float crawlT = 0, siteCheckT = 0;
+    // Biomes and encounter areas (Areas.cpp): who lives where by the rules' tables, and the name shown on entering.
+    std::vector<int> spotArea;             // the encounter area a spot belongs to (index into WorldInfo::areas), or -1
+    bool areasReady = false;
+    int castleArea = -1, minesArea = -1, areaNow = -1, areaRound = 0;
+    int biomeSeen = -1, biomeShown = -1;
+    float biomeT = 0, areaTickT = 0, areaOutT = 0, areaCrawlT = 0;
+    std::string titleText, titleSub; float titleT = 0;
+    void initAreas();
+    void updateAreas(float dt);
+    void showTitle(const std::string& title, const std::string& sub);
+    void drawTitle(int fbW, int fbH, float s);
+    int biomeAt(glm::vec3 p) const;        // BI_ in WorldGen.h, or -1 where the land has no biome grid
+    void spotTables(int spot, int& own, int& around) const;
+    int rollResident(int own, int around, int tier, uint32_t hash, int& count, const std::function<bool(const rpg::Creature&)>& fits) const;
+    void dressLairActor(Actor& a, int spot);
     void initSites();
     void updateSites(float dt);
     int roomCreature(int spot, uint32_t hash, int& count);
