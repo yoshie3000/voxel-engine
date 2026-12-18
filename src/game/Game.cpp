@@ -1219,6 +1219,7 @@ void Game::playFrame(float dt) {
     updateSheet();
     updateGear(dt);
     updateCamp(dt);
+    updateDoors(dt);
     if (keyPressed(GLFW_KEY_F9)) { spawnAll(); message = "ENEMIES RESPAWNED"; messageT = 2; trollSlain = false; }
     updateSky(dt);
     helpT -= dt; messageT -= dt;

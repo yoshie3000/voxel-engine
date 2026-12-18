@@ -372,6 +372,13 @@ private:
     void dressLairActor(Actor& a, int spot);
     void initSites();
     void updateSites(float dt);
+    // doors of hand-drawn dungeons (Doors.cpp)
+    struct DoorState { bool open = false, unlocked = false; float cool = 0; int tries = 0; };
+    std::vector<DoorState> doorStates;
+    float doorCheckT = 0;
+    void updateDoors(float dt);
+    bool doorStands(size_t i) const;
+    void carveDoor(size_t i);
     int roomCreature(int spot, uint32_t hash, int& count);
     void dressRoomActor(Actor& a, int spot, int k);
     bool antimagic() const;                // the hero stands where no spell can be cast

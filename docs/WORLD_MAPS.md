@@ -121,15 +121,15 @@ Room each place needs, all on dry land:
 
 ## Area maps for the places
 
-`map = file` on a dungeon's line builds that dungeon from the named map: a picture on squared paper, the
-map creator's text, or a room map ([DUNGEON_MAPS.md](DUNGEON_MAPS.md)). The file is looked for beside the
-world map and in the maps folder, so a world and its area maps can live together in a folder of their own
-(`--world maps/my_world/world.txt`). The dungeon numbers are those of the world map; a `dungeon:` line in
-the area map itself is overruled.
+`map = file` on a place's line builds that place from the named area map
+([DUNGEON_MAPS.md](DUNGEON_MAPS.md)): a dungeon, a cave system, a tower, the castle or a mine. The file is
+looked for beside the world map and in the maps folder, so a world and its area maps can live together in a
+folder of their own (`--world maps/my_world/world.txt`). The world map decides which place a linked map is
+for: its kind and number there overrule the map's own `area:` and `number:` lines and the sub-folder it lies in.
+Maps in the maps folder that the world map does not name fill the places that are left, as without a world map.
 
-The world map records `map = ` for every kind of place, and the plan carries it to the builders
-(`Plan::userArea`). At this writing only dungeons are built from area maps; maps for caves, towers, the
-castle and mines hook in there.
+One limit: towers are matched by their number on the world map. If a tower before it had to be left out
+(`--sites` says so), a linked tower map goes to the tower one further on.
 
 ## If the map cannot be built
 

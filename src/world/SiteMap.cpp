@@ -329,42 +329,56 @@ const std::vector<UserMap>& userMaps() {
     std::error_code ec;
     for (const std::string& d : dirs) {
         if (!fs::is_directory(d, ec)) continue;
-        std::vector<std::string> files;
-        for (const auto& e : fs::directory_iterator(d, ec)) {
-            const std::string ext = lower(e.path().extension().string());
-            if (e.is_regular_file(ec) && (ext == ".txt" || ext == ".png" || ext == ".jpg" || ext == ".jpeg") && lower(e.path().filename().string()) != "readme.txt") files.push_back(e.path().string());
-        }
-        std::sort(files.begin(), files.end());
-        // A hand-drawn world map (WorldMap.h) names the area map of each dungeon it marks: those files, looked for
-        // beside the world map and in the maps folder (sub-folders too), are read first and keep their numbers.
+        // maps for dungeons lie in the folder itself (or in dungeons/); caves/, towers/, castle/ and mines/ hold
+        // the maps that stand in for areas of those kinds. Other sub-folders (examples/) are not read.
+        struct Found { std::string file; int kind; };
+        std::vector<Found> files;
+        auto scan = [&](const std::string& dir, int kind) {
+            if (!fs::is_directory(dir, ec)) return;
+            std::vector<std::string> names;
+            for (const auto& e : fs::directory_iterator(dir, ec)) {
+                const std::string ext = lower(e.path().extension().string());
+                if (e.is_regular_file(ec) && (ext == ".txt" || ext == ".png" || ext == ".jpg" || ext == ".jpeg") && lower(e.path().filename().string()) != "readme.txt") names.push_back(e.path().string());
+            }
+            std::sort(names.begin(), names.end());
+            for (const std::string& n : names) files.push_back({ n, kind });
+        };
+        scan(d, MK_DUNGEON);
+        for (const auto& e : fs::directory_iterator(d, ec)) if (e.is_directory(ec)) { const int k = mapKindOf(e.path().filename().string()); if (k >= 0) scan(e.path().string(), k); }
+        // A hand-drawn world map (WorldMap.h) names the area map of the places it marks: those files, looked for
+        // beside the world map and in the maps folder, are read first, as the kind and number the world map gives.
         const WorldMap* world = userWorld();
-        std::vector<std::pair<std::string, int>> linked;
+        struct Link { std::string file; int kind, number; };
+        std::vector<Link> linked;
         if (world) {
-            std::vector<std::string> first;
+            std::vector<Found> first;
             for (const WorldSite& ws : world->sites) {
-                if (ws.kind != WS_DUNGEON || ws.map.empty()) continue;
+                const int kind = ws.kind == WS_DUNGEON ? MK_DUNGEON : ws.kind == WS_CAVES ? MK_CAVE : ws.kind == WS_TOWER ? MK_TOWER : ws.kind == WS_CASTLE ? MK_CASTLE : ws.kind == WS_MINES ? MK_MINE : -1;
+                if (kind < 0 || ws.map.empty()) continue;
                 std::string found;
                 for (const fs::path& base : { fs::path(world->file).parent_path(), fs::path(d) }) { const fs::path c = base / ws.map; if (found.empty() && fs::is_regular_file(c, ec)) found = c.string(); }
-                if (found.empty()) { printf("[world map] dungeon %d: the area map %s is not found beside the world map or in %s: the dungeon is rolled\n", ws.number, ws.map.c_str(), d.c_str()); continue; }
-                linked.push_back({ found, ws.number });
-                first.push_back(found);
+                if (found.empty()) { printf("[world map] %s %d: the area map %s is not found beside the world map or in %s: the area is rolled\n", worldSiteName(ws.kind), ws.number, ws.map.c_str(), d.c_str()); continue; }
+                linked.push_back({ found, kind, ws.number });
+                first.push_back({ found, kind });
             }
             auto same = [&](const std::string& a, const std::string& b) { return fs::weakly_canonical(a, ec) == fs::weakly_canonical(b, ec); };
-            files.erase(std::remove_if(files.begin(), files.end(), [&](const std::string& f) {
-                if (same(f, world->file)) return true;
-                if (!world->picture.empty() && same(f, (fs::path(world->file).parent_path() / world->picture).string())) return true;
-                for (const std::string& l : first) if (same(f, l)) return true;
+            files.erase(std::remove_if(files.begin(), files.end(), [&](const Found& f) {
+                if (same(f.file, world->file)) return true;
+                if (!world->picture.empty() && same(f.file, (fs::path(world->file).parent_path() / world->picture).string())) return true;
+                for (const Found& l : first) if (same(f.file, l.file)) return true;
                 return false; }), files.end());
             files.insert(files.begin(), first.begin(), first.end());
         }
-        auto linkOf = [&](const std::string& f) { for (const auto& l : linked) if (l.first == f) return l.second; return 0; };
-        auto taken = [&](int dungeon) { for (const UserMap& u : gMaps) if (u.dungeon == dungeon) return true; for (const auto& l : linked) if (l.second == dungeon) return true; return false; };
-        int next = 1;
-        for (const std::string& f : files) {
+        size_t fileNo = 0;
+        auto taken = [&](int kind, int number) { for (const UserMap& u : gMaps) if (u.kind == kind && u.dungeon == number) return true; for (const Link& l : linked) if (l.kind == kind && l.number == number) return true; return false; };
+        int nextOf[MK_COUNT]; for (int& n : nextOf) n = 1;
+        for (const Found& fd : files) {
+            const std::string& f = fd.file;
+            const int link = fileNo < linked.size() ? linked[fileNo].number : 0;       // the linked files come first, in the order of `linked`
+            ++fileNo;
             std::ifstream in(f, std::ios::binary);
             std::stringstream ss; ss << in.rdbuf();
             UserMap m; m.file = f; m.text = ss.str();
-            const int link = linkOf(f);
             if (lower(std::filesystem::path(f).extension().string()) == ".txt" && isWorldText(m.text)) continue;      // another world map
             const std::string ext = lower(std::filesystem::path(f).extension().string());
             if (ext != ".txt" || isGridText(m.text)) {            // squared paper: a picture, or the map creator's text
@@ -372,19 +386,25 @@ const std::vector<UserMap>& userMaps() {
                 const bool read = ext != ".txt" ? readGridImage(f, m.grid, gerr) : parseGridText(m.text, m.grid, gerr);
                 if (!read || !planGrid(m.grid, m.plan, gerr)) { printf("[maps] %s is not used: %s\n", f.c_str(), gerr.c_str()); continue; }
                 m.isGrid = true; m.text = writeGridText(m.grid); m.name = m.grid.name;
+                if (m.grid.kind == MK_DUNGEON && fd.kind != MK_DUNGEON) m.grid.kind = fd.kind;       // the folder says the kind unless the map does
+                if (link) m.grid.kind = (uint8_t)fd.kind;                                              // and the world map says it before both
+                m.kind = m.grid.kind; m.text = writeGridText(m.grid);
+                int& next = nextOf[m.kind];
                 m.dungeon = m.grid.dungeon > 0 ? m.grid.dungeon : next;
                 if (link) m.dungeon = link;
-                else if (world) { while (taken(next)) ++next; if (m.grid.dungeon <= 0 || taken(m.dungeon)) m.dungeon = next; }
+                else if (world) { while (taken(m.kind, next)) ++next; if (m.grid.dungeon <= 0 || taken(m.kind, m.dungeon)) m.dungeon = next; }
                 next = m.dungeon + 1;
                 gMaps.push_back(std::move(m));
                 continue;
             }
+            if (fd.kind != MK_DUNGEON) { printf("[maps] %s is not used: a room map in text can only be a dungeon; draw other areas on squared paper\n", f.c_str()); continue; }
+            int& next = nextOf[MK_DUNGEON];
             SiteLayout L; std::string err; UserMapInfo info;
             SiteSpec loose; loose.lo = vec2(-1e6f); loose.hi = vec2(1e6f);      // only the header is wanted here
             parseSiteMap(m.text, loose, 0, L, err, &info);
             m.dungeon = info.dungeon > 0 ? info.dungeon : next;
             if (link) m.dungeon = link;
-            else if (world) { while (taken(next)) ++next; if (info.dungeon <= 0 || taken(m.dungeon)) m.dungeon = next; }
+            else if (world) { while (taken(MK_DUNGEON, next)) ++next; if (info.dungeon <= 0 || taken(MK_DUNGEON, m.dungeon)) m.dungeon = next; }
             m.name = info.name;
             next = m.dungeon + 1;
             gMaps.push_back(m);
@@ -393,13 +413,14 @@ const std::vector<UserMap>& userMaps() {
     }
     return gMaps;
 }
-const UserMap* userMapFor(int dungeon) {
-    for (const UserMap& m : userMaps()) if (m.dungeon == dungeon) return &m;
+const UserMap* userMapFor(int dungeon) { return userMapFor(MK_DUNGEON, dungeon); }
+const UserMap* userMapFor(int kind, int number) {
+    for (const UserMap& m : userMaps()) if (m.kind == kind && m.dungeon == number) return &m;
     return nullptr;
 }
 uint32_t userMapsHash() {
     uint32_t h = 0;
-    for (const UserMap& m : userMaps()) { h = mixu(h ^ (uint32_t)m.dungeon); for (char c : m.text) h = mixu(h ^ (uint8_t)c); }
+    for (const UserMap& m : userMaps()) { h = mixu(h ^ (uint32_t)m.dungeon ^ ((uint32_t)m.kind << 8)); for (char c : m.text) h = mixu(h ^ (uint8_t)c); }
     if (const uint32_t w = userWorldHash()) { h = mixu(h ^ w); if (!h) h = 1; }       // a hand-drawn world is a world of its own
     return h;
 }

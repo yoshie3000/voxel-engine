@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
     if (const uint32_t mh = worldgen::userMapsHash()) {       // dungeons from the maps folder, or a hand-drawn world map: a world of its own
         char b[16]; snprintf(b, sizeof(b), "_m%08x", mh); cache += b;
         if (const worldgen::WorldMap* wm = worldgen::userWorld()) printf("[maps] the world is drawn from %s\n", wm->file.c_str());
-        for (const auto& m : worldgen::userMaps()) printf("[maps] dungeon %d from %s\n", m.dungeon, m.file.c_str());
+        for (const auto& m : worldgen::userMaps()) printf("[maps] %s %d from %s\n", worldgen::mapKindName(m.kind), m.dungeon, m.file.c_str());
     }
     if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
@@ -230,9 +230,15 @@ int main(int argc, char** argv) {
             info.botDungeonRoute.assign(road.begin() + 1, road.end()); opt.botRoute = 1;
             printf("[test] walking into site %d, %zu waypoints\n", n, road.size());
         }
+        else if (road.size() > 2 && n >= 30) {                  // a hand-drawn map under the castle (30) or a cave system (40 + its index): the stair walker of --bot tower
+            info.botTowerRoute = road; opt.botRoute = 3;
+            printf("[test] walking into site %d, %zu waypoints\n", n, road.size());
+        }
         else if (road.size() > 2) { info.botCaveRoute = road; info.spawn.x = road[0].x; info.spawn.z = road[0].z; opt.hasSpawn = true; printf("[test] walking into site %d, %zu waypoints\n", n, road.size()); }
         else printf("[test] this land has no site %d\n", n);
     }
+    // VX_BOT_CAREFUL=1 with --bot city: the stair walker of --bot tower takes the mine's route (for mines drawn by hand).
+    if (getenv("VX_BOT_CAREFUL") && opt.botRoute == 2 && info.botCityRoute.size() > 1) { info.botTowerRoute = info.botCityRoute; opt.botRoute = 3; }
     // VX_BOT_LINE="x0,z0,x1,z1": the test walker goes straight from one point to the other (to check what stops it).
     if (const char* e = getenv("VX_BOT_LINE")) {
         float x0, z0, x1, z1;

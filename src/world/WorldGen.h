@@ -80,6 +80,11 @@ struct WorldInfo {
     std::vector<EncounterSpot> encounters;      // where creatures are met, with how deep each place lies
     std::vector<SiteInfo> sites;                // the dungeon, the caves and the towers as the dice made them
     std::vector<RoomInfo> rooms;
+    // Doors of plank that stand shut in a doorway until the hero opens them (game/Doors.cpp). Two entries a door:
+    // the middle of its foot, then (0 the leaf spans x, 1 it spans z; 1 locked; half its width). The leaf is
+    // kDoorHeight high and fills the doorway, kDoorThick deep.
+    std::vector<glm::vec3> doors;
+    static constexpr float kDoorHeight = 2.1f, kDoorThick = 0.2f;
     glm::vec3 castle{118, 12.3f, 38};     // centre of the castle yard
     float spawnYaw = 0.6f;                // the hero looks down the path
     glm::vec3 abbeyDoor{29.2f, 14, 114};  // just outside the west door of the first abbey
