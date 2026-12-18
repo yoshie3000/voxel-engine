@@ -47,6 +47,24 @@ inline WalkBend walkBend(float ph, float m) {
     return w;
 }
 
+// One leg of a four-legged walk. q: this leg's own phase (it swings forward as sin(q)), m: how hard the body moves.
+// hip: the upper leg's swing forward at the hip or shoulder; knee: how far the lower leg is folded (the fore knee folds
+// back, the hock of a hind leg forward). The knee folds as the foot leaves the ground and through the swing forward,
+// the hip lifts the leg with it, and both give a little as the leg takes the weight.
+struct QuadLeg { float hip, knee; };
+inline QuadLeg quadLeg(float q, float m, bool front) {
+    const float s = std::sin(q), c = std::cos(q);
+    const float lift = std::max(0.f, std::cos(q + 0.45f)), fold = lift * (0.6f + 0.4f * lift);
+    const float load = (s > 0 && c < 0) ? -2.f * s * c : 0.f;
+    QuadLeg g;
+    if (front) { g.knee = m * (1.15f * fold + 0.1f * load); g.hip = 0.5f * m * s + 0.3f * m * fold; }
+    else       { g.knee = m * (0.85f * fold + 0.2f * load); g.hip = 0.5f * m * s - 0.22f * m * fold - 0.1f * m * load; }
+    return g;
+}
+// How far each fore leg runs behind the hind leg of its side: a quarter of a stride at a walk (four beats, one foot
+// after another), half a stride at a trot (the legs move in diagonal pairs).
+inline float quadFrontLag(float m) { const float k = clamp((m - 0.45f) / 0.45f, 0.f, 1.f); return mix(1.5708f, 3.14159265f, k * k * (3.f - 2.f * k)); }
+
 struct Blow { float arm, elbow, weapon, twist, lean, spread, offArm, offElbow, crouch, step, k; };
 // An overhand blow with the right arm. t: 0..1 through the blow, hitT: when it lands, side: +1/-1 which way it cuts.
 // The hand is drawn back over the shoulder with the elbow folded, the shoulder leads the cut and the elbow snaps
