@@ -321,8 +321,7 @@ void buildCity(WorldInfo& info, uint32_t seed, int index) {
     k.air(U0 - 0.5f, A, -4, U0 + 0.5f, A + 6, 4);                                               // stair -> Hall of Kings
     for (int s = 0; s < 2; ++s) if (m.guard[s] > 0) k.air(U0 - 1, A, m.sg(s) * (m.guard[s] - 1.4f), U0 + 0.5f, A + 3.2f, m.sg(s) * (m.guard[s] + 1.4f), 1);
     k.air(U1 - 0.5f, A, bv - 3.5f, U1 + 0.5f, A + 6, bv + 3.5f, 1);                             // hall -> bridge
-    k.air(U1 + 5.5f, A, bv - 3.5f, U1 + 10, A + 7, bv + 3.5f, 1);
-    k.air(chU + 7, A, bv - 3.5f, chU + 13.5f, A + 7, bv + 3.5f, 1);
+    k.air(U1 + 5.5f, A, bv - 3.5f, chU + 13.5f, A + 7, bv + 3.5f, 1);                          // the way over the bridge, clear from door to door
     k.air(chU + 18.5f, A, bv - 3.5f, chU + 19.5f, A + 7, bv + 3.5f, 1);
     for (int s = 0; s < 2; ++s) {
         if (!m.stair[s]) continue;
@@ -335,8 +334,8 @@ void buildCity(WorldInfo& info, uint32_t seed, int index) {
         k.spot(sU - 3, B, g * Lc, 2, ES_CITY, ES_HIGH | ES_FIRE);
         if (m.west[s] >= 0) { k.air(sU - 8.6f, B, g * (Lc - 2), sU - 7.4f, B + 5, g * (Lc + 2), 1); k.air(sU - 20.6f, B, g * (Lc - 2), sU - 19.4f, B + 5, g * (Lc + 2), 1); }
         if (m.east[s] >= 0) {
-            k.air(sU + 3.4f, B, g * (Lc - 2), sU + 4.6f, B + 5, g * (Lc + 2), 1); k.air(sU + 9.4f, B, g * (Lc - 2), sU + 12, B + 5, g * (Lc + 2), 1);
-            k.air(chU + 10, B, g * (Lc - 2), chU + 12.6f, B + 5, g * (Lc + 2), 1); k.air(chU + 17.4f, B, g * (Lc - 2), chU + 18.6f, B + 5, g * (Lc + 2), 1);
+            k.air(sU + 3.4f, B, g * (Lc - 2), sU + 4.6f, B + 5, g * (Lc + 2), 1); k.air(sU + 9.4f, B, g * (Lc - 2), chU + 12.6f, B + 5, g * (Lc + 2), 1);
+            k.air(chU + 17.4f, B, g * (Lc - 2), chU + 18.6f, B + 5, g * (Lc + 2), 1);
             // the second bridge: narrower, low kerbs
             k.box(BS_ARCH, 0, chU - 10.6f, B - 5.5f, g * (Lc - 2), chU + 12.6f, B - 0.8f, g * (Lc + 2));
             k.box(BS_DWFLOOR, 0, chU - 10.6f, B - 0.8f, g * (Lc - 2), chU + 12.6f, B, g * (Lc + 2));
@@ -350,7 +349,7 @@ void buildCity(WorldInfo& info, uint32_t seed, int index) {
             k.air(sU - 8.6f, B, g * (Lc - 2), sU - 7.4f, B + 4.6f, g * (Lc + 2));               // landing -> deep stair
             k.air(fu - 0.6f, C, g * (Lc - 2), fu + 0.6f, C + 4.6f, g * (Lc + 2));
             k.air(fu - 0.6f, C, g * (Lc + 6), fu + 0.6f, C + 5, g * (Lc + 10), 1);              // -> deep road
-            k.air(chU - 9.6f, C, g * (Lc + 6), chU - 6, C + 5, g * (Lc + 10), 1);
+            k.air(chU - 9.6f, C, g * (Lc + 6), chU + 12.6f, C + 4.2f, g * (Lc + 10), 1);
             k.air(fu - 11, C + 0.1f, g * (Lc - 2.5f), fu - 9.4f, C + 3.6f, g * (Lc + 2.5f), 1);  // -> the western caves
             k.stairs(fu, C, g * (Lc - 2), sU - 8, B, g * (Lc + 2), 0, 2);                       // the deep stair, falling toward -u
             // the bare span of the deep road
