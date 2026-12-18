@@ -1485,7 +1485,7 @@ FrameParams Game::frameParams(float aspect) {
 void Game::poseSkin(const ActorDef& d, const mat4& body, const SkinPose& p, const vec4& tint, mat4 handM[2], mat4 foreM[2], float foreLen[2]) {
         const float S = d.skinScale;
         const vec3* J = r->skinJoints(d.skin);
-        const mat4 base = body * translate(mat4(1), vec3(0, 0.5f * S, 0)) * scale(mat4(1), vec3(S));
+        const mat4 base0 = body * translate(mat4(1), vec3(0, 0.5f * S, 0)) * scale(mat4(1), vec3(S));
         auto T = [](vec3 v) { return translate(mat4(1), v); };
         auto to = [](vec3 u, vec3 v) {              // the turn that takes direction u to direction v
             u = normalize(u); v = normalize(v);
@@ -1493,6 +1493,18 @@ void Game::poseSkin(const ActorDef& d, const mat4& body, const SkinPose& p, cons
             return sn < 1e-5f ? mat4(1) : rotate(mat4(1), std::atan2(sn, cs), ax / sn);
         };
         mat4 G[SJ_COUNT];
+        // Bent and striding legs reach less far down: the body sinks until the lower foot stands on the ground.
+        float sink = 0;
+        if (p.plant) {
+            float reach = 0;
+            for (int sd = 0; sd < 2; ++sd) {
+                const int th = sd ? SJ_THIGH_R : SJ_THIGH_L, sh = sd ? SJ_SHIN_R : SJ_SHIN_L;
+                const float l1 = J[th].y - J[sh].y, l2 = J[sh].y + 0.5f, k = -p.knee[sd], A = (sd ? p.legSwing : -p.legSwing) + 0.3f * k;
+                reach = std::max(reach, (l1 * std::cos(A) + l2 * std::cos(A - k)) / std::max(l1 + l2, 1e-4f));
+                if (sd) sink = (1.f - reach) * (l1 + l2);
+            }
+        }
+        const mat4 base = base0 * T(vec3(0, -sink, 0));
         G[SJ_PELVIS] = mat4(1);
         G[SJ_TORSO] = T(J[SJ_TORSO]) * rotX(p.lean) * rotY(p.twist) * T(-J[SJ_TORSO]);
         G[SJ_HEAD] = G[SJ_TORSO] * T(J[SJ_HEAD]) * rotX(p.headPitch) * (p.hideHead ? scale(mat4(1), vec3(0.001f)) : mat4(1)) * T(-J[SJ_HEAD]);
@@ -1550,32 +1562,40 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
         float rel = wrapAngle(std::atan2(a.rollDir.x, a.rollDir.z) - a.yaw);
         body = body * rotY(rel) * c * rotX(6.2832f * k) * scale(mat4(1), vec3(1, 0.8f, 1)) * inverse(c) * rotY(-rel);
     }
-    float legSwing = s * 0.75f * m;
-    float armL = -s * 0.5f * m + 0.05f, armR = s * 0.5f * m + 0.12f;
-    float lean = 0.06f * m, twist = 0, spreadR = 0.06f, spreadL = -0.06f, weaponA = 1.15f, headPitch = 0;
+    // Knees and elbows work through the stride (walkBend), and the arms swing against the legs.
+    const bool skinned = d.skin >= 0 && !r->painted;
+    const WalkBend wb = walkBend(a.walkPhase, m);
+    float legSwing = s * (skinned ? 0.64f : 0.75f) * m;
+    float armL = wb.arm[0] + 0.05f, armR = wb.arm[1] + 0.12f;
+    float lean = 0.06f * m, twist = wb.twist, spreadR = 0.06f, spreadL = -0.06f, weaponA = 1.15f, headPitch = 0;
+    float kneeR = -wb.knee[1], kneeL = -wb.knee[0], elbR = wb.elbow[1], elbL = wb.elbow[0];
     bool bowDrawn = a.draw > 0 && d.offhand >= 0;
     if (a.attackT >= 0 && !d.ranged && H != HERO_WIZARD && H != HERO_THIEF) {
-        float t = a.attackT / d.attackTime, hitT = d.attackHit / d.attackTime;
-        float wind = hitT * 0.75f;
-        if (t < wind) { float k = ease(t / wind); armR = mix(armR, 2.75f, k); weaponA = mix(1.15f, 0.5f, k); twist = -0.35f * k * a.attackSide; lean = -0.08f * k; }
-        else if (t < hitT + 0.08f) { float k = ease((t - wind) / (hitT + 0.08f - wind)); armR = mix(2.75f, 0.55f, k); weaponA = mix(0.5f, 1.45f, k); twist = mix(-0.35f, 0.45f, k) * a.attackSide; lean = mix(-0.08f, 0.3f, k); }
-        else { float k = ease((t - hitT - 0.08f) / (1.f - hitT - 0.08f)); armR = mix(0.55f, 0.12f, k); weaponA = mix(1.45f, 1.15f, k); twist = 0.45f * (1 - k) * a.attackSide; lean = 0.3f * (1 - k); }
-        spreadR = 0.25f * a.attackSide * std::sin(t * 3.14f);
+        // the blow: hand drawn back over the shoulder with the elbow folded, then the elbow snaps straight as it lands
+        const Blow b = meleeBlow(a.attackT / d.attackTime, d.attackHit / d.attackTime, a.attackSide, armR, elbR, weaponA);
+        armR = b.arm; elbR = b.elbow; weaponA = b.weapon; twist = b.twist; lean = b.lean; spreadR = b.spread;
+        const float off = H == HERO_PRIEST ? 0.4f : 1.f;          // the shield arm stays nearer the body
+        armL = mix(armL, b.offArm, b.k * off); elbL = mix(elbL, 0.3f + b.offElbow, b.k * off);
+        if (skinned) { kneeR -= b.crouch; kneeL -= b.crouch; legSwing -= 0.2f * b.step; }   // it sinks into the blow, left foot ahead
     }
     float weaponL = 1.3f;
     if (H == HERO_WIZARD) {                      // the staff is carried upright and thrust forward to cast
-        armR = 0.32f + s * 0.12f * m; weaponA = armR;
+        armR = 0.32f - s * 0.12f * m; weaponA = armR; elbR = 0.5f;
         if (a.attackT >= 0) {
             float k = std::sin(clamp(a.attackT / d.attackTime, 0.f, 1.f) * 3.14159f);
-            armR = mix(armR, 1.45f, k); weaponA = armR - 0.55f * k; armL = mix(armL, 1.0f, k * 0.8f); lean = 0.16f * k; twist = -0.2f * k;
+            armR = mix(armR, 1.3f, k); elbR = mix(0.5f, 0.12f, k * k); weaponA = armR - 0.55f * k;        // the arm straightens into the thrust
+            armL = mix(armL, 1.0f, k * 0.8f); elbL = mix(elbL, 0.75f, k); lean = 0.16f * k; twist = -0.2f * k;
         }
     } else if (H == HERO_THIEF) {                // daggers: quick stabs, right and left in turn
         weaponA = 1.35f;
         if (a.attackT >= 0) {
-            float k = std::sin(clamp(a.attackT / d.attackTime, 0.f, 1.f) * 3.14159f);
-            if (a.attackSide > 0) { armR = mix(armR, 1.5f, k); twist = 0.45f * k; weaponA = 1.35f + 0.2f * k; }
-            else { armL = mix(armL, 1.5f, k); twist = -0.45f * k; weaponL = 1.5f; }
+            // the elbow is drawn back first, then the arm shoots out straight
+            const float t = clamp(a.attackT / d.attackTime, 0.f, 1.f);
+            const float k = t < 0.6f ? ease((t - 0.18f) / 0.3f) : 1.f - ease((t - 0.6f) / 0.4f), pull = std::sin(3.14159f * clamp(t / 0.4f, 0.f, 1.f)) * (1.f - k);
+            if (a.attackSide > 0) { armR = mix(armR, 1.5f, k) - 0.45f * pull; elbR = mix(elbR, 0.08f, k) + 1.15f * pull; twist = 0.45f * k - 0.2f * pull; weaponA = 1.35f + 0.2f * k; }
+            else { armL = mix(armL, 1.5f, k) - 0.45f * pull; elbL = mix(elbL, 0.08f, k) + 1.15f * pull; twist = -0.45f * k + 0.2f * pull; weaponL = 1.5f; }
             lean = 0.24f * k;
+            if (skinned) { kneeR -= 0.3f * k; kneeL -= 0.3f * k; legSwing += (a.attackSide > 0 ? 0.18f : -0.18f) * k; }
         }
     } else if (H == HERO_PRIEST) {               // the shield comes up across the body
         armL = mix(armL, 1.25f, a.block); spreadL = mix(spreadL, -0.45f, a.block);
@@ -1586,12 +1606,6 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     vec4 tint(1.f, 0.15f, 0.1f, clamp(a.hurtT * 2.4f, 0.f, 0.6f));
     if (!a.alive) tint = vec4(0.02f, 0.02f, 0.02f, clamp((a.deathT - 0.9f) / 0.7f, 0.f, 0.85f));
 
-    // Knees and elbows. The leg that swings forward lifts its foot; arms hang a little bent and more so at a run.
-    const float cw = std::cos(a.walkPhase);
-    float kneeR = -1.0f * m * std::max(0.f, cw), kneeL = -1.0f * m * std::max(0.f, -cw);
-    float elbR = 0.22f + 0.3f * m, elbL = 0.22f + 0.3f * m;
-    if (a.attackT >= 0) { elbR = 0.12f; if (H == HERO_THIEF && a.attackSide <= 0) elbL = 0.12f; }
-    if (H == HERO_WIZARD) elbR = 0.5f;
     if (H == HERO_PRIEST) elbL = mix(elbL, 0.9f, a.block);
     if (bowDrawn) { elbL = 0; elbR = 1.3f; }
     // a lit torch or lantern is carried in the left hand of a mesh figure, raised before the body
@@ -1601,9 +1615,9 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     // under a robe to the ankle the wizard takes short steps, so the cloth is not a tent and no boot comes through it
     if (VoxelModel::sculpted && H == HERO_WIZARD && r->bendLimbs) { legSwing *= 0.42f; kneeR *= 0.35f; kneeL *= 0.35f; }
     if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
-    if (d.skin >= 0 && !r->painted) {
+    if (skinned) {
         // One skinned mesh: the same motion, turned into where each bone carries its part of the model.
-        SkinPose sp; sp.lean = lean; sp.twist = twist; sp.headPitch = headPitch - lean * 0.5f; sp.hideHead = ownEyes;
+        SkinPose sp; sp.plant = a.alive && a.rollT < 0 && r->bendLimbs; sp.lean = lean; sp.twist = twist; sp.headPitch = headPitch - lean * 0.5f; sp.hideHead = ownEyes;
         sp.arm[0] = armL; sp.arm[1] = armR; sp.spread[0] = spreadL; sp.spread[1] = spreadR; sp.elbow[0] = elbL; sp.elbow[1] = elbR;
         sp.knee[0] = kneeL; sp.knee[1] = kneeR; sp.legSwing = legSwing;
         sp.holds[0] = lit || d.offItem >= 0 || d.offhand >= 0; sp.holds[1] = d.weapon >= 0;
@@ -1753,12 +1767,15 @@ void Game::drawEntities() {
                 if (k == HERO_PRIEST) a.block = smoothstep(1.3f, 1.5f, c) * (1.f - smoothstep(2.1f, 2.3f, c));
                 a.yaw += 0.25f * std::sin(chooseT * 0.9f);
             } else { a.walkPhase = 0.6f; a.moveAmount = opt.gallery ? 0.4f : 0.f; }
+            static const char* walkTest = std::getenv("VX_WALK");                   // VX_WALK=phase: freeze a full stride for stills
+            if (walkTest && !choosing) { a.walkPhase = (float)std::atof(walkTest); a.moveAmount = 1.f; }
             if (swingTest >= 0 && !choosing) { a.attackT = swingTest * heroDefs[k].attackTime; a.attackSide = 1; a.moveAmount = 0; }   // VX_SWING: freeze a swing for stills
             drawActor(a, heroDefs[k]);
         }
     }
     lightHandOn = false;
     if (!choosing) { if (swingTest >= 0 && opt.gallery) { player.attackT = swingTest * heroDefs[hero].attackTime; player.attackSide = 1; }
+        if (opt.gallery && std::getenv("VX_WALK")) { player.walkPhase = (float)std::atof(std::getenv("VX_WALK")); player.moveAmount = 1.f; }
         drawActor(player); if (partyOn) drawParty(); drawGear(); drawCamp(); drawImages(); }
     streamSkins();
     { double t0 = glfwGetTime(); int nv = 0; std::vector<Actor*> vis; for (auto& e : enemies) if (!e.removed && !(variant & 1024) && inView(e)) vis.push_back(&e);

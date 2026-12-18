@@ -676,38 +676,37 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
         float bob = air ? 0.05f * std::sin(time * 3.f + a.home.x) : std::fabs(std::cos(ph)) * 0.035f * m * (d.height / 1.8f);
         mat4 body = B * T(0, bob, 0);
         if (dead > 0) body = body * rotX(-1.5f * dead) * T(0, d.radius * 0.6f * dead, 0);
-        float legSwing = air ? 0.25f + 0.1f * idle : s * 0.75f * m;
-        float armL = -s * 0.5f * m + 0.05f, armR = s * 0.5f * m + 0.12f;
-        float lean = air ? 0.25f : 0.06f * m, twist = 0, spreadR = 0.06f, spreadL = -0.06f, weaponA = 1.15f;
+        // Knees and elbows work through the stride and the blow as the heroes' do (walkBend, meleeBlow in GameUtil.h).
+        const bool skinned = d.skin >= 0 && !r->painted;
+        const WalkBend wb = walkBend(ph, air ? 0.f : m);
+        float legSwing = air ? 0.25f + 0.1f * idle : s * (skinned ? 0.64f : 0.75f) * m;
+        float armL = wb.arm[0] + 0.05f, armR = wb.arm[1] + 0.12f;
+        float lean = air ? 0.25f : 0.06f * m, twist = wb.twist, spreadR = 0.06f, spreadL = -0.06f, weaponA = 1.15f;
+        float kneeR = air ? -0.5f : -wb.knee[1], kneeL = air ? -0.5f : -wb.knee[0], elbR = wb.elbow[1], elbL = wb.elbow[0];
         const bool bowDrawn = a.draw > 0 && d.offhand >= 0 && a.shooting;
         if (a.attackT >= 0 && !bowDrawn) {
-            float t = a.attackT / d.attackTime, hitT = d.attackHit / d.attackTime, wind = hitT * 0.75f;
-            if (t < wind) { float k = ease(t / wind); armR = mix(armR, 2.75f, k); weaponA = mix(1.15f, 0.5f, k); twist = -0.35f * k * a.attackSide; lean = -0.08f * k; }
-            else if (t < hitT + 0.08f) { float k = ease((t - wind) / (hitT + 0.08f - wind)); armR = mix(2.75f, 0.55f, k); weaponA = mix(0.5f, 1.45f, k); twist = mix(-0.35f, 0.45f, k) * a.attackSide; lean = mix(-0.08f, 0.3f, k); }
-            else { float k = ease((t - hitT - 0.08f) / (1.f - hitT - 0.08f)); armR = mix(0.55f, 0.12f, k); weaponA = mix(1.45f, 1.15f, k); twist = 0.45f * (1 - k) * a.attackSide; lean = 0.3f * (1 - k); }
-            spreadR = 0.25f * a.attackSide * std::sin(clamp(t, 0.f, 1.f) * 3.14f);
-            if (d.weapon < 0) { armL = armR * 0.8f; }                 // claws: both arms rake
+            const Blow b = meleeBlow(a.attackT / d.attackTime, d.attackHit / d.attackTime, a.attackSide, armR, elbR, weaponA);
+            armR = b.arm; elbR = b.elbow; weaponA = b.weapon; twist = b.twist; lean = b.lean; spreadR = b.spread;
+            if (d.weapon < 0) { armL = armR * 0.8f; elbL = elbR; }    // claws: both arms rake
+            else { armL = mix(armL, b.offArm, b.k); elbL = mix(elbL, 0.3f + b.offElbow, b.k); }
+            if (skinned && !air) { kneeR -= b.crouch; kneeL -= b.crouch; legSwing -= 0.2f * b.step; }
         }
         if (bowDrawn) { armL = 1.5f; armR = 1.25f - 0.35f * a.draw; spreadR = -0.35f; twist = 0.25f; }
         if (d.shield && !bowDrawn) { armL = 0.75f; spreadL = -0.3f; }
         if (a.hurtT > 0) lean -= a.hurtT * 1.2f;
         mat4 torso = body * T(0, d.legLen, 0) * rotX(lean) * rotY(twist);
-        const bool skinned = d.skin >= 0 && !r->painted;
         if (!skinned) {
             draw(d.torso, torso);
             draw(d.head, torso * T(0, d.neckY - d.legLen, 0) * rotX(-lean * 0.5f + 0.04f * idle));
         }
         mat4 aR = torso * T(-d.shoulderX, d.shoulderY - d.legLen, 0) * fwd(armR) * rotZ(spreadR);
         mat4 aL = torso * T(d.shoulderX, d.shoulderY - d.legLen, 0) * fwd(armL) * rotZ(spreadL);
-        const float cw = std::cos(ph);
-        float kneeR = air ? -0.5f : -1.0f * m * std::max(0.f, cw), kneeL = air ? -0.5f : -1.0f * m * std::max(0.f, -cw);
-        float elbR = a.attackT >= 0 ? 0.12f : 0.22f + 0.3f * m, elbL = d.weapon < 0 && a.attackT >= 0 ? 0.12f : 0.22f + 0.3f * m;
         if (bowDrawn) { elbL = 0; elbR = 1.3f; }
         if (d.shield && !bowDrawn) elbL = 0.7f;
         if (dead > 0) kneeR = kneeL = 0;
         if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
         if (d.skin >= 0 && !r->painted) {            // a skinned textured model in place of the voxel parts
-            SkinPose sp; sp.lean = lean; sp.twist = twist; sp.headPitch = -lean * 0.5f + 0.04f * idle;
+            SkinPose sp; sp.lean = lean; sp.twist = twist; sp.headPitch = -lean * 0.5f + 0.04f * idle; sp.plant = !air && dead <= 0 && r->bendLimbs;
             sp.arm[0] = armL; sp.arm[1] = armR; sp.spread[0] = spreadL; sp.spread[1] = spreadR; sp.elbow[0] = elbL; sp.elbow[1] = elbR;
             sp.knee[0] = kneeL; sp.knee[1] = kneeR; sp.legSwing = legSwing;
             sp.holds[0] = d.offItem >= 0 || bowDrawn; sp.holds[1] = d.weapon >= 0 && !bowDrawn;
