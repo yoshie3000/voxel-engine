@@ -28,6 +28,7 @@
   #side label { display: block; margin: 6px 0 2px; } #side input, #side select { width: 100%; }
   #places div { padding: 3px 6px; border-radius: 4px; cursor: pointer; } #places div.on { outline: 2px solid var(--accent); }
   p { margin: 4px 0; }
+  #colours div { display: flex; align-items: center; gap: 6px; margin: 3px 0; } #colours select { flex: 1; padding: 2px 4px; }
 </style>
 </head>
 <body>
@@ -39,11 +40,11 @@
   <button id="resize">Resize</button>
   <button id="new">New</button>
   <button id="open">Open map…</button>
-  <button id="trace">Trace a picture…</button>
+  <button id="trace">Import a map (PDF or picture)…</button>
   <button id="save">Save map (.txt)</button>
   <button id="png">Save picture (.png)</button>
   <input id="file" type="file" accept=".txt,text/plain" hidden>
-  <input id="pic" type="file" accept="image/*" hidden>
+  <input id="pic" type="file" accept="image/*,application/pdf,.pdf" hidden>
 </header>
 <main>
   <div id="tools">
@@ -56,12 +57,26 @@
     <button id="undo">Undo (Ctrl Z)</button>
     <h2>Help</h2>
     <p>Paint the country, then set the places on it. A river is a line of river squares from a lake or the hills to the sea. A pass is painted on the mountains where a road should cross them. One square is <span id="sq"></span> m.</p>
+    <p>An outside map (a PDF or a picture) can be imported: say what its colours stand for and it is traced into squares, and it stays under the squares to paint over.</p>
     <p>Save the map into the game's <code>maps</code> folder, with the area maps it names beside it.</p>
   </div>
   <div id="stage"><canvas id="c"></canvas></div>
   <div id="side">
     <h2>Places on the map</h2>
     <div id="places"></div>
+    <div id="import" hidden>
+      <h2>Imported map</h2>
+      <p id="impName"></p>
+      <div id="pageRow"><label>Page of the PDF</label><input id="impPage" type="number" min="1" value="1"></div>
+      <label>Cut off the margins, in percent: left, top, right, bottom</label>
+      <div style="display:flex;gap:4px"><input id="cl" type="number" min="0" max="45" value="0"><input id="ct" type="number" min="0" max="45" value="0"><input id="cr" type="number" min="0" max="45" value="0"><input id="cb" type="number" min="0" max="45" value="0"></div>
+      <label>Show it under the squares <input id="under" type="range" min="0" max="100" value="45" style="padding:0"></label>
+      <h2>Its colours</h2>
+      <p>Say what each colour of the map stands for, then trace.</p>
+      <div id="colours"></div>
+      <button id="doTrace" style="width:100%;margin-top:8px">Trace into squares</button>
+      <button id="dropImp" style="width:100%;margin-top:4px">Put the imported map away</button>
+    </div>
     <div id="edit" hidden>
       <h2 id="editTitle"></h2>
       <label>Name in the game (blank: rolled)</label><input id="pname" type="text">
@@ -71,6 +86,8 @@
   </div>
 </main>
 <div id="note"></div>
+<script src="vendor/pdfjs/pdf.min.js"></script>
+<script src="vendor/pdfjs/pdf.worker.min.js"></script>
 <script>
 "use strict";
 // The text the game reads as a world map (docs/WORLD_MAPS.md) and writes with --read-world.
@@ -169,6 +186,7 @@ function draw(scale = 1, plain = false) {
   canvas.width = map.W * s; canvas.height = map.H * s;
   for (let y = 0; y < map.H; ++y) for (let x = 0; x < map.W; ++x) { ctx.fillStyle = css(T[map.cell[y * map.W + x]][2]); ctx.fillRect(x * s, y * s, s, s); }
   if (plain) return;
+  if (imp && +$("under").value > 0) { const c = crop(); ctx.globalAlpha = +$("under").value / 100; ctx.drawImage(imp.canvas, c.x, c.y, c.w, c.h, 0, 0, canvas.width, canvas.height); ctx.globalAlpha = 1; }
   if (s >= 8) { ctx.strokeStyle = "rgba(0,0,0,.12)"; ctx.lineWidth = 1; ctx.beginPath(); for (let x = 0; x <= map.W; ++x) { ctx.moveTo(x * s + .5, 0); ctx.lineTo(x * s + .5, map.H * s); } for (let y = 0; y <= map.H; ++y) { ctx.moveTo(0, y * s + .5); ctx.lineTo(map.W * s, y * s + .5); } ctx.stroke(); }
   ctx.font = "bold " + Math.max(11, s) + "px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
   map.sites.forEach((q, i) => {
@@ -263,35 +281,108 @@ $("file").addEventListener("change", ev => {
   f.text().then(t => { remember(); map = fromText(t); chosen = -1; syncHead(); draw(); note("Opened " + f.name); }).catch(e => note("That file could not be opened: " + e.message));
   ev.target.value = "";
 });
-// A picture painted in the colours of the buttons (paint program, scan of a coloured drawing) becomes squares:
-// each square takes the kind of country whose colour most of its middle is nearest to. Blank paper is sea.
+// An outside map, as a PDF or a picture, becomes squares. Its own colours are listed, most common first, and each
+// is given a kind of country (the nearest of the creator's colours to begin with; blank paper is sea). Every
+// square then takes the kind most of its middle shows. The map can stay under the squares to paint over by hand.
+let imp = null;                               // { canvas, name, pdf, colours: [{ rgb, n, kind }] }
+function crop() {
+  const W = imp.canvas.width, H = imp.canvas.height, l = +$("cl").value / 100, t = +$("ct").value / 100, r = +$("cr").value / 100, b = +$("cb").value / 100;
+  return { x: W * l, y: H * t, w: Math.max(8, W * (1 - l - r)), h: Math.max(8, H * (1 - t - b)) };
+}
+const dist2 = (a, b) => 2 * (a[0] - b[0]) ** 2 + 4 * (a[1] - b[1]) ** 2 + 3 * (a[2] - b[2]) ** 2;
+function guess(rgb) {
+  if (rgb[0] > 235 && rgb[1] > 235 && rgb[2] > 235) return 0;
+  let best = 0, bd = 1e12; T.forEach((t, k) => { const d = dist2(rgb, t[2]); if (d < bd) { bd = d; best = k; } }); return best;
+}
+function findColours() {
+  const c = crop(), w = 240, h = Math.max(8, Math.round(240 * c.h / c.w)), k = document.createElement("canvas"); k.width = w; k.height = h;
+  const g = k.getContext("2d", { willReadFrequently: true }); g.drawImage(imp.canvas, c.x, c.y, c.w, c.h, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data, bins = new Map();
+  for (let o = 0; o < px.length; o += 4) {
+    const key = (px[o] >> 4) << 8 | (px[o + 1] >> 4) << 4 | px[o + 2] >> 4, e = bins.get(key) || [0, 0, 0, 0];
+    e[0] += px[o]; e[1] += px[o + 1]; e[2] += px[o + 2]; ++e[3]; bins.set(key, e);
+  }
+  const all = [...bins.values()].map(e => ({ rgb: [e[0] / e[3], e[1] / e[3], e[2] / e[3]], n: e[3] })).sort((a, b) => b.n - a.n);
+  const out = [];
+  for (const q of all) {                       // shades of one colour count as that colour
+    const near = out.find(o => dist2(o.rgb, q.rgb) < 2600);
+    if (near) near.n += q.n; else if (out.length < 40) out.push({ rgb: q.rgb.map(Math.round), n: q.n });
+  }
+  out.sort((a, b) => b.n - a.n);
+  const old = imp.colours || [];
+  imp.colours = out.filter(o => o.n > w * h * 0.004).slice(0, 16).map(o => { const was = old.find(q => dist2(q.rgb, o.rgb) < 600); return { ...o, kind: was ? was.kind : guess(o.rgb) }; });
+  const box = $("colours"); box.textContent = "";
+  imp.colours.forEach(q => {
+    const d = document.createElement("div"), sw = document.createElement("span"), sel = document.createElement("select"), pc = document.createElement("span");
+    sw.className = "sw"; sw.style.background = css(q.rgb); pc.textContent = Math.round(100 * q.n / (w * h)) + "%"; pc.style.width = "32px";
+    T.forEach((t, i) => { const o = document.createElement("option"); o.value = i; o.textContent = t[1]; sel.appendChild(o); });
+    sel.value = q.kind; sel.addEventListener("change", () => { q.kind = +sel.value; });
+    d.append(sw, pc, sel); box.appendChild(d);
+  });
+}
+function traceImport() {
+  if (!imp) return;
+  remember();
+  const [W, H] = sizeFromHead(), n = blank(W, H, $("name").value.trim()), c = crop();
+  const k = document.createElement("canvas"); k.width = W * 6; k.height = H * 6;
+  const g = k.getContext("2d", { willReadFrequently: true }); g.drawImage(imp.canvas, c.x, c.y, c.w, c.h, 0, 0, k.width, k.height);
+  const px = g.getImageData(0, 0, k.width, k.height).data;
+  for (let y = 0; y < H; ++y) for (let x = 0; x < W; ++x) {
+    const votes = new Array(T.length).fill(0);
+    for (let j = 1; j < 5; ++j) for (let i = 1; i < 5; ++i) {
+      const o = ((y * 6 + j) * k.width + x * 6 + i) * 4, rgb = [px[o], px[o + 1], px[o + 2]];
+      let best = null, bd = 1e12;
+      for (const q of imp.colours) { const d = dist2(rgb, q.rgb); if (d < bd) { bd = d; best = q; } }
+      ++votes[best ? best.kind : guess(rgb)];
+    }
+    let best = 0; votes.forEach((v, t) => { if (v > votes[best]) best = t; });
+    n.cell[y * W + x] = best;
+  }
+  // a river thicker than a line of squares is water: keep rivers as lines only where they are thin
+  n.sites = map.sites.filter(s => s.x < W && s.y < H && n.cell[s.y * W + s.x] !== 0 && n.cell[s.y * W + s.x] !== 10); n.size = map.size;
+  for (const s of n.sites) if (n.cell[s.y * W + s.x] === RIVER) n.cell[s.y * W + s.x] = around(n, s.x, s.y);
+  map = n; chosen = -1; fit(); draw();
+  note("Traced " + imp.name + " as " + W + " by " + H + " squares. Change a colour's meaning, the margins or the number of squares and trace again; then set the places.");
+}
+async function loadImport(f, page) {
+  const isPdf = /\.pdf$/i.test(f.name) || f.type === "application/pdf";
+  const cv = document.createElement("canvas");
+  let pages = 1;
+  if (isPdf) {
+    if (!window.pdfjsLib) throw new Error("the PDF reader (tools/vendor/pdfjs) is missing beside this page");
+    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+    pages = doc.numPages;
+    const pg = await doc.getPage(Math.min(Math.max(1, page), pages)), v0 = pg.getViewport({ scale: 1 });
+    const vp = pg.getViewport({ scale: Math.min(4, 2200 / Math.max(v0.width, v0.height)) });
+    cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+    const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+    await pg.render({ canvasContext: g, viewport: vp }).promise;
+  } else {
+    const img = new Image(); img.src = URL.createObjectURL(f); await img.decode();
+    const sc = Math.min(1, 2200 / Math.max(img.width, img.height));
+    cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc);
+    const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+  }
+  imp = { canvas: cv, name: f.name, file: f, colours: imp && imp.file === f ? imp.colours : null };
+  $("import").hidden = false; $("pageRow").hidden = !isPdf; $("impPage").max = pages;
+  $("impName").textContent = f.name + (isPdf ? " (" + pages + (pages > 1 ? " pages)" : " page)") : "");
+  // keep the map's shape: the squares down follow from the squares across
+  const c = crop(); $("h").value = Math.max(8, Math.min(256, Math.round(+$("w").value * c.h / c.w)));
+  findColours(); traceImport();
+}
 $("trace").addEventListener("click", () => $("pic").click());
 $("pic").addEventListener("change", ev => {
   const f = ev.target.files[0]; if (!f) return;
-  const img = new Image();
-  img.onload = () => {
-    remember();
-    const [W, H] = sizeFromHead(), n = blank(W, H, $("name").value.trim());
-    const c = document.createElement("canvas"); c.width = W * 6; c.height = H * 6;
-    const g = c.getContext("2d"); g.drawImage(img, 0, 0, c.width, c.height);
-    const px = g.getImageData(0, 0, c.width, c.height).data;
-    for (let y = 0; y < H; ++y) for (let x = 0; x < W; ++x) {
-      const votes = new Array(T.length).fill(0);
-      for (let j = 1; j < 5; ++j) for (let i = 1; i < 5; ++i) {
-        const o = ((y * 6 + j) * c.width + x * 6 + i) * 4, r = px[o], gg = px[o + 1], b = px[o + 2];
-        let best = 0, bd = 1e12;
-        if (!(r > 235 && gg > 235 && b > 235)) T.forEach((t, k) => { const d = 2 * (r - t[2][0]) ** 2 + 4 * (gg - t[2][1]) ** 2 + 3 * (b - t[2][2]) ** 2; if (d < bd) { bd = d; best = k; } });
-        ++votes[best];
-      }
-      let best = 0; votes.forEach((v, k) => { if (v > votes[best]) best = k; });
-      n.cell[y * W + x] = best;
-    }
-    map = n; chosen = -1; fit(); draw(); note("Traced " + f.name + " as " + W + " by " + H + " squares. Set Squares across and down before tracing to change that.");
-  };
-  img.onerror = () => note("That picture could not be opened.");
-  img.src = URL.createObjectURL(f);
+  $("impPage").value = 1; ["cl", "ct", "cr", "cb"].forEach(id => { $(id).value = 0; });
+  remember(); map = copy(map); map.sites = []; imp = null;      // a new map: the places of the old one do not belong on it
+  loadImport(f, 1).catch(e => note("That file could not be opened: " + e.message));
   ev.target.value = "";
 });
+$("impPage").addEventListener("change", () => { if (imp) loadImport(imp.file, +$("impPage").value | 0).catch(e => note("That page could not be opened: " + e.message)); });
+["cl", "ct", "cr", "cb"].forEach(id => $(id).addEventListener("change", () => { if (imp) { findColours(); draw(); } }));
+$("under").addEventListener("input", () => draw());
+$("doTrace").addEventListener("click", traceImport);
+$("dropImp").addEventListener("click", () => { imp = null; $("import").hidden = true; draw(); });
 
 // a small start: an island with a range, a wood, a lake and a river
 map = blank(64, 64, "My Island");

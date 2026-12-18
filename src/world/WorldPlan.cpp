@@ -843,7 +843,7 @@ struct Planner {
         const std::vector<const UserLand::Mark*> mk = marks(WS_CASTLE);
         relax = !mk.empty();
         struct Off { bool& r; ~Off() { r = false; } } off{ relax };
-        if (relax) { p.castle = round(cand(mk[0]->p, 0)); if (!userWaterClear(p.castle, 46.f)) return false; }
+        if (relax) { p.castle = round(cand(mk[0]->p, p.attempt)); if (!userWaterClear(p.castle, 46.f)) return false; }
         if (U) { p.userName[WS_CASTLE].clear(); p.userArea[WS_CASTLE].clear(); nameSite(WS_CASTLE, relax ? mk[0] : nullptr); }
         const vec2 C = p.castle;
         if (p.island > 0 && !inside(C, 60.f)) return false;
@@ -1663,6 +1663,19 @@ struct Planner {
         p.jettySide = west >= east ? -1 : 1;
         vec2 d = polyAt(p.pathCave, 7.f) - p.spawn;
         p.spawnYaw = std::atan2(d.x, d.y);
+        // say where a place could not stand at its mark
+        auto moved = [&](int kind, size_t i, vec2 at) {
+            const std::vector<const UserLand::Mark*> mk = marks(kind);
+            if (i >= mk.size()) return;
+            const float far = length(at - mk[i]->p);
+            if (far < std::max(1.5f * U->cell, 45.f)) return;
+            char b[200]; snprintf(b, sizeof(b), "%s %d stands %.0f m from its mark (%.1f squares): the ground at the mark could not carry it", worldSiteName(kind), mk[i]->number, far, far / U->cell);
+            notes.push_back(b);
+        };
+        moved(WS_CASTLE, 0, p.castle); moved(WS_TOWN, 0, p.town);
+        for (size_t i = 0; i < p.caves.size(); ++i) moved(WS_CAVES, i, p.caves[i].hill);
+        for (size_t i = 0; i < p.abbeys.size(); ++i) moved(WS_DUNGEON, i, p.abbeys[i]);
+        for (size_t i = 0; i < p.cities.size(); ++i) moved(WS_MINES, i, p.cities[i].gate);
         return true;
     }
     const char* failed = "";

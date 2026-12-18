@@ -16,8 +16,29 @@ Open `tools/world_creator.html` in a browser (no installation; it works from the
 - **Places**: choose a kind and click the land. Click a place again to give it a name, the file name of its
   own area map, or (for a tower) its kind. "Remove a place" takes one off.
 - **Save map** downloads the world as a text file. **Open map** reads one back.
-- **Trace a picture** turns a picture painted in the same colours (a paint program, a scan of a coloured
-  drawing) into squares: set "Squares across" and "down" first. Blank paper is sea. Then set the places.
+- **Import a map (PDF or picture)** takes an outside map: see "Importing a PDF or a picture" below.
+
+## Importing a PDF or a picture
+
+An existing map, as a PDF or a picture (a published map, a scan, a drawing from a paint program), can be
+turned into a world map as long as its kinds of country are told apart by colour.
+
+1. Set "Squares across" (how fine the land is drawn; 60 to 120 is a good range), then press **Import a map
+   (PDF or picture)** and choose the file. For a PDF with several pages, set the page.
+2. Cut off the margins (title, frame, legend) with the four percent boxes.
+3. The creator lists the map's own colours, most common first, and guesses what each stands for. Put each
+   right in its list: sea, plains, forest, mountains and so on. Blank paper counts as sea.
+4. **Trace into squares.** Change a colour, the margins or the number of squares and trace again as often as
+   needed. The imported map stays visible under the squares (the slider sets how strongly), so anything the
+   colours could not tell, such as a thin river, a pass, or hills drawn as symbols, can be painted over by hand.
+5. Set the places, name them, and save the map. The saved text holds the squares: the game does not need the
+   PDF again.
+
+Labels, symbols and hatching on a map are read as whatever colour they are nearest to; a few stray squares
+are normal and quick to paint over. The PDF reader (pdf.js, Apache 2.0) lies in `tools/vendor/pdfjs/` and
+works without a network.
+
+The game can also read a PDF or picture itself, without the creator: see `picture:` in "The file".
 
 ## Using it
 
@@ -58,7 +79,9 @@ The head:
 | `world:` | the name of the land. This line is what makes the file a world map. |
 | `size:` | meters along the longer side of the drawing, 600 to 3328. Left out: the full grid (3328 m). The grid is made as large as the map needs, so a small land builds quickly. |
 | `dungeon 2: ...` | more about the second dungeon the drawing marks. Places are numbered by kind in reading order: row by row from the top, left to right. Keys, separated by `;`: `name = ` (shown on entering), `map = ` (the file of its own area map), `at = x, y` (sets a place by its square instead of drawing its letter), and for towers `kind = watchtower`, `keep` or `spire` and `floors = `. |
-| `picture:` and `squares:` | in place of the drawing: the country is read from a picture in the colours below, `squares: across down` squares filling it edge to edge. Places are then set with `at = x, y`. |
+| `picture:` and `squares:` | in place of the drawing: the country is read from a picture or a PDF (`.png`, `.jpg`, `.pdf`), `squares: across down` squares filling it. Places are then set with `at = x, y`. A PDF needs `pdftoppm` (poppler) on the machine; a Mac's own `sips` reads page 1. |
+| `page:`, `margins:` | for a picture or PDF: which page (1 if left out), and how much to cut off in percent: `margins: left, top, right, bottom`. |
+| `colour:` | for a picture or PDF in its own colours: `colour: 236, 222, 180 = plains`, one line for each colour of the map (red, green, blue, then the kind of country by its name in the table below). Left out: the colours of the table. |
 
 After the line `map`, one sign for every square:
 
@@ -101,8 +124,9 @@ After the line `map`, one sign for every square:
 - **The castle** brings its own water with it: a moat, a river that feeds it from a small lake inland, and a
   lake below it with a river to the sea. Those are laid out by the seed around the castle's mark.
 - **Places stand at their marks** when the ground there can carry them. If it cannot (water, mountains or
-  another place too near), the place is tried ever further from its mark, up to about a square and a third.
-  A tower that still finds no room is left out, with a note; for any other place the game says what it lacks.
+  another place too near), the place is tried further from its mark, and further still on later tries.
+  `--sites` says when a place ended up more than a square and a half from its mark. A tower that finds no
+  room is left out, with a note; for any other place the game says what it lacks.
 - A map without a town, a castle, a cave system or a dungeon gets one of each from the seed: the game needs
   them. A map without mines has none. A map without towers gets the seed's towers.
 - Roads are laid by the game between the town, the first cave system, the castle and every other place that
@@ -140,8 +164,8 @@ narrow for its river, or the town cut off from the first cave system by the sea.
 
 ## Reading a picture from the command line
 
-`./voxelgame --read-world my_island.png my_island.txt --squares 96 96` reads a picture in the colours above
-and writes the world text, with a count of every kind of country. `--read-world my_world.txt` checks a text.
+`./voxelgame --read-world my_island.png my_island.txt --squares 96 96` reads a picture or a PDF in the colours
+above and writes the world text, with a count of every kind of country. `--read-world my_world.txt` checks a text.
 
 ## In the code
 

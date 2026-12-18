@@ -12,6 +12,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 
 using glm::vec2;
@@ -56,6 +57,28 @@ int siteNamed(const std::string& s) {
     if (s == "dungeons") return WS_DUNGEON;
     if (s == "towers") return WS_TOWER;
     return -1;
+}
+
+const char* kTerrainName[WT_COUNT] = { "sea", "plains", "moor", "hills", "forest", "wooded hills", "deep forest", "swamp", "mountains", "pass", "lake", "river" };
+
+// A PDF's page as a picture in the temporary folder ("" if no tool on this machine can do it).
+std::string pdfToPicture(const std::string& file, int page, std::string& err) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    auto quoted = [](const std::string& s) { std::string q = "'"; for (char c : s) { if (c == '\'') q += "'\\''"; else q += c; } return q + "'"; };
+    const fs::path base = fs::temp_directory_path(ec) / ("vx_world_map_" + std::to_string((unsigned)mixu((uint32_t)std::hash<std::string>()(file) + (uint32_t)page)));
+    const std::string png = base.string() + ".png";
+    fs::remove(png, ec);
+#ifndef _WIN32
+    std::string cmd = "pdftoppm -png -r 110 -singlefile -f " + std::to_string(page) + " -l " + std::to_string(page) + " " + quoted(file) + " " + quoted(base.string()) + " >/dev/null 2>&1";
+    if (std::system(cmd.c_str()) == 0 && fs::is_regular_file(png, ec)) return png;
+    if (page == 1) {                                             // macOS: sips renders the first page
+        cmd = "sips -s format png " + quoted(file) + " --out " + quoted(png) + " >/dev/null 2>&1";
+        if (std::system(cmd.c_str()) == 0 && fs::is_regular_file(png, ec)) return png;
+    }
+#endif
+    err = "the PDF " + file + " could not be turned into a picture here (it needs pdftoppm from poppler; a Mac's own sips reads page 1 only). Import it in tools/world_creator.html instead, which reads PDFs itself";
+    return "";
 }
 
 // What lies under a river or a marked place: the kind of country most of the squares around it have.
@@ -115,6 +138,11 @@ const char* worldSiteName(int kind) { return kind >= 0 && kind < WS_COUNT ? kSit
 char worldTerrainChar(int t) { return t >= 0 && t < WT_COUNT ? kTerrainChar[t] : '?'; }
 char worldSiteChar(int k) { return k >= 0 && k < WS_COUNT ? kSiteChar[k] : '?'; }
 const uint8_t* worldTerrainColour(int t) { return kColour[t >= 0 && t < WT_COUNT ? t : 0]; }
+int worldTerrainNamed(const std::string& name) {
+    const std::string n = lower(trim(name));
+    for (int i = 0; i < WT_COUNT; ++i) if (n == kTerrainName[i]) return i;
+    return n == "mountain" ? WT_MOUNT : n == "woods" || n == "wood" ? WT_FOREST : n == "ocean" || n == "water" ? WT_SEA : n == "marsh" ? WT_SWAMP : n == "grass" || n == "grassland" || n == "plain" ? WT_PLAINS : -1;
+}
 
 bool isWorldText(const std::string& text) {
     std::stringstream ss(text); std::string line;
@@ -133,6 +161,7 @@ bool parseWorldText(const std::string& text, const std::string& dir, WorldMap& o
     std::vector<Later> later;
     std::vector<std::string> rows;
     bool body = false; int lineNo = 0, sqW = 0, sqH = 0;
+    WorldPicture how;
     while (std::getline(ss, line)) {
         ++lineNo;
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -146,6 +175,18 @@ bool parseWorldText(const std::string& text, const std::string& dir, WorldMap& o
         if (key == "world") out.name = val;
         else if (key == "size") out.size = (float)atof(val.c_str());
         else if (key == "picture") out.picture = val;
+        else if (key == "page") how.page = std::max(1, atoi(val.c_str()));
+        else if (key == "margins") {
+            float m[4] = { 0, 0, 0, 0 };
+            if (sscanf(val.c_str(), "%f %*[, ] %f %*[, ] %f %*[, ] %f", &m[0], &m[1], &m[2], &m[3]) != 4 && sscanf(val.c_str(), "%f %f %f %f", &m[0], &m[1], &m[2], &m[3]) != 4) { err = "margins: needs four numbers in percent: left, top, right, bottom"; return false; }
+            for (int i = 0; i < 4; ++i) how.margin[i] = std::clamp(m[i], 0.f, 45.f) / 100.f;
+        }
+        else if (key == "colour" || key == "color") {          // "colour: 236, 222, 180 = plains"
+            int r = 0, g = 0, b = 0; const size_t eq = val.find('=');
+            const int t = eq == std::string::npos ? -1 : worldTerrainNamed(val.substr(eq + 1));
+            if (t < 0 || (sscanf(val.c_str(), "%d , %d , %d", &r, &g, &b) != 3 && sscanf(val.c_str(), "%d %d %d", &r, &g, &b) != 3)) { err = "line " + std::to_string(lineNo) + ": write colour: red, green, blue = kind of country (sea, plains, moor, hills, forest, wooded hills, deep forest, swamp, mountains, pass, lake, river)"; return false; }
+            how.colours.push_back({ (uint8_t)std::clamp(r, 0, 255), (uint8_t)std::clamp(g, 0, 255), (uint8_t)std::clamp(b, 0, 255), (uint8_t)t });
+        }
         else if (key == "squares") { if (sscanf(val.c_str(), "%d %*[x, ] %d", &sqW, &sqH) != 2 && sscanf(val.c_str(), "%d %d", &sqW, &sqH) != 2) { err = "squares: needs two numbers, across and down"; return false; } }
         else {
             // "dungeon 2: name = ...; map = ..."
@@ -167,7 +208,7 @@ bool parseWorldText(const std::string& text, const std::string& dir, WorldMap& o
         WorldMap pic; const std::string keepName = out.name, keepPic = out.picture; const float keepSize = out.size;
         std::string f = out.picture;
         if (!std::filesystem::path(f).is_absolute() && !dir.empty()) f = (std::filesystem::path(dir) / f).string();
-        if (!readWorldImage(f, sqW, sqH, pic, err)) return false;
+        if (!readWorldImage(f, sqW, sqH, pic, err, &how)) return false;
         out = pic; out.name = keepName; out.picture = keepPic; out.size = keepSize;
         open.assign((size_t)(out.W * out.H), 0);
     } else {
@@ -248,25 +289,38 @@ std::string writeWorldText(const WorldMap& m) {
     return s;
 }
 
-bool readWorldImage(const std::string& file, int sw, int sh, WorldMap& out, std::string& err) {
+bool readWorldImage(const std::string& fileIn, int sw, int sh, WorldMap& out, std::string& err, const WorldPicture* how) {
+    std::string file = fileIn;
+    if (lower(std::filesystem::path(file).extension().string()) == ".pdf") { file = pdfToPicture(fileIn, how ? how->page : 1, err); if (file.empty()) return false; }
     std::ifstream in(file, std::ios::binary);
     std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     int w = 0, h = 0, comp = 0;
     unsigned char* px = bytes.empty() ? nullptr : stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &comp, 3);
     if (!px) { err = "the picture " + file + " cannot be read"; return false; }
     if (sw < 8 || sh < 8 || sw > 512 || sh > 512) { stbi_image_free(px); err = "a world map has 8 to 512 squares each way"; return false; }
-    if (w < sw * 3 || h < sh * 3) { stbi_image_free(px); err = "the picture is too small: a square needs 3 pixels or more"; return false; }
+    // the part of the picture inside the margins
+    const float ml = how ? how->margin[0] : 0.f, mt = how ? how->margin[1] : 0.f, mr = how ? how->margin[2] : 0.f, mb = how ? how->margin[3] : 0.f;
+    const float ox = w * ml, oy = h * mt, cw = w * (1.f - ml - mr), ch = h * (1.f - mt - mb);
+    if (cw < sw * 3 || ch < sh * 3) { stbi_image_free(px); err = "the picture is too small: a square needs 3 pixels or more"; return false; }
     out = WorldMap();
     out.W = sw; out.H = sh;
     out.cell.assign((size_t)(sw * sh), WT_SEA); out.river.assign((size_t)(sw * sh), 0);
     for (int y = 0; y < sh; ++y) for (int x = 0; x < sw; ++x) {
         // the middle of the square votes: the colours run into each other at its edges
-        int x0 = (int)((x + 0.2f) * w / sw), x1 = std::max(x0 + 1, (int)((x + 0.8f) * w / sw)), y0 = (int)((y + 0.2f) * h / sh), y1 = std::max(y0 + 1, (int)((y + 0.8f) * h / sh));
+        int x0 = (int)(ox + (x + 0.2f) * cw / sw), x1 = std::max(x0 + 1, (int)(ox + (x + 0.8f) * cw / sw)), y0 = (int)(oy + (y + 0.2f) * ch / sh), y1 = std::max(y0 + 1, (int)(oy + (y + 0.8f) * ch / sh));
         int votes[WT_COUNT] = { 0 };
         for (int py = y0; py < y1 && py < h; ++py) for (int pxx = x0; pxx < x1 && pxx < w; ++pxx) {
             const unsigned char* c = &px[(size_t)(py * w + pxx) * 3];
             int best = WT_SEA; long bd = 1L << 40;
-            if (c[0] > 235 && c[1] > 235 && c[2] > 235) best = WT_SEA;            // blank paper is the sea
+            if (how && !how->colours.empty()) {                                   // the map's own colours
+                for (const WorldColour& k : how->colours) {
+                    long dr = c[0] - k.r, dg = c[1] - k.g, db = c[2] - k.b;
+                    long d = 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+                    if (d < bd) { bd = d; best = k.terrain; }
+                }
+                if (c[0] > 235 && c[1] > 235 && c[2] > 235 && bd > 1500) best = WT_SEA;
+            }
+            else if (c[0] > 235 && c[1] > 235 && c[2] > 235) best = WT_SEA;       // blank paper is the sea
             else for (int t = 0; t < WT_COUNT; ++t) {
                 long dr = c[0] - kColour[t][0], dg = c[1] - kColour[t][1], db = c[2] - kColour[t][2];
                 long d = 2 * dr * dr + 4 * dg * dg + 3 * db * db;

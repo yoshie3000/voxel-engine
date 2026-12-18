@@ -25,6 +25,10 @@ struct WorldSite {
     std::string name, map;                     // its name in the game, and the file of its own area map (both optional)
     int towerKind = -1, floors = 0;            // towers only: 0 watchtower, 1 keep, 2 spire; floors 0 = by the kind
 };
+// How a picture or a PDF of a world map is read: which page, how much of its margins to cut off (parts of the
+// width and height: left, top, right, bottom), and what its own colours stand for (none: the creator's colours).
+struct WorldColour { uint8_t r, g, b, terrain; };
+struct WorldPicture { int page = 1; float margin[4] = { 0, 0, 0, 0 }; std::vector<WorldColour> colours; };
 struct WorldMap {
     std::string file, name, picture;
     int W = 0, H = 0;                          // squares; x runs east, y south (down the page)
@@ -43,7 +47,9 @@ bool isWorldText(const std::string& text);     // a map text whose head has a "w
 bool parseWorldText(const std::string& text, const std::string& dir, WorldMap& out, std::string& err);
 std::string writeWorldText(const WorldMap& m);
 // A picture painted in the colours of worldTerrainColour, squaresW by squaresH squares filling it edge to edge.
-bool readWorldImage(const std::string& file, int squaresW, int squaresH, WorldMap& out, std::string& err);
+// A PDF is turned into a picture first, with pdftoppm (poppler) or, on a Mac, sips.
+bool readWorldImage(const std::string& file, int squaresW, int squaresH, WorldMap& out, std::string& err, const WorldPicture* how = nullptr);
+int worldTerrainNamed(const std::string& name);   // "sea", "plains", "moor", "hills", "forest", "wooded hills", "deep forest", "swamp", "mountains", "pass", "lake", "river"; -1
 
 // The world map in use: the file named by setWorldFile (--world) or $VX_WORLD, or else the first map text with a
 // "world:" line in the maps folder ($VX_MAPS, maps/, ../maps). nullptr: the land is laid out by the seed alone.
