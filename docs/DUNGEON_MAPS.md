@@ -149,13 +149,61 @@ edges     | or - wall   D door   blank: open
 crossings o pillar
 ```
 
+## Maps for caves, towers, the castle and the mines
+
+A map on squared paper can take the place of any named area, not only a dungeon. The folder says what a map
+is for:
+
+| folder | the map takes the place of | how it is entered |
+| --- | --- | --- |
+| `maps/` or `maps/dungeons/` | a dungeon under an abbey | the abbey's stair and hall |
+| `maps/towers/` | the rooms under a tower | the tower and its floors stay; the stair in its ground floor leads to a hall, and on down to the map |
+| `maps/castle/` | (the castle has no rooms below of its own) | a stair in the floor of the keep's hall, a hall under the yard |
+| `maps/caves/` | the chambers of a cave system | the mouth in the hill and the first hall stay; a stair head in its wall leads down |
+| `maps/mines/` | a mine's halls, chasm and deeps | the gate in the mountain and the gate hall stay; the stair leaves the far end of the hall |
+
+A text map from the map creator may say it itself with `area: cave` (or `tower`, `castle`, `mine`) in its
+head, wherever the file lies; the creator's **For a** choice writes that line. A picture cannot say it, so a
+picture goes into the folder.
+
+Which area of its kind a map replaces: `number: 2` in a text map's head (the creator's **number** box) names
+the second one; maps without a number take the areas that are left, in the order of their file names. The
+areas are numbered as `--sites` lists them. The area takes the map's name.
+
+From the hall a straight stair goes 12 m or more down to the map's way in, so the map lies under whatever
+the land has there. A map that finds no room (water or low ground above it, another area in its way) is
+refused with the reason, and the area is built from the seed as before. A cave system tries each of the four
+ways its stair can turn.
+
+Whatever the area, straight-walled squares are built as masonry and cave squares as natural cave.
+
+## Doors and locks
+
+A door drawn on a map (a small rectangle across an edge, or `D` in a text map) is a plank door in the
+doorway. Walk up to it and press the interact key to open it. Open doors stay open for the session.
+
+One door in four is locked (decided by the seed, so a land always has the same locked doors; a locked door
+shows an iron lock plate). What a hero can do about a locked door depends on the class:
+
+| class | way | roll |
+| --- | --- | --- |
+| warrior (knight) | break it down | Strength check against 13, the better of two dice |
+| priest | bash it down | Strength check against 13 |
+| thief | pick the lock | Dexterity check against 12, the better of two dice |
+| wizard | cast knock | Intelligence check against 12 |
+
+A natural 20 always opens the door and a natural 1 never does. A failed try can be repeated after a moment.
+A forced door bursts open; a picked or knocked one swings open.
+
 ## What image maps do not do yet
 
-- They are built as the **dungeons under the abbeys** only. The cave systems under the hills, the towers and
-  the mines still take their layout from the seed; a cave drawn on a map is built as a cave inside its dungeon.
+- Room maps in text (the letter grids at the top of this guide) are for dungeons only.
+- Under a tower, the castle, a cave system or a mine, the map is reached by a built stair, and its worked
+  squares are dungeon masonry whatever the area: a mine drawn by hand has no dwarven stonework, bridges or
+  lava, and creatures in it are rolled as for a dungeon of its depth.
 - A map is one sheet. Steps change the height of the floor by a meter a flight; one part of a map cannot lie
   under another.
 - Squares cut by a slanted wall are built whole or left as stone, whichever the reader takes them for.
-- Doors are openings: no door leaf hangs in them.
+- Doors do not close again, and which doors are open is not kept in a saved game.
 - Secret doors, traps and other special signs are not read. Parts of a map that only a secret door joins to
   the rest are not built; draw an opening in the map creator to join them.

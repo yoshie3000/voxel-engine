@@ -29,6 +29,8 @@
 <body>
 <header>
   <label>Name <input id="name" type="text" value="My Dungeon"></label>
+  <label>For a <select id="kind"><option value="dungeon">dungeon</option><option value="cave">cave system</option><option value="tower">tower</option><option value="castle">castle</option><option value="mine">mine</option></select></label>
+  <label title="Which one of that kind on the land it takes the place of. 0: the first that has no map yet.">number <input id="num" type="number" min="0" max="64" value="0"></label>
   <label>Squares across <input id="w" type="number" min="3" max="200" value="30"></label>
   <label>down <input id="h" type="number" min="3" max="200" value="20"></label>
   <button id="resize">Resize</button>
@@ -73,7 +75,7 @@ const $ = id => document.getElementById(id);
 const canvas = $("c"), ctx = canvas.getContext("2d");
 
 function blank(W, H, name) {
-  return { name, W, H, feet: 5, dungeon: 0, entX: -1, entY: -1,
+  return { name, W, H, feet: 5, dungeon: 0, kind: "dungeon", entX: -1, entY: -1,
     cell: new Uint8Array(W * H), feat: new Uint8Array(W * H),
     ev: new Uint8Array((W + 1) * H), eh: new Uint8Array(W * (H + 1)), corner: new Uint8Array((W + 1) * (H + 1)) };
 }
@@ -89,7 +91,8 @@ function toText(m) {
           ";   crossings o pillar\n";
   if (m.name) o += "name: " + m.name + "\n";
   o += "squares: " + m.W + " " + m.H + "\nfeet: " + m.feet + "\n";
-  if (m.dungeon > 0) o += "dungeon: " + m.dungeon + "\n";
+  if (m.kind && m.kind !== "dungeon") o += "area: " + m.kind + "\n";
+  if (m.dungeon > 0) o += "number: " + m.dungeon + "\n";
   o += "map\n";
   const fc = ["", "o", ">", "<", "v", "^", "*"];
   for (let r = 0; r <= 2 * m.H; ++r) {
@@ -109,6 +112,7 @@ function toText(m) {
 }
 function fromText(text) {
   const lines = text.split(/\r?\n/);
+  let kind = "dungeon";
   let i = 0, name = "", W = 0, H = 0, feet = 5, dungeon = 0, ex = -1, ey = -1, drawing = false;
   for (; i < lines.length; ++i) {
     const t = lines[i].trim();
@@ -119,13 +123,14 @@ function fromText(text) {
     if (key === "name") name = val;
     else if (key === "squares") { const p = val.split(/\s+/).map(Number); W = p[0] | 0; H = p[1] | 0; }
     else if (key === "feet") feet = Number(val) || 5;
-    else if (key === "dungeon") dungeon = Number(val) | 0;
+    else if (key === "dungeon" || key === "number") dungeon = Number(val) | 0;
+    else if (key === "area") { kind = val.toLowerCase().replace(/s$/, "").replace(/^cave.*/, "cave"); if (!["dungeon", "cave", "tower", "castle", "mine"].includes(kind)) throw new Error("area: is one of dungeon, cave, tower, castle, mine"); }
     else if (key === "entrance") { const p = val.split(/\s+/).map(Number); ex = p[0] | 0; ey = p[1] | 0; }
     else throw new Error("The head has a line this tool does not know: " + key);
   }
   if (!(W >= 3 && H >= 3 && W <= 200 && H <= 200)) throw new Error("squares: a map is 3 to 200 squares each way");
   if (!drawing) throw new Error("The drawing is missing: a line \"map\" and the rows after it");
-  const m = blank(W, H, name); m.feet = feet; m.dungeon = dungeon; m.entX = ex; m.entY = ey;
+  const m = blank(W, H, name); m.feet = feet; m.dungeon = dungeon; m.kind = kind; m.entX = ex; m.entY = ey;
   for (let r = 0; r <= 2 * H; ++r) {
     const line = lines[i + r] || ""; const y = r >> 1;
     for (let c = 0; c <= 2 * W; ++c) {
@@ -279,10 +284,13 @@ document.addEventListener("keydown", ev => {
 });
 $("undo").addEventListener("click", undo);
 
-function syncHead() { $("name").value = map.name; $("w").value = map.W; $("h").value = map.H; }
+function syncHead() { $("kind").value = map.kind || "dungeon"; $("num").value = map.dungeon || 0; $("name").value = map.name; $("w").value = map.W; $("h").value = map.H; }
 function sizeFromHead() { return [Math.max(3, Math.min(200, $("w").value | 0)), Math.max(3, Math.min(200, $("h").value | 0))]; }
 $("name").addEventListener("input", () => { map.name = $("name").value.trim(); });
-$("new").addEventListener("click", () => { remember(); const [W, H] = sizeFromHead(); map = blank(W, H, $("name").value.trim()); draw(); });
+$("kind").addEventListener("change", () => { map.kind = $("kind").value; });
+$("num").addEventListener("input", () => { map.dungeon = Math.max(0, Number($("num").value) | 0); });
+const kindFolder = () => ({ dungeon: "maps", cave: "maps/caves", tower: "maps/towers", castle: "maps/castle", mine: "maps/mines" })[map.kind || "dungeon"];
+$("new").addEventListener("click", () => { remember(); const [W, H] = sizeFromHead(); map = blank(W, H, $("name").value.trim()); map.kind = $("kind").value; map.dungeon = Math.max(0, Number($("num").value) | 0); draw(); });
 $("resize").addEventListener("click", () => {
   remember();
   const [W, H] = sizeFromHead(), old = map, m = blank(W, H, old.name);
@@ -295,10 +303,10 @@ $("resize").addEventListener("click", () => {
 });
 function download(blob, fileName) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fileName; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
 function baseName() { return (map.name || "map").replace(/[^A-Za-z0-9 _-]/g, "").trim() || "map"; }
-$("save").addEventListener("click", () => { download(new Blob([toText(map)], { type: "text/plain" }), baseName() + ".txt"); note("Saved. Put the file into the game's maps folder."); });
+$("save").addEventListener("click", () => { download(new Blob([toText(map)], { type: "text/plain" }), baseName() + ".txt"); note("Saved. Put the file into the game's " + kindFolder() + " folder."); });
 $("png").addEventListener("click", () => {
   draw(Math.max(2, Math.ceil(64 / S)));        // at least 64 pixels a square, so the game can read the picture
-  canvas.toBlob(b => { download(b, baseName() + " " + map.W + "x" + map.H + ".png"); draw(); }, "image/png");
+  canvas.toBlob(b => { download(b, baseName() + " " + map.W + "x" + map.H + ".png"); draw(); note("Saved. A picture does not say what it is for: put it into the game's " + kindFolder() + " folder."); }, "image/png");
 });
 $("open").addEventListener("click", () => $("file").click());
 $("file").addEventListener("change", ev => {

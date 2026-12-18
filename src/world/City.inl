@@ -127,6 +127,7 @@ std::string mineSummary(int index) {
 // The caves of the city in use (Plan::useCity).
 void buildCityCaves(int index) {
     if (!gPlan.city) return;
+    if (gridSite(gPlan.seed, worldgen::MK_MINE, index)->ok) return;      // a map drawn by hand takes the place of these mines
     const MinePlan m = minePlan(index);
     noise::Rng rng(gPlan.seed ^ 0xC4A5Du ^ ((uint32_t)index * 0x9E3779B9u));
     // the chasm: a row of tall hollows without a floor, from far below the lava to near the surface
@@ -246,9 +247,45 @@ void dressMineHall(Kit& h, noise::Rng& rng, int kind, float L, float hw, float H
     }
 }
 
+// Mines drawn by hand: the gate in the mountain's face and the gate hall stay, the stair at the hall's far end
+// leads down to the map.
+void buildGridMine(WorldInfo& info, uint32_t seed, int index, const GridSite& gs) {
+    noise::Rng rng(seed ^ 0xD3A2F5u ^ ((uint32_t)index * 0x9E3779B9u));
+    Kit k(info, rng);
+    k.frame(gPlan.gate, gPlan.gateDir ^ 1, 0.f);
+    const float G = kCityG, T = 0.6f;
+    k.box(BS_DWARF, 0, 3 - T, G - T, -2.6f - T, 10 + T, G + 7 + T, 2.6f + T);                   // the gate passage
+    k.box(BS_DWARF, 0, 10 - T, G - T, -9 - T, 34 + T, G + 10 + T, 9 + T);                       // the gate hall
+    k.box(BS_DWARF, 0, -1.5f, G - 2, -9, 3.2f, G + 13, 9);                                      // the face of the gate
+    k.box(BS_DWARF, 0, -2.4f, G - 2, -9, -1.5f, G + 11.5f, -6.4f);
+    k.box(BS_DWARF, 0, -2.4f, G - 2, 6.4f, -1.5f, G + 11.5f, 9);
+    k.box(BS_PLAIN, Mat::DwarfStoneLight, -2.7f, G + 11.5f, -9.6f, -1.5f, G + 12.3f, 9.6f);
+    k.box(BS_DWTRIM, 0, -1.7f, G + 8.4f, -6.4f, -1.5f, G + 9.6f, 6.4f);
+    k.box(BS_PLAIN, Mat::RuneGlow, -1.6f, G + 7.5f, -1.8f, -1.5f, G + 7.65f, 1.8f);
+    k.box(BS_DWFLOOR, 0, -16, G - 0.4f, -6, -1.5f, G, 6);                                       // the forecourt
+    k.air(-16, G, -6, -2.4f, G + 0.8f, 6);
+    {   // the hall, the stair and the map, in a frame that looks the other way (the stair leaves the hall deeper into the mountain)
+        noise::Rng r2(seed ^ 0x6A4D31u ^ ((uint32_t)index * 0x9E3779B9u));
+        Kit g(info, r2); g.frame(gs.origin, gs.dir, gs.base);
+        buildGridArea(g, info, seed, gs, ES_DUNGEON, k.M(-2, G, 0));
+    }
+    k.box(BS_DWFLOOR, 0, 3, G - 0.2f, -2.6f, 10.5f, G, 2.6f);
+    k.air(3, G, -2.6f, 10, G + 7, 2.6f, 1);
+    k.air(-3, G, -2.6f, 3.5f, G + 7, 2.6f, 1);                                                  // the gate
+    k.air(9.5f, G, -2.6f, 10.5f, G + 7, 2.6f, 1);
+    k.brazier(-5, G, -4.6f, 0.75f, 1.5f, 1.6f); k.brazier(-5, G, 4.6f, 0.75f, 1.5f, 1.6f);
+    for (int i = 0; i < 4; ++i) for (int s = -1; s <= 1; s += 2) k.cyl(CS_DCOL, 0, 14 + i * 5.33f, G, s * 5.2f, 1.0f, 10);
+    for (int i = 0; i < 2; ++i) for (int s = -1; s <= 1; s += 2) k.brazier(16.7f + i * 10.6f, G, s * 7.6f, 0.55f, 1.2f, 1.4f);
+    // the test walk: in at the gate, down the hall, on by the map's route
+    std::vector<vec3> walk = { k.M(-14, G, 0), k.M(-2, G, 0), k.M(8, G, 0), k.M(22, G, 0) };
+    if (index == 0) { for (const vec3& q : walk) info.botCityRoute.push_back(q); for (const vec3& q : gs.route) info.botCityRoute.push_back(q); info.benchCity.push_back(k.M(-24, G + 3.5f, 3)); for (const vec3& q : walk) info.benchCity.push_back(q + vec3(0, 2.8f, 0)); }
+    else { info.siteRoads.push_back(vec3(WorldInfo::kRoadMark, 20.f + index, 0)); for (const vec3& q : walk) info.siteRoads.push_back(q); for (const vec3& q : gs.route) info.siteRoads.push_back(q); }
+}
+
 // Builds the city in use (Plan::useCity) to its own plan (minePlan).
 void buildCity(WorldInfo& info, uint32_t seed, int index) {
     if (!gPlan.city) return;
+    if (const GridSite* gs = gridSite(seed, worldgen::MK_MINE, index); gs->ok) { buildGridMine(info, seed, index, *gs); return; }
     const MinePlan m = minePlan(index);
     noise::Rng rng(seed ^ 0xD3A2F5u ^ ((uint32_t)index * 0x9E3779B9u));
     Kit k(info, rng);

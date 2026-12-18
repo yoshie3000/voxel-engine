@@ -197,6 +197,10 @@ int main(int argc, char** argv) {
             info.botDungeonRoute.assign(road.begin() + 1, road.end()); opt.botRoute = 1;
             printf("[test] walking into site %d, %zu waypoints\n", n, road.size());
         }
+        else if (road.size() > 2 && n >= 30) {                  // a hand-drawn map under the castle (30) or a cave system (40 + its index): the stair walker of --bot tower
+            info.botTowerRoute = road; opt.botRoute = 3;
+            printf("[test] walking into site %d, %zu waypoints\n", n, road.size());
+        }
         else if (road.size() > 2) { info.botCaveRoute = road; info.spawn.x = road[0].x; info.spawn.z = road[0].z; opt.hasSpawn = true; printf("[test] walking into site %d, %zu waypoints\n", n, road.size()); }
         else printf("[test] this land has no site %d\n", n);
     }

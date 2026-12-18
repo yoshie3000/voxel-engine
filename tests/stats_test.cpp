@@ -622,6 +622,14 @@ int main() {
             CHECK(P.rooms.size() == 2 && P.rooms[0].x1 - P.rooms[0].x0 >= 3 && P.rooms[1].h == -1);                       // the hall, then the cave
             CHECK(P.ways[1].size() >= 8 && P.ways[1].front() == glm::ivec2(1, 1));
         }
+        {   // what a map is for: a line of its head
+            GridMap t; std::string t2 = text; t2.replace(t2.find("squares: 12 6"), 13, "squares: 12 6\narea: tower\nnumber: 2");
+            CHECK(parseGridText(t2, t, err) && t.kind == MK_TOWER && t.dungeon == 2);
+            GridMap t3; CHECK(parseGridText(writeGridText(t), t3, err) && t3.kind == MK_TOWER && t3.dungeon == 2);
+            CHECK(mapKindOf("caves") == MK_CAVE && mapKindOf("castle") == MK_CASTLE && mapKindOf("mines") == MK_MINE && mapKindOf("dungeons") == MK_DUNGEON && mapKindOf("examples") < 0);
+            std::string t4 = text; t4.replace(t4.find("squares: 12 6"), 13, "squares: 12 6\narea: swamp");
+            GridMap bad; CHECK(!parseGridText(t4, bad, err));
+        }
         { GridMap b; std::string t2 = text; t2.replace(t2.find("squares: 12 6"), 13, "squares: 2 6"); CHECK(!parseGridText(t2, b, err) && !err.empty()); }
         // a picture drawn here: 10 by 6 squares of 60 pixels, a room with a pillar and steps down a passage
         {
