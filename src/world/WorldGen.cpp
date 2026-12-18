@@ -1,6 +1,7 @@
 #include "world/WorldGen.h"
 #include "world/WorldPlan.h"
 #include "world/SitePlan.h"
+#include "world/SiteMap.h"
 #include "world/Materials.h"
 #include "core/Noise.h"
 #include "world/WorldStream.h"
@@ -2159,13 +2160,46 @@ void placeDetails(WorldInfo& info, uint32_t seed) {
 // The castle: curtain wall with corner towers, gatehouse, keep, courtyard, and the bridge over the moat.
 // ---------------------------------------------------------------------------
 
+// The castle's plan, rolled from the land's seed. The platform, the moat and the gate toward the road are the
+// land's; inside them the dice decide which side the keep leans to and how high it stands, whether it has corner
+// turrets, the height and the caps of the four corner towers and of the gatehouse, which wall the stair climbs,
+// where the well is and which of the yard's fittings (stall, training ground, stable, cart) are there at all.
+// Everything is in voxels from the castle's centre, as the builder below; mz mirrors the yard north to south.
+struct CastlePlan {
+    float mz = 1, keepZ = 0, keepH = 520; bool turrets = true;
+    float towerTop[4], towerR[4]; bool towerRoof[4];
+    float gateTop = 420; vec2 well{0};
+    bool stall = true, training = true, stable = true, cart = true;
+};
+CastlePlan castlePlan(uint32_t seed) {
+    CastlePlan c;
+    noise::Rng rng(seed ^ 0x7CA571u);
+    auto pick = [&](int n) { return (int)(rng.next() % (uint32_t)n); };
+    c.mz = pick(2) ? 1.f : -1.f;
+    c.keepZ = -80.f * pick(3);
+    c.keepH = 440.f + 80.f * pick(3);
+    c.turrets = pick(3) != 0;
+    int roofs = 0;
+    for (int i = 0; i < 4; ++i) { c.towerTop[i] = 320.f + 50.f * pick(3); c.towerR[i] = 108.f + 10.f * pick(3); c.towerRoof[i] = pick(2); roofs += c.towerRoof[i]; }
+    if (roofs == 0) c.towerRoof[pick(4)] = true;
+    if (roofs == 4) c.towerRoof[pick(4)] = false;
+    c.gateTop = 380.f + 50.f * pick(3);
+    static const vec2 wells[3] = { { 0, 0 }, { 130, -120 }, { -110, -360 } };
+    c.well = wells[pick(3)];
+    c.stall = pick(4) != 0; c.training = pick(4) != 0; c.stable = pick(4) != 0; c.cart = pick(3) != 0;
+    if (!c.stall && !c.training) c.stall = true;
+    return c;
+}
+
 void buildCastle(WorldInfo& info, uint32_t seed) {
     noise::Rng rng(seed ^ 0xCA571Eu);
+    const CastlePlan cp = castlePlan(seed);
+    float ox = 0, oz = 0;                                    // added to what is built next (the keep leans, the well moves)
     const float cx = kCastle.x * VPM, cz = kCastle.y * VPM, y0 = kYardY * VPM;
-    auto P = [&](float x, float y, float z) { return vec3(cx + x, y0 + y, cz + z); };
-    auto wall = [&](float x0, float z0, float x1, float z1, float h, int sides) { addPrim(P_WALL, P(x0, -24, z0), P(x1, h, z1), 36, 12, 1, (uint8_t)sides, rng.next()); };
-    auto air = [&](float x0, float ya, float z0, float x1, float yb, float z1, int arch = 0) { addPrim(P_AIR, P(x0, ya, z0), P(x1, yb, z1), 0, 0, 0, (uint8_t)arch, rng.next()); };
-    auto box = [&](int style, uint8_t mat, float x0, float ya, float z0, float x1, float yb, float z1) { addPrim(P_BOXM, P(x0, ya, z0), P(x1, yb, z1), 0, 0, mat, (uint8_t)style, rng.next()); };
+    auto P = [&](float x, float y, float z) { return vec3(cx + x + ox, y0 + y, cz + (z + oz) * cp.mz); };
+    auto wall = [&](float x0, float z0, float x1, float z1, float h, int sides) { if (cp.mz < 0) sides = (sides & 3) | ((sides & 4) << 1) | ((sides & 8) >> 1); vec3 a = P(x0, -24, z0), b = P(x1, h, z1); addPrim(P_WALL, min(a, b), max(a, b), 36, 12, 1, (uint8_t)sides, rng.next()); };
+    auto air = [&](float x0, float ya, float z0, float x1, float yb, float z1, int arch = 0) { vec3 a = P(x0, ya, z0), b = P(x1, yb, z1); addPrim(P_AIR, min(a, b), max(a, b), 0, 0, 0, (uint8_t)arch, rng.next()); };
+    auto box = [&](int style, uint8_t mat, float x0, float ya, float z0, float x1, float yb, float z1) { vec3 a = P(x0, ya, z0), b = P(x1, yb, z1); addPrim(P_BOXM, min(a, b), max(a, b), 0, 0, mat, (uint8_t)style, rng.next()); };
     auto cyl = [&](int style, uint8_t mat, float x, float y, float z, float R, float H) { addPrim(P_CYLM, P(x, y, z), vec3(0), R, H, mat, (uint8_t)style, rng.next()); };
     auto beam = [&](uint8_t mat, vec3 a, vec3 b, float r, int style = 0) { addPrim(P_BEAM, a, b, r, r, mat, (uint8_t)style, rng.next()); };
     auto tower = [&](float x, float z, float R, float base, float top, float parapet, int slits) { addPrim(P_TOWER, P(x, base, z), vec3(parapet, 12, 0), R, top - base, 0, (uint8_t)slits, rng.next()); };
@@ -2189,16 +2223,16 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
     // ---- corner towers standing in the moat: two with battlements, two with conical roofs ----
     for (int i = 0; i < 4; ++i) {
         float tx = (i & 1) ? 470.f : -470.f, tz = (i & 2) ? 470.f : -470.f;
-        bool roofed = i == 1 || i == 2;
-        tower(tx, tz, 120, -104, 360, roofed ? 0 : 36, 6);
-        if (roofed) { roof(tx, 360, tz, 142, 330, 2, Mat::Slate); flag(tx, 682, tz, i == 1 ? Mat::ClothRed : Mat::ClothBlue); }
+        const bool roofed = cp.towerRoof[i]; const float top = cp.towerTop[i], R = cp.towerR[i];
+        tower(tx, tz, R, -104, top, roofed ? 0 : 36, 6);
+        if (roofed) { roof(tx, top, tz, R + 22, 330, 2, Mat::Slate); flag(tx, top + 322, tz, i & 1 ? Mat::ClothRed : Mat::ClothBlue); }
     }
     // ---- gatehouse on the west side ----
     wall(-530, -150, -380, 150, 340, 15);
     for (int s = -1; s <= 1; s += 2) {
-        tower(-530, s * 150.f, 66, -104, 420, 0, 4);
-        roof(-530, 420, s * 150.f, 86, 230, 2, Mat::Slate);
-        flag(-530, 642, s * 150.f, Mat::ClothRed);
+        tower(-530, s * 150.f, 66, -104, cp.gateTop, 0, 4);
+        roof(-530, cp.gateTop, s * 150.f, 86, 230, 2, Mat::Slate);
+        flag(-530, cp.gateTop + 222, s * 150.f, Mat::ClothRed);
     }
     air(-545, 0, -56, -370, 150, 56, 1);                                     // gate passage
     box(BS_GRID, Mat::Iron, -500, 98, -56, -496, 150, 56);                   // raised portcullis
@@ -2210,7 +2244,9 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
     beam(Mat::Chain, P(-532, 206, -52), P(-650, 34, -60), 1.3f, 1);          // drawbridge chains
     beam(Mat::Chain, P(-532, 206, 52), P(-650, 34, 60), 1.3f, 1);
     // ---- keep: 8.5 m square, 13 m high, with a hall on the ground floor ----
-    wall(60, -170, 400, 170, 520, 15);
+    oz = cp.keepZ;
+    const float KH = cp.keepH;
+    wall(60, -170, 400, 170, KH, 15);
     air(100, 0, -130, 360, 150, 130);
     air(40, 0, -30, 104, 104, 30, 1);                                        // doorway
     for (int s = -1; s <= 1; s += 2) {
@@ -2218,7 +2254,8 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
         air(270, 64, s > 0 ? 126.f : -176.f, 286, 120, s > 0 ? 176.f : -126.f, 2);
     }
     for (int row = 0; row < 2; ++row) {
-        float wy = row ? 390.f : 236.f;
+        float wy = row ? KH - 130.f : 236.f;
+        if (row && KH < 500.f) break;
         for (int k = -1; k <= 1; ++k) {
             box(BS_LANCET, 0, 60, wy, k * 100.f - 11, 63, wy + 56, k * 100.f + 11);
             box(BS_LANCET, 0, 397, wy, k * 100.f - 11, 400, wy + 56, k * 100.f + 11);
@@ -2228,11 +2265,12 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
     }
     for (int i = 0; i < 4; ++i) {                                            // corner turrets
         float tx = (i & 1) ? 400.f : 60.f, tz = (i & 2) ? 170.f : -170.f;
-        tower(tx, tz, 46, 400, 610, 0, 4);
-        roof(tx, 610, tz, 60, 190, 2, Mat::Slate);
+        if (!cp.turrets) break;
+        tower(tx, tz, 46, KH - 120, KH + 90, 0, 4);
+        roof(tx, KH + 90, tz, 60, 190, 2, Mat::Slate);
     }
-    roof(230, 520, 0, 122, 230, 3, Mat::Slate);
-    flag(230, 742, 0, Mat::ClothBlue);
+    roof(230, KH, 0, cp.turrets ? 122 : 150, cp.turrets ? 230 : 290, 3, Mat::Slate);
+    flag(230, KH + (cp.turrets ? 222 : 280), 0, Mat::ClothBlue);
     box(BS_BANNER, 0, 57, 110, -66, 60, 216, -38);
     box(BS_BANNER, Mat::ClothBlue, 57, 110, 38, 60, 216, 66);
     torch(56, 76, -50); torch(56, 76, 50);
@@ -2261,15 +2299,18 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
     torch(110, 70, 122); torch(350, 70, 122); torch(110, 70, -124);
     box(BS_PLAIN, Mat::ClothRedDark, 150, 0, -64, 300, 1, 64);               // carpet with a gold border
     box(BS_PLAIN, Mat::Gold, 150, 0, -64, 300, 1, -61); box(BS_PLAIN, Mat::Gold, 150, 0, 61, 300, 1, 64);
-    // ---- stair up to the wall walk along the north wall ----
-    addPrim(P_STAIRS, P(-330, 0, -416), P(30, 240, -372), 0, 0, 0, 0, rng.next());
+    oz = 0;
+    // ---- stair up to the wall walk along one wall ----
+    { vec3 a = P(-330, 0, -416), c = P(30, 240, -372); addPrim(P_STAIRS, min(a, c), max(a, c), 0, 0, 0, 0, rng.next()); }
     // ---- courtyard ----
+    ox = cp.well.x; oz = cp.well.y;
     cyl(CS_WELL, 0, -190, 0, 240, 34, 34);
     beam(Mat::Plank, P(-222, 0, 240), P(-222, 92, 240), 2.6f); beam(Mat::Plank, P(-158, 0, 240), P(-158, 92, 240), 2.6f);
     beam(Mat::PlankDark, P(-224, 84, 240), P(-156, 84, 240), 2.2f);
     roof(-190, 90, 240, 50, 36, 1, Mat::Thatch);
     beam(Mat::Rope, P(-190, 84, 240), P(-190, 44, 240), 0.8f); cyl(CS_BARREL, 0, -190, 34, 240, 6, 10);
-    // market stall
+    ox = oz = 0;
+    if (cp.stall) {     // market stall
     for (int i = 0; i < 4; ++i) beam(Mat::Plank, P((i & 1) ? -150.f : -250.f, 0, (i & 2) ? -212.f : -290.f), P((i & 1) ? -150.f : -250.f, 84, (i & 2) ? -212.f : -290.f), 2.2f);
     box(BS_AWNING, 0, -258, 80, -298, -142, 84, -204);
     box(BS_AWNING, 0, -258, 74, -207, -142, 80, -204);
@@ -2278,10 +2319,12 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
     box(BS_PLAIN, Mat::Leaf2, -192, 34, -282, -176, 39, -266); box(BS_PLAIN, Mat::Bone, -170, 34, -280, -158, 37, -268);
     box(BS_CRATE, 0, -140, 0, -280, -112, 26, -252); box(BS_CRATE, 0, -136, 26, -276, -116, 44, -256); box(BS_CRATE, 0, -108, 0, -272, -84, 22, -248);
     cyl(CS_BARREL, 0, -268, 0, -236, 13, 36);
-    // barrels and sacks by the keep
+    }
+    ox = cp.keepZ < 0 ? -40.f : 0.f;                         // barrels and sacks by the keep
     cyl(CS_BARREL, 0, 30, 0, -230, 14, 38); cyl(CS_BARREL, 0, 2, 0, -222, 14, 38); cyl(CS_BARREL, 0, 18, 0, -256, 14, 38); cyl(CS_BARREL, 0, 16, 38, -238, 12, 34);
     box(BS_HAY, 0, 40, 0, -290, 76, 16, -266); box(BS_HAY, 0, 44, 16, -288, 72, 30, -268);
-    // training ground: straw dummies and hay bales
+    ox = 0;
+    if (cp.training) {     // training ground: straw dummies and hay bales
     for (int i = 0; i < 3; ++i) {
         float dx = -120.f + i * 70.f, dzz = 330.f + (i & 1) * 26.f;
         beam(Mat::Plank, P(dx, 0, dzz), P(dx, 60, dzz), 2.4f);
@@ -2294,14 +2337,16 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
     box(BS_PLANKS_X, Mat::Plank, -300, 0, 392, -240, 4, 414);                // weapon rack against the south wall
     for (int i = 0; i < 5; ++i) beam(i & 1 ? Mat::Steel : Mat::BowWood, P(-294 + i * 12.f, 4, 404), P(-294 + i * 12.f, 70, 413), 1.0f);
     beam(Mat::PlankDark, P(-300, 50, 412), P(-240, 50, 412), 1.6f);
-    // stable lean-to against the south wall
+    }
+    if (cp.stable) {     // stable lean-to against the far wall
     for (int i = 0; i < 3; ++i) beam(Mat::Plank, P(150.f + i * 115.f, 0, 330), P(150.f + i * 115.f, 96, 330), 2.8f);
     box(BS_THATCH, 0, 138, 94, 318, 392, 101, 352); box(BS_THATCH, 0, 138, 101, 352, 392, 108, 386); box(BS_THATCH, 0, 138, 108, 386, 392, 115, 416);
     cyl(CS_HAYSTACK, 0, 340, 0, 384, 36, 46);
     box(BS_HAY, 0, 270, 0, 380, 300, 18, 410); box(BS_HAY, 0, 236, 0, 384, 266, 18, 412); box(BS_HAY, 0, 252, 18, 386, 284, 34, 410);
     box(BS_PLANKS_X, Mat::Plank, 160, 0, 392, 226, 14, 412); box(BS_PLAIN, Mat::Water0, 163, 5, 395, 223, 12, 409);   // water trough
     beam(Mat::PlankDark, P(150, 40, 330), P(380, 40, 330), 1.8f);            // hitching rail
-    // cart inside the gate
+    }
+    if (cp.cart) {     // cart inside the gate
     box(BS_PLANKS_X, Mat::Plank, -340, 22, 150, -250, 26, 196);
     box(BS_PLANKS_Y, Mat::Plank, -340, 26, 150, -250, 42, 153); box(BS_PLANKS_Y, Mat::Plank, -340, 26, 193, -250, 42, 196);
     box(BS_PLANKS_Y, Mat::Plank, -343, 26, 150, -340, 42, 196);
@@ -2309,6 +2354,7 @@ void buildCastle(WorldInfo& info, uint32_t seed) {
     beam(Mat::PlankDark, P(-312, 19, 146), P(-312, 19, 200), 1.8f);
     beam(Mat::Plank, P(-250, 24, 156), P(-196, 6, 156), 1.8f); beam(Mat::Plank, P(-250, 24, 190), P(-196, 6, 190), 1.8f);
     box(BS_HAY, 0, -332, 26, 156, -296, 44, 190); cyl(CS_BARREL, 0, -272, 26, 173, 12, 30);
+    }
     torch(-200, 0, 60); torch(40, 0, 300);                                   // standing torches in the yard
     // ---- bridge over the moat ----
     addPrim(P_BRIDGE, P(-828, 0, 0), P(-536, 0, 0), 64, 0, 0, 0, rng.next());
@@ -3795,6 +3841,7 @@ static AreaNames areaNames(uint32_t seed, const Plan& P) {
     n.mines.push_back(name(4, worldgen::NF_MINES));
     // the further ones are named after the first of every kind, so those keep the names they had
     for (size_t i = 1; i < P.abbeys.size(); ++i) n.dungeons.push_back(name(siteId(1, (int)i), worldgen::NF_DUNGEON));
+    for (size_t i = 0; i < n.dungeons.size(); ++i) if (const worldgen::UserMap* m = worldgen::userMapFor((int)i + 1)) { worldgen::SiteLayout L; std::string e; if (!m->name.empty() && worldgen::parseSiteMap(m->text, abbeySpec(), seed, L, e)) n.dungeons[i] = m->name; }     // a hand-drawn dungeon's own name
     for (size_t i = 1; i < P.caves.size(); ++i) n.caves.push_back(name(siteId(2, (int)i), worldgen::NF_CAVES));
     for (size_t i = 1; i < P.cities.size(); ++i) n.mines.push_back(name(siteId(4, (int)i), worldgen::NF_MINES));
     for (size_t i = 0; i < P.towers.size(); ++i)
@@ -4073,10 +4120,11 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
         for (vec3 p : info.archerSpawns) add(p, false);
         for (vec3 p : info.batSpawns) add(p, true);
         // the castle: more in the yard and at the gate, a watch on every stretch of wall, and the keep's hall
-        for (vec2 o : { vec2(-8, 2), vec2(-4, -3), vec2(0, 9.3f), vec2(-9.5f, -9), vec2(-3, 3.5f), vec2(-10.4f, 0) }) add(at(C.x + o.x, C.y + o.y, kYardY + 2.f), false);
+        const CastlePlan cp = castlePlan(gPlan.seed);
+        for (vec2 o : { vec2(-8, 2), vec2(-4, -3), vec2(0, 9.3f), vec2(-9.5f, -9), vec2(-3, 3.5f), vec2(-10.4f, 0) }) add(at(C.x + o.x, C.y + o.y * cp.mz, kYardY + 2.f), false);
         for (vec2 o : { vec2(-6, -11.2f), vec2(8, -11.2f), vec2(11.2f, -5), vec2(11.2f, 6), vec2(-11.2f, -7), vec2(-3, 11.2f) }) add(at(C.x + o.x, C.y + o.y, 31.f), false);
         for (vec2 o : { vec2(4, -1.5f), vec2(6.5f, 2), vec2(8, -2.5f), vec2(3.2f, 2.4f) })
-            info.encounters.push_back({ at(C.x + o.x, C.y + o.y, kYardY + 2.f), 3, ES_CASTLE, (uint8_t)(o.x > 6 ? ES_LARGE | ES_FIRE : ES_LARGE) });
+            info.encounters.push_back({ at(C.x + o.x, C.y + (o.y + cp.keepZ / VPM) * cp.mz, kYardY + 2.f), 3, ES_CASTLE, (uint8_t)(o.x > 6 ? ES_LARGE | ES_FIRE : ES_LARGE) });
     }
     // ---- the rolled sites: roosts under the high roofs, and where the old fixed inhabitants would stand ----
     for (const BuiltSite& bs : gBuilt) {
@@ -4181,7 +4229,8 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
                                     {-5, 15.0f, 9}, {-10, 19.5f, 10.5f}, {-18, 20, 14}, {-14, 17, 22}, {-6, 15.5f, 22.5f}, {6, 15.5f, 22}, {16, 16, 16},
                                     {21.5f, 16, 10}, {20, 17, -2}, {14, 19.5f, -16}, {2, 25, -25}, {-12, 27, -20} };
         info.benchCastle.clear();
-        for (vec3 l : pts) info.benchCastle.push_back(over(C + vec2(l.x, l.z), l.y, std::fabs(l.x) > 17.f || std::fabs(l.z) > 17.f ? 3.f : 0.f));
+        const float cmz = castlePlan(gPlan.seed).mz;
+        for (vec3 l : pts) info.benchCastle.push_back(over(C + vec2(l.x, l.z * cmz), l.y, std::fabs(l.x) > 17.f || std::fabs(l.z) > 17.f ? 3.f : 0.f));
     }
     {
         // Along the river and over the lake, past a tor and the stone circle, in at the abbey door, down the
@@ -4232,6 +4281,8 @@ void printSites(uint32_t seed) {
         auto where = [&](vec2 q) { int b = bi.biomeCellAt(q.x, q.y); return worldgen::biomeName(b < 0 ? 0 : (b & 7)); };
         printf("the castle at (%.0f, %.0f): %s  (%s, encounter table: ruins; stands in the %s)\n", P.castle.x, P.castle.y, names.castle.c_str(), worldgen::dangerName(dangerD6(seed, 3)), where(P.castle));
         for (size_t i = 0; i < P.cities.size(); ++i) printf("the mines, gate at (%.0f, %.0f): %s  (%s, encounter table: deep tunnels; under the %s)\n", P.cities[i].gate.x, P.cities[i].gate.y, names.mines[i].c_str(), worldgen::dangerName(dangerD6(seed, siteId(4, (int)i))), where(P.cities[i].gate));
+        gPlan = P;
+        for (size_t i = 0; i < P.cities.size(); ++i) printf("  mine %zu: %s\n", i + 1, mineSummary((int)i).c_str());
     }
     auto show = [](const char* what, const worldgen::SiteLayout& L, int floors, const std::string& name) {
         if (L.rooms.empty()) { printf("%s: no layout\n", what); return; }

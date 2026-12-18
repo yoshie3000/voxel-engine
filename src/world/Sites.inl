@@ -516,6 +516,12 @@ SiteLayout rollAbbey(uint32_t seed, int index = 0) {
     SiteSpec s = abbeySpec();
     s.type = (noise::hash3i((int)seed, 3 + index * 11, 5, 0xD6u) % 3u) == 0 ? worldgen::ST_TOMB : worldgen::ST_RUINS;
     if (const char* e = getenv("VX_SITE_SIZE")) s.size = clamp(atoi(e), 0, 2);
+    if (const worldgen::UserMap* m = worldgen::userMapFor(index + 1)) {      // a map drawn by hand takes the place of the dice
+        SiteLayout L; std::string err;
+        if (worldgen::parseSiteMap(m->text, s, seed, L, err)) return L;
+        static std::vector<std::string> told;
+        if (std::find(told.begin(), told.end(), m->file) == told.end()) { told.push_back(m->file); printf("[maps] %s is not used: %s\n", m->file.c_str(), err.c_str()); }
+    }
     return worldgen::rollSite(seed, siteId(1, index), s);
 }
 void buildAbbeyDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng, int index) {

@@ -19,6 +19,7 @@
 #include "app/Benchmark.h"
 #include "game/Game.h"
 #include "render/Renderer.h"
+#include "world/SiteMap.h"
 #include "world/Lighting.h"
 #include "world/VoxelWorld.h"
 #include "world/Materials.h"
@@ -107,6 +108,10 @@ int main(int argc, char** argv) {
     WorldStream stream;
     LightStore lightStore;
     std::string cache = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(worldgen::kVersion);
+    if (const uint32_t mh = worldgen::userMapsHash()) {       // dungeons from the maps folder: a world of its own
+        char b[16]; snprintf(b, sizeof(b), "_m%08x", mh); cache += b;
+        for (const auto& m : worldgen::userMaps()) printf("[maps] dungeon %d from %s\n", m.dungeon, m.file.c_str());
+    }
     if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);

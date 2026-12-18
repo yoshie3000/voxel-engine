@@ -57,7 +57,7 @@ add_dependencies(copy_shaders voxelgame)
 if(NOT MSVC)
   set_source_files_properties(src/world/Landform.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
-add_executable(voxel_stats_test tests/stats_test.cpp src/game/Stats.cpp src/game/TownRules.cpp src/game/Bestiary.cpp src/game/Travel.cpp src/game/Gear.cpp src/world/SitePlan.cpp)
+add_executable(voxel_stats_test tests/stats_test.cpp src/game/Stats.cpp src/game/TownRules.cpp src/game/Bestiary.cpp src/game/Travel.cpp src/game/Gear.cpp src/world/SitePlan.cpp src/world/SiteMap.cpp)
 target_include_directories(voxel_stats_test PRIVATE src)
 target_link_libraries(voxel_stats_test PRIVATE glm::glm)
 # The weather has none either.
