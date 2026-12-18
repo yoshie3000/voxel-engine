@@ -204,6 +204,8 @@ int main(int argc, char** argv) {
         else if (road.size() > 2) { info.botCaveRoute = road; info.spawn.x = road[0].x; info.spawn.z = road[0].z; opt.hasSpawn = true; printf("[test] walking into site %d, %zu waypoints\n", n, road.size()); }
         else printf("[test] this land has no site %d\n", n);
     }
+    // VX_BOT_CAREFUL=1 with --bot city: the stair walker of --bot tower takes the mine's route (for mines drawn by hand).
+    if (getenv("VX_BOT_CAREFUL") && opt.botRoute == 2 && info.botCityRoute.size() > 1) { info.botTowerRoute = info.botCityRoute; opt.botRoute = 3; }
     // VX_BOT_LINE="x0,z0,x1,z1": the test walker goes straight from one point to the other (to check what stops it).
     if (const char* e = getenv("VX_BOT_LINE")) {
         float x0, z0, x1, z1;

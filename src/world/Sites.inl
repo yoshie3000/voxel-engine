@@ -828,8 +828,9 @@ void buildGridCastle(WorldInfo& info, uint32_t seed) {
     std::vector<vec3>& rt = info.siteRoads;                       // a test walk (VX_BOT_SITE=30) from the keep's door
     rt.push_back(vec3(WorldInfo::kRoadMark, 30.f, 0));
     const float cv = gs->origin.y > castleKeepMid(seed).y ? -1.2f : 3.2f;      // the middle of the keep, across the frame
-    rt.push_back(k.M(-9.f, 0, cv)); rt.push_back(k.M(-2.8f, 0, cv)); rt.push_back(k.M(-2.8f, 0, 1.f));
-    rt.push_back(k.M(-0.8f, kUnderY + 1.f, 1.f)); rt.push_back(k.M(foot + 0.3f, kUnderY, 1.f));
+    const float far = cv + (cv < 0 ? -1.6f : 1.6f);                            // round the table by the side away from the stair, to the stair's top by the hearth
+    rt.push_back(k.M(-9.f, 0, cv)); rt.push_back(k.M(-2.7f, 0, cv)); rt.push_back(k.M(-2.6f, 0, far)); rt.push_back(k.M(2.35f, 0, far)); rt.push_back(k.M(2.35f, 0, cv));
+    rt.push_back(k.M(2.95f, 0, 1.f)); rt.push_back(k.M(2.3f, 0, 1.f)); rt.push_back(k.M(foot + 0.3f, kUnderY, 1.f));
     for (const vec3& q : gs->route) rt.push_back(q);
 }
 void buildGridDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng, int index, const GridSite& gs) {
