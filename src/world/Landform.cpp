@@ -15,6 +15,7 @@
 // This file is compiled without floating point contraction and uses no library function but sqrt, so the same seed
 // wears into the same land on every machine.
 #include "world/WorldPlan.h"
+#include "world/WorldMap.h"
 #include "core/Noise.h"
 #include <algorithm>
 #include <cmath>
@@ -120,6 +121,8 @@ void Plan::buildLand() {
             float wx = mx + 70.f * fbm2(mx * 0.0031f + 11.f, mz * 0.0031f + 47.f, 2), wz = mz + 70.f * fbm2(mx * 0.0031f + 83.f, mz * 0.0031f + 29.f, 2);
             // plains here, hill country there; and the land rises toward a range long before its foot
             float country = smoothstep(-0.22f, 0.3f, fbm2(wx * 0.0021f + 5.f, wz * 0.0021f + 77.f, 2));
+            // a hand-drawn world says where the hills are; its plains still roll a little, here more and there less
+            if (user) country = mix(0.05f + 0.3f * country, 1.f, smoothstep(0.12f, 0.8f, user->at(user->hills, mx, mz)));
             float rd = ranges.empty() ? 1e9f : rangeDist(q);
             float foot = 1.f - smoothstep(-40.f, 340.f, rd);
             float n1 = fbm2(wx * 0.0052f + 5.f, wz * 0.0052f + 77.f, 4), n2 = fbm2(wx * 0.0135f + 91.f, wz * 0.0135f, 3);

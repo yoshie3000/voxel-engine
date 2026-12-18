@@ -22,6 +22,7 @@
 #include "game/Game.h"
 #include "render/Renderer.h"
 #include "world/SiteMap.h"
+#include "world/WorldMap.h"
 #include "world/Lighting.h"
 #include "world/VoxelWorld.h"
 #include "world/Materials.h"
@@ -49,6 +50,37 @@ static std::string findShaderDir(const char* argv0) {
 }
 
 int main(int argc, char** argv) {
+    // --world <file>: lay the land out from this hand-drawn world map (docs/WORLD_MAPS.md). Without it the first
+    // world map in the maps folder is used, if there is one. --world none: the seed alone, whatever the folder holds.
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--world") worldgen::setWorldFile(std::string(argv[i + 1]) == "none" ? "/dev/null/none" : argv[i + 1]);
+    // --read-world <picture or world text> [out.txt] [--squares W H]: read a world map and write it as the text the
+    // map creator opens, with a count of what it shows
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--read-world") {
+        const std::string file = argv[i + 1];
+        int sw = 0, sh = 0; std::string outFile;
+        for (int k = i + 2; k < argc; ++k) {
+            if (std::string(argv[k]) == "--squares" && k + 2 < argc) { sw = atoi(argv[k + 1]); sh = atoi(argv[k + 2]); k += 2; }
+            else if (argv[k][0] != '-' && outFile.empty()) outFile = argv[k];
+        }
+        std::string ext = file.find_last_of('.') == std::string::npos ? "" : file.substr(file.find_last_of('.'));
+        for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+        worldgen::WorldMap m; std::string err; bool ok;
+        if (ext == ".txt") { std::ifstream in(file, std::ios::binary); std::stringstream ss; ss << in.rdbuf(); const size_t sl = file.find_last_of("/\\"); ok = worldgen::parseWorldText(ss.str(), sl == std::string::npos ? "" : file.substr(0, sl), m, err); }
+        else if (sw < 8 || sh < 8) { ok = false; err = "say how many squares the picture holds: --squares <across> <down>"; }
+        else ok = worldgen::readWorldImage(file, sw, sh, m, err);
+        if (!ok) { fprintf(stderr, "%s: %s\n", file.c_str(), err.c_str()); return 1; }
+        const std::string text = worldgen::writeWorldText(m);
+        if (!outFile.empty()) { std::ofstream out(outFile, std::ios::binary); out << text; } else fputs(text.c_str(), stdout);
+        static const char* names[worldgen::WT_COUNT] = { "sea", "plains", "moor", "hills", "forest", "wooded hills", "deep forest", "swamp", "mountains", "pass", "lake", "river" };
+        int n[worldgen::WT_COUNT] = { 0 }, rivers = 0;
+        for (uint8_t c : m.cell) ++n[c];
+        for (uint8_t r : m.river) rivers += r;
+        fprintf(stderr, "%s: %d by %d squares:", m.name.empty() ? file.c_str() : m.name.c_str(), m.W, m.H);
+        for (int t = 0; t < worldgen::WT_COUNT; ++t) if (n[t]) fprintf(stderr, " %s %d,", names[t], n[t]);
+        fprintf(stderr, " river %d\n", rivers);
+        for (int k = 0; k < worldgen::WS_COUNT; ++k) if (m.count(k)) fprintf(stderr, "  %s: %d marked\n", worldgen::worldSiteName(k), m.count(k));
+        return 0;
+    }
     // --read-map <picture or map text> [out.txt]: read a map on squared paper and write it as the text the map
     // creator opens (to check what the game saw in a picture, and to put right what it misread)
     for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--read-map") {
@@ -138,8 +170,9 @@ int main(int argc, char** argv) {
     WorldStream stream;
     LightStore lightStore;
     std::string cache = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(worldgen::kVersion);
-    if (const uint32_t mh = worldgen::userMapsHash()) {       // dungeons from the maps folder: a world of its own
+    if (const uint32_t mh = worldgen::userMapsHash()) {       // dungeons from the maps folder, or a hand-drawn world map: a world of its own
         char b[16]; snprintf(b, sizeof(b), "_m%08x", mh); cache += b;
+        if (const worldgen::WorldMap* wm = worldgen::userWorld()) printf("[maps] the world is drawn from %s\n", wm->file.c_str());
         for (const auto& m : worldgen::userMaps()) printf("[maps] dungeon %d from %s\n", m.dungeon, m.file.c_str());
     }
     if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());

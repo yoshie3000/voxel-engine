@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>World map creator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --bg: #f4f1ea; --panel: #e9e4d8; --ink: #1d1b17; --line: #b9b1a0; --accent: #8a3b12; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1e1c19; --panel: #2a2723; --ink: #ece6da; --line: #4a453d; --accent: #e0935f; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; height: 100vh; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header label { display: inline-flex; align-items: center; gap: 5px; }
+  input[type=text] { width: 190px; } input[type=number] { width: 68px; }
+  input, button, select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--ink); }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  main { flex: 1; display: flex; min-height: 0; }
+  #tools, #side { width: 210px; padding: 10px; background: var(--panel); overflow: auto; }
+  #tools { border-right: 1px solid var(--line); } #side { border-left: 1px solid var(--line); width: 250px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin: 12px 0 4px; opacity: .7; }
+  h2:first-child { margin-top: 0; }
+  #tools button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; margin: 3px 0; }
+  #tools button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+  .sw { width: 16px; height: 16px; border-radius: 3px; border: 1px solid rgba(0,0,0,.4); flex: none; }
+  #stage { flex: 1; overflow: auto; padding: 16px; }
+  canvas { background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.3); cursor: crosshair; touch-action: none; }
+  #note { padding: 6px 12px; border-top: 1px solid var(--line); background: var(--panel); min-height: 30px; }
+  #side label { display: block; margin: 6px 0 2px; } #side input, #side select { width: 100%; }
+  #places div { padding: 3px 6px; border-radius: 4px; cursor: pointer; } #places div.on { outline: 2px solid var(--accent); }
+  p { margin: 4px 0; }
+</style>
+</head>
+<body>
+<header>
+  <label>Name of the land <input id="name" type="text" value="My Island"></label>
+  <label>Squares across <input id="w" type="number" min="8" max="256" value="64"></label>
+  <label>down <input id="h" type="number" min="8" max="256" value="64"></label>
+  <label>Longer side in meters <input id="size" type="number" min="600" max="3328" step="10" value="1600"></label>
+  <button id="resize">Resize</button>
+  <button id="new">New</button>
+  <button id="open">Open map…</button>
+  <button id="trace">Trace a picture…</button>
+  <button id="save">Save map (.txt)</button>
+  <button id="png">Save picture (.png)</button>
+  <input id="file" type="file" accept=".txt,text/plain" hidden>
+  <input id="pic" type="file" accept="image/*" hidden>
+</header>
+<main>
+  <div id="tools">
+    <h2>Country</h2>
+    <div id="terrains"></div>
+    <label style="display:block;margin:6px 0">Brush <input id="brush" type="range" min="1" max="7" step="2" value="3" style="width:110px;padding:0"> <span id="brushN">3</span></label>
+    <h2>Places</h2>
+    <div id="sites"></div>
+    <button data-tool="erase">Remove a place</button>
+    <button id="undo">Undo (Ctrl Z)</button>
+    <h2>Help</h2>
+    <p>Paint the country, then set the places on it. A river is a line of river squares from a lake or the hills to the sea. A pass is painted on the mountains where a road should cross them. One square is <span id="sq"></span> m.</p>
+    <p>Save the map into the game's <code>maps</code> folder, with the area maps it names beside it.</p>
+  </div>
+  <div id="stage"><canvas id="c"></canvas></div>
+  <div id="side">
+    <h2>Places on the map</h2>
+    <div id="places"></div>
+    <div id="edit" hidden>
+      <h2 id="editTitle"></h2>
+      <label>Name in the game (blank: rolled)</label><input id="pname" type="text">
+      <label>Its own area map (file name, blank: rolled)</label><input id="pmap" type="text" placeholder="my_dungeon.txt">
+      <div id="towerOnly"><label>Kind of tower</label><select id="pkind"><option value="-1">by turns</option><option value="0">watchtower</option><option value="1">keep</option><option value="2">spire</option></select></div>
+    </div>
+  </div>
+</main>
+<div id="note"></div>
+<script>
+"use strict";
+// The text the game reads as a world map (docs/WORLD_MAPS.md) and writes with --read-world.
+const T = [                                   // sign, name, colour: the same as WorldMap.cpp
+  ["~", "Sea", [47, 95, 158]], [".", "Plains", [180, 220, 130]], ["m", "Moor", [180, 140, 200]], ["h", "Hills", [210, 180, 100]],
+  ["f", "Forest", [70, 160, 70]], ["w", "Wooded hills", [140, 140, 50]], ["d", "Deep forest", [20, 80, 30]], ["s", "Swamp", [60, 150, 144]],
+  ["^", "Mountains", [140, 140, 140]], ["=", "Pass over mountains", [240, 140, 20]], ["l", "Lake", [127, 200, 240]], ["r", "River", [0, 0, 255]] ];
+const RIVER = 11, PASS = 9;
+const P = [["T", "town", "Town (the start)", 1], ["C", "castle", "Castle", 1], ["D", "dungeon", "Dungeon", 6], ["V", "caves", "Caves", 6], ["M", "mines", "Mines", 3], ["W", "tower", "Tower", 40]];
+let S = 12;                                   // pixels per square on screen
+let map = null, tool = "t1", undoStack = [], chosen = -1;
+const $ = id => document.getElementById(id);
+const canvas = $("c"), ctx = canvas.getContext("2d");
+const css = c => "rgb(" + c.join(",") + ")";
+
+function blank(W, H, name) { return { name, W, H, size: +$("size").value || 0, cell: new Uint8Array(W * H), sites: [] }; }
+function copy(m) { return { ...m, cell: m.cell.slice(), sites: m.sites.map(s => ({ ...s })) }; }
+function remember() { undoStack.push(copy(map)); if (undoStack.length > 60) undoStack.shift(); }
+function note(t) { $("note").textContent = t; }
+// places are numbered in reading order, as the game numbers them
+function ordered() { return map.sites.slice().sort((a, b) => a.y - b.y || a.x - b.x); }
+function numberOf(s) { let n = 0; for (const o of ordered()) { if (o.kind === s.kind) ++n; if (o === s) return n; } return 0; }
+
+function toText(m) {
+  let t = "world: " + (m.name || "Unnamed land") + "\n";
+  if (m.size > 0) t += "size: " + m.size + "\n";
+  for (const s of ordered()) {
+    const keys = [];
+    if (s.name) keys.push("name = " + s.name);
+    if (s.map) keys.push("map = " + s.map);
+    if (s.kind === 5 && s.tower >= 0) keys.push("kind = " + ["watchtower", "keep", "spire"][s.tower]);
+    if (keys.length) t += P[s.kind][1] + " " + numberOf(s) + ": " + keys.join("; ") + "\n";
+  }
+  t += "map\n";
+  for (let y = 0; y < m.H; ++y) {
+    let row = "";
+    for (let x = 0; x < m.W; ++x) { const s = m.sites.find(q => q.x === x && q.y === y); row += s ? P[s.kind][0] : T[m.cell[y * m.W + x]][0]; }
+    t += row + "\n";
+  }
+  return t;
+}
+function fromText(text) {
+  const lines = text.replace(/\r/g, "").split("\n");
+  let i = 0, name = "", size = 0; const more = [];
+  for (; i < lines.length; ++i) {
+    const l = lines[i].trim();
+    if (!l || l[0] === ";") continue;
+    if (l.toLowerCase() === "map") { ++i; break; }
+    const c = l.indexOf(":"); if (c < 0) throw new Error("line " + (i + 1) + " is not understood");
+    const k = l.slice(0, c).trim().toLowerCase(), v = l.slice(c + 1).trim();
+    if (k === "world") name = v; else if (k === "size") size = +v || 0;
+    else if (k === "picture" || k === "squares") throw new Error("this world is a picture: use Trace a picture");
+    else more.push([k, v]);
+  }
+  const rows = lines.slice(i); while (rows.length && !rows[rows.length - 1].trim()) rows.pop();
+  const H = rows.length, W = Math.max(...rows.map(r => r.length));
+  if (!(W >= 8 && H >= 8)) throw new Error("the drawing needs 8 squares or more each way");
+  const m = { name, W, H, size, cell: new Uint8Array(W * H), sites: [] };
+  const open = [];
+  for (let y = 0; y < H; ++y) for (let x = 0; x < W; ++x) {
+    const ch = rows[y][x] || "~", t = ch === " " ? 0 : T.findIndex(q => q[0] === ch), p = P.findIndex(q => q[0] === ch);
+    if (t >= 0) m.cell[y * W + x] = t;
+    else if (p >= 0) { m.sites.push({ kind: p, x, y, name: "", map: "", tower: -1 }); open.push([x, y]); }
+    else throw new Error("row " + (y + 1) + ", square " + (x + 1) + ": the sign " + ch + " is not known");
+  }
+  for (const [x, y] of open) m.cell[y * W + x] = around(m, x, y);
+  const count = [0, 0, 0, 0, 0, 0], byNum = {};
+  for (const s of m.sites) byNum[P[s.kind][1] + " " + (++count[s.kind])] = s;
+  for (const [k, v] of more) {
+    const kk = k.replace(/^(cave|caverns?)\b/, "caves").replace(/^mine\b/, "mines");
+    const key = /\d/.test(kk) ? kk.replace(/\s+/, " ") : kk + " 1";
+    const parts = Object.fromEntries(v.split(";").map(q => q.split("=").map(z => z.trim())).filter(q => q.length === 2).map(q => [q[0].toLowerCase(), q[1]]));
+    let s = byNum[key];
+    if (!s && parts.at) { const [x, y] = parts.at.split(/[ ,]+/).map(Number); const kind = P.findIndex(q => q[1] === key.split(" ")[0]); if (kind >= 0) { s = { kind, x, y, name: "", map: "", tower: -1 }; m.sites.push(s); } }
+    if (!s) continue;
+    if (parts.name) s.name = parts.name;
+    if (parts.map) s.map = parts.map;
+    if (parts.kind) s.tower = ["watchtower", "keep", "spire"].indexOf(parts.kind.toLowerCase());
+  }
+  return m;
+}
+// the country round a square: what lies under a place
+function around(m, x, y) {
+  const n = new Array(T.length).fill(0);
+  for (let dy = -1; dy <= 1; ++dy) for (let dx = -1; dx <= 1; ++dx) {
+    const xx = x + dx, yy = y + dy;
+    if ((!dx && !dy) || xx < 0 || yy < 0 || xx >= m.W || yy >= m.H) continue;
+    const t = m.cell[yy * m.W + xx]; if (t !== 0 && t !== 10 && t !== RIVER) ++n[t === PASS ? 8 : t];
+  }
+  let best = 1; for (let t = 0; t < n.length; ++t) if (n[t] > n[best]) best = t;
+  return n[best] ? best : 1;
+}
+
+function draw(scale = 1, plain = false) {
+  const s = Math.round(S * scale);
+  canvas.width = map.W * s; canvas.height = map.H * s;
+  for (let y = 0; y < map.H; ++y) for (let x = 0; x < map.W; ++x) { ctx.fillStyle = css(T[map.cell[y * map.W + x]][2]); ctx.fillRect(x * s, y * s, s, s); }
+  if (plain) return;
+  if (s >= 8) { ctx.strokeStyle = "rgba(0,0,0,.12)"; ctx.lineWidth = 1; ctx.beginPath(); for (let x = 0; x <= map.W; ++x) { ctx.moveTo(x * s + .5, 0); ctx.lineTo(x * s + .5, map.H * s); } for (let y = 0; y <= map.H; ++y) { ctx.moveTo(0, y * s + .5); ctx.lineTo(map.W * s, y * s + .5); } ctx.stroke(); }
+  ctx.font = "bold " + Math.max(11, s) + "px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  map.sites.forEach((q, i) => {
+    const cx = (q.x + .5) * s, cy = (q.y + .5) * s, r = Math.max(9, s * .8);
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fillStyle = i === chosen ? "#ffd84a" : "#fff"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#b01010"; ctx.stroke();
+    ctx.fillStyle = "#111"; ctx.fillText(P[q.kind][0] + (P[q.kind][3] > 1 ? numberOf(q) : ""), cx, cy + 1);
+  });
+  $("sq").textContent = map.size > 0 ? (map.size / Math.max(map.W, map.H)).toFixed(1) : "?";
+  listPlaces();
+}
+function listPlaces() {
+  const box = $("places"); box.textContent = "";
+  for (const s of ordered()) {
+    const d = document.createElement("div"), i = map.sites.indexOf(s);
+    d.textContent = P[s.kind][2].replace(" (the start)", "") + (P[s.kind][3] > 1 ? " " + numberOf(s) : "") + (s.name ? ": " + s.name : "") + (s.map ? "  [" + s.map + "]" : "");
+    if (i === chosen) d.className = "on";
+    d.addEventListener("click", () => { choose(i); });
+    box.appendChild(d);
+  }
+  if (!map.sites.length) box.textContent = "None yet. The game sets a town, a castle, a cave system and a dungeon itself if the map marks none.";
+}
+function choose(i) {
+  chosen = i; const s = map.sites[i];
+  $("edit").hidden = !s;
+  if (s) { $("editTitle").textContent = P[s.kind][2] + (P[s.kind][3] > 1 ? " " + numberOf(s) : ""); $("pname").value = s.name; $("pmap").value = s.map; $("pkind").value = s.tower; $("towerOnly").hidden = s.kind !== 5; $("pmap").parentElement.querySelectorAll("label")[1].hidden = $("pmap").hidden = s.kind === 0; }
+  draw();
+}
+$("pname").addEventListener("input", () => { if (map.sites[chosen]) { map.sites[chosen].name = $("pname").value.trim(); listPlaces(); } });
+$("pmap").addEventListener("input", () => { if (map.sites[chosen]) { map.sites[chosen].map = $("pmap").value.trim(); listPlaces(); } });
+$("pkind").addEventListener("change", () => { if (map.sites[chosen]) map.sites[chosen].tower = +$("pkind").value; });
+
+let dragging = false;
+function apply(ev, first) {
+  const r = canvas.getBoundingClientRect(), x = Math.floor((ev.clientX - r.left) / S), y = Math.floor((ev.clientY - r.top) / S);
+  if (x < 0 || y < 0 || x >= map.W || y >= map.H) return;
+  if (tool[0] === "t") {
+    const t = +tool.slice(1), b = t === RIVER || t === PASS ? 1 : +$("brush").value, h = (b - 1) / 2;
+    for (let yy = y - h; yy <= y + h; ++yy) for (let xx = x - h; xx <= x + h; ++xx) if (xx >= 0 && yy >= 0 && xx < map.W && yy < map.H && (b < 5 || (xx - x) ** 2 + (yy - y) ** 2 <= h * h + 1)) map.cell[yy * map.W + xx] = t;
+    draw(); return;
+  }
+  if (!first) return;
+  const at = map.sites.findIndex(q => Math.abs(q.x - x) <= 1 && Math.abs(q.y - y) <= 1);
+  if (tool === "erase") { if (at >= 0) { map.sites.splice(at, 1); choose(-1); } return; }
+  const kind = +tool.slice(1);
+  if (at >= 0) { choose(at); return; }                       // a click on a place chooses it
+  if (map.sites.filter(q => q.kind === kind).length >= P[kind][3]) { note("A land holds at most " + P[kind][3] + " of these."); return; }
+  const c = map.cell[y * map.W + x];
+  if (c === 0 || c === 10) { note("A place stands on land."); return; }
+  map.sites.push({ kind, x, y, name: "", map: "", tower: -1 });
+  choose(map.sites.length - 1);
+}
+canvas.addEventListener("pointerdown", ev => { remember(); dragging = true; canvas.setPointerCapture(ev.pointerId); apply(ev, true); });
+canvas.addEventListener("pointermove", ev => { if (dragging) apply(ev, false); });
+canvas.addEventListener("pointerup", () => { dragging = false; });
+
+function chooseTool(t) { tool = t; document.querySelectorAll("#tools button[data-tool]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === t ? "true" : "false")); }
+T.forEach((t, i) => { const b = document.createElement("button"); b.dataset.tool = "t" + i; b.innerHTML = '<span class="sw" style="background:' + css(t[2]) + '"></span>' + t[1]; $("terrains").appendChild(b); });
+P.forEach((p, i) => { const b = document.createElement("button"); b.dataset.tool = "p" + i; b.innerHTML = '<span class="sw" style="background:#fff;text-align:center;font:bold 11px/15px system-ui">' + p[0] + "</span>" + p[2]; $("sites").appendChild(b); });
+document.querySelectorAll("#tools button[data-tool]").forEach(b => b.addEventListener("click", () => chooseTool(b.dataset.tool)));
+function undo() { if (undoStack.length) { map = undoStack.pop(); chosen = -1; syncHead(); $("edit").hidden = true; draw(); } }
+document.addEventListener("keydown", ev => { if ((ev.ctrlKey || ev.metaKey) && ev.key === "z") { ev.preventDefault(); undo(); } });
+$("undo").addEventListener("click", undo);
+$("brush").addEventListener("input", () => { $("brushN").textContent = $("brush").value; });
+
+function fit() { S = Math.max(4, Math.min(22, Math.floor(900 / Math.max(map.W, map.H)))); }
+function syncHead() { $("name").value = map.name; $("w").value = map.W; $("h").value = map.H; $("size").value = map.size || ""; fit(); }
+function sizeFromHead() { return [Math.max(8, Math.min(256, $("w").value | 0)), Math.max(8, Math.min(256, $("h").value | 0))]; }
+$("name").addEventListener("input", () => { map.name = $("name").value.trim(); });
+$("size").addEventListener("input", () => { map.size = Math.max(0, +$("size").value || 0); draw(); });
+$("new").addEventListener("click", () => { remember(); const [W, H] = sizeFromHead(); map = blank(W, H, $("name").value.trim()); chosen = -1; fit(); draw(); });
+$("resize").addEventListener("click", () => {
+  remember();
+  const [W, H] = sizeFromHead(), n = blank(W, H, map.name);
+  for (let y = 0; y < Math.min(H, map.H); ++y) for (let x = 0; x < Math.min(W, map.W); ++x) n.cell[y * W + x] = map.cell[y * map.W + x];
+  n.sites = map.sites.filter(s => s.x < W && s.y < H); n.size = map.size;
+  map = n; chosen = -1; fit(); draw();
+});
+function download(blob, fileName) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = fileName; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+function baseName() { return (map.name || "world").replace(/[^A-Za-z0-9 _-]/g, "").trim() || "world"; }
+$("save").addEventListener("click", () => {
+  if (map.size && (map.size < 600 || map.size > 3328)) { note("The longer side is 600 to 3328 meters."); return; }
+  download(new Blob([toText(map)], { type: "text/plain" }), baseName() + ".txt"); note("Saved. Put the file into the game's maps folder, with the area maps it names beside it.");
+});
+$("png").addEventListener("click", () => {
+  draw(Math.max(1, Math.ceil(8 / S)), true);       // the colours alone: the game reads this with a world text that says "picture:"
+  canvas.toBlob(b => { download(b, baseName() + " " + map.W + "x" + map.H + ".png"); draw(); }, "image/png");
+  note("The picture holds the country only. The places are in the map text.");
+});
+$("open").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  f.text().then(t => { remember(); map = fromText(t); chosen = -1; syncHead(); draw(); note("Opened " + f.name); }).catch(e => note("That file could not be opened: " + e.message));
+  ev.target.value = "";
+});
+// A picture painted in the colours of the buttons (paint program, scan of a coloured drawing) becomes squares:
+// each square takes the kind of country whose colour most of its middle is nearest to. Blank paper is sea.
+$("trace").addEventListener("click", () => $("pic").click());
+$("pic").addEventListener("change", ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    remember();
+    const [W, H] = sizeFromHead(), n = blank(W, H, $("name").value.trim());
+    const c = document.createElement("canvas"); c.width = W * 6; c.height = H * 6;
+    const g = c.getContext("2d"); g.drawImage(img, 0, 0, c.width, c.height);
+    const px = g.getImageData(0, 0, c.width, c.height).data;
+    for (let y = 0; y < H; ++y) for (let x = 0; x < W; ++x) {
+      const votes = new Array(T.length).fill(0);
+      for (let j = 1; j < 5; ++j) for (let i = 1; i < 5; ++i) {
+        const o = ((y * 6 + j) * c.width + x * 6 + i) * 4, r = px[o], gg = px[o + 1], b = px[o + 2];
+        let best = 0, bd = 1e12;
+        if (!(r > 235 && gg > 235 && b > 235)) T.forEach((t, k) => { const d = 2 * (r - t[2][0]) ** 2 + 4 * (gg - t[2][1]) ** 2 + 3 * (b - t[2][2]) ** 2; if (d < bd) { bd = d; best = k; } });
+        ++votes[best];
+      }
+      let best = 0; votes.forEach((v, k) => { if (v > votes[best]) best = k; });
+      n.cell[y * W + x] = best;
+    }
+    map = n; chosen = -1; fit(); draw(); note("Traced " + f.name + " as " + W + " by " + H + " squares. Set Squares across and down before tracing to change that.");
+  };
+  img.onerror = () => note("That picture could not be opened.");
+  img.src = URL.createObjectURL(f);
+  ev.target.value = "";
+});
+
+// a small start: an island with a range, a wood, a lake and a river
+map = blank(64, 64, "My Island");
+(() => {
+  const disc = (cx, cy, r, t, only) => { for (let y = 0; y < 64; ++y) for (let x = 0; x < 64; ++x) if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r && (!only || only.includes(map.cell[y * 64 + x]))) map.cell[y * 64 + x] = t; };
+  disc(30, 32, 22, 1); disc(40, 24, 14, 1); disc(22, 42, 12, 1);
+  for (let i = 0; i < 16; ++i) disc(34 + i, 16 + i * .5, 3, 8, [1, 8]);
+  disc(22, 30, 6, 4, [1]); disc(36, 40, 3, 10, [1]); disc(24, 46, 5, 7, [1]); disc(32, 24, 5, 3, [1]);
+  for (let y = 43; y < 60; ++y) if (map.cell[y * 64 + 36] !== 0) map.cell[y * 64 + 36] = RIVER;
+  map.sites.push({ kind: 0, x: 30, y: 34, name: "", map: "", tower: -1 }, { kind: 1, x: 40, y: 32, name: "", map: "", tower: -1 }, { kind: 3, x: 27, y: 27, name: "", map: "", tower: -1 }, { kind: 2, x: 44, y: 38, name: "", map: "", tower: -1 });
+})();
+chooseTool("t1"); syncHead(); draw();
+note("Paint the country, set the places, then save the map into the game's maps folder.");
+</script>
+</body>
+</html>

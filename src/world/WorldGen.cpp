@@ -2,6 +2,7 @@
 #include "world/WorldPlan.h"
 #include "world/SitePlan.h"
 #include "world/SiteMap.h"
+#include "world/WorldMap.h"
 #include "world/Materials.h"
 #include "core/Noise.h"
 #include "world/WorldStream.h"
@@ -3449,7 +3450,11 @@ namespace worldgen {
 // VX_REGIONS=n builds a smaller one (17 = the old land, no sea; 92 = the island of half the area), for tests.
 int landRegions() {
     static int n = 0;
-    if (!n) { n = kFullRegions; if (const char* e = getenv("VX_REGIONS")) n = clamp(atoi(e), 12, kFullRegions); }
+    if (!n) {
+        n = kFullRegions;
+        if (const char* e = getenv("VX_REGIONS")) n = clamp(atoi(e), 12, kFullRegions);
+        else if (int r = worldgen::userWorldRegions(kFullRegions)) n = r;       // a hand-drawn world map names its own size
+    }
     return n;
 }
 glm::ivec3 demoWorldSize() { return ivec3(landRegions() * 1024, 5760, landRegions() * 1024); }
@@ -3849,6 +3854,17 @@ static AreaNames areaNames(uint32_t seed, const Plan& P) {
     for (size_t i = 1; i < P.cities.size(); ++i) n.mines.push_back(name(siteId(4, (int)i), worldgen::NF_MINES));
     for (size_t i = 0; i < P.towers.size(); ++i)
         n.towers.push_back(name(100 + (uint32_t)i, P.towers[i].kind == 0 ? worldgen::NF_WATCHTOWER : (P.towers[i].kind == 1 ? worldgen::NF_KEEP : worldgen::NF_SPIRE)));
+    // a hand-drawn world map may name its places itself
+    auto mine = [&](int kind, size_t i, std::string& into) {
+        if (i >= P.userName[kind].size() || P.userName[kind][i].empty()) return;
+        into = P.userName[kind][i];
+        for (char& c : into) c = (char)std::toupper((unsigned char)c);
+    };
+    for (size_t i = 0; i < n.dungeons.size(); ++i) mine(worldgen::WS_DUNGEON, i, n.dungeons[i]);
+    for (size_t i = 0; i < n.caves.size(); ++i) mine(worldgen::WS_CAVES, i, n.caves[i]);
+    for (size_t i = 0; i < n.mines.size(); ++i) mine(worldgen::WS_MINES, i, n.mines[i]);
+    for (size_t i = 0; i < n.towers.size(); ++i) mine(worldgen::WS_TOWER, i, n.towers[i]);
+    mine(worldgen::WS_CASTLE, 0, n.castle);
     return n;
 }
 static int nearestTower(const Plan& P, vec2 q) {

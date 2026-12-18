@@ -6,9 +6,14 @@
 #include "world/SitePlan.h"
 #include "world/SiteMap.h"
 #include "world/GridMap.h"
+#include "world/WorldMap.h"
+#include "core/Noise.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <memory>
+#include <sstream>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -667,6 +672,55 @@ int main() {
             }
         }
         printf(fails ? "%d checks FAILED\n" : "squared paper map checks passed\n", fails);
+    }
+    // ---- the hand-drawn world map (WorldMap.h) ----
+    {
+        using namespace worldgen;
+        std::string text = "; a test\nworld: Test Isle\nsize: 800\ndungeon 1: name = The Pit; map = pit.txt\ntower 1: kind = keep\ncaves 1: at = 4, 9\nmap\n";
+        const char* rows[12] = {
+            "~~~~~~~~~~~~~~~~",
+            "~~....^^^^....~~",
+            "~....^^=^^^....~",
+            "~..ff.^^^^..l..~",
+            "~..ffT.....ll..~",
+            "~..ff..C...lr..~",
+            "~......D....r..~",
+            "~..hh..W..ssr..~",
+            "~..hh.....ssr..~",
+            "~....mm.....r..~",
+            "~~...mm....~r.~~",
+            "~~~~~~~~~~~~~~~~" };
+        for (const char* r : rows) text += std::string(r) + "\n";
+        std::string err; WorldMap w;
+        CHECK(isWorldText(text) && !isWorldText("name: x\nsquares: 3 3\nmap\n"));
+        CHECK(parseWorldText(text, "", w, err));
+        CHECK(w.name == "Test Isle" && w.W == 16 && w.H == 12 && w.size == 800.f);
+        CHECK(w.count(WS_TOWN) == 1 && w.count(WS_CASTLE) == 1 && w.count(WS_DUNGEON) == 1 && w.count(WS_TOWER) == 1 && w.count(WS_CAVES) == 1);
+        CHECK(w.site(WS_DUNGEON, 1) && w.site(WS_DUNGEON, 1)->name == "The Pit" && w.site(WS_DUNGEON, 1)->map == "pit.txt" && w.site(WS_TOWER, 1)->towerKind == 1);
+        CHECK(w.site(WS_CAVES, 1) && (int)w.site(WS_CAVES, 1)->x == 4 && (int)w.site(WS_CAVES, 1)->y == 9);
+        CHECK(w.at(7, 2) == WT_PASS && w.at(3, 3) == WT_FOREST && w.at(12, 3) == WT_LAKE && w.at(10, 7) == WT_SWAMP && w.at(5, 9) == WT_MOOR && w.at(3, 7) == WT_HILLS);
+        CHECK(w.riverAt(12, 6) && w.at(12, 6) != WT_SEA && w.at(12, 6) != WT_LAKE && w.at(5, 4) != WT_SEA);       // land under the river and under the town
+        { WorldMap w2; CHECK(parseWorldText(writeWorldText(w), "", w2, err) && w2.cell == w.cell && w2.river == w.river && w2.sites.size() == w.sites.size() && w2.site(WS_DUNGEON, 1)->map == "pit.txt"); }
+        { WorldMap b; std::string t2 = text; t2.replace(t2.find("~..hh..W"), 8, "~..hh..Q"); CHECK(!parseWorldText(t2, "", b, err) && !err.empty()); }
+        { WorldMap b; std::string t2 = text; t2.replace(t2.find("dungeon 1:"), 10, "dungeon 4:"); CHECK(!parseWorldText(t2, "", b, err)); }
+        // the fields the planner reads
+        noise::init(7);
+        std::shared_ptr<const UserLand> L = buildUserLand(w, 832.f, 832.f);
+        CHECK(L->cell > 45.f && L->cell < 47.f && L->landKm2 > 0.2f && L->landKm2 < 0.45f);
+        auto mid = [&](int x, int y) { return L->origin + glm::vec2(x + 0.5f, y + 0.5f) * L->cell; };
+        { glm::vec2 q = mid(8, 6); CHECK(L->at(L->coast, q.x, q.y) > 40.f); q = mid(0, 0); CHECK(L->at(L->coast, q.x, q.y) < -10.f); }
+        { glm::vec2 q = mid(7, 2); CHECK(L->at(L->mount, q.x, q.y) > 10.f && L->mounts.size() == 1 && L->passes.size() == 1 && glm::length(L->passes[0] - q) < 60.f); }
+        { glm::vec2 q = mid(3, 4); CHECK(L->at(L->forest, q.x, q.y) > 5.f); q = mid(8, 8); CHECK(L->at(L->forest, q.x, q.y) < -20.f); }
+        CHECK(L->lakes.size() == 1 && L->swamps.size() == 1 && L->rivers.size() == 1 && L->rivers[0].size() > 6);
+        CHECK(L->count(WS_TOWER) == 1 && L->sites.size() == 5 && L->sites[0].kind == WS_TOWN && glm::length(L->sites[0].p - mid(5, 4)) < 1.f);
+        // the example world
+        {
+            const std::string dir = std::string(VX_SOURCE_DIR) + "/maps/examples/worlds";
+            std::ifstream in(dir + "/isle_of_the_grey_pass.txt", std::ios::binary); std::stringstream ss; ss << in.rdbuf();
+            WorldMap e; CHECK(parseWorldText(ss.str(), dir, e, err));
+            CHECK(e.W == 56 && e.H == 56 && e.count(WS_DUNGEON) == 2 && e.count(WS_CAVES) == 2 && e.count(WS_MINES) == 1 && e.count(WS_TOWER) == 5 && e.site(WS_DUNGEON, 1)->map == "sunken_vault.txt");
+        }
+        printf(fails ? "%d checks FAILED\n" : "world map checks passed\n", fails);
     }
     return fails ? 1 : 0;
 }

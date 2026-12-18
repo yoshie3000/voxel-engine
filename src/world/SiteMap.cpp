@@ -2,6 +2,7 @@
 // dice give (SitePlan.h), so everything after it (building, residents, the area map) works as for a rolled site.
 // The format is described in docs/DUNGEON_MAPS.md.
 #include "world/SiteMap.h"
+#include "world/WorldMap.h"
 
 #include <algorithm>
 #include <cctype>
@@ -334,11 +335,37 @@ const std::vector<UserMap>& userMaps() {
             if (e.is_regular_file(ec) && (ext == ".txt" || ext == ".png" || ext == ".jpg" || ext == ".jpeg") && lower(e.path().filename().string()) != "readme.txt") files.push_back(e.path().string());
         }
         std::sort(files.begin(), files.end());
+        // A hand-drawn world map (WorldMap.h) names the area map of each dungeon it marks: those files, looked for
+        // beside the world map and in the maps folder (sub-folders too), are read first and keep their numbers.
+        const WorldMap* world = userWorld();
+        std::vector<std::pair<std::string, int>> linked;
+        if (world) {
+            std::vector<std::string> first;
+            for (const WorldSite& ws : world->sites) {
+                if (ws.kind != WS_DUNGEON || ws.map.empty()) continue;
+                std::string found;
+                for (const fs::path& base : { fs::path(world->file).parent_path(), fs::path(d) }) { const fs::path c = base / ws.map; if (found.empty() && fs::is_regular_file(c, ec)) found = c.string(); }
+                if (found.empty()) { printf("[world map] dungeon %d: the area map %s is not found beside the world map or in %s: the dungeon is rolled\n", ws.number, ws.map.c_str(), d.c_str()); continue; }
+                linked.push_back({ found, ws.number });
+                first.push_back(found);
+            }
+            auto same = [&](const std::string& a, const std::string& b) { return fs::weakly_canonical(a, ec) == fs::weakly_canonical(b, ec); };
+            files.erase(std::remove_if(files.begin(), files.end(), [&](const std::string& f) {
+                if (same(f, world->file)) return true;
+                if (!world->picture.empty() && same(f, (fs::path(world->file).parent_path() / world->picture).string())) return true;
+                for (const std::string& l : first) if (same(f, l)) return true;
+                return false; }), files.end());
+            files.insert(files.begin(), first.begin(), first.end());
+        }
+        auto linkOf = [&](const std::string& f) { for (const auto& l : linked) if (l.first == f) return l.second; return 0; };
+        auto taken = [&](int dungeon) { for (const UserMap& u : gMaps) if (u.dungeon == dungeon) return true; for (const auto& l : linked) if (l.second == dungeon) return true; return false; };
         int next = 1;
         for (const std::string& f : files) {
             std::ifstream in(f, std::ios::binary);
             std::stringstream ss; ss << in.rdbuf();
             UserMap m; m.file = f; m.text = ss.str();
+            const int link = linkOf(f);
+            if (lower(std::filesystem::path(f).extension().string()) == ".txt" && isWorldText(m.text)) continue;      // another world map
             const std::string ext = lower(std::filesystem::path(f).extension().string());
             if (ext != ".txt" || isGridText(m.text)) {            // squared paper: a picture, or the map creator's text
                 std::string gerr;
@@ -346,6 +373,8 @@ const std::vector<UserMap>& userMaps() {
                 if (!read || !planGrid(m.grid, m.plan, gerr)) { printf("[maps] %s is not used: %s\n", f.c_str(), gerr.c_str()); continue; }
                 m.isGrid = true; m.text = writeGridText(m.grid); m.name = m.grid.name;
                 m.dungeon = m.grid.dungeon > 0 ? m.grid.dungeon : next;
+                if (link) m.dungeon = link;
+                else if (world) { while (taken(next)) ++next; if (m.grid.dungeon <= 0 || taken(m.dungeon)) m.dungeon = next; }
                 next = m.dungeon + 1;
                 gMaps.push_back(std::move(m));
                 continue;
@@ -354,6 +383,8 @@ const std::vector<UserMap>& userMaps() {
             SiteSpec loose; loose.lo = vec2(-1e6f); loose.hi = vec2(1e6f);      // only the header is wanted here
             parseSiteMap(m.text, loose, 0, L, err, &info);
             m.dungeon = info.dungeon > 0 ? info.dungeon : next;
+            if (link) m.dungeon = link;
+            else if (world) { while (taken(next)) ++next; if (info.dungeon <= 0 || taken(m.dungeon)) m.dungeon = next; }
             m.name = info.name;
             next = m.dungeon + 1;
             gMaps.push_back(m);
@@ -369,6 +400,7 @@ const UserMap* userMapFor(int dungeon) {
 uint32_t userMapsHash() {
     uint32_t h = 0;
     for (const UserMap& m : userMaps()) { h = mixu(h ^ (uint32_t)m.dungeon); for (char c : m.text) h = mixu(h ^ (uint8_t)c); }
+    if (const uint32_t w = userWorldHash()) { h = mixu(h ^ w); if (!h) h = 1; }       // a hand-drawn world is a world of its own
     return h;
 }
 

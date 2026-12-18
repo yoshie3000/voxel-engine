@@ -5,9 +5,13 @@
 // anchor points, so they can be built or stamped separately from the terrain.
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <memory>
+#include <string>
 #include <vector>
 
 namespace worldgen {
+
+struct UserLand;     // WorldMap.h: a hand-drawn world map laid over the land
 
 // Segments of several polylines in a coarse grid, for fast "distance to the nearest line" queries.
 struct LineIndex {
@@ -129,6 +133,15 @@ struct Plan {
     float spread = 0;                // 0 = the 435 m land, 1 = the land ten times its area: how far apart things are set
     float landKm2 = 0;               // the island's area in square kilometers (0 = no island)
     float more() const { return landKm2 > 1.9f ? landKm2 / 1.894f : 1.f; }   // how much more land than the island of ten times: scales how many of a thing there are
+
+    // ---- a hand-drawn world map (WorldMap.h, docs/WORLD_MAPS.md) ----
+    // With one, the shore, the lakes, the ranges, the swamps, the woods, the moors and the hill country are read from
+    // the map's fields in place of the seed's noise, and the sites stand where the map marks them.
+    std::shared_ptr<const UserLand> user;
+    int userLakes = 0;               // the first lakes of `lakes` are the map's (their shores come from its field)
+    // what the map calls its places and the area maps it names for them: [WorldSiteKind][index in the plan's list]
+    std::vector<std::string> userName[6], userArea[6];
+    std::string worldName;
 
     // ---- derived ----
     LineIndex paths, rivers;
