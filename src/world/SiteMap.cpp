@@ -328,14 +328,25 @@ const std::vector<UserMap>& userMaps() {
     std::error_code ec;
     for (const std::string& d : dirs) {
         if (!fs::is_directory(d, ec)) continue;
-        std::vector<std::string> files;
-        for (const auto& e : fs::directory_iterator(d, ec)) {
-            const std::string ext = lower(e.path().extension().string());
-            if (e.is_regular_file(ec) && (ext == ".txt" || ext == ".png" || ext == ".jpg" || ext == ".jpeg") && lower(e.path().filename().string()) != "readme.txt") files.push_back(e.path().string());
-        }
-        std::sort(files.begin(), files.end());
-        int next = 1;
-        for (const std::string& f : files) {
+        // maps for dungeons lie in the folder itself (or in dungeons/); caves/, towers/, castle/ and mines/ hold
+        // the maps that stand in for areas of those kinds. Other sub-folders (examples/) are not read.
+        struct Found { std::string file; int kind; };
+        std::vector<Found> files;
+        auto scan = [&](const std::string& dir, int kind) {
+            if (!fs::is_directory(dir, ec)) return;
+            std::vector<std::string> names;
+            for (const auto& e : fs::directory_iterator(dir, ec)) {
+                const std::string ext = lower(e.path().extension().string());
+                if (e.is_regular_file(ec) && (ext == ".txt" || ext == ".png" || ext == ".jpg" || ext == ".jpeg") && lower(e.path().filename().string()) != "readme.txt") names.push_back(e.path().string());
+            }
+            std::sort(names.begin(), names.end());
+            for (const std::string& n : names) files.push_back({ n, kind });
+        };
+        scan(d, MK_DUNGEON);
+        for (const auto& e : fs::directory_iterator(d, ec)) if (e.is_directory(ec)) { const int k = mapKindOf(e.path().filename().string()); if (k >= 0) scan(e.path().string(), k); }
+        int nextOf[MK_COUNT]; for (int& n : nextOf) n = 1;
+        for (const Found& fd : files) {
+            const std::string& f = fd.file;
             std::ifstream in(f, std::ios::binary);
             std::stringstream ss; ss << in.rdbuf();
             UserMap m; m.file = f; m.text = ss.str();
@@ -345,11 +356,16 @@ const std::vector<UserMap>& userMaps() {
                 const bool read = ext != ".txt" ? readGridImage(f, m.grid, gerr) : parseGridText(m.text, m.grid, gerr);
                 if (!read || !planGrid(m.grid, m.plan, gerr)) { printf("[maps] %s is not used: %s\n", f.c_str(), gerr.c_str()); continue; }
                 m.isGrid = true; m.text = writeGridText(m.grid); m.name = m.grid.name;
+                if (m.grid.kind == MK_DUNGEON && fd.kind != MK_DUNGEON) m.grid.kind = fd.kind;       // the folder says the kind unless the map does
+                m.kind = m.grid.kind; m.text = writeGridText(m.grid);
+                int& next = nextOf[m.kind];
                 m.dungeon = m.grid.dungeon > 0 ? m.grid.dungeon : next;
                 next = m.dungeon + 1;
                 gMaps.push_back(std::move(m));
                 continue;
             }
+            if (fd.kind != MK_DUNGEON) { printf("[maps] %s is not used: a room map in text can only be a dungeon; draw other areas on squared paper\n", f.c_str()); continue; }
+            int& next = nextOf[MK_DUNGEON];
             SiteLayout L; std::string err; UserMapInfo info;
             SiteSpec loose; loose.lo = vec2(-1e6f); loose.hi = vec2(1e6f);      // only the header is wanted here
             parseSiteMap(m.text, loose, 0, L, err, &info);
@@ -362,13 +378,14 @@ const std::vector<UserMap>& userMaps() {
     }
     return gMaps;
 }
-const UserMap* userMapFor(int dungeon) {
-    for (const UserMap& m : userMaps()) if (m.dungeon == dungeon) return &m;
+const UserMap* userMapFor(int dungeon) { return userMapFor(MK_DUNGEON, dungeon); }
+const UserMap* userMapFor(int kind, int number) {
+    for (const UserMap& m : userMaps()) if (m.kind == kind && m.dungeon == number) return &m;
     return nullptr;
 }
 uint32_t userMapsHash() {
     uint32_t h = 0;
-    for (const UserMap& m : userMaps()) { h = mixu(h ^ (uint32_t)m.dungeon); for (char c : m.text) h = mixu(h ^ (uint8_t)c); }
+    for (const UserMap& m : userMaps()) { h = mixu(h ^ (uint32_t)m.dungeon ^ ((uint32_t)m.kind << 8)); for (char c : m.text) h = mixu(h ^ (uint8_t)c); }
     return h;
 }
 

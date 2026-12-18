@@ -6,6 +6,7 @@
 #include "world/SitePlan.h"
 #include "world/SiteMap.h"
 #include "world/GridMap.h"
+#include "game/DoorRules.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -666,6 +667,10 @@ int main() {
                 GridMap again; CHECK(parseGridText(writeGridText(c), again, err) && again.cell == c.cell && again.ev == c.ev);
             }
         }
+        // doors: one in four is locked, and each class has its own way through
+        { int locked = 0; for (int i = 0; i < 4000; ++i) locked += gridDoorLocked(7u + (uint32_t)(i / 40), i % 40); CHECK(locked > 880 && locked < 1120); }
+        CHECK(rpg::doorWay(rpg::FIGHTER) == rpg::DOOR_FORCE && rpg::doorWay(rpg::PRIEST) == rpg::DOOR_FORCE && rpg::doorWay(rpg::THIEF) == rpg::DOOR_PICK && rpg::doorWay(rpg::WIZARD) == rpg::DOOR_KNOCK);
+        CHECK(rpg::doorAbility(rpg::FIGHTER) == rpg::STR && rpg::doorAbility(rpg::PRIEST) == rpg::STR && rpg::doorAbility(rpg::THIEF) == rpg::DEX && rpg::doorAbility(rpg::WIZARD) == rpg::INT);
         printf(fails ? "%d checks FAILED\n" : "squared paper map checks passed\n", fails);
     }
     return fails ? 1 : 0;

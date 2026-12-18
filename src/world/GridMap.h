@@ -9,6 +9,11 @@
 
 namespace worldgen {
 
+// The kinds of encounter area a map can stand in for. A map takes the place of one named area of its kind.
+enum MapKind : uint8_t { MK_DUNGEON = 0, MK_CAVE, MK_TOWER, MK_CASTLE, MK_MINE, MK_COUNT };
+const char* mapKindName(int kind);                // "dungeon", "cave", "tower", "castle", "mine"
+int mapKindOf(const std::string& word);           // also plurals and "caves", "mines", "towers"; -1: not a kind
+
 enum GridCell : uint8_t { GC_STONE = 0, GC_FLOOR, GC_CAVE };
 // What stands on a floor square. Steps are named for the side they lead DOWN to.
 enum GridFeat : uint8_t { GF_NONE = 0, GF_PILLAR, GF_DOWN_E, GF_DOWN_W, GF_DOWN_S, GF_DOWN_N, GF_MARK };
@@ -18,7 +23,8 @@ struct GridMap {
     std::string name;
     int W = 0, H = 0;                 // squares; x runs east, y south (down the page)
     float feet = 5.f;                 // one square
-    int dungeon = 0;                  // which of the land's dungeons (0: the next free one)
+    int kind = 0;                     // MapKind: which kind of encounter area the map is for
+    int dungeon = 0;                  // which of the land's areas of that kind (0: the next free one)
     int entX = -1, entY = -1;         // the square the way in leads to (-1: found by findEntrance)
     std::vector<uint8_t> cell, feat;  // W * H
     std::vector<uint8_t> ev;          // (W + 1) * H: the edge west of square (x, y)
@@ -39,6 +45,9 @@ struct GridMap {
 inline int gridDx(int dir) { return dir == 0 ? 1 : dir == 1 ? -1 : 0; }
 inline int gridDy(int dir) { return dir == 2 ? 1 : dir == 3 ? -1 : 0; }
 inline int gridStairDir(uint8_t f) { return f >= GF_DOWN_E && f <= GF_DOWN_N ? (int)f - (int)GF_DOWN_E : -1; }
+
+// One door in four is locked. n: the door's number within its map.
+inline bool gridDoorLocked(uint32_t seed, int n) { uint32_t h = seed * 0x9E3779B9u ^ ((uint32_t)n + 1u) * 0x85EBCA6Bu; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15; return (h & 3u) == 0; }
 
 // A picture (.png, .jpg): black ink on white paper. The number of squares across and down is taken from the
 // file's name ("The Lost Citadel 68 wide x 44 high.jpg", "crypt 30x20.png"); what comes before is the map's name.

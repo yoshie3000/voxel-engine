@@ -1,6 +1,7 @@
 #include "world/GridMap.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,17 @@
 #include "stb_image.h"
 
 namespace worldgen {
+
+const char* mapKindName(int kind) { static const char* n[] = { "dungeon", "cave", "tower", "castle", "mine" }; return kind >= 0 && kind < MK_COUNT ? n[kind] : "dungeon"; }
+int mapKindOf(const std::string& word) {
+    std::string w; for (char c : word) if (c != ' ' && c != '\t' && c != '\r') w += (char)std::tolower((unsigned char)c);
+    if (w == "dungeon" || w == "dungeons" || w == "abbey") return MK_DUNGEON;
+    if (w == "cave" || w == "caves" || w == "cavern" || w == "caverns") return MK_CAVE;
+    if (w == "tower" || w == "towers") return MK_TOWER;
+    if (w == "castle" || w == "castles") return MK_CASTLE;
+    if (w == "mine" || w == "mines") return MK_MINE;
+    return -1;
+}
 
 void GridMap::resize(int w, int h) {
     W = w; H = h;
@@ -391,7 +403,8 @@ std::string writeGridText(const GridMap& g) {
     char b[128];
     if (!g.name.empty()) o += "name: " + g.name + "\n";
     snprintf(b, sizeof(b), "squares: %d %d\nfeet: %g\n", g.W, g.H, g.feet); o += b;
-    if (g.dungeon > 0) { snprintf(b, sizeof(b), "dungeon: %d\n", g.dungeon); o += b; }
+    if (g.kind != MK_DUNGEON) { o += "area: "; o += mapKindName(g.kind); o += "\n"; }
+    if (g.dungeon > 0) { snprintf(b, sizeof(b), "number: %d\n", g.dungeon); o += b; }
     o += "map\n";
     for (int r = 0; r <= 2 * g.H; ++r) {
         std::string line((size_t)(2 * g.W + 1), ' ');
@@ -428,15 +441,17 @@ bool parseGridText(const std::string& text, GridMap& g, std::string& err) {
         if (key == "name") g.name = val;
         else if (key == "squares") { if (sscanf(val.c_str(), "%d %d", &W, &H) != 2) { err = "squares: wants two numbers, across and down"; return false; } }
         else if (key == "feet") g.feet = (float)atof(val.c_str());
-        else if (key == "dungeon") g.dungeon = atoi(val.c_str());
+        else if (key == "dungeon") { g.dungeon = atoi(val.c_str()); g.kind = MK_DUNGEON; }
+        else if (key == "number") g.dungeon = atoi(val.c_str());
+        else if (key == "area") { const int k = mapKindOf(val); if (k < 0) { err = "area: is one of dungeon, cave, tower, castle, mine"; return false; } g.kind = k; }
         else if (key == "entrance") { if (sscanf(val.c_str(), "%d %d", &g.entX, &g.entY) != 2) { err = "entrance: wants two numbers, the square across and down (from 0)"; return false; } }
         else { err = "the head has a line this game does not know: " + key; return false; }
     }
     if (W < 3 || H < 3 || W > 200 || H > 200) { err = "squares: a map is 3 to 200 squares each way"; return false; }
     if (!drawing) { err = "the drawing is missing: a line \"map\" and the rows after it"; return false; }
     if (g.feet < 3.f || g.feet > 10.f) { err = "feet: a square is 3 to 10 feet"; return false; }
-    const std::string name = g.name; const float feet = g.feet; const int dungeon = g.dungeon, ex = g.entX, ey = g.entY;
-    g.resize(W, H); g.name = name; g.feet = feet; g.dungeon = dungeon; g.entX = ex; g.entY = ey;
+    const std::string name = g.name; const float feet = g.feet; const int dungeon = g.dungeon, kind = g.kind, ex = g.entX, ey = g.entY;
+    g.resize(W, H); g.name = name; g.feet = feet; g.dungeon = dungeon; g.kind = kind; g.entX = ex; g.entY = ey;
     for (int r = 0; r <= 2 * H; ++r) {
         if (!std::getline(in, line)) line.clear();
         if (!line.empty() && line.back() == '\r') line.pop_back();

@@ -712,6 +712,7 @@ void buildGridDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng, int index
         lo = c - h; hi = c + h;
     };
     auto seam = [&](int x, int y, int d) { for (const glm::ivec3& s : P.seams) if (s.x == x && s.y == y && s.z == d) return true; return false; };
+    int doorCount = 0;
     for (int y = 0; y < g.H; ++y) for (int x = 0; x < g.W; ++x) for (int d = 0; d < 4; d += 2) {
         const int a = x + worldgen::gridDx(d), b = y + worldgen::gridDy(d);
         if (!gs.reached(x, y) || !gs.reached(a, b)) continue;
@@ -722,7 +723,15 @@ void buildGridDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng, int index
         if (e == worldgen::GE_WALL || seam(x, y, d)) { edgeBox(x, y, d, cs * 0.5f + 0.12f, 0.12f, lo, hi); k.box(BS_DUNGEON, 0, lo.x, lo_y, lo.y, hi.x, hi_y, hi.y); continue; }
         if (e == worldgen::GE_DOOR) {
             edgeBox(x, y, d, cs * 0.5f + 0.12f, 0.15f, lo, hi); k.box(BS_DUNGEON, 0, lo.x, lo_y, lo.y, hi.x, hi_y, hi.y);
-            edgeBox(x, y, d, 0.5f, 0.2f, lo, hi); k.air(lo.x, std::max(f0, f1), lo.y, hi.x, std::max(f0, f1) + 2.1f, hi.y);
+            const float fy = std::max(f0, f1), DH = WorldInfo::kDoorHeight, DT = WorldInfo::kDoorThick * 0.5f;
+            edgeBox(x, y, d, 0.5f, 0.2f, lo, hi); k.air(lo.x, fy, lo.y, hi.x, fy + DH, hi.y);
+            // the door itself: planks that fill the doorway, an iron plate where the lock is
+            const bool locked = worldgen::gridDoorLocked(seed ^ (uint32_t)(index * 7919), doorCount++);
+            const bool spansV = gs.sheetDir(d) < 2;              // the passage runs along u, so the leaf spans v
+            edgeBox(x, y, d, 0.5f, 0.05f, lo, hi); k.box(BS_DOOR, 0, lo.x, fy, lo.y, hi.x, fy + DH, hi.y);
+            { const vec2 c = (lo + hi) * 0.5f; const vec2 off = spansV ? vec2(0, 0.32f) : vec2(0.32f, 0), th = spansV ? vec2(DT - 0.02f, 0.07f) : vec2(0.07f, DT - 0.02f);
+              k.box(BS_PLAIN, locked ? Mat::Iron : Mat::Plank, c.x + off.x - th.x, fy + 0.95f, c.y + off.y - th.y, c.x + off.x + th.x, fy + (locked ? 1.2f : 1.05f), c.y + off.y + th.y);
+              info.doors.push_back(k.M(c.x, fy, c.y)); info.doors.push_back(vec3(spansV ? 1.f : 0.f, locked ? 1.f : 0.f, 0.5f)); }
             continue;
         }
         const bool c0 = g.at(x, y) == worldgen::GC_CAVE, c1 = g.at(a, b) == worldgen::GC_CAVE;

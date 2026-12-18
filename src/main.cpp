@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
     std::string cache = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(worldgen::kVersion);
     if (const uint32_t mh = worldgen::userMapsHash()) {       // dungeons from the maps folder: a world of its own
         char b[16]; snprintf(b, sizeof(b), "_m%08x", mh); cache += b;
-        for (const auto& m : worldgen::userMaps()) printf("[maps] dungeon %d from %s\n", m.dungeon, m.file.c_str());
+        for (const auto& m : worldgen::userMaps()) printf("[maps] %s %d from %s\n", worldgen::mapKindName(m.kind), m.dungeon, m.file.c_str());
     }
     if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());

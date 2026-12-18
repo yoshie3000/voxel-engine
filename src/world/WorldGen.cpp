@@ -3718,6 +3718,7 @@ static void liftInfo(WorldInfo& info) {
     up(info.botCityRoute); up(info.benchCity); up(info.botTowerRoute);
     for (auto& p : info.siteRoads) if (p.x != WorldInfo::kRoadMark) p.y += L;
     for (auto& e : info.encounters) e.pos.y += L;
+    for (size_t d = 0; d + 1 < info.doors.size(); d += 2) info.doors[d].y += L;
     for (auto& s : info.sites) s.pos.y += L;
     for (auto& a : info.areas) a.pos.y += L;
     for (auto& r : info.rooms) { r.pos.y += L; r.feature.y += L; r.chest.y += L; }
@@ -4509,6 +4510,7 @@ template <class B, class I> void infoFields(B& b, I& i, bool write) {
     f(i.town); f(i.townHalf); f(i.camp); f(i.hexAcross); f(i.hexCols); f(i.hexRows); fv(i.hexes); f(i.seaY);
     fv(i.sites); fv(i.rooms);
     f(i.biomeCell); f(i.biomeCols); f(i.biomeRows); fv(i.biomes); fv(i.areas);
+    fv(i.doors);
 }
 }
 
