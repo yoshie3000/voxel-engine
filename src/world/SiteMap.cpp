@@ -329,13 +329,27 @@ const std::vector<UserMap>& userMaps() {
     for (const std::string& d : dirs) {
         if (!fs::is_directory(d, ec)) continue;
         std::vector<std::string> files;
-        for (const auto& e : fs::directory_iterator(d, ec)) if (e.is_regular_file(ec) && e.path().extension() == ".txt" && lower(e.path().filename().string()) != "readme.txt") files.push_back(e.path().string());
+        for (const auto& e : fs::directory_iterator(d, ec)) {
+            const std::string ext = lower(e.path().extension().string());
+            if (e.is_regular_file(ec) && (ext == ".txt" || ext == ".png" || ext == ".jpg" || ext == ".jpeg") && lower(e.path().filename().string()) != "readme.txt") files.push_back(e.path().string());
+        }
         std::sort(files.begin(), files.end());
         int next = 1;
         for (const std::string& f : files) {
             std::ifstream in(f, std::ios::binary);
             std::stringstream ss; ss << in.rdbuf();
             UserMap m; m.file = f; m.text = ss.str();
+            const std::string ext = lower(std::filesystem::path(f).extension().string());
+            if (ext != ".txt" || isGridText(m.text)) {            // squared paper: a picture, or the map creator's text
+                std::string gerr;
+                const bool read = ext != ".txt" ? readGridImage(f, m.grid, gerr) : parseGridText(m.text, m.grid, gerr);
+                if (!read || !planGrid(m.grid, m.plan, gerr)) { printf("[maps] %s is not used: %s\n", f.c_str(), gerr.c_str()); continue; }
+                m.isGrid = true; m.text = writeGridText(m.grid); m.name = m.grid.name;
+                m.dungeon = m.grid.dungeon > 0 ? m.grid.dungeon : next;
+                next = m.dungeon + 1;
+                gMaps.push_back(std::move(m));
+                continue;
+            }
             SiteLayout L; std::string err; UserMapInfo info;
             SiteSpec loose; loose.lo = vec2(-1e6f); loose.hi = vec2(1e6f);      // only the header is wanted here
             parseSiteMap(m.text, loose, 0, L, err, &info);

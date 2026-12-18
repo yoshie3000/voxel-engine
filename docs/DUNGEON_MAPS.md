@@ -5,14 +5,18 @@ built from a map you draw: a text file with one grid per level. The game reads i
 builds rooms, corridors and stairs from it; residents, traps, treasure, the title on entering and the area map
 (M) then work as for any other dungeon.
 
+There are two kinds of map. A **picture of a map on squared paper** (or the text the map creator saves) is
+built square for square, with its walls, doors, pillars, stairs and caves: see "Maps on squared paper" below.
+A **room map** is a short text file of lettered rooms and corridors, one grid per level: see "The file".
+
 ## Where the files go
 
-Put `.txt` files into the folder `maps/` beside the game (the repository's `maps/`, or `build/maps/`), or name
+Put `.txt` files and pictures (`.png`, `.jpg`) into the folder `maps/` beside the game (the repository's `maps/`, or `build/maps/`), or name
 another folder with `VX_MAPS=/path/to/folder`. Files in sub-folders are not read: `maps/examples/` holds an
 example to copy.
 
 The land has three dungeons, each under a ruined abbey. A map's `dungeon: 2` line says which one it replaces
-(1, 2 or 3). Maps without that line fill the dungeons in the order of their file names.
+(1, 2 or 3). Maps without that line, and pictures, fill the dungeons in the order of their file names.
 
 A world built with maps is kept in a folder of its own (`world_<seed>_v<n>_m<code>`): changing a map, or
 adding one, builds a new world the next time the game starts. A map only changes a land when the world is
@@ -87,3 +91,71 @@ The reader says which rule a map breaks, with the room or the square, and the du
 
 `VX_MAPS=maps ./voxelgame --seed 1337 --sites` prints every site of the land in a few seconds without building
 anything: a map that was read shows up as its dungeon with its rooms, a map that was refused prints why.
+
+## Maps on squared paper
+
+A picture of a map drawn the way dungeon maps usually are, black ink on white paper:
+
+| On the paper | In the game |
+| --- | --- |
+| Hatched, stippled or blank paper | Solid stone |
+| Squares with a drawn grid | Floor. One square is 5 ft (1.52 m) |
+| Bold lines | Walls. Stone lies behind the bold line round a room; a bold line between two floor squares becomes a thin wall |
+| A small rectangle astride a line | A door: an opening in that wall |
+| A circle, in a square or on a crossing of the grid | A pillar from floor to ceiling |
+| A row of strokes that grow shorter | A flight of steps. It leads **down** toward its short end, and the floor beyond it lies one meter lower |
+| Floor with a faint, broken grid inside a wandering outline | Cave: hollowed out of the living rock with uneven walls and floor. Everything drawn with straight lines is masonry of dungeon stone |
+| A star or another drawing in a square | A marked spot: a brazier stands there, and its room holds treasure. The farthest marked room holds the boss |
+
+The file's name gives the map's name and its size in squares, across then down:
+`The Lost Citadel 68 wide x 44 high.jpg`, `Crypt 30x20.png`. The grid must fill the picture edge to edge, and a
+square needs at least 24 pixels (60 or more read best).
+
+**Where it is built.** The abbey's stair comes down into a hall as always. From the hall's west wall a long
+stair leads further down to the map's way in: the map lies 12 m or more below the hall, deep enough that
+solid ground covers all of it. The way in is a dead end near the edge of the paper, by preference one with
+steps close behind it (a stair from above); in the map text an `E` square sets it. Rooms are the larger clear
+rectangles of floor (3 by 3 squares and up): they get residents, traps and treasure by the dice, like the
+rooms of a rolled dungeon. Floor that cannot be reached from the way in is not built.
+
+If the map cannot be built under its abbey (a river, a lake, a cave system, the mines or the shore is in the
+way), the game says so at the start and rolls that dungeon as usual. `dungeon: 2` in the map text, or another
+file name order, tries another abbey.
+
+**Checking what the game saw.** `./voxelgame --read-map "maps/My Map 30x20.png" my_map.txt` reads a picture
+and writes it as map text, with a summary: floor squares, doors, pillars, flights of steps, the way in, how
+many squares can be reached. Open that text in the map creator to see it and to put right what was misread,
+then use the text file in place of the picture.
+
+`maps/examples/The Lost Citadel 68 wide x 44 high.jpg` is the example (104 by 67 m, 8 flights of steps, three
+caves). The unit tests read it on every run.
+
+## The map creator
+
+Open `tools/map_creator.html` in a browser (no installation; it works from the file). Paint floor, cave floor
+and stone by dragging; click a line between two squares for a wall or a door; click a square or a crossing
+for a pillar; drag across a square for steps in the direction that leads down; set marked spots and the way
+in. **Save map** downloads the text file to put into `maps/`; **Open map** reads one back, also one written by
+`--read-map`. **Save picture** downloads the same map as a picture in the drawing style above, which the game
+reads too.
+
+The text has a head (`name:`, `squares: across down`, `feet:`, optionally `dungeon:`) and, after a line
+`map`, one character for every square, every edge between two squares and every crossing:
+
+```
+squares   # stone   . floor   ~ cave floor   o pillar   * marked spot   E the way in
+          > < v ^   steps leading DOWN toward that side
+edges     | or - wall   D door   blank: open
+crossings o pillar
+```
+
+## What image maps do not do yet
+
+- They are built as the **dungeons under the abbeys** only. The cave systems under the hills, the towers and
+  the mines still take their layout from the seed; a cave drawn on a map is built as a cave inside its dungeon.
+- A map is one sheet. Steps change the height of the floor by a meter a flight; one part of a map cannot lie
+  under another.
+- Squares cut by a slanted wall are built whole or left as stone, whichever the reader takes them for.
+- Doors are openings: no door leaf hangs in them.
+- Secret doors, traps and other special signs are not read. Parts of a map that only a secret door joins to
+  the rest are not built; draw an opening in the map creator to join them.

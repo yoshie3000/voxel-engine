@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <glm/glm.hpp>
@@ -47,6 +49,34 @@ static std::string findShaderDir(const char* argv0) {
 }
 
 int main(int argc, char** argv) {
+    // --read-map <picture or map text> [out.txt]: read a map on squared paper and write it as the text the map
+    // creator opens (to check what the game saw in a picture, and to put right what it misread)
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--read-map") {
+        const std::string file = argv[i + 1];
+        worldgen::GridMap g; worldgen::GridPlan plan; std::string err;
+        std::string ext = file.size() > 4 ? file.substr(file.find_last_of('.') == std::string::npos ? 0 : file.find_last_of('.')) : "";
+        for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+        bool ok;
+        if (ext == ".txt") { std::ifstream in(file, std::ios::binary); std::stringstream ss; ss << in.rdbuf(); ok = worldgen::parseGridText(ss.str(), g, err); }
+        else ok = worldgen::readGridImage(file, g, err);
+        if (!ok) { fprintf(stderr, "%s: %s\n", file.c_str(), err.c_str()); return 1; }
+        const bool planned = worldgen::planGrid(g, plan, err);
+        if (planned) { g.entX = plan.entX; g.entY = plan.entY; }
+        const std::string text = worldgen::writeGridText(g);
+        if (i + 2 < argc && argv[i + 2][0] != '-') { std::ofstream out(argv[i + 2], std::ios::binary); out << text; } else fputs(text.c_str(), stdout);
+        int doors = 0, walls = 0, pillars = 0, stairs = 0, caves = 0;
+        for (uint8_t e : g.ev) { doors += e == worldgen::GE_DOOR; walls += e == worldgen::GE_WALL; }
+        for (uint8_t e : g.eh) { doors += e == worldgen::GE_DOOR; walls += e == worldgen::GE_WALL; }
+        for (uint8_t f : g.feat) { pillars += f == worldgen::GF_PILLAR; stairs += worldgen::gridStairDir(f) >= 0; }
+        for (uint8_t c : g.corner) pillars += c != 0;
+        for (uint8_t c : g.cell) caves += c == worldgen::GC_CAVE;
+        fprintf(stderr, "%s: %d by %d squares of %g ft (%.0f by %.0f m), %d floor squares (%d of them cave), %d doors, %d stretches of wall between floors, %d pillars, %d flights of steps\n",
+                g.name.empty() ? file.c_str() : g.name.c_str(), g.W, g.H, g.feet, g.W * g.meters(), g.H * g.meters(), g.floors(), caves, doors, walls, pillars, stairs);
+        if (!planned) { fprintf(stderr, "it cannot be built: %s\n", err.c_str()); return 1; }
+        fprintf(stderr, "the way in is square %d, %d; %d squares can be reached from it, %d cannot; %zu rooms; the floors lie %d flights below to %d above the way in\n",
+                plan.entX, plan.entY, plan.reached, g.floors() - plan.reached, plan.rooms.size(), -plan.hMin, plan.hMax);
+        return 0;
+    }
     Options opt;
     if (!opt.parse(argc, argv)) return 0;
     setMaterialLook(opt.look);

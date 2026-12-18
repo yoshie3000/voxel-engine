@@ -5,6 +5,7 @@
 #include "game/TownRules.h"
 #include "world/SitePlan.h"
 #include "world/SiteMap.h"
+#include "world/GridMap.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -587,6 +588,85 @@ int main() {
         bad = good; bad.replace(bad.find("#BBB#AAAA#"), 10, "#BBB#AAAAD");
         CHECK(!parseSiteMap(bad, spec, 7, L, err) && err.find("room D") != std::string::npos);
         printf(fails ? "%d checks FAILED\n" : "dungeon map checks passed\n", fails);
+    }
+    {   // ---- maps on squared paper: text, pictures, and The Lost Citadel ----
+        using namespace worldgen;
+        // a hall, a passage east with steps down, a walled-off nook, a door, a cave beyond
+        const std::string text =
+            "name: Test Vault\nsquares: 12 6\nfeet: 5\nmap\n"
+            "\n"
+            " # # # # # # # # # # # #\n"
+            "\n"
+            " # E . . . # # # ~ ~ ~ #\n"
+            "\n"
+            " # . o . . . > .D~ ~ ~ #\n"
+            "         -\n"
+            " # . . .|. # # # ~ ~ ~ #\n"
+            "\n"
+            " # . . . * # # # # # # #\n"
+            "\n"
+            " # # # # # # # # # # # #\n";
+        GridMap g; GridPlan P; std::string err;
+        CHECK(isGridText(text) && parseGridText(text, g, err));
+        CHECK(g.W == 12 && g.H == 6 && g.name == "Test Vault" && g.entX == 1 && g.entY == 1);
+        CHECK(g.floors() == 4 * 4 + 3 + 9 && g.featAt(2, 2) == GF_PILLAR && g.featAt(6, 2) == GF_DOWN_E && g.featAt(4, 4) == GF_MARK);
+        CHECK(g.edge(7, 2, 0) == GE_DOOR && g.edge(3, 3, 0) == GE_WALL && g.edge(4, 2, 2) == GE_WALL && g.at(9, 2) == GC_CAVE);
+        { GridMap g2; CHECK(parseGridText(writeGridText(g), g2, err) && g2.cell == g.cell && g2.feat == g.feat && g2.ev == g.ev && g2.eh == g.eh && g2.entX == 1); }
+        const bool planned = planGrid(g, P, err);
+        if (!planned) printf("  %s\n", err.c_str());
+        CHECK(planned);
+        if (planned) {
+            CHECK(P.reached == g.floors() && P.hMin == -1 && P.hMax == 0);
+            CHECK(P.h[(size_t)(2 * 12 + 5)] == 0 && P.h[(size_t)(2 * 12 + 7)] == -1 && P.h[(size_t)(2 * 12 + 9)] == -1);      // one flight down toward the east
+            CHECK(P.rooms.size() == 2 && P.rooms[0].x1 - P.rooms[0].x0 >= 3 && P.rooms[1].h == -1);                       // the hall, then the cave
+            CHECK(P.ways[1].size() >= 8 && P.ways[1].front() == glm::ivec2(1, 1));
+        }
+        { GridMap b; std::string t2 = text; t2.replace(t2.find("squares: 12 6"), 13, "squares: 2 6"); CHECK(!parseGridText(t2, b, err) && !err.empty()); }
+        // a picture drawn here: 10 by 6 squares of 60 pixels, a room with a pillar and steps down a passage
+        {
+            const int S = 60, W = 10, H = 6; std::vector<uint8_t> px((size_t)(W * S * H * S), 255);
+            auto rect = [&](int x0, int y0, int x1, int y1) { for (int y = std::max(0, y0); y < std::min(H * S, y1); ++y) for (int x = std::max(0, x0); x < std::min(W * S, x1); ++x) px[(size_t)(y * W * S + x)] = 0; };
+            auto fl = [&](int x, int y) { return (x >= 1 && x <= 4 && y >= 1 && y <= 4) || (y == 2 && x >= 5 && x <= 8); };
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                if (!fl(x, y)) { for (int k = 0; k < 40; ++k) { const int a = x * S + (k * 37) % (S - 6), b = y * S + (k * 53) % (S - 6); rect(a + 2, b + 2, a + 5, b + 5); } continue; }      // hatching: dots
+                for (int d = 0; d < 4; ++d) {
+                    const bool wall = !fl(x + (d == 0) - (d == 1), y + (d == 2) - (d == 3)); const int t = wall ? 4 : 1;
+                    if (d == 0) rect((x + 1) * S - t, y * S, (x + 1) * S + t, (y + 1) * S); if (d == 1) rect(x * S - t, y * S, x * S + t, (y + 1) * S);
+                    if (d == 2) rect(x * S, (y + 1) * S - t, (x + 1) * S, (y + 1) * S + t); if (d == 3) rect(x * S, y * S - t, (x + 1) * S, y * S + t);
+                }
+            }
+            for (int k = 0; k < 4; ++k) rect(6 * S + 10 + k * 11, 2 * S + 8 + k * 6, 6 * S + 14 + k * 11, 3 * S - 8 - k * 6);       // steps in square (6, 2): shorter toward the east
+            for (int t = 0; t < 360; ++t) { const float a = (float)t * 0.01745f; const int cx = 3 * S + S / 2 + (int)(13.f * std::cos(a)), cy = 3 * S + S / 2 + (int)(13.f * std::sin(a)); rect(cx - 1, cy - 1, cx + 2, cy + 2); }   // a pillar in (3, 3)
+            GridMap pg; GridPlan pp;
+            CHECK(readGridPixels(px.data(), W * S, H * S, W, H, pg, err));
+            int wrong = 0; for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) wrong += pg.floor(x, y) != fl(x, y);
+            CHECK(wrong == 0);
+            CHECK(pg.featAt(6, 2) == GF_DOWN_E && pg.featAt(3, 3) == GF_PILLAR);
+            CHECK(planGrid(pg, pp, err) && pp.entX == 8 && pp.entY == 2 && pp.hMax == 1);       // in by the dead end of the passage, up the steps to the room
+        }
+        // the map Josh gave: The Lost Citadel, 68 by 44 squares
+        {
+            GridMap c; GridPlan cp;
+            const std::string file = std::string(VX_SOURCE_DIR) + "/maps/examples/The Lost Citadel 68 wide x 44 high.jpg";
+            CHECK(readGridImage(file, c, err));
+            if (c.W) {
+                int stairs = 0, pillars = 0, doors = 0, caves = 0;
+                for (uint8_t f : c.feat) { stairs += gridStairDir(f) >= 0; pillars += f == GF_PILLAR; }
+                for (uint8_t k : c.corner) pillars += k != 0;
+                for (uint8_t e : c.ev) doors += e == GE_DOOR;
+                for (uint8_t e : c.eh) doors += e == GE_DOOR;
+                for (uint8_t k : c.cell) caves += k == GC_CAVE;
+                CHECK(c.name == "The Lost Citadel" && c.W == 68 && c.H == 44);
+                CHECK(c.floors() > 1100 && c.floors() < 1300 && caves > 100 && caves < 220);
+                CHECK(stairs == 8 && pillars >= 34 && pillars <= 44 && doors >= 18 && doors <= 30);
+                CHECK(c.featAt(50, 3) == GF_DOWN_S && c.featAt(38, 7) == GF_DOWN_N && c.featAt(12, 13) == GF_DOWN_W);
+                CHECK(c.floor(20, 6) && c.floor(31, 20) && !c.floor(0, 0) && !c.floor(26, 10) && c.at(5, 10) == GC_CAVE && c.at(55, 37) == GC_CAVE);
+                CHECK(planGrid(c, cp, err) && cp.entX == 50 && cp.entY == 2 && cp.entDir == 2);
+                CHECK(cp.reached > 950 && cp.rooms.size() >= 10 && cp.hMin == -2 && cp.hMax == 0);
+                GridMap again; CHECK(parseGridText(writeGridText(c), again, err) && again.cell == c.cell && again.ev == c.ev);
+            }
+        }
+        printf(fails ? "%d checks FAILED\n" : "squared paper map checks passed\n", fails);
     }
     return fails ? 1 : 0;
 }

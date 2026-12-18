@@ -145,6 +145,7 @@ struct Options {
                        "  --seed N           world seed (default 1337): every seed gives a different land, always with the castle,\n"
                        "                     the abbey over its dungeon and the cave system somewhere in it\n"
                        "  --map f.bmp        write a top-down map of the land the seed gives and exit (no window, takes seconds)\n"
+                       "  --read-map f [out] read a map on squared paper (picture or text) and write it as map text; see docs/DUNGEON_MAPS.md\n"
                        "  --sites            print the dungeon, the caves and the towers the seed gives, as the dice fell, and exit\n"
                        "  --regen            regenerate the world even if a cached one exists\n"
                        "  --radius M         meters around the camera kept at full detail (default 66); further land is drawn in 20 cm blocks\n"

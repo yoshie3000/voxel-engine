@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <thread>
 #include <unordered_map>
 
@@ -328,6 +329,7 @@ void addChamber(vec3 c, vec3 radii) {
 // mirrors and bends them for each seed (Plan::caveToWorld).
 int gHillCaves = 0;                   // the first gHillCaves elements are the cave hills'; the rest lie under the mountains
 void buildCityCaves(int index);
+void buildGridCaves();
 int gGrotto = -1, gLair = -1;         // indices of the crystal grotto and the troll's lair in gCave (of the cave system in use)
 vec3 caveW(float x, float y, float z) { return gPlan.caveToWorld(vec3(x, y, z)); }
 vec2 caveW(float x, float z) { return gPlan.caveToWorld(vec2(x, z)); }
@@ -470,6 +472,7 @@ void buildCaves() {
     for (size_t i = 0; i < gPlan.cities.size(); ++i) { gPlan.useCity((int)i); buildCityCaves((int)i); }
     if (!gPlan.cities.empty()) gPlan.useCity(0);
     useCave(0);
+    buildGridCaves();
 }
 
 // Each element is a rounded void (tube or ellipsoid) cut by a floor plane. The two parts are
@@ -3841,7 +3844,7 @@ static AreaNames areaNames(uint32_t seed, const Plan& P) {
     n.mines.push_back(name(4, worldgen::NF_MINES));
     // the further ones are named after the first of every kind, so those keep the names they had
     for (size_t i = 1; i < P.abbeys.size(); ++i) n.dungeons.push_back(name(siteId(1, (int)i), worldgen::NF_DUNGEON));
-    for (size_t i = 0; i < n.dungeons.size(); ++i) if (const worldgen::UserMap* m = worldgen::userMapFor((int)i + 1)) { worldgen::SiteLayout L; std::string e; if (!m->name.empty() && worldgen::parseSiteMap(m->text, abbeySpec(), seed, L, e)) n.dungeons[i] = m->name; }     // a hand-drawn dungeon's own name
+    for (size_t i = 0; i < n.dungeons.size(); ++i) if (const worldgen::UserMap* m = worldgen::userMapFor((int)i + 1)) { worldgen::SiteLayout L; std::string e; if (m->isGrid) { const GridSite* gs = gridSite(seed, (int)i); if (gs->ok) n.dungeons[i] = gs->L.name; } else if (!m->name.empty() && worldgen::parseSiteMap(m->text, abbeySpec(), seed, L, e)) n.dungeons[i] = m->name; }     // a hand-drawn dungeon's own name
     for (size_t i = 1; i < P.caves.size(); ++i) n.caves.push_back(name(siteId(2, (int)i), worldgen::NF_CAVES));
     for (size_t i = 1; i < P.cities.size(); ++i) n.mines.push_back(name(siteId(4, (int)i), worldgen::NF_MINES));
     for (size_t i = 0; i < P.towers.size(); ++i)
@@ -4163,7 +4166,7 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
     info.botDungeonRoute.clear();
     static const vec2 dunRoute[] = { {-8.5f, 0}, {-4, 3.8f}, {6.5f, 3.8f}, {9.3f, 1.8f}, {8.6f, 0}, {1.5f, 0}, {-3.5f, 0} };     // in at the door, round the stairwell, down the stair
     for (vec2 l : dunRoute) info.botDungeonRoute.push_back(vec3(A.x + l.x, 0, A.y + l.y));
-    if (gAbbeyBuilt >= 0) { const BuiltSite& bs = gBuilt[(size_t)gAbbeyBuilt]; sitePath(bs, 0, bs.L.boss, info.botDungeonRoute); }
+    if (gAbbeyBuilt >= 0) { const BuiltSite& bs = gBuilt[(size_t)gAbbeyBuilt]; if (bs.grid) info.botDungeonRoute.insert(info.botDungeonRoute.end(), bs.route.begin(), bs.route.end()); else sitePath(bs, 0, bs.L.boss, info.botDungeonRoute); }
     // the same walks into the further cave systems and dungeons, for VX_BOT_SITE (the mines added theirs when they were built)
     for (size_t i = 1; i < gCaveSys.size(); ++i) {
         useCave((int)i);
@@ -4183,7 +4186,7 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
         info.siteRoads.push_back(vec3(WorldInfo::kRoadMark, 10.f + (float)i, 0));
         info.siteRoads.push_back(vec3(ab.x - 10.8f, 0, ab.y));
         for (vec2 l : dunRoute) info.siteRoads.push_back(vec3(ab.x + l.x, 0, ab.y + l.y));
-        const BuiltSite& bs = gBuilt[(size_t)gAbbeyBuilts[i]]; sitePath(bs, 0, bs.L.boss, info.siteRoads);
+        const BuiltSite& bs = gBuilt[(size_t)gAbbeyBuilts[i]]; if (bs.grid) info.siteRoads.insert(info.siteRoads.end(), bs.route.begin(), bs.route.end()); else sitePath(bs, 0, bs.L.boss, info.siteRoads);
     }
 
     // ---- camera routes for the benchmark ----
