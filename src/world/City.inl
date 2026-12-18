@@ -135,9 +135,10 @@ void buildCityCaves(int index) {
         bool steady = std::fabs(v - m.bridgeV) < 5.f;                                            // steadier where the bridges cross
         for (int s = 0; s < 2; ++s) if (m.stair[s]) steady = steady || std::fabs(v - m.sg(s) * m.Lc[s]) < 5.f || (s == m.deep && std::fabs(v - m.sg(s) * (m.Lc[s] + 8.f)) < 7.f);
         if (steady) { ju *= 0.3f; ru = 11.5f; }
-        CaveElem e{ 3, cityM(m.chasmU + ju, -36.f + jy, v) * VPM, vec3(0), 0, 0 };
+        const float top = m.A + 11.5f, bottom = -66.f;                                            // room over the great bridge, however shallow the mine
+        CaveElem e{ 3, cityM(m.chasmU + ju, (top + bottom) * 0.5f + jy, v) * VPM, vec3(0), 0, 0 };
         vec2 r = abs(gPlan.cityU() * ru + gPlan.cityV() * 8.5f);
-        e.b = vec3(r.x, 30.f, r.y) * VPM;
+        e.b = vec3(r.x, (top - bottom) * 0.5f, r.y) * VPM;
         e.bmin = e.a - e.b - vec3(1.0f * VPM); e.bmax = e.a + e.b + vec3(1.0f * VPM);
         gCave.push_back(e);
     }

@@ -4,6 +4,7 @@
 #include "game/Travel.h"
 #include "game/TownRules.h"
 #include "world/SitePlan.h"
+#include "world/SiteMap.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -542,6 +543,50 @@ int main() {
         CHECK(onTable(TE_FOREST, creatureByName("WOLF")) && !onTable(TE_FOREST, creatureByName("ZOMBIE")) && onTable(TE_SWAMP, creatureByName("ZOMBIE")));
         CHECK(onTable(TE_COUNT + SI_TUNNELS, creatureByName("DUERGAR")) && onTable(TE_COUNT + SI_RUINS, creatureByName("ANIMATED ARMOR")));
         printf(fails ? "%d checks FAILED\n" : "biome and area checks passed\n", fails);
+    }
+    // ---- dungeons from hand-drawn maps ----
+    {
+        using namespace worldgen;
+        SiteSpec spec;
+        spec.lo = glm::vec2(-26, -16); spec.hi = glm::vec2(48, 23); spec.lo1 = glm::vec2(-26, -7); spec.hi1 = glm::vec2(17, 20);
+        spec.entry = glm::vec2(-3.5f, 0); spec.entryHalf = glm::vec2(4.5f, 4.f);
+        spec.keepOut.push_back({ glm::vec2(0.6f, -1.8f), glm::vec2(8.4f, 1.8f) });
+        const char* good =
+            "name: test vault\ndanger: deadly\nC = boss\n"
+            "level 1\n"
+            "#BBB#AAAA#\n"
+            "#BBB.AAAA#\n"
+            "#BBB#AAAA#\n"
+            "##.##AAAA#\n"
+            "##.#######\n"
+            "##.#######\n"
+            "##>#######\n"
+            "level 2\n"
+            "##########\n##########\n##########\n##########\n##########\n##########\n"
+            "##<#######\n"
+            "##.#######\n"
+            "#CCC######\n"
+            "#CCC######\n";
+        SiteLayout L; std::string err; UserMapInfo info;
+        CHECK(parseSiteMap(good, spec, 7, L, err, &info));
+        if (!err.empty()) printf("map: %s\n", err.c_str());
+        CHECK(L.rooms.size() == 3 && L.links.size() == 2 && L.levels == 2 && L.name == "TEST VAULT" && L.danger == SD_DEADLY);
+        if (L.rooms.size() == 3 && L.links.size() == 2) {
+            CHECK(std::fabs(L.rooms[0].c.x + L.rooms[0].half.x - 1.f) < 0.01f && std::fabs(L.rooms[0].c.y) < 0.01f);     // the entrance's east wall is where the abbey stair lands
+            CHECK(L.rooms[(size_t)L.boss].type == RT_BOSS && L.rooms[(size_t)L.boss].level == 2 && L.rooms[(size_t)L.boss].objective);
+            int stairs = 0;
+            for (const SiteLink& l : L.links) {
+                for (size_t i = 0; i + 1 < l.line.size(); ++i) CHECK(std::fabs(l.line[i].x - l.line[i + 1].x) < 0.01f || std::fabs(l.line[i].y - l.line[i + 1].y) < 0.01f);
+                if (l.stairSeg >= 0) { ++stairs; CHECK(L.rooms[(size_t)l.a].level == 1 && L.rooms[(size_t)l.b].level == 2 && std::fabs(l.stair1 - l.stair0 - 5.1f) < 0.01f); }
+            }
+            CHECK(stairs == 1);
+            CHECK(L.rooms[(size_t)L.boss].reach > L.rooms[1].reach && L.rooms[1].reach > 0);
+        }
+        std::string bad = good; bad.replace(bad.find("##>#"), 4, "##.#");
+        CHECK(!parseSiteMap(bad, spec, 7, L, err) && !err.empty());                 // the lower level is cut off
+        bad = good; bad.replace(bad.find("#BBB#AAAA#"), 10, "#BBB#AAAAD");
+        CHECK(!parseSiteMap(bad, spec, 7, L, err) && err.find("room D") != std::string::npos);
+        printf(fails ? "%d checks FAILED\n" : "dungeon map checks passed\n", fails);
     }
     return fails ? 1 : 0;
 }

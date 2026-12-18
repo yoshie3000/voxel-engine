@@ -117,7 +117,7 @@ crowded with them; on the open land between, what you meet is rolled hex by hex 
 
 The land is divided into biomes (plains, forest, mountains, swamp) and encounter areas (dungeon, castle, towers,
 caves, mines). Each is peopled from the rule book's encounter table for its kind, every encounter area has a name
-from the rule book's name table, and the name is shown as you enter: see [docs/BIOMES.md](docs/BIOMES.md).
+from the rule book's name table, and the name is shown as you enter: see [docs/BIOMES.md](docs/BIOMES.md). Every area's layout comes from the seed, and a dungeon can be built from a map you draw: see [docs/DUNGEON_MAPS.md](docs/DUNGEON_MAPS.md).
 
 | Hero | Left click | Right click | Number keys (the hot bar) |
 |---|---|---|---|
