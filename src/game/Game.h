@@ -226,6 +226,8 @@ private:
         std::vector<SlotInfo> slots;
         float s = 2, x0 = 0, y0 = 0, top = 0;              // the layout of the frame being drawn: scale, corner, where a page begins
     } menu;
+    bool keyHelpOn() const;                                 // the lines of key help at the bottom of the screen
+    void setKeyHelp(bool on);                             // kept in controls.cfg
     bool updateMenu(float dt);
     void openMenu(int page);
     void closeMenu();
@@ -592,7 +594,7 @@ private:
     double lastMx = 0, lastMy = 0; bool haveMouse = false;
     bool prevKeys[400] = {}; bool prevLmb = false, prevRmb = false;
 
-    float time = 0, exposure = 1, fireCooldown = 0, sinceDamage = 10, messageT = 0, helpT = 14;
+    float time = 0, exposure = 1, fireCooldown = 0, sinceDamage = 10, messageT = 0;
     std::string message;
     int shadowMode = 1;            // 0 off, 1 sun shadow map, 2 map with traced edges, 3 fully traced
     int aoMode = 1;                // 0 off, 1 fast, 2 full

@@ -1170,7 +1170,7 @@ void Game::playFrame(float dt) {
         const bool fight = partyOn && combat.on;       // the fight is seen from above: the choice holds from its end
         message = firstPerson ? (fight ? "FIRST PERSON VIEW AFTER THE FIGHT" : "FIRST PERSON VIEW") : (fight ? "OVER THE SHOULDER VIEW AFTER THE FIGHT" : "OVER THE SHOULDER VIEW"); messageT = 1.5f;
     }
-    if (actPressed(input::HELP)) helpT = helpT > 0 ? 0.f : 1e9f;
+    if (actPressed(input::HELP)) setKeyHelp(!input::settings().keyHelp);
     if (keyPressed(GLFW_KEY_F3)) showDebug = !showDebug;
     if (keyPressed(GLFW_KEY_F4)) debugMode = (debugMode + 1) % 4;
     if (keyPressed(GLFW_KEY_F5)) shadowMode = (shadowMode + 1) % 4;
@@ -1201,7 +1201,7 @@ void Game::playFrame(float dt) {
         }
         bool click = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         if (keyPressed(GLFW_KEY_ENTER) || keyPressed(GLFW_KEY_SPACE) || keyPressed(GLFW_KEY_KP_ENTER) || (click && !prevLmb && mouseCaptured && chooseT > 0.3f)) {
-            choosing = false; respawnPlayer(); helpT = 14; prevLmb = true;
+            choosing = false; respawnPlayer(); prevLmb = true;
             message = std::string("THE ") + defs[AK_PLAYER].name + (partyOn ? " LEADS THE PARTY OUT" : " SETS OUT"); messageT = 3;
             if (!sheet().pending.empty()) { message += "  -  P: CHOOSE YOUR TALENTS AND SPELLS"; messageT = 6; }
         } else prevLmb = click;
@@ -1222,7 +1222,7 @@ void Game::playFrame(float dt) {
     updateDoors(dt);
     if (keyPressed(GLFW_KEY_F9)) { spawnAll(); message = "ENEMIES RESPAWNED"; messageT = 2; trollSlain = false; }
     updateSky(dt);
-    helpT -= dt; messageT -= dt;
+    messageT -= dt;
     if (opt.bot) {
         botLogT -= dt;
         if (botLogT <= 0) {
@@ -1904,7 +1904,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         float ms = s * 3;
         r->hudText(cx - Renderer::textWidth(message, ms) / 2, fbH * 0.3f, ms, message, vec4(1, 0.85f, 0.4f, 1));
     }
-    if (helpT > 0 && !packOpen && !sheetOpen && !combat.on) {
+    if (keyHelpOn() && !packOpen && !sheetOpen && !combat.on) {
         const char* lines[] = {
             "WASD MOVE   MOUSE LOOK   SHIFT SPRINT   SPACE JUMP   CTRL/C DODGE ROLL",
             hero == HERO_WIZARD ? "HOLD LEFT CLICK MAGIC MISSILE   NUMBER KEYS CAST THE SPELLS BELOW (Q OR RIGHT CLICK = 2)   H CHANGE HERO" :
@@ -1913,7 +1913,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
             "LEFT CLICK SWORD   HOLD RIGHT CLICK DRAW BOW, RELEASE TO SHOOT   1 OR Q OIL FLASK   H CHANGE HERO",
             "THE SWORD CUTS GRASS, LEAVES AND WOOD: NOTCH A TRUNK AND THE TREE FALLS THAT WAY",
             "L TORCH OR LANTERN   B BACKPACK   M MAP   Z MAKE CAMP   G FORAGE   [ ] TURN THE CLOCK   F3 STATS   F4 DEBUG VIEW   F5 SHADOWS   F6 AO",
-            "P CHARACTER SHEET   V FIRST PERSON / OVER THE SHOULDER   F1 HIDE/SHOW THIS HELP   TAB OR ESC: MENU (CONTROLS, GRAPHICS, SOUND, SAVE, QUIT)",
+            "P CHARACTER SHEET   V FIRST PERSON / OVER THE SHOULDER   F1 HIDES THIS HELP (AND SHOWS IT AGAIN)   TAB OR ESC: MENU (CONTROLS, GRAPHICS, SOUND, SAVE, QUIT)",
             "FOLLOW THE PATH TO THE CAVE MOUTH. A TROLL LAIRS IN THE DEEPEST HALL.",
         };
         for (int i = 0; i < 5; ++i)

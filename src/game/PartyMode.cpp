@@ -857,7 +857,7 @@ void Game::drawPartyHud(int fbW, int fbH, float s) {
             r->hudRect(x, y + 9 * s, w * frac, 3 * s, vec4(0.8f, 0.12f, 0.1f, 0.95f));
             y += rowH;
         }
-        if (!combat.on && helpT > 0) r->hudText(x, y + 2 * s, s, "H: THE NEXT HERO LEADS", vec4(1, 1, 1, 0.8f));
+        if (!combat.on && keyHelpOn()) r->hudText(x, y + 2 * s, s, "H: THE NEXT HERO LEADS", vec4(1, 1, 1, 0.8f));
     }
     // names over the heads of the others
     for (int h = 0; h < HERO_COUNT; ++h) {
@@ -934,6 +934,6 @@ void Game::drawPartyHud(int fbW, int fbH, float s) {
         r->hudRect(cx - bw / 2, y + 7 * ts + 3 * s, bw * f1, 3 * s, combat.moved <= rpg::kNear ? vec4(0.5f, 0.9f, 0.5f, 1) : vec4(1, 0.75f, 0.3f, 1));
         r->hudRect(cx - s * 0.5f, y + 7 * ts + 1 * s, s, 7 * s, vec4(1, 1, 1, 0.9f));
         const char* keys = "WASD MOVE   LEFT / RIGHT CLICK AND THE NUMBER KEYS ACT ON THE MARKED FOE   E NEXT FOE   M FIRST AID   F ENDS THE TURN   - = ZOOM";
-        r->hudText(cx - Renderer::textWidth(keys, s) / 2, y + 7 * ts + 9 * s, s, keys, vec4(1, 1, 1, 0.85f));
+        if (keyHelpOn()) r->hudText(cx - Renderer::textWidth(keys, s) / 2, y + 7 * ts + 9 * s, s, keys, vec4(1, 1, 1, 0.85f));
     }
 }
