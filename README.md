@@ -200,7 +200,7 @@ the mouse and a gamepad (kept in `controls.cfg`). The table shows what the game 
 | ` (left of 1) | Free camera (W A S D, Q/E down/up, Shift fast) |
 | [ and ] | Turn the clock back and forward |
 | K | Hold the next kind of weather: clear, fair, overcast, rain, storm, then as it comes again (see docs/WEATHER.md) |
-| F1 / F3 | Help / engine statistics |
+| F1 / F3 | Lines of key help at the bottom of the screen on or off (remembered; also the row KEY HELP ON SCREEN on the menu's game page) / engine statistics |
 | F4 | Debug view: traversal steps, normals, light volume |
 | F5 / F6 | Sun shadow mode (map, map plus rays, rays, off) / ambient occlusion (fast, full, off) |
 | F2 | Straight to the menu's graphics page: screen resolution, fullscreen, and on/off for smooth edges, torch shadows, soft sun shadows, bounced sunlight, glow, figure shading, light shafts (kept in `graphics.cfg`) |

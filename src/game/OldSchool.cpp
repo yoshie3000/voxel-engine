@@ -261,7 +261,7 @@ void Game::drawStatusWindow(int fbW, int fbH, float s) {
         y += kRowH * s;
     }
     // how this view is steered, while the help lines are up
-    if (helpT > 0 && !combat.on) {
+    if (keyHelpOn() && !combat.on) {
         const char* line = "OLD-SCHOOL VIEW: AIM WITH THE POINTER   , . TURN THE LAND   - = ZOOM   DRAG THE STATUS WINDOW   V OTHER VIEWS";
         r->hudText(fbW * 0.5f - Renderer::textWidth(line, s) / 2, fbH - 90 * s, s, line, vec4(1, 0.9f, 0.55f, 0.95f));
     }

@@ -190,7 +190,7 @@ bool Game::loadGame(const std::string& slot, std::string* why) {
     updateSky(0);
     saveHeroes();
     startSaved = slot == "start";            // a restart goes back to this game
-    message = slot == "start" ? "BACK AT THE START" : "GAME LOADED"; messageT = 2.5f; helpT = 0;
+    message = slot == "start" ? "BACK AT THE START" : "GAME LOADED"; messageT = 2.5f;
     if (menu.open) { menu.title = false; closeMenu(); }
     if (!mouseCaptured && opt.screenshot.empty()) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED); mouseCaptured = true; haveMouse = false; }
     syncInput();

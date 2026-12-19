@@ -30,6 +30,7 @@ Bind& bind(int action);
 struct Settings {
     float mouseSens = 1.f, padSens = 1.f;       // 0.2 to 3
     bool mouseInvertY = false, padInvertY = false;
+    bool keyHelp = true;                        // the lines of key help at the bottom of the screen
 };
 Settings& settings();
 
