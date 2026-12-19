@@ -67,6 +67,22 @@ comes in from the country outside (the biome's table).
 **On entering** the area's name is shown large across the upper part of the screen with its kind and danger
 below, and stays in the top right corner while the hero is inside.
 
+## Several of a kind
+
+The island holds **three dungeons, four cave systems and two mines** (and, as before, one castle and some two
+dozen towers). Each is an encounter area of its own, with its own name, danger level, rooms and residents:
+
+- **Dungeons.** Every dungeon lies under its own abbey ruin, entered by the stair in the chancel. The dice are
+  rolled apart for each, so one may be a small tomb and the next a ruin of twelve rooms on three levels.
+- **Cave systems.** Every system has a hill of its own with a timbered mouth. The first is the one the road from
+  the town leads to; a track runs from the nearest road to each of the others.
+- **Mines.** The second dwarven city has its gate in the flank of another range (or, where no range offers a
+  place, under a mountain of its own). Each rolls a plan of halls of its own (see below); who lives there is rolled apart.
+
+They keep well apart: about 400 m and more between two cave hills or two abbeys, 700 m between the two gates.
+A smaller test land (`VX_REGIONS`) takes as many as fit; the full island always has them all.
+`--sites` lists them, and `--map` marks cave mouths (purple), abbey doors (red) and mine gates (yellow).
+
 ## Choices made here
 
 1. The castle uses the Ruins table. The book's Castle District table describes a living city quarter (tax
@@ -77,13 +93,36 @@ below, and stays in the top right corner while the hero is inside.
 5. The River and Coast table has no biome of its own; it is mixed in at the water's edge.
 6. The castle is always named "Castle of the ...", and towers no longer take the castle words of the table.
 7. Lair numbers per hex are the game's own; the book only gives the danger level and the tables.
+8. The mines and the castle roll their plans within a fixed frame (see "Layouts from the seed"): a mine always has a gate, a great stair, a Hall of Kings and a chasm; the castle always has its square platform with the gate toward the road.
+9. The number of towers did not grow with the land.
 
 ## Test switches
 
 | Switch | What it does |
 |---|---|
 | `VX_AREAS=1` | logs every name shown, and the round checks in the castle and the mines |
+| `VX_BOT_SITE=n` with `--bot` | the test walker goes into cave system n (1 to 3), dungeon n - 10 (11, 12) or mine n - 20 (21); the first of each kind are `--bot`, `--bot dungeon`, `--bot city` |
+| `VX_GEN_ONLY="x,z,r;x,z,r"` | builds only the land round the given places (set it when the world is built) |
 | `VX_SITE_TEST=1` | every round check in a site, the castle or the mines brings wandering monsters |
 | `VX_CREATURES=1` | logs who is put at each lair, post and room |
 | `VX_NO_LAIRS=1` | generates a land without lairs (set it when the world is built) |
 | `VX_MAP_BIOMES=1` with `--map` | the biome map above |
+
+## Layouts from the seed
+
+No two encounter areas of a land share a plan, and another seed gives other plans:
+
+- **Dungeons and cave systems**: rooms, levels, passages and contents by the rule book's dice (docs/SITES.md).
+  A dungeon can also be built from a map you draw (docs/DUNGEON_MAPS.md).
+- **Towers**: the kind (watchtower, keep, spire), the number of floors and the cellar under it are rolled.
+- **Mines** (`minePlan` in `src/world/City.inl`): the great stair has two or three flights; the Hall of Kings
+  rolls its length, its reach to either side and its height (a shallow mine has a low hall under a flat roof),
+  the end the throne stands at and where the great bridge leaves it; the hall beyond the bridge is the forges,
+  an armoury, tombs, a feast hall or a hall of pillars; one or both ends of the hall have a stair down to the
+  second level, whose landings lead to a hall on the west and, over a second bridge, to one east of the chasm
+  (the treasury is always among them); the deep stair leaves from one landing; the caves of the lowest level
+  are two chains of tunnels and caverns grown from the seed. `--sites` prints each mine's plan.
+- **Castle** (`castlePlan` in `src/world/WorldGen.cpp`): which side the keep leans to and how high it stands,
+  whether it has corner turrets, the height and cap (roof or battlements) of each corner tower and of the
+  gatehouse, which wall the stair to the wall walk climbs, where the well is, and which of the stall, the
+  training ground, the stable and the cart are in the yard.

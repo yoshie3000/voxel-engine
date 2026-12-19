@@ -15,6 +15,7 @@
 // This file is compiled without floating point contraction and uses no library function but sqrt, so the same seed
 // wears into the same land on every machine.
 #include "world/WorldPlan.h"
+#include "world/WorldMap.h"
 #include "core/Noise.h"
 #include <algorithm>
 #include <cmath>
@@ -120,6 +121,8 @@ void Plan::buildLand() {
             float wx = mx + 70.f * fbm2(mx * 0.0031f + 11.f, mz * 0.0031f + 47.f, 2), wz = mz + 70.f * fbm2(mx * 0.0031f + 83.f, mz * 0.0031f + 29.f, 2);
             // plains here, hill country there; and the land rises toward a range long before its foot
             float country = smoothstep(-0.22f, 0.3f, fbm2(wx * 0.0021f + 5.f, wz * 0.0021f + 77.f, 2));
+            // a hand-drawn world says where the hills are; its plains still roll a little, here more and there less
+            if (user) country = mix(0.05f + 0.3f * country, 1.f, smoothstep(0.12f, 0.8f, user->at(user->hills, mx, mz)));
             float rd = ranges.empty() ? 1e9f : rangeDist(q);
             float foot = 1.f - smoothstep(-40.f, 340.f, rd);
             float n1 = fbm2(wx * 0.0052f + 5.f, wz * 0.0052f + 77.f, 4), n2 = fbm2(wx * 0.0135f + 91.f, wz * 0.0135f, 3);
@@ -147,13 +150,15 @@ void Plan::buildLand() {
         int which = -1;
         float ld = lakeDist(mx, mz, &which);
         bool wet = co < 8.f || ld < 3.f || water.dist(q) < 4.5f || (!swamps.empty() && swampIn(mx, mz) > 3.f);
-        bool site = castleBox(mx, mz) < 21.f || rectDist(q, abbey + vec2(-40, -30), abbey + vec2(62, 37)) < 1.f || length(q - hill) < 62.f
+        bool site = castleBox(mx, mz) < 21.f
                  || length(q - circle) < 14.f || length(q - spawn) < 12.f || towerDist(q) < 16.f || townBox(mx, mz) < 14.f
                  || rectDist(q, paddock - vec2(10, 10), paddock + vec2(10, 10)) < 1.f || rectDist(q, graveyard - vec2(10, 10), graveyard + vec2(10, 10)) < 1.f;
         for (const Tor& t : tors) site = site || length(q - t.c) < t.outer + 6.f;
-        if (city) {
-            vec2 uv = worldToCity(q);
-            site = site || mountainAmount(mx, mz) > 0.f || (uv.x > -40.f && uv.x < 40.f && std::fabs(uv.y) < 26.f);
+        for (vec2 ab : abbeys) site = site || rectDist(q, ab + vec2(-40, -30), ab + vec2(62, 37)) < 1.f;
+        for (const CaveSite& c : caves) site = site || length(q - c.hill) < 62.f;
+        for (const CitySite& c : cities) {
+            vec2 uv = c.toCity(q);
+            site = site || c.mountainAmount(mx, mz) > 0.f || (uv.x > -40.f && uv.x < 40.f && std::fabs(uv.y) < 26.f);
         }
         if (site) kind[i] = 2;
         else if (wet) { kind[i] = 1; H[i] = std::min(H[i], kWaterLevel + 0.3f); }

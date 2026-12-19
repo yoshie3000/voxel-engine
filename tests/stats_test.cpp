@@ -4,9 +4,18 @@
 #include "game/Travel.h"
 #include "game/TownRules.h"
 #include "world/SitePlan.h"
+#include "world/SiteMap.h"
+#include "world/GridMap.h"
+#include "world/WorldMap.h"
+#include "world/Overland.h"
+#include "core/Noise.h"
+#include "game/DoorRules.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <memory>
+#include <sstream>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -542,6 +551,260 @@ int main() {
         CHECK(onTable(TE_FOREST, creatureByName("WOLF")) && !onTable(TE_FOREST, creatureByName("ZOMBIE")) && onTable(TE_SWAMP, creatureByName("ZOMBIE")));
         CHECK(onTable(TE_COUNT + SI_TUNNELS, creatureByName("DUERGAR")) && onTable(TE_COUNT + SI_RUINS, creatureByName("ANIMATED ARMOR")));
         printf(fails ? "%d checks FAILED\n" : "biome and area checks passed\n", fails);
+    }
+    // ---- dungeons from hand-drawn maps ----
+    {
+        using namespace worldgen;
+        SiteSpec spec;
+        spec.lo = glm::vec2(-26, -16); spec.hi = glm::vec2(48, 23); spec.lo1 = glm::vec2(-26, -7); spec.hi1 = glm::vec2(17, 20);
+        spec.entry = glm::vec2(-3.5f, 0); spec.entryHalf = glm::vec2(4.5f, 4.f);
+        spec.keepOut.push_back({ glm::vec2(0.6f, -1.8f), glm::vec2(8.4f, 1.8f) });
+        const char* good =
+            "name: test vault\ndanger: deadly\nC = boss\n"
+            "level 1\n"
+            "#BBB#AAAA#\n"
+            "#BBB.AAAA#\n"
+            "#BBB#AAAA#\n"
+            "##.##AAAA#\n"
+            "##.#######\n"
+            "##.#######\n"
+            "##>#######\n"
+            "level 2\n"
+            "##########\n##########\n##########\n##########\n##########\n##########\n"
+            "##<#######\n"
+            "##.#######\n"
+            "#CCC######\n"
+            "#CCC######\n";
+        SiteLayout L; std::string err; UserMapInfo info;
+        CHECK(parseSiteMap(good, spec, 7, L, err, &info));
+        if (!err.empty()) printf("map: %s\n", err.c_str());
+        CHECK(L.rooms.size() == 3 && L.links.size() == 2 && L.levels == 2 && L.name == "TEST VAULT" && L.danger == SD_DEADLY);
+        if (L.rooms.size() == 3 && L.links.size() == 2) {
+            CHECK(std::fabs(L.rooms[0].c.x + L.rooms[0].half.x - 1.f) < 0.01f && std::fabs(L.rooms[0].c.y) < 0.01f);     // the entrance's east wall is where the abbey stair lands
+            CHECK(L.rooms[(size_t)L.boss].type == RT_BOSS && L.rooms[(size_t)L.boss].level == 2 && L.rooms[(size_t)L.boss].objective);
+            int stairs = 0;
+            for (const SiteLink& l : L.links) {
+                for (size_t i = 0; i + 1 < l.line.size(); ++i) CHECK(std::fabs(l.line[i].x - l.line[i + 1].x) < 0.01f || std::fabs(l.line[i].y - l.line[i + 1].y) < 0.01f);
+                if (l.stairSeg >= 0) { ++stairs; CHECK(L.rooms[(size_t)l.a].level == 1 && L.rooms[(size_t)l.b].level == 2 && std::fabs(l.stair1 - l.stair0 - 5.1f) < 0.01f); }
+            }
+            CHECK(stairs == 1);
+            CHECK(L.rooms[(size_t)L.boss].reach > L.rooms[1].reach && L.rooms[1].reach > 0);
+        }
+        std::string bad = good; bad.replace(bad.find("##>#"), 4, "##.#");
+        CHECK(!parseSiteMap(bad, spec, 7, L, err) && !err.empty());                 // the lower level is cut off
+        bad = good; bad.replace(bad.find("#BBB#AAAA#"), 10, "#BBB#AAAAD");
+        CHECK(!parseSiteMap(bad, spec, 7, L, err) && err.find("room D") != std::string::npos);
+        printf(fails ? "%d checks FAILED\n" : "dungeon map checks passed\n", fails);
+    }
+    {   // ---- maps on squared paper: text, pictures, and The Lost Citadel ----
+        using namespace worldgen;
+        // a hall, a passage east with steps down, a walled-off nook, a door, a cave beyond
+        const std::string text =
+            "name: Test Vault\nsquares: 12 6\nfeet: 5\nmap\n"
+            "\n"
+            " # # # # # # # # # # # #\n"
+            "\n"
+            " # E . . . # # # ~ ~ ~ #\n"
+            "\n"
+            " # . o . . . > .D~ ~ ~ #\n"
+            "         -\n"
+            " # . . .|. # # # ~ ~ ~ #\n"
+            "\n"
+            " # . . . * # # # # # # #\n"
+            "\n"
+            " # # # # # # # # # # # #\n";
+        GridMap g; GridPlan P; std::string err;
+        CHECK(isGridText(text) && parseGridText(text, g, err));
+        CHECK(g.W == 12 && g.H == 6 && g.name == "Test Vault" && g.entX == 1 && g.entY == 1);
+        CHECK(g.floors() == 4 * 4 + 3 + 9 && g.featAt(2, 2) == GF_PILLAR && g.featAt(6, 2) == GF_DOWN_E && g.featAt(4, 4) == GF_MARK);
+        CHECK(g.edge(7, 2, 0) == GE_DOOR && g.edge(3, 3, 0) == GE_WALL && g.edge(4, 2, 2) == GE_WALL && g.at(9, 2) == GC_CAVE);
+        { GridMap g2; CHECK(parseGridText(writeGridText(g), g2, err) && g2.cell == g.cell && g2.feat == g.feat && g2.ev == g.ev && g2.eh == g.eh && g2.entX == 1); }
+        const bool planned = planGrid(g, P, err);
+        if (!planned) printf("  %s\n", err.c_str());
+        CHECK(planned);
+        if (planned) {
+            CHECK(P.reached == g.floors() && P.hMin == -1 && P.hMax == 0);
+            CHECK(P.h[(size_t)(2 * 12 + 5)] == 0 && P.h[(size_t)(2 * 12 + 7)] == -1 && P.h[(size_t)(2 * 12 + 9)] == -1);      // one flight down toward the east
+            CHECK(P.rooms.size() == 2 && P.rooms[0].x1 - P.rooms[0].x0 >= 3 && P.rooms[1].h == -1);                       // the hall, then the cave
+            CHECK(P.ways[1].size() >= 8 && P.ways[1].front() == glm::ivec2(1, 1));
+        }
+        {   // what a map is for: a line of its head
+            GridMap t; std::string t2 = text; t2.replace(t2.find("squares: 12 6"), 13, "squares: 12 6\narea: tower\nnumber: 2");
+            CHECK(parseGridText(t2, t, err) && t.kind == MK_TOWER && t.dungeon == 2);
+            GridMap t3; CHECK(parseGridText(writeGridText(t), t3, err) && t3.kind == MK_TOWER && t3.dungeon == 2);
+            CHECK(mapKindOf("caves") == MK_CAVE && mapKindOf("castle") == MK_CASTLE && mapKindOf("mines") == MK_MINE && mapKindOf("dungeons") == MK_DUNGEON && mapKindOf("examples") < 0);
+            std::string t4 = text; t4.replace(t4.find("squares: 12 6"), 13, "squares: 12 6\narea: swamp");
+            GridMap bad; CHECK(!parseGridText(t4, bad, err));
+        }
+        { GridMap b; std::string t2 = text; t2.replace(t2.find("squares: 12 6"), 13, "squares: 2 6"); CHECK(!parseGridText(t2, b, err) && !err.empty()); }
+        // a picture drawn here: 10 by 6 squares of 60 pixels, a room with a pillar and steps down a passage
+        {
+            const int S = 60, W = 10, H = 6; std::vector<uint8_t> px((size_t)(W * S * H * S), 255);
+            auto rect = [&](int x0, int y0, int x1, int y1) { for (int y = std::max(0, y0); y < std::min(H * S, y1); ++y) for (int x = std::max(0, x0); x < std::min(W * S, x1); ++x) px[(size_t)(y * W * S + x)] = 0; };
+            auto fl = [&](int x, int y) { return (x >= 1 && x <= 4 && y >= 1 && y <= 4) || (y == 2 && x >= 5 && x <= 8); };
+            for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                if (!fl(x, y)) { for (int k = 0; k < 40; ++k) { const int a = x * S + (k * 37) % (S - 6), b = y * S + (k * 53) % (S - 6); rect(a + 2, b + 2, a + 5, b + 5); } continue; }      // hatching: dots
+                for (int d = 0; d < 4; ++d) {
+                    const bool wall = !fl(x + (d == 0) - (d == 1), y + (d == 2) - (d == 3)); const int t = wall ? 4 : 1;
+                    if (d == 0) rect((x + 1) * S - t, y * S, (x + 1) * S + t, (y + 1) * S); if (d == 1) rect(x * S - t, y * S, x * S + t, (y + 1) * S);
+                    if (d == 2) rect(x * S, (y + 1) * S - t, (x + 1) * S, (y + 1) * S + t); if (d == 3) rect(x * S, y * S - t, (x + 1) * S, y * S + t);
+                }
+            }
+            for (int k = 0; k < 4; ++k) rect(6 * S + 10 + k * 11, 2 * S + 8 + k * 6, 6 * S + 14 + k * 11, 3 * S - 8 - k * 6);       // steps in square (6, 2): shorter toward the east
+            for (int t = 0; t < 360; ++t) { const float a = (float)t * 0.01745f; const int cx = 3 * S + S / 2 + (int)(13.f * std::cos(a)), cy = 3 * S + S / 2 + (int)(13.f * std::sin(a)); rect(cx - 1, cy - 1, cx + 2, cy + 2); }   // a pillar in (3, 3)
+            GridMap pg; GridPlan pp;
+            CHECK(readGridPixels(px.data(), W * S, H * S, W, H, pg, err));
+            int wrong = 0; for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) wrong += pg.floor(x, y) != fl(x, y);
+            CHECK(wrong == 0);
+            CHECK(pg.featAt(6, 2) == GF_DOWN_E && pg.featAt(3, 3) == GF_PILLAR);
+            CHECK(planGrid(pg, pp, err) && pp.entX == 8 && pp.entY == 2 && pp.hMax == 1);       // in by the dead end of the passage, up the steps to the room
+        }
+        // the map Josh gave: The Lost Citadel, 68 by 44 squares
+        {
+            GridMap c; GridPlan cp;
+            const std::string file = std::string(VX_SOURCE_DIR) + "/maps/examples/The Lost Citadel 68 wide x 44 high.jpg";
+            CHECK(readGridImage(file, c, err));
+            if (c.W) {
+                int stairs = 0, pillars = 0, doors = 0, caves = 0;
+                for (uint8_t f : c.feat) { stairs += gridStairDir(f) >= 0; pillars += f == GF_PILLAR; }
+                for (uint8_t k : c.corner) pillars += k != 0;
+                for (uint8_t e : c.ev) doors += e == GE_DOOR;
+                for (uint8_t e : c.eh) doors += e == GE_DOOR;
+                for (uint8_t k : c.cell) caves += k == GC_CAVE;
+                CHECK(c.name == "The Lost Citadel" && c.W == 68 && c.H == 44);
+                CHECK(c.floors() > 1100 && c.floors() < 1300 && caves > 100 && caves < 220);
+                CHECK(stairs == 8 && pillars >= 34 && pillars <= 44 && doors >= 18 && doors <= 30);
+                CHECK(c.featAt(50, 3) == GF_DOWN_S && c.featAt(38, 7) == GF_DOWN_N && c.featAt(12, 13) == GF_DOWN_W);
+                CHECK(c.floor(20, 6) && c.floor(31, 20) && !c.floor(0, 0) && !c.floor(26, 10) && c.at(5, 10) == GC_CAVE && c.at(55, 37) == GC_CAVE);
+                CHECK(planGrid(c, cp, err) && cp.entX == 50 && cp.entY == 2 && cp.entDir == 2);
+                CHECK(cp.reached > 950 && cp.rooms.size() >= 10 && cp.hMin == -2 && cp.hMax == 0);
+                GridMap again; CHECK(parseGridText(writeGridText(c), again, err) && again.cell == c.cell && again.ev == c.ev);
+            }
+        }
+        // doors: one in four is locked, and each class has its own way through
+        { int locked = 0; for (int i = 0; i < 4000; ++i) locked += gridDoorLocked(7u + (uint32_t)(i / 40), i % 40); CHECK(locked > 880 && locked < 1120); }
+        CHECK(rpg::doorWay(rpg::FIGHTER) == rpg::DOOR_FORCE && rpg::doorWay(rpg::PRIEST) == rpg::DOOR_FORCE && rpg::doorWay(rpg::THIEF) == rpg::DOOR_PICK && rpg::doorWay(rpg::WIZARD) == rpg::DOOR_KNOCK);
+        CHECK(rpg::doorAbility(rpg::FIGHTER) == rpg::STR && rpg::doorAbility(rpg::PRIEST) == rpg::STR && rpg::doorAbility(rpg::THIEF) == rpg::DEX && rpg::doorAbility(rpg::WIZARD) == rpg::INT);
+        printf(fails ? "%d checks FAILED\n" : "squared paper map checks passed\n", fails);
+    }
+    // ---- the hand-drawn world map (WorldMap.h) ----
+    {
+        using namespace worldgen;
+        std::string text = "; a test\nworld: Test Isle\nsize: 800\ndungeon 1: name = The Pit; map = pit.txt\ntower 1: kind = keep\ncaves 1: at = 4, 9\nmap\n";
+        const char* rows[12] = {
+            "~~~~~~~~~~~~~~~~",
+            "~~....^^^^....~~",
+            "~....^^=^^^....~",
+            "~..ff.^^^^..l..~",
+            "~..ffT.....ll..~",
+            "~..ff..C...lr..~",
+            "~......D....r..~",
+            "~..hh..W..ssr..~",
+            "~..hh.....ssr..~",
+            "~....mm.....r..~",
+            "~~...mm....~r.~~",
+            "~~~~~~~~~~~~~~~~" };
+        for (const char* r : rows) text += std::string(r) + "\n";
+        std::string err; WorldMap w;
+        CHECK(isWorldText(text) && !isWorldText("name: x\nsquares: 3 3\nmap\n"));
+        CHECK(parseWorldText(text, "", w, err));
+        CHECK(w.name == "Test Isle" && w.W == 16 && w.H == 12 && w.size == 800.f);
+        CHECK(w.count(WS_TOWN) == 1 && w.count(WS_CASTLE) == 1 && w.count(WS_DUNGEON) == 1 && w.count(WS_TOWER) == 1 && w.count(WS_CAVES) == 1);
+        CHECK(w.site(WS_DUNGEON, 1) && w.site(WS_DUNGEON, 1)->name == "The Pit" && w.site(WS_DUNGEON, 1)->map == "pit.txt" && w.site(WS_TOWER, 1)->towerKind == 1);
+        CHECK(w.site(WS_CAVES, 1) && (int)w.site(WS_CAVES, 1)->x == 4 && (int)w.site(WS_CAVES, 1)->y == 9);
+        CHECK(w.at(7, 2) == WT_PASS && w.at(3, 3) == WT_FOREST && w.at(12, 3) == WT_LAKE && w.at(10, 7) == WT_SWAMP && w.at(5, 9) == WT_MOOR && w.at(3, 7) == WT_HILLS);
+        CHECK(w.riverAt(12, 6) && w.at(12, 6) != WT_SEA && w.at(12, 6) != WT_LAKE && w.at(5, 4) != WT_SEA);       // land under the river and under the town
+        { WorldMap w2; CHECK(parseWorldText(writeWorldText(w), "", w2, err) && w2.cell == w.cell && w2.river == w.river && w2.sites.size() == w.sites.size() && w2.site(WS_DUNGEON, 1)->map == "pit.txt"); }
+        { WorldMap b; std::string t2 = text; t2.replace(t2.find("~..hh..W"), 8, "~..hh..Q"); CHECK(!parseWorldText(t2, "", b, err) && !err.empty()); }
+        { WorldMap b; std::string t2 = text; t2.replace(t2.find("dungeon 1:"), 10, "dungeon 4:"); CHECK(!parseWorldText(t2, "", b, err)); }
+        // the fields the planner reads
+        noise::init(7);
+        std::shared_ptr<const UserLand> L = buildUserLand(w, 832.f, 832.f);
+        CHECK(L->cell > 45.f && L->cell < 47.f && L->landKm2 > 0.2f && L->landKm2 < 0.45f);
+        auto mid = [&](int x, int y) { return L->origin + glm::vec2(x + 0.5f, y + 0.5f) * L->cell; };
+        { glm::vec2 q = mid(8, 6); CHECK(L->at(L->coast, q.x, q.y) > 40.f); q = mid(0, 0); CHECK(L->at(L->coast, q.x, q.y) < -10.f); }
+        { glm::vec2 q = mid(7, 2); CHECK(L->at(L->mount, q.x, q.y) > 10.f && L->mounts.size() == 1 && L->passes.size() == 1 && glm::length(L->passes[0] - q) < 60.f); }
+        { glm::vec2 q = mid(3, 4); CHECK(L->at(L->forest, q.x, q.y) > 5.f); q = mid(8, 8); CHECK(L->at(L->forest, q.x, q.y) < -20.f); }
+        CHECK(L->lakes.size() == 1 && L->swamps.size() == 1 && L->rivers.size() == 1 && L->rivers[0].size() > 6);
+        CHECK(L->count(WS_TOWER) == 1 && L->sites.size() == 5 && L->sites[0].kind == WS_TOWN && glm::length(L->sites[0].p - mid(5, 4)) < 1.f);
+        // the example world
+        {
+            const std::string dir = std::string(VX_SOURCE_DIR) + "/maps/examples/worlds";
+            std::ifstream in(dir + "/isle_of_the_grey_pass.txt", std::ios::binary); std::stringstream ss; ss << in.rdbuf();
+            WorldMap e; CHECK(parseWorldText(ss.str(), dir, e, err));
+            CHECK(e.W == 56 && e.H == 56 && e.count(WS_DUNGEON) == 2 && e.count(WS_CAVES) == 2 && e.count(WS_MINES) == 1 && e.count(WS_TOWER) == 5 && e.site(WS_DUNGEON, 1)->map == "sunken_vault.txt");
+        }
+        printf(fails ? "%d checks FAILED\n" : "world map checks passed\n", fails);
+    }
+    // ---- overland hexes, settlements and the dice of an encounter area (rulebook pages 130 to 135) ----
+    {
+        using namespace worldgen;
+        const int before = fails;
+        // hex danger d6: 1 safe, 2-3 unsafe, 4-5 risky, 6 deadly
+        { const int want[7] = { 0, 0, 1, 1, 2, 2, 3 }; for (int d = 1; d <= 6; ++d) CHECK(hexDangerOf(d) == want[d]); }
+        // the location d20
+        CHECK(poiLocationOf(1) == PL_TOWER && poiLocationOf(2) == PL_KEEP && poiLocationOf(3) == PL_LANDMARK && poiLocationOf(4) == PL_LANDMARK);
+        CHECK(poiLocationOf(5) == PL_TEMPLE && poiLocationOf(6) == PL_BARROWS && poiLocationOf(7) == PL_VILLAGE && poiLocationOf(8) == PL_VILLAGE);
+        CHECK(poiLocationOf(9) == PL_TOWN && poiLocationOf(10) == PL_TOWN && poiLocationOf(11) == PL_CITY && poiLocationOf(12) == PL_RAVINE);
+        CHECK(poiLocationOf(13) == PL_NEST && poiLocationOf(14) == PL_NEST && poiLocationOf(15) == PL_HERMIT && poiLocationOf(16) == PL_CAVES && poiLocationOf(17) == PL_CAVES);
+        CHECK(poiLocationOf(18) == PL_DOLMENS && poiLocationOf(19) == PL_CAMP && poiLocationOf(20) == PL_SHRINE);
+        for (int d = 1; d <= 20; ++d) CHECK(poiDevelopmentName(poiDevelopmentOf(d))[0] != 0 && poiLocationName(poiLocationOf(d))[0] != 0);
+        for (int d = 1; d <= 8; ++d) CHECK(cataclysmName(d)[0] != 0);
+        // the dice of the hexes: the same every time, one hex in six holds a point of interest, the danger die is fair
+        int poi = 0, dropped = 0, n = 0, danger[4] = { 0 }, loc[20] = { 0 };
+        for (int r = 0; r < 120; ++r) for (int c = 0; c < 120; ++c) {
+            const HexRoll h = rollHex(7, c, r), again = rollHex(7, c, r), all = rollHex(7, c, r, true);
+            CHECK(h.dangerD6 == again.dangerD6 && h.poiD6 == again.poiD6 && h.location == again.location && h.development == again.development);
+            CHECK(h.danger == hexDangerOf(h.dangerD6) && h.dangerD6 >= 1 && h.dangerD6 <= 6);
+            ++n; ++danger[h.danger];
+            if (all.poi()) { ++poi; ++loc[all.locationD20 - 1]; CHECK(all.location == poiLocationOf(all.locationD20) && all.developmentD20 >= 1 && all.developmentD20 <= 20); }
+            if (all.poi() && !h.poi()) { ++dropped; CHECK(all.location == PL_VILLAGE || all.location == PL_TOWN || all.location == PL_CITY); }
+            if (h.poi()) CHECK(h.location != PL_VILLAGE && h.location != PL_TOWN && h.location != PL_CITY && h.location != PL_NONE);
+            if (h.poi() && h.cataclysm) CHECK(h.cataclysm >= 1 && h.cataclysm <= 8);
+        }
+        CHECK(std::abs(poi - n / 6) < n / 60 && std::abs(dropped - poi / 4) < poi / 20);
+        CHECK(std::abs(danger[0] - n / 6) < n / 60 && std::abs(danger[1] - n / 3) < n / 60 && std::abs(danger[2] - n / 3) < n / 60 && std::abs(danger[3] - n / 6) < n / 60);
+        for (int d = 0; d < 20; ++d) CHECK(loc[d] > poi / 40);
+        // settlements: the kind by the d6, so many dice, the seat of government on the highest, 1d4 points of interest to a district
+        { const int dice[4] = { 3, 4, 6, 8 }, sides[4] = { 4, 4, 6, 8 }; for (int t = 0; t < 4; ++t) CHECK(settleDice(t) == dice[t] && settleSides(t) == sides[t]); }
+        int kinds[4] = { 0 }, align[3] = { 0 };
+        for (uint32_t id = 0; id < 600; ++id) {
+            const SettlePlan p = rollSettlement(99, id), q = rollSettlement(99, id);
+            CHECK(p.name == q.name && p.type == q.type && p.districts.size() == q.districts.size() && !p.name.empty());
+            CHECK(p.type == (p.typeD6 == 1 ? SE_VILLAGE : p.typeD6 <= 3 ? SE_TOWN : p.typeD6 <= 5 ? SE_CITY : SE_METROPOLIS));
+            CHECK((int)p.districts.size() == settleDice(p.type) && p.cols * p.rows >= (int)p.districts.size() && p.walled() == (p.type != SE_VILLAGE));
+            ++kinds[p.type]; ++align[p.alignment];
+            int top = 0, seats = 0; std::vector<int> cells;
+            for (const SettleDistrict& d : p.districts) {
+                CHECK(d.roll >= 1 && d.roll <= settleSides(p.type) && d.pois >= 1 && d.pois <= 4 && d.cell >= 0 && d.cell < p.cols * p.rows);
+                for (int k = 0; k < d.pois; ++k) CHECK(d.poi[k] >= 1 && d.poi[k] <= 6 && buildingName(districtBuilding(d.roll, d.poi[k]))[0] != 0);
+                top = std::max(top, d.roll); seats += d.seat ? 1 : 0; cells.push_back(d.cell);
+            }
+            std::sort(cells.begin(), cells.end());
+            CHECK(std::adjacent_find(cells.begin(), cells.end()) == cells.end());            // a block to a district
+            CHECK(seats == 1 && p.seat >= 0 && p.seat < (int)p.districts.size() && p.districts[(size_t)p.seat].seat && p.districts[(size_t)p.seat].roll == top);
+        }
+        CHECK(std::abs(kinds[0] - 100) < 40 && std::abs(kinds[1] - 200) < 50 && std::abs(kinds[2] - 200) < 50 && std::abs(kinds[3] - 100) < 40);
+        CHECK(std::abs(align[0] - 300) < 60 && std::abs(align[1] - 200) < 50 && std::abs(align[2] - 100) < 40);
+        CHECK(rollSettlement(5, 1, SE_VILLAGE).type == SE_VILLAGE && rollSettlement(5, 1, SE_METROPOLIS).districts.size() == 8);
+        CHECK(std::string(districtName(DS_SLUMS)) != districtName(DS_CASTLE) && std::string(settlementNameOf(SE_TOWN, 1)) != settlementNameOf(SE_TOWN, 8));
+        // an encounter area's dice: the size die says how many d10, the highest is the master and never lies at the way in
+        for (uint32_t id = 0; id < 300; ++id) {
+            const AreaDice a = rollAreaDice(11, id), b = rollAreaDice(11, id);
+            CHECK((int)a.dice.size() == roomsOf(a.size) && a.size == b.size && a.boss == b.boss && a.boss > 0 && a.boss < (int)a.dice.size());
+            int top = 0, masters = 0;
+            for (const SiteRoom& r : a.dice) { CHECK(r.roll >= 1 && r.roll <= 10 && r.a >= 1 && r.a <= 6 && r.b >= 1 && r.b <= 6 && r.type == roomTypeOf(r.roll)); top = std::max(top, r.roll); masters += r.objective ? 1 : 0; }
+            CHECK(masters == 1 && a.dice[(size_t)a.boss].objective && a.dice[(size_t)a.boss].roll == top);
+        }
+        CHECK(roomsOf(SZ_SMALL) == 5 && roomsOf(SZ_MEDIUM) == 8 && roomsOf(SZ_LARGE) == 12);
+        // a world map with settlements
+        {
+            std::string text = "world: Two Towns\nsettlement 2: name = Low Ford; kind = village\nmap\n~~~~~~~~\n~..S...~\n~.T....~\n~......~\n~......~\n~......~\n~....S.~\n~~~~~~~~\n", err;
+            WorldMap w; CHECK(parseWorldText(text, "", w, err)); if (!err.empty()) printf("%s\n", err.c_str());
+            CHECK(w.count(WS_SETTLEMENT) == 2 && w.site(WS_SETTLEMENT, 2) && w.site(WS_SETTLEMENT, 2)->name == "Low Ford" && w.site(WS_SETTLEMENT, 2)->towerKind == SE_VILLAGE && w.site(WS_SETTLEMENT, 1)->towerKind < 0);
+            WorldMap w2; CHECK(parseWorldText(writeWorldText(w), "", w2, err) && w2.count(WS_SETTLEMENT) == 2 && w2.site(WS_SETTLEMENT, 2)->towerKind == SE_VILLAGE && w2.site(WS_SETTLEMENT, 2)->name == "Low Ford");
+        }
+        printf(fails > before ? "%d checks FAILED\n" : "overland checks passed\n", fails - before);
     }
     return fails ? 1 : 0;
 }

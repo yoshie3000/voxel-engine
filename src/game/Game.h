@@ -34,7 +34,7 @@ struct GraphicsSettings {
 
 // Kinds from AK_COUNT up are the creatures of the bestiary (rpg::actorKind in Bestiary.h).
 enum ActorKind : int { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_BAT, AK_COUNT };
-struct SkinPose { float lean = 0, twist = 0, headPitch = 0, legSwing = 0, arm[2] = { 0, 0 }, spread[2] = { 0, 0 }, elbow[2] = { 0, 0 }, knee[2] = { 0, 0 }; bool holds[2] = { false, false }, hideHead = false; };   // index 0 left, 1 right
+struct SkinPose { float lean = 0, twist = 0, headPitch = 0, legSwing = 0, arm[2] = { 0, 0 }, spread[2] = { 0, 0 }, elbow[2] = { 0, 0 }, knee[2] = { 0, 0 }; bool holds[2] = { false, false }, hideHead = false, plant = false; };   // index 0 left, 1 right
 enum Hero { HERO_KNIGHT = 0, HERO_WIZARD, HERO_THIEF, HERO_PRIEST, HERO_COUNT };
 
 struct ActorDef {
@@ -339,6 +339,11 @@ private:
     void updateTravel(float dt);
     void drawTravelHud(int fbW, int fbH, float s);
     bool inTown(glm::vec3 p, float margin) const;
+    // Settlements and the points of interest of the hexes (world/Overland.h)
+    int settleNow = -1, poiNow = -1; float overlandT = 0;
+    std::vector<uint8_t> poiLooted;
+    int settlementAt(glm::vec3 p, float margin) const;    // the settlement p lies in (or -1); ruins do not count
+    void updateOverland(float dt);
     float hourSeconds() const;
     float travelHours = 8.f, sinceCheck = 0, travelTickT = 0;
     int hexNow = -1, wildSerial = 0, travelChecks = 0, travelMet = 0;
@@ -366,11 +371,19 @@ private:
     void showTitle(const std::string& title, const std::string& sub);
     void drawTitle(int fbW, int fbH, float s);
     int biomeAt(glm::vec3 p) const;        // BI_ in WorldGen.h, or -1 where the land has no biome grid
+    int minesAt(glm::vec3 p) const;        // the area of the mines whose gate is nearest, or -1
     void spotTables(int spot, int& own, int& around) const;
     int rollResident(int own, int around, int tier, uint32_t hash, int& count, const std::function<bool(const rpg::Creature&)>& fits) const;
     void dressLairActor(Actor& a, int spot);
     void initSites();
     void updateSites(float dt);
+    // doors of hand-drawn dungeons (Doors.cpp)
+    struct DoorState { bool open = false, unlocked = false; float cool = 0; int tries = 0; };
+    std::vector<DoorState> doorStates;
+    float doorCheckT = 0;
+    void updateDoors(float dt);
+    bool doorStands(size_t i) const;
+    void carveDoor(size_t i);
     int roomCreature(int spot, uint32_t hash, int& count);
     void dressRoomActor(Actor& a, int spot, int k);
     bool antimagic() const;                // the hero stands where no spell can be cast

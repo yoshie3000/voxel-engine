@@ -1,7 +1,10 @@
 #include "world/WorldPlan.h"
+#include "world/WorldMap.h"
 #include "core/Noise.h"
 #include <algorithm>
 #include <cmath>
+#include <cctype>
+#include <cstdlib>
 #include <cstdio>
 #include <queue>
 
@@ -58,41 +61,68 @@ float LineIndex::dist(vec2 p, vec2* dir, int* line) const {
 // ---------------------------------------------------------------------------
 static const vec2 kMouthLocal(0.f, -19.f);     // the cave mouth in cave coordinates
 
-vec2 Plan::caveDir(vec2 d) const {
-    if (caveMirror) d.x = -d.x;
-    float c = std::cos(caveYaw), s = std::sin(caveYaw);
+vec2 CaveSite::dir(vec2 d) const {
+    if (mirror) d.x = -d.x;
+    float c = std::cos(yaw), s = std::sin(yaw);
     return vec2(c * d.x - s * d.y, s * d.x + c * d.y);
 }
-vec2 Plan::caveToWorld(vec2 l) const {
+vec2 CaveSite::toWorld(vec2 l) const {
     // a slow warp bends the tunnels differently for every seed; it fades out toward the mouth so that the
     // mouth still sits where the hill expects it
     float fade = smoothstep(5.f, 16.f, length(l - kMouthLocal));
-    vec2 w(perlin2(l.x * 0.05f + caveWarp.x, l.y * 0.05f + caveWarp.y), perlin2(l.x * 0.05f + caveWarp.z, l.y * 0.05f + caveWarp.w));
-    return hill + caveDir(l + w * (caveWarp == vec4(0) ? 0.f : 2.6f * fade));
+    vec2 w(perlin2(l.x * 0.05f + warp.x, l.y * 0.05f + warp.y), perlin2(l.x * 0.05f + warp.z, l.y * 0.05f + warp.w));
+    return hill + dir(l + w * (warp == vec4(0) ? 0.f : 2.6f * fade));
 }
 
-float Plan::hillAmount(float x, float z) const {
+float CaveSite::hillAmount(float x, float z) const {
     vec2 d = vec2(x, z) - hill;
     float r0 = length(d);
     if (r0 > 34.f) return 0.f;
     float r = r0 + 4.5f * fbm2(x * 0.06f, z * 0.06f, 3);
-    float toward = clamp(dot(d, caveDir(vec2(0, -1))) / std::max(r, 1e-3f), 0.f, 1.f);   // steeper on the side of the mouth
+    float toward = clamp(dot(d, dir(vec2(0, -1))) / std::max(r, 1e-3f), 0.f, 1.f);   // steeper on the side of the mouth
     float inner = mix(10.f, 15.5f, toward);
     float outer = mix(26.f, 19.0f, toward);
     return 1.f - smoothstep(inner, outer, r);
 }
+float Plan::hillAmount(float x, float z) const {
+    float a = 0;
+    for (const CaveSite& c : caves) a = std::max(a, c.hillAmount(x, z));
+    return a;
+}
+vec2 Plan::hillNear(vec2 q) const {
+    vec2 best = hill; float bd = 1e30f;
+    for (const CaveSite& c : caves) { vec2 d = q - c.hill; float dd = dot(d, d); if (dd < bd) { bd = dd; best = c.hill; } }
+    return best;
+}
+vec2 Plan::abbeyNear(vec2 q) const {
+    vec2 best = abbey; float bd = 1e30f;
+    for (vec2 a : abbeys) { vec2 d = q - a; float dd = dot(d, d); if (dd < bd) { bd = dd; best = a; } }
+    return best;
+}
+int Plan::cityAt(vec2 q, float margin) const {
+    for (size_t i = 0; i < cities.size(); ++i) {
+        vec2 uv = cities[i].toCity(q);
+        if (uv.x > -40.f - margin && uv.x < kCityLen + margin && std::fabs(uv.y) < kCityHalf + margin) return (int)i;
+    }
+    return -1;
+}
 
-float Plan::mountainAmount(float x, float z) const {
-    if (!city) return 0.f;
+float CitySite::mountainAmount(float x, float z) const {
     vec2 d = vec2(x, z) - mountain;
     float r0 = length(d);
     if (r0 > mountainR + 8.f) return 0.f;
     float r = r0 + 6.f * fbm2(x * 0.045f + 17.f, z * 0.045f, 3);
     return 1.f - smoothstep(mountainR * 0.16f, mountainR, r);
 }
+float Plan::mountainAmount(float x, float z, float* height) const {
+    float a = 0;
+    for (const CitySite& c : cities) { float m = c.mountainAmount(x, z); if (m > a) { a = m; if (height) *height = c.mountainH; } }
+    return a;
+}
 static float segDistSq(vec2 p, vec2 a, vec2 b);
 static float patchIn(const std::vector<Patch>& v, float x, float z, float off);
 float Plan::rangeDist(vec2 q) const {
+    if (user) return -user->at(user->mount, q.x, q.y);
     float best = 1e9f;
     for (const Range& r : ranges) {
         float d2 = 1e18f;
@@ -106,8 +136,8 @@ void Plan::buildRangeGrid() {
     rangeAmt.clear(); rangeHgt.clear(); rangeNear.clear(); rgx = rgz = 0;
     swampGrid.clear(); deepGrid.clear();
     pgx = (int)std::ceil(sizeX / 4.f) + 1; pgz = (int)std::ceil(sizeZ / 4.f) + 1;
-    if (!swamps.empty()) { std::vector<float> g((size_t)pgx * pgz); for (int z = 0; z < pgz; ++z) for (int x = 0; x < pgx; ++x) g[(size_t)z * pgx + x] = patchIn(swamps, x * 4.f, z * 4.f, 61.f); swampGrid.swap(g); }
-    if (!deepwoods.empty()) { std::vector<float> g((size_t)pgx * pgz); for (int z = 0; z < pgz; ++z) for (int x = 0; x < pgx; ++x) g[(size_t)z * pgx + x] = patchIn(deepwoods, x * 4.f, z * 4.f, 127.f); deepGrid.swap(g); }
+    if (!swamps.empty() && !user) { std::vector<float> g((size_t)pgx * pgz); for (int z = 0; z < pgz; ++z) for (int x = 0; x < pgx; ++x) g[(size_t)z * pgx + x] = patchIn(swamps, x * 4.f, z * 4.f, 61.f); swampGrid.swap(g); }
+    if (!deepwoods.empty() && !user) { std::vector<float> g((size_t)pgx * pgz); for (int z = 0; z < pgz; ++z) for (int x = 0; x < pgx; ++x) g[(size_t)z * pgx + x] = patchIn(deepwoods, x * 4.f, z * 4.f, 127.f); deepGrid.swap(g); }
     {
         std::vector<std::vector<vec2>> lines;
         for (const Pass& ps : passes) lines.push_back({ ps.a, ps.c, ps.b });
@@ -120,7 +150,23 @@ void Plan::buildRangeGrid() {
     if (ranges.empty()) return;
     rgx = (int)std::ceil(sizeX / 4.f) + 1; rgz = (int)std::ceil(sizeZ / 4.f) + 1;
     rangeAmt.assign((size_t)rgx * rgz, 0.f); rangeHgt.assign((size_t)rgx * rgz, 0.f);
+    if (user) {
+        // a drawn range rises from its drawn foot to a crest as far in as the range is deep
+        const UserLand& U = *user;
+        for (int z = 0; z < rgz; ++z) for (int x = 0; x < rgx; ++x) {
+            const float mx = x * 4.f, mz = z * 4.f, in = U.at(U.mount, mx, mz);
+            if (in <= 0.f) continue;
+            int ix = clamp((int)(mx / UserLand::g), 0, U.nx - 2), iz = clamp((int)(mz / UserLand::g), 0, U.nz - 2);
+            float w = 0, h = 0;
+            for (int k = 0; k < 4; ++k) { size_t i = (size_t)(iz + (k >> 1)) * U.nx + ix + (k & 1); w = std::max(w, U.mountW[i]); h = std::max(h, U.mountH[i]); }
+            if (w <= 0.f) continue;
+            float lin = clamp(in / w, 0.f, 1.f);
+            size_t k = (size_t)z * rgx + x;
+            rangeAmt[k] = 0.45f * lin + 0.55f * lin * lin * (3.f - 2.f * lin); rangeHgt[k] = h;
+        }
+    }
     for (const Range& r : ranges) {
+        if (user) break;
         float total = 0;
         for (size_t i = 0; i + 1 < r.ridge.size(); ++i) total += length(r.ridge[i + 1] - r.ridge[i]);
         float run = 0;
@@ -186,8 +232,8 @@ static float gridAt(const std::vector<float>& g, int gx, int gz, float x, float 
     float tx = fx - ix, tz = fz - iz;
     return mix(mix(a[0], a[1], tx), mix(a[gx], a[gx + 1], tx), tz);
 }
-float Plan::swampIn(float x, float z) const { return swamps.empty() ? -1e9f : (swampGrid.empty() ? patchIn(swamps, x, z, 61.f) : gridAt(swampGrid, pgx, pgz, x, z)); }
-float Plan::deepIn(float x, float z) const { return deepwoods.empty() ? -1e9f : (deepGrid.empty() ? patchIn(deepwoods, x, z, 127.f) : gridAt(deepGrid, pgx, pgz, x, z)); }
+float Plan::swampIn(float x, float z) const { return swamps.empty() ? -1e9f : user ? user->at(user->swamp, x, z) : (swampGrid.empty() ? patchIn(swamps, x, z, 61.f) : gridAt(swampGrid, pgx, pgz, x, z)); }
+float Plan::deepIn(float x, float z) const { return deepwoods.empty() ? -1e9f : user ? user->at(user->deep, x, z) : (deepGrid.empty() ? patchIn(deepwoods, x, z, 127.f) : gridAt(deepGrid, pgx, pgz, x, z)); }
 float Plan::rangeAmount(float x, float z, float* height, float* pass) const {
     if (rangeAmt.empty()) return 0.f;
     {
@@ -220,7 +266,11 @@ static inline float oneLake(vec2 c, float scale, float x, float z, float seedOff
 float Plan::lakeDist(float x, float z, int* which) const {
     float best = oneLake(lake, lakeScale, x, z, 0.f);
     if (which) *which = -1;
-    for (size_t i = 0; i < lakes.size(); ++i) {
+    if (user && userLakes > 0) {                               // the lakes of a hand-drawn world keep their drawn shores
+        float d = -user->at(user->lake, x, z);
+        if (d < best) { best = d; if (which) *which = std::min(user->lakeAt(x, z), userLakes - 1); }
+    }
+    for (size_t i = (size_t)userLakes; i < lakes.size(); ++i) {
         float d0 = length(vec2(x, z) - lakes[i].c) - 12.5f * lakes[i].scale * 1.6f - 8.f;      // cannot be nearer than this
         if (d0 > best) continue;
         float d = oneLake(lakes[i].c, lakes[i].scale, x, z, 13.f * (float)(i + 1));
@@ -233,6 +283,7 @@ float Plan::lakeDist(float x, float z, int* which) const {
 // by two octaves of slow noise (bays and headlands) and one of fast (coves).
 float Plan::coast(float x, float z) const {
     if (island <= 0) return 1e9f;
+    if (user) return std::min(user->at(user->coast, x, z), std::min(std::min(x, z), std::min(sizeX - x, sizeZ - z)) - 40.f);
     vec2 half(sizeX * 0.5f, sizeZ * 0.5f), q = abs(vec2(x, z) - half);
     float edge = std::min(half.x - q.x, half.y - q.y);                 // meters to the edge of the grid
     float rc = std::min(half.x, half.y) * 0.62f;                       // corner radius
@@ -275,10 +326,22 @@ float Plan::castleBox(float x, float z) const {
     return length(max(d, vec2(0.f))) + std::min(std::max(d.x, d.y), 0.f);
 }
 
-float Plan::townBox(float x, float z) const {
-    if (!hasTown) return 1e9f;
-    vec2 d = abs(vec2(x, z) - town) - vec2(kTownHalf);
+float Settlement::box(float x, float z) const {
+    vec2 d = abs(vec2(x, z) - c) - worldHalf();
     return length(max(d, vec2(0.f))) + std::min(std::max(d.x, d.y), 0.f);
+}
+float Plan::townBox(float x, float z, float* level) const {
+    float best = 1e9f;
+    if (hasTown) {
+        vec2 d = abs(vec2(x, z) - town) - vec2(kTownHalf);
+        best = length(max(d, vec2(0.f))) + std::min(std::max(d.x, d.y), 0.f);
+        if (level) *level = townY;
+    }
+    for (const Settlement& s : settlements) {
+        float d = s.box(x, z);
+        if (d < best) { best = d; if (level) *level = s.y; }
+    }
+    return best;
 }
 
 float Plan::fordDist(vec2 p) const {
@@ -298,11 +361,13 @@ static inline float bump(float t) { return 1.f - smoothstep(0.4f, 1.f, t); }
 float Plan::forest(float x, float z) const {
     vec2 p(x, z);
     float f = 1.5f * fbm2(x * 0.018f + 71.f, z * 0.018f + 13.f, 3) + forestBias;
-    f += 0.55f * bump(length(p - hill) / 60.f) + 0.3f * bump(length(p - spawn) / 34.f);
-    f -= 0.8f * bump(castleBox(x, z) / 30.f) + 0.5f * bump(length(p - abbey) / 30.f) + 0.45f * bump(length(p - lake) / (12.5f * lakeScale + 20.f))
+    // on a hand-drawn world the map says where the woods stand; the noise only frays their edge
+    if (user) f = clamp(user->at(user->forest, x, z) / 12.f, -1.7f, 1.7f) + 0.3f * fbm2(x * 0.05f + 71.f, z * 0.05f + 13.f, 2);
+    f += 0.55f * bump(length(p - hillNear(p)) / 60.f) + 0.3f * bump(length(p - spawn) / 34.f);
+    f -= 0.8f * bump(castleBox(x, z) / 30.f) + 0.5f * bump(length(p - abbeyNear(p)) / 30.f) + 0.45f * bump(length(p - lake) / (12.5f * lakeScale + 20.f))
        + 0.4f * bump(length(p - circle) / 20.f);
-    if (city) f -= 0.9f * bump(length(p - (gate - cityU() * 10.f)) / 26.f);
-    if (hasTown) f -= 1.2f * bump(townBox(x, z) / 16.f);          // fields, not woods, under the town walls
+    for (const CitySite& c : cities) f -= 0.9f * bump(length(p - (c.gate - c.U() * 10.f)) / 26.f);
+    if (hasTown || !settlements.empty()) f -= 1.2f * bump(townBox(x, z) / 16.f);          // fields, not woods, under the town walls
     if (!deepwoods.empty()) f += 2.5f * smoothstep(-6.f, 30.f, deepIn(x, z));       // the deep forests are woodland through and through
     if (!landH.empty() && !rangeAmt.empty()) f += 0.45f * smoothstep(0.04f, 0.25f, rangeAmount(x, z));      // woods like to climb the feet of the ranges
     if (!swamps.empty()) f -= 4.f * smoothstep(-14.f, 6.f, swampIn(x, z));          // and no wood stands in a swamp
@@ -311,15 +376,20 @@ float Plan::forest(float x, float z) const {
 float Plan::moor(float x, float z) const {
     vec2 p(x, z);
     float m = 1.5f * fbm2(x * 0.016f + 7.f, z * 0.016f + 91.f, 3) + moorBias;
-    m += 0.5f * bump(length(p - abbey) / 42.f) + 0.5f * bump(length(p - circle) / 30.f);
+    if (user) m = clamp(user->at(user->moor, x, z) / 12.f, -1.7f, 1.7f) + 0.3f * fbm2(x * 0.05f + 7.f, z * 0.05f + 91.f, 2);
+    m += 0.5f * bump(length(p - abbeyNear(p)) / 42.f) + 0.5f * bump(length(p - circle) / 30.f);
     for (const Tor& t : tors) m += 0.4f * bump(length(p - t.c) / (t.outer + 16.f));
     m -= 0.7f * bump(castleBox(x, z) / 26.f) + 0.5f * bump(length(p - spawn) / 30.f);
-    if (hasTown) m -= 0.8f * bump(townBox(x, z) / 24.f);
+    if (hasTown || !settlements.empty()) m -= 0.8f * bump(townBox(x, z) / 24.f);
     if (!swamps.empty()) m -= 4.f * smoothstep(-14.f, 6.f, swampIn(x, z));
     return m;
 }
 
 void Plan::finish() {
+    if (caves.empty()) caves.push_back(caveNow());
+    if (abbeys.empty()) abbeys.push_back(abbey);
+    if (city && cities.empty()) { CitySite c; c.gate = gate; c.mountain = mountain; c.gateDir = gateDir; c.mountainR = mountainR; c.mountainH = mountainH; cities.push_back(c); }
+    useCave(0); useAbbey(0); if (!cities.empty()) useCity(0);
     std::vector<const std::vector<vec2>*> lines = { &pathCave, &roadCastle, &trackAbbey, &trackCircle };
     for (const auto& t : tracks) lines.push_back(&t);
     paths.build(lines, sizeX, sizeZ, 8.f);
@@ -377,13 +447,13 @@ void Plan::buildHillMask() {
         }
         if (m > 0) m *= smoothstep(8.f, 64.f, lakeDist(mx, mz));
         if (m > 0) m *= smoothstep(44.f, 110.f, castleBox(mx, mz));
-        if (m > 0) m *= smoothstep(12.f, 64.f, rect(q, abbey + vec2(-26, -16), abbey + vec2(48, 23)));
-        if (m > 0) m *= smoothstep(58.f, 120.f, length(q - hill));
-        if (m > 0 && hasTown) m *= smoothstep(16.f, 76.f, townBox(mx, mz)) * smoothstep(12.f, 60.f, length(q - spawn));
+        for (vec2 ab : abbeys) if (m > 0) m *= smoothstep(12.f, 64.f, rect(q, ab + vec2(-26, -16), ab + vec2(48, 23)));
+        for (const CaveSite& c : caves) if (m > 0) m *= smoothstep(58.f, 120.f, length(q - c.hill));
+        if (m > 0 && (hasTown || !settlements.empty())) m *= smoothstep(16.f, 76.f, townBox(mx, mz)) * (hasTown ? smoothstep(12.f, 60.f, length(q - spawn)) : 1.f);
         if (m > 0) m *= smoothstep(13.f, 50.f, length(q - circle));
-        if (m > 0 && city) {
-            m *= smoothstep(mountainR + 6.f, mountainR + 70.f, length(q - mountain));
-            m *= smoothstep(8.f, 60.f, rect(worldToCity(q), vec2(-40.f, -46.f), vec2(124.f, 46.f)));
+        for (const CitySite& c : cities) if (m > 0) {
+            m *= smoothstep(c.mountainR + 6.f, c.mountainR + 70.f, length(q - c.mountain));
+            m *= smoothstep(8.f, 60.f, rect(c.toCity(q), vec2(-40.f, -46.f), vec2(124.f, 46.f)));
         }
         if (m > 0 && !swamps.empty()) m *= smoothstep(6.f, 70.f, -swampIn(mx, mz));      // a swamp lies in a broad hollow
         hillMask[(size_t)z * hmx + x] = m;
@@ -504,6 +574,26 @@ struct Planner {
     std::vector<Disc> cave;            // cave footprint in the world
     explicit Planner(uint32_t s) : rng(s) {}
 
+    // ---- a hand-drawn world map: the sites stand at their marks ----
+    std::shared_ptr<const UserLand> U;
+    bool relax = false;                // the site being placed is marked on the map: the map decides how near it is to others
+    std::vector<std::string> notes;    // what could not be done as drawn
+    std::vector<const UserLand::Mark*> marks(int kind) const { std::vector<const UserLand::Mark*> v; if (U) for (const UserLand::Mark& m : U->sites) if (m.kind == kind) v.push_back(&m); return v; }
+    // A spot for a marked site: on the mark, then ever further round it until the ground there will carry it.
+    vec2 cand(vec2 mark, int k) {
+        const float a = rng.range(0.f, 6.2832f), t = std::sqrt(rng.f());
+        if (k == 0 && p.attempt == 0) return mark;
+        const float R = std::min(5.f + 0.6f * k, std::max(1.3f * U->cell, 50.f)) * (1.f + 0.03f * p.attempt);
+        return mark + vec2(std::cos(a), std::sin(a)) * (R * t);
+    }
+    bool userWaterClear(vec2 q, float m) const {
+        if (!U) return true;
+        if (-U->at(U->lake, q.x, q.y) < m) return false;
+        for (const auto& l : U->rivers) if (polyDist(l, q) < m) return false;
+        return true;
+    }
+    void nameSite(int kind, const UserLand::Mark* m) { p.userName[kind].push_back(m ? m->name : std::string()); p.userArea[kind].push_back(m ? m->map : std::string()); }
+
     // Distance to the nearest river, capped at 48 m: once the water is laid out the segments are indexed, because
     // the land is large and everything placed later asks this thousands of times.
     LineIndex wide; bool haveWide = false;
@@ -526,7 +616,7 @@ struct Planner {
         if (!(q.x > margin && q.y > margin && q.x < p.sizeX - margin && q.y < p.sizeZ - margin)) return false;
         return p.island <= 0 || p.coast(q.x, q.y) > margin + 34.f;
     }
-    float sp(float a, float b) const { return mix(a, b, p.spread); }          // a distance on the 435 m land, and on the big one
+    float sp(float a, float b) const { return relax ? a : mix(a, b, p.spread); }          // a distance on the 435 m land, and on the big one
     // meters from q along dir to the sea (or to the edge of the grid)
     float toSea(vec2 q, vec2 dir) const {
         for (float t = 0; t < 3000.f; t += 6.f) {
@@ -537,8 +627,16 @@ struct Planner {
     }
     // the dungeon's footprint relative to the abbey centre
     static float rectDist(vec2 q, vec2 lo, vec2 hi) { vec2 d = max(max(lo - q, q - hi), vec2(0.f)); return length(d); }
-    float dungeonDist(vec2 q) const { return rectDist(q, p.abbey + vec2(-26, -16), p.abbey + vec2(48, 23)); }
-    float level1Dist(vec2 q) const { return rectDist(q, p.abbey + vec2(-26, -7), p.abbey + vec2(17, 20)); }
+    float dungeonDist(vec2 q) const { float d = 1e9f; for (vec2 a : p.abbeys) d = std::min(d, rectDist(q, a + vec2(-26, -16), a + vec2(48, 23))); return d; }
+    float level1Dist(vec2 q) const { float d = 1e9f; for (vec2 a : p.abbeys) d = std::min(d, rectDist(q, a + vec2(-26, -7), a + vec2(17, 20))); return d; }
+    // to the middle of the nearest cave hill and of the nearest abbey that are placed so far
+    float hillDist(vec2 q) const { float d = 1e9f; for (const CaveSite& c : p.caves) d = std::min(d, length(q - c.hill)); return d; }
+    float abbeyDist(vec2 q) const { float d = 1e9f; for (vec2 a : p.abbeys) d = std::min(d, length(q - a)); return d; }
+    float abbeyOval(vec2 q) const { float d = 1e9f; for (vec2 a : p.abbeys) d = std::min(d, length((q - a) / vec2(1.25f, 1.f))); return d; }
+    float mouthDist(vec2 q, vec2 local) const { float d = 1e9f; for (const CaveSite& c : p.caves) d = std::min(d, length(q - c.toWorld(local))); return d; }
+    // How many of each kind the land is to hold. The full island needs them all; a smaller test land takes what fits.
+    static constexpr int kCaves = 4, kAbbeys = 3, kCities = 2;
+    bool fullLand() const { return p.landKm2 > 6.f; }
 
     // ---- the mountain: placed first, everything else keeps clear of it and of the halls beneath it ----
     bool placeMountain() {
@@ -554,12 +652,73 @@ struct Planner {
             p.gate = round(g); p.gateDir = d; p.city = true;
             p.mountainR = rng.range(42.f, 47.f); p.mountainH = rng.range(24.f, 28.f);
             p.mountain = p.gate + p.cityU() * 36.f;
+            { CitySite c; c.gate = p.gate; c.mountain = p.mountain; c.gateDir = p.gateDir; c.mountainR = p.mountainR; c.mountainH = p.mountainH; p.cities.assign(1, c); }
             if (p.island > 0) {                                           // the mountain, its forecourt and the city under them lie on dry land
                 bool dry = inside(p.gate - p.cityU() * 30.f, 30.f) && inside(p.mountain, p.mountainR + 20.f);
                 for (float u : { 0.f, 95.f, kCityLen }) for (float v : { -kCityHalf, 0.f, kCityHalf }) { vec2 q = p.cityToWorld(vec2(u, v)); dry = dry && p.coast(q.x, q.y) > 12.f; }
-                if (!dry) { p.city = false; continue; }
+                if (!dry) { p.city = false; p.cities.clear(); continue; }
             }
-            if (p.island > 0 && !placeRanges()) { p.city = false; p.ranges.clear(); continue; }
+            if (p.island > 0 && !placeRanges()) { p.city = false; p.cities.clear(); p.ranges.clear(); continue; }
+            return true;
+        }
+        p.cities.clear();
+        return false;
+    }
+    // The second mine. Its gate is cut into the flank of a range like the first one's, some way along a crest that
+    // runs square to the way the gate looks; where no range offers such a place it gets a mountain of its own.
+    bool placeSecondCity() {
+        if (!p.city) return true;
+        const CitySite first = p.cities[0];
+        auto fits = [&](const CitySite& c, bool inRange) {
+            const vec2 u = c.U(), out = -u;
+            if (length(c.gate - first.gate) < std::max(420.f, sp(420.f, 700.f))) return false;
+            if (!inside(c.gate + out * 30.f, 30.f) || !inside(c.mountain, c.mountainR + 20.f)) return false;
+            for (float uu : { 0.f, 95.f, kCityLen }) for (float v : { -kCityHalf, 0.f, kCityHalf }) {
+                vec2 q = c.toWorld(vec2(uu, v));
+                if (q.x < 8.f || q.y < 8.f || q.x > p.sizeX - 8.f || q.y > p.sizeZ - 8.f) return false;
+                if (p.island > 0 && p.coast(q.x, q.y) < 12.f) return false;
+            }
+            // the two cities keep well apart, under the ground too
+            for (float uu = -40.f; uu <= kCityLen + 0.1f; uu += 23.f) for (float v = -kCityHalf; v <= kCityHalf + 0.1f; v += 20.5f)
+                if (rectDist(first.toCity(c.toWorld(vec2(uu, v))), vec2(-60.f, -kCityHalf), vec2(kCityLen, kCityHalf)) < 90.f) return false;
+            // open ground before the gate
+            for (float t : { 20.f, 35.f, 55.f }) { vec2 q = c.gate + out * t; if (p.rangeDist(q) < (inRange ? 0.f : 30.f) || length(q - first.mountain) < first.mountainR + 30.f) return false; }
+            for (const Range& r : p.ranges) for (vec2 q : r.ridge) {
+                vec2 uv = c.toCity(q);
+                if (uv.x < 12.f && uv.x > -200.f && std::fabs(uv.y) < r.width + 40.f) return false;        // no ridge swings round the front of the gate
+            }
+            if (!inRange) for (float uu = 0; uu <= 80.f; uu += 20.f) if (p.rangeDist(c.toWorld(vec2(uu, 0))) < 50.f) return false;
+            // the passes stay clear of the gate and of the halls near the surface
+            for (const Pass& ps : p.passes) for (vec2 q : { ps.a, ps.c, ps.b }) {
+                if (length(q - c.gate) < (q == ps.c ? 190.f : 90.f) || length(q - (c.gate + out * 10.f)) < 60.f) return false;
+                if (rectDist(c.toCity(q), vec2(-14.f, -46.f), vec2(124.f, 46.f)) < kPassHalf + 30.f) return false;
+            }
+            return true;
+        };
+        for (int k = 0; k < 2400; ++k) {
+            CitySite c;
+            c.mountainR = rng.range(42.f, 47.f); c.mountainH = rng.range(24.f, 28.f);
+            uint32_t pick = rng.next(); float along = rng.range(0.22f, 0.78f); bool flip = rng.next() & 1u;
+            int d = (int)(rng.next() & 3u);
+            vec2 any = rnd2(70.f, p.sizeX - 70.f, 70.f, p.sizeZ - 70.f);
+            const bool inRange = k < 2000 && !p.ranges.empty();
+            if (inRange) {
+                const Range& R = p.ranges[pick % p.ranges.size()];
+                if (R.spur) continue;
+                float L = polyLength(R.ridge), s0 = along * L;
+                vec2 at = polyAt(R.ridge, s0), dir = normalize(polyAt(R.ridge, s0 + 8.f) - polyAt(R.ridge, s0 - 8.f) + vec2(1e-4f));
+                vec2 n = vec2(-dir.y, dir.x) * (flip ? -1.f : 1.f);
+                d = std::fabs(n.x) > std::fabs(n.y) ? (n.x > 0 ? 0 : 1) : (n.y > 0 ? 2 : 3);
+                vec2 out = Plan::dirVec(d);
+                if (dot(out, n) < 0.9f) continue;                              // the crest must run square to the gate
+                c.gateDir = d;
+                c.gate = round(at + out * (39.f + std::max(0.f, R.width - c.mountainR)));
+            } else {
+                c.gateDir = d; c.gate = round(any);
+            }
+            c.mountain = c.gate + c.U() * 36.f;
+            if (!fits(c, inRange)) continue;
+            p.cities.push_back(c);
             return true;
         }
         return false;
@@ -591,7 +750,7 @@ struct Planner {
         vec2 mid = p.mountain + u * (std::max(0.f, main.width - p.mountainR) + 3.f), v(-u.y, u.x);
         Range left = main, right = main;
         float lean = rng.range(-0.25f, 0.25f);
-        int arm = (int)sp(2.f, 6.f) + (int)(3.f * big);
+        int arm = (int)sp(2.f, 6.f) + (int)(3.f * big) + (int)(3.f * clamp(p.more() * 0.5f - 1.f, 0.f, 1.f));
         if (!ridge(left, mid, std::atan2(v.y, v.x) + lean, arm, (int)sp(1.f, 3.f))) return false;
         if (!ridge(right, mid, std::atan2(-v.y, -v.x) + lean, arm, (int)sp(1.f, 3.f))) return false;
         main.ridge.assign(left.ridge.rbegin(), left.ridge.rend());
@@ -599,7 +758,8 @@ struct Planner {
         // either arm may swing back around the front of the gate: the way to the forecourt must stay open
         for (vec2 q : main.ridge) { vec2 c = p.worldToCity(q); if (c.x < 20.f && std::fabs(c.y) < main.width + 40.f && length(q - mid) > 30.f) return false; }
         p.ranges.push_back(main);
-        int more = p.spread > 0.5f ? (int)std::lround(rng.irange(1, 2) * (1.f + 2.2f * big)) : (p.island > 0 ? 1 : 0);
+        const float huge = clamp(p.more() * 0.5f - 1.f, 0.f, 1.f);         // 0 on the island of twenty times, 1 on the one of forty
+        int more = p.spread > 0.5f ? (int)std::lround(rng.irange(1, 2) * (1.f + 2.2f * big) * (1.f + huge)) : (p.island > 0 ? 1 : 0);
         // On the larger land the lesser ranges stand closer together: a valley's width apart, not a day's walk.
         const float apart = mix(170.f, 64.f, big), fromGreat = mix(260.f, 150.f, big);
         for (int k = 0; k < 400 && more > 0; ++k) {
@@ -680,13 +840,13 @@ struct Planner {
         }
         return true;
     }
-    float mountainDist(vec2 q) const { return p.city ? std::min(length(q - p.mountain) - p.mountainR, p.rangeDist(q)) : 1e9f; }
-    float courtDist(vec2 q) const { return p.city ? length(q - (p.gate - p.cityU() * 10.f)) : 1e9f; }   // the forecourt of the gate
+    float mountainDist(vec2 q) const { float d = p.city || U ? p.rangeDist(q) : 1e9f; for (const CitySite& c : p.cities) d = std::min(d, length(q - c.mountain) - c.mountainR); return d; }
+    float courtDist(vec2 q) const { float d = 1e9f; for (const CitySite& c : p.cities) d = std::min(d, length(q - (c.gate - c.U() * 10.f))); return d; }   // the forecourts of the gates
     // the halls that reach up toward the surface (gate hall, great stair, the Hall of Kings)
     float upperCityDist(vec2 q) const {
-        if (!p.city) return 1e9f;
-        vec2 uv = p.worldToCity(q);
-        return rectDist(uv, vec2(-14.f, -46.f), vec2(124.f, 46.f));
+        float d = 1e9f;
+        for (const CitySite& c : p.cities) d = std::min(d, rectDist(c.toCity(q), vec2(-14.f, -46.f), vec2(124.f, 46.f)));
+        return d;
     }
 
     // ---- water: a river from a lake in the hills into the moat, on to a lake below the castle and out to the sea;
@@ -694,6 +854,11 @@ struct Planner {
     bool placeCastleAndWater() {
         // structures stand on whole meters, so their masonry, doors and stairs fall on the same voxels in every land
         p.castle = round(rnd2(46.f, p.sizeX - 36.f, 36.f, p.sizeZ - 36.f));
+        const std::vector<const UserLand::Mark*> mk = marks(WS_CASTLE);
+        relax = !mk.empty();
+        struct Off { bool& r; ~Off() { r = false; } } off{ relax };
+        if (relax) { p.castle = round(cand(mk[0]->p, p.attempt)); if (!userWaterClear(p.castle, 46.f)) return false; }
+        if (U) { p.userName[WS_CASTLE].clear(); p.userArea[WS_CASTLE].clear(); nameSite(WS_CASTLE, relax ? mk[0] : nullptr); }
         const vec2 C = p.castle;
         if (p.island > 0 && !inside(C, 60.f)) return false;
         if (mountainDist(C) < sp(44.f, 190.f) || courtDist(C) < sp(46.f, 190.f)) return false;
@@ -722,6 +887,7 @@ struct Planner {
             Lake head; head.scale = rng.range(1.1f, 1.9f);
             head.c = aIn + nI * len + tI * (side * len);
             if (!inside(head.c, 12.5f * head.scale + 40.f) || mountainDist(head.c) < 80.f || courtDist(head.c) < 90.f || upperCityDist(head.c) < 40.f) return false;
+            if (!userWaterClear(head.c, 12.5f * head.scale + 30.f)) return false;
             p.lakes.push_back(head);
             src = head.c + normalize(aIn - head.c) * (12.5f * head.scale * 0.8f);
         } else {
@@ -767,13 +933,18 @@ struct Planner {
         for (const std::vector<vec2>* l : { &p.riverIn, &p.riverMid, &p.riverOut })
             for (float s = 0, L = polyLength(*l); s <= L; s += 3.f) { vec2 q = polyAt(*l, s); if (mountainDist(q) < 12.f || courtDist(q) < 22.f || upperCityDist(q) < 10.f) return false; }
         if (mountainDist(p.lake) < R + 16.f || courtDist(p.lake) < R + 24.f) return false;
+        if (U) {                                                 // the castle's own water keeps clear of the water the map draws
+            if (!userWaterClear(p.lake, R + 30.f)) return false;
+            for (const std::vector<vec2>* l : { &p.riverIn, &p.riverMid, &p.riverOut })
+                for (float s = 0, L = polyLength(*l); s <= L; s += 6.f) { vec2 q = polyAt(*l, s); if (p.coast(q.x, q.y) > 20.f && !userWaterClear(q, 22.f)) return false; }
+        }
         // the west side stays dry for the bridge and the road
         vec2 gate = C + vec2(-27.f, 0);
         if (riverDist(gate) < 12.f || riverDist(C + vec2(-20.f, 0)) < 9.f) return false;
         if (p.island > 0) {
             // on the island the river into the moat must stay on land all the way
             for (float s = 0, L = polyLength(p.riverIn); s <= L; s += 6.f) { vec2 q = polyAt(p.riverIn, s); if (p.coast(q.x, q.y) < 40.f) return false; }
-            placeOpenWater();
+            if (!U) placeOpenWater();
         }
         indexWater();
         return true;
@@ -821,28 +992,48 @@ struct Planner {
         }
     }
 
+    // The cave systems, each under a hill of its own. The first is the one the hero's road leads to; the others lie
+    // far from it and from each other.
     bool placeHill() {
-        for (int k = 0; k < 500; ++k) {
-            p.hill = rnd2(24.f, p.sizeX - 24.f, 24.f, p.sizeZ - 24.f);
-            p.caveYaw = rng.range(0.f, 6.2832f);
-            p.caveMirror = rng.next() & 1;
-            { vec2 w0 = rnd2(0.f, 200.f, 0.f, 200.f), w1 = rnd2(0.f, 200.f, 0.f, 200.f); p.caveWarp = vec4(w0, w1); }
-            if (p.castleBox(p.hill.x, p.hill.y) < sp(46.f, 210.f) || waterDist(p.hill) < 36.f) continue;
-            if (!inside(p.hill, 60.f)) continue;
-            if (mountainDist(p.hill) < sp(40.f, 170.f) || courtDist(p.hill) < sp(50.f, 190.f) || upperCityDist(p.hill) < 40.f) continue;
-            bool ok = true;
-            cave.clear();
-            for (const Disc& d : kCaveLocal) {
-                Disc w{ p.caveToWorld(d.c), d.r };
-                cave.push_back(w);
-                if (!inside(w.c, w.r + 6.f) || waterDist(w.c) < w.r + 8.f || p.castleBox(w.c.x, w.c.y) < w.r + 19.f) { ok = false; break; }
+        cave.clear(); p.caves.clear();
+        const std::vector<const UserLand::Mark*> mk = marks(WS_CAVES);
+        struct Off { bool& r; ~Off() { r = false; } } off{ relax };
+        if (U) { p.userName[WS_CAVES].clear(); p.userArea[WS_CAVES].clear(); }
+        for (int n = 0; n < (U ? std::max(1, (int)mk.size()) : kCaves); ++n) {
+            bool placed = false;
+            relax = n < (int)mk.size();
+            for (int k = 0; k < (n == 0 ? 500 : 900) && !placed; ++k) {
+                CaveSite cs;
+                cs.hill = rnd2(24.f, p.sizeX - 24.f, 24.f, p.sizeZ - 24.f);
+                if (relax) cs.hill = cand(mk[(size_t)n]->p, k);
+                cs.yaw = rng.range(0.f, 6.2832f);
+                cs.mirror = rng.next() & 1;
+                { vec2 w0 = rnd2(0.f, 200.f, 0.f, 200.f), w1 = rnd2(0.f, 200.f, 0.f, 200.f); cs.warp = vec4(w0, w1); }
+                if (p.castleBox(cs.hill.x, cs.hill.y) < sp(46.f, 210.f) || waterDist(cs.hill) < 36.f) continue;
+                if (!inside(cs.hill, 60.f)) continue;
+                if (mountainDist(cs.hill) < sp(40.f, 170.f) || courtDist(cs.hill) < sp(50.f, 190.f) || upperCityDist(cs.hill) < 40.f) continue;
+                if (hillDist(cs.hill) < sp(130.f, 420.f)) continue;
+                bool ok = true;
+                std::vector<Disc> mine;
+                for (const Disc& d : kCaveLocal) {
+                    Disc w{ cs.toWorld(d.c), d.r };
+                    mine.push_back(w);
+                    if (!inside(w.c, w.r + 6.f) || waterDist(w.c) < w.r + 8.f || p.castleBox(w.c.x, w.c.y) < w.r + 19.f) { ok = false; break; }
+                }
+                // room in front of the mouth for the path to arrive
+                vec2 front = cs.toWorld(vec2(0, -30));
+                if (ok && (!inside(front, 8.f) || waterDist(front) < 10.f || p.castleBox(front.x, front.y) < 22.f)) ok = false;
+                if (!ok) continue;
+                cave.insert(cave.end(), mine.begin(), mine.end());
+                p.caves.push_back(cs);
+                if (U) nameSite(WS_CAVES, relax ? mk[(size_t)n] : nullptr);
+                placed = true;
             }
-            // room in front of the mouth for the path to arrive
-            vec2 front = p.caveToWorld(vec2(0, -30));
-            if (ok && (!inside(front, 8.f) || waterDist(front) < 10.f || p.castleBox(front.x, front.y) < 22.f)) ok = false;
-            if (ok) return true;
+            if (!placed && (n == 0 || fullLand() || U)) return false;
+            if (!placed) break;
         }
-        return false;
+        p.useCave(0);
+        return true;
     }
     float caveDist(vec2 q) const {
         float best = 1e9f;
@@ -850,32 +1041,50 @@ struct Planner {
         return best;
     }
 
+    // The abbey ruins, each with a dungeon under it.
     bool placeAbbey() {
-        for (int k = 0; k < 600; ++k) {
-            p.abbey = round(rnd2(29.f, p.sizeX - 51.f, 19.f, p.sizeZ - 26.f));
-            vec2 A = p.abbey;
-            if (length(A - p.hill) < sp(42.f, 210.f)) continue;
-            if (p.island > 0 && (!inside(A + vec2(-30, 0), 20.f) || !inside(A + vec2(50, 0), 20.f) || !inside(A, 50.f))) continue;
-            if (p.spread > 0 && (p.castleBox(A.x, A.y) < 200.f * p.spread || courtDist(A) < 190.f * p.spread)) continue;
-            bool ok = true;
-            // the yard and the first level need dry ground above them; the deeper levels may run under anything but the caves
-            for (float z = -16.f; z <= 23.f && ok; z += 3.f) for (float x = -26.f; x <= 48.f && ok; x += 3.f) {
-                vec2 q = A + vec2(x, z);
-                bool lvl1 = x <= 17.f && z >= -7.f && z <= 20.f;
-                if (caveDist(q) < 5.f || mountainDist(q) < 6.f || upperCityDist(q) < 8.f || courtDist(q) < 22.f) ok = false;
-                else if (p.castleBox(q.x, q.y) < (lvl1 ? 19.f : 7.f)) ok = false;
-                else if (lvl1 && waterDist(q) < 11.f) ok = false;
-                else if (lvl1 && p.hillAmount(q.x, q.y) > 0.f) ok = false;
+        p.abbeys.clear();
+        const std::vector<const UserLand::Mark*> mk = marks(WS_DUNGEON);
+        struct Off { bool& r; ~Off() { r = false; } } off{ relax };
+        if (U) { p.userName[WS_DUNGEON].clear(); p.userArea[WS_DUNGEON].clear(); }
+        for (int n = 0; n < (U ? std::max(1, (int)mk.size()) : kAbbeys); ++n) {
+            bool placed = false;
+            relax = n < (int)mk.size();
+            for (int k = 0; k < (n == 0 ? 600 : 1200) && !placed; ++k) {
+                vec2 A = round(rnd2(29.f, p.sizeX - 51.f, 19.f, p.sizeZ - 26.f));
+                if (relax) A = round(cand(mk[(size_t)n]->p, k));
+                if (hillDist(A) < sp(42.f, 210.f)) continue;
+                if (abbeyDist(A) < sp(150.f, 420.f)) continue;
+                if (p.island > 0 && (!inside(A + vec2(-30, 0), 20.f) || !inside(A + vec2(50, 0), 20.f) || !inside(A, 50.f))) continue;
+                if (p.spread > 0 && !relax && (p.castleBox(A.x, A.y) < 200.f * p.spread || courtDist(A) < 190.f * p.spread)) continue;
+                if (relax && (p.castleBox(A.x, A.y) < 60.f || courtDist(A) < 70.f)) continue;
+                bool ok = true;
+                // the yard and the first level need dry ground above them; the deeper levels may run under anything but the caves
+                for (float z = -16.f; z <= 23.f && ok; z += 3.f) for (float x = -26.f; x <= 48.f && ok; x += 3.f) {
+                    vec2 q = A + vec2(x, z);
+                    bool lvl1 = x <= 17.f && z >= -7.f && z <= 20.f;
+                    if (caveDist(q) < 5.f || mountainDist(q) < 6.f || upperCityDist(q) < 8.f || courtDist(q) < 22.f) ok = false;
+                    else if (p.cityAt(q, 6.f) >= 0) ok = false;                      // nor through the halls of a mine
+                    else if (p.castleBox(q.x, q.y) < (lvl1 ? 19.f : 7.f)) ok = false;
+                    else if (lvl1 && waterDist(q) < 11.f) ok = false;
+                    else if (lvl1 && p.hillAmount(q.x, q.y) > 0.f) ok = false;
+                }
+                for (float a = 0; a < 6.28f && ok; a += 0.4f) {                   // the terrace
+                    vec2 q = A + vec2(std::cos(a) * 17.f, std::sin(a) * 14.f);
+                    if (waterDist(q) < 9.f || p.hillAmount(q.x, q.y) > 0.f || p.castleBox(q.x, q.y) < 19.f || mountainDist(q) < 6.f) ok = false;
+                }
+                vec2 door = A + vec2(-17.f, 0);
+                if (ok && (!inside(door, 6.f) || waterDist(door) < 8.f)) ok = false;
+                if (!ok) continue;
+                p.abbeys.push_back(A);
+                if (U) nameSite(WS_DUNGEON, relax ? mk[(size_t)n] : nullptr);
+                placed = true;
             }
-            for (float a = 0; a < 6.28f && ok; a += 0.4f) {                   // the terrace
-                vec2 q = A + vec2(std::cos(a) * 17.f, std::sin(a) * 14.f);
-                if (waterDist(q) < 9.f || p.hillAmount(q.x, q.y) > 0.f || p.castleBox(q.x, q.y) < 19.f || mountainDist(q) < 6.f) ok = false;
-            }
-            vec2 door = A + vec2(-17.f, 0);
-            if (ok && (!inside(door, 6.f) || waterDist(door) < 8.f)) ok = false;
-            if (ok) return true;
+            if (!placed && (n == 0 || fullLand() || U)) return false;
+            if (!placed) break;
         }
-        return false;
+        p.useAbbey(0);
+        return true;
     }
 
     // ---- the walled town where the hero starts, and the camp outside its gate where the road to the caves begins ----
@@ -883,28 +1092,33 @@ struct Planner {
     bool placeTown() {
         vec2 mouth = p.caveToWorld(vec2(0, -28));
         const float H = kTownHalf;
+        const std::vector<const UserLand::Mark*> mk = marks(WS_TOWN);
+        relax = !mk.empty();
+        struct Off { bool& r; ~Off() { r = false; } } off{ relax };
+        if (U) { p.userName[WS_TOWN].clear(); p.userArea[WS_TOWN].clear(); nameSite(WS_TOWN, relax ? mk[0] : nullptr); }
         for (int k = 0; k < 3000; ++k) {
             vec2 T = round(rnd2(H + 18.f, p.sizeX - H - 18.f, H + 18.f, p.sizeZ - H - 18.f));
+            if (relax) T = round(cand(mk[0]->p, k));
             vec2 dm0 = mouth - T;
             int dir = std::fabs(dm0.x) > std::fabs(dm0.y) ? (dm0.x > 0 ? 0 : 1) : (dm0.y > 0 ? 2 : 3);     // the gate looks toward the caves
             vec2 S = T + Plan::dirVec(dir) * (H + 10.f);
             float dm = length(S - mouth);
-            if (dm < sp(34.f, 150.f) || dm > sp(92.f, 300.f)) continue;
+            if (dm < sp(34.f, 150.f) || (dm > sp(92.f, 300.f) && !relax)) continue;
             if (!inside(T, H + 30.f)) continue;
-            if (length(S - p.hill) < 34.f || length(S - p.castle) < sp(58.f, 320.f) || length(S - p.abbey) < sp(34.f, 270.f) || level1Dist(S) < 10.f) continue;
+            if (hillDist(S) < 34.f || length(S - p.castle) < sp(58.f, 320.f) || abbeyDist(S) < sp(34.f, 270.f) || level1Dist(S) < 10.f) continue;
             if (waterDist(S) < 14.f || waterDist(S + vec2(2.8f, -2.4f)) < 10.f) continue;
             if (mountainDist(S) < sp(16.f, 260.f) || courtDist(S) < sp(30.f, 300.f)) continue;
             bool ok = true;
             for (float z = -H - 8.f; z <= H + 8.f && ok; z += 4.f) for (float x = -H - 8.f; x <= H + 8.f && ok; x += 4.f) {
                 vec2 q = T + vec2(x, z);
                 if (waterDist(q) < 9.f || p.castleBox(q.x, q.y) < 30.f || p.hillAmount(q.x, q.y) > 0.f || caveDist(q) < 8.f) ok = false;
-                else if (level1Dist(q) < 12.f || length(q - p.abbey) < 22.f || mountainDist(q) < 10.f || courtDist(q) < 26.f || upperCityDist(q) < 6.f) ok = false;
+                else if (level1Dist(q) < 12.f || abbeyDist(q) < 22.f || mountainDist(q) < 10.f || courtDist(q) < 26.f || upperCityDist(q) < 6.f) ok = false;
             }
             if (!ok) continue;
             // no river between the camp and the cave: the first walk should not start with a ford
             bool cross = false;
             for (int i = 1; i < 24 && !cross; ++i) if (waterDist(mix(S, mouth, i / 24.f)) < 4.f) cross = true;
-            if (cross) continue;
+            if (cross && !relax) continue;
             p.town = T; p.townDir = dir; p.hasTown = true;
             p.spawn = S;
             return true;
@@ -912,12 +1126,78 @@ struct Planner {
         return false;
     }
 
+    // ---- the settlements: so many to a map (three, or VX_SETTLEMENTS), each rolled by the rules (Overland.h) ----
+    // A hand-drawn world map may mark where they stand, name them and say what kind each is; what it leaves open
+    // the dice decide. A settlement needs dry, open ground the size of its street grid, away from the other sites.
+    bool placeSettlements() {
+        int want = 3;
+        if (const char* e = getenv("VX_SETTLEMENTS")) want = clamp(atoi(e), 0, 6);
+        const std::vector<const UserLand::Mark*> mk = marks(WS_SETTLEMENT);
+        want = std::max(want, (int)mk.size());
+        p.settlements.clear();
+        // the town the hero starts in takes its name from the same table
+        std::vector<std::string> used;
+        {
+            SettlePlan t = rollSettlement(p.seed, 699u, SE_TOWN);
+            p.townName = t.name;
+            if (!p.userName[WS_TOWN].empty() && !p.userName[WS_TOWN][0].empty()) { p.townName = p.userName[WS_TOWN][0]; for (char& ch : p.townName) ch = (char)std::toupper((unsigned char)ch); }
+            used.push_back(p.townName);
+        }
+        struct Off { bool& r; ~Off() { r = false; } } off{ relax };
+        for (int i = 0; i < want; ++i) {
+            const UserLand::Mark* m = i < (int)mk.size() ? mk[(size_t)i] : nullptr;
+            relax = m != nullptr;
+            Settlement st;
+            st.id = 700u + (uint32_t)i;
+            const int kind = m ? m->towerKind : -1;
+            st.plan = rollSettlement(p.seed, st.id, kind);
+            for (int a = 1; a < 40 && std::find(used.begin(), used.end(), st.plan.name) != used.end(); ++a) st.plan.name = rollSettlement(p.seed, st.id, kind, a).name;
+            if (m && !m->name.empty()) { st.plan.name = m->name; for (char& ch : st.plan.name) ch = (char)std::toupper((unsigned char)ch); }
+            const vec2 h = st.plan.half();
+            const float R = std::max(h.x, h.y);
+            bool placed = false;
+            for (int k = 0; k < 5000 && !placed; ++k) {
+                vec2 T = round(rnd2(R + 20.f, p.sizeX - R - 20.f, R + 20.f, p.sizeZ - R - 20.f));
+                if (relax) T = round(cand(m->p, k));
+                // the gate looks toward the town the hero starts in: the roads come from there
+                const vec2 d = (p.hasTown ? p.town : vec2(p.sizeX, p.sizeZ) * 0.5f) - T;
+                st.dir = std::fabs(d.x) > std::fabs(d.y) ? (d.x > 0 ? 0 : 1) : (d.y > 0 ? 2 : 3);
+                st.c = T;
+                const vec2 wh = st.worldHalf();
+                if (!inside(T, R + 26.f)) continue;
+                if (townDist(T) < (relax ? R + 30.f : sp(R + 40.f, R + 260.f))) continue;           // apart from the town and from each other
+                if (length(T - p.castle) < sp(R + 50.f, R + 160.f) || hillDist(T) < R + 40.f || abbeyDist(T) < sp(R + 30.f, R + 90.f)) continue;
+                bool ok = true;
+                for (float z = -wh.y - 8.f; z <= wh.y + 8.f && ok; z += 4.f) for (float x = -wh.x - 8.f; x <= wh.x + 8.f && ok; x += 4.f) {
+                    vec2 q = T + vec2(x, z);
+                    if (waterDist(q) < 9.f || p.castleBox(q.x, q.y) < 30.f || p.hillAmount(q.x, q.y) > 0.f || caveDist(q) < 8.f) ok = false;
+                    else if (level1Dist(q) < 12.f || abbeyDist(q) < 22.f || mountainDist(q) < 12.f || courtDist(q) < 26.f || upperCityDist(q) < 6.f) ok = false;
+                    else if (length(q - p.spawn) < 14.f) ok = false;
+                }
+                if (!ok) continue;
+                const vec2 g = st.gate() + st.U() * 7.f;                                              // open ground before the gate
+                if (waterDist(g) < 8.f || mountainDist(g) < 8.f || !inside(g, 12.f)) continue;
+                placed = true;
+            }
+            if (!placed) {
+                char b[160]; snprintf(b, sizeof(b), "no room for settlement %d (%s, a %s of %d by %d blocks)", i + 1, st.plan.name.c_str(), settleTypeName(st.plan.type), st.plan.cols, st.plan.rows);
+                notes.push_back(b);
+                if (getenv("VX_PLAN_DEBUG")) printf("[plan] try %d: %s\n", p.attempt, b);
+                continue;
+            }
+            used.push_back(st.plan.name);
+            p.settlements.push_back(st);
+            if (m && length(st.c - m->p) > std::max(1.5f * U->cell, 45.f)) { char b[200]; snprintf(b, sizeof(b), "settlement %d stands %.0f m from its mark: the ground at the mark could not carry it", m->number, length(st.c - m->p)); notes.push_back(b); }
+        }
+        return true;
+    }
+
     bool placeLandmarks() {
         bool ok = false;
         for (int k = 0; k < 400 && !ok; ++k) {
             vec2 c = round(rnd2(14.f, p.sizeX - 14.f, 14.f, p.sizeZ - 14.f));
             if (!inside(c, 14.f)) continue;
-            if (waterDist(c) < 15.f || p.castleBox(c.x, c.y) < 24.f || length(c - p.hill) < 34.f || length(c - p.abbey) < 26.f || length(c - p.spawn) < 28.f) continue;
+            if (waterDist(c) < 15.f || p.castleBox(c.x, c.y) < 24.f || hillDist(c) < 34.f || abbeyDist(c) < 26.f || length(c - p.spawn) < 28.f) continue;
             if (p.hillAmount(c.x - 8.5f, c.y - 3.f) > 0 || level1Dist(c) < 12.f) continue;
             if (mountainDist(c) < 16.f || courtDist(c) < 26.f || townDist(c) < 20.f) continue;
             p.circle = c; ok = true;
@@ -930,9 +1210,9 @@ struct Planner {
             Tor t;
             t.c = rnd2(8.f, p.sizeX - 8.f, 8.f, p.sizeZ - 8.f); t.outer = rng.range(8.5f, 12.5f); t.height = rng.range(4.f, 7.f);
             if (!inside(t.c, t.outer + 6.f)) continue;
-            if (waterDist(t.c) < t.outer + 7.f || p.castleBox(t.c.x, t.c.y) < t.outer + 18.f || length(t.c - p.hill) < t.outer + 30.f) continue;
-            if (length(t.c - p.abbey) < t.outer + 16.f || level1Dist(t.c) < t.outer + 3.f || length(t.c - p.circle) < t.outer + 10.f || length(t.c - p.spawn) < t.outer + 12.f) continue;
-            if (length(t.c - p.caveToWorld(vec2(0, -26))) < t.outer + 10.f) continue;
+            if (waterDist(t.c) < t.outer + 7.f || p.castleBox(t.c.x, t.c.y) < t.outer + 18.f || hillDist(t.c) < t.outer + 30.f) continue;
+            if (abbeyDist(t.c) < t.outer + 16.f || level1Dist(t.c) < t.outer + 3.f || length(t.c - p.circle) < t.outer + 10.f || length(t.c - p.spawn) < t.outer + 12.f) continue;
+            if (mouthDist(t.c, vec2(0, -26)) < t.outer + 10.f) continue;
             if (mountainDist(t.c) < t.outer + 8.f || courtDist(t.c) < t.outer + 22.f || townDist(t.c) < t.outer + 14.f) continue;
             bool clash = false;
             for (const Tor& o : p.tors) if (length(o.c - t.c) < (o.outer + t.outer) * 0.9f) clash = true;
@@ -951,7 +1231,7 @@ struct Planner {
                 bool bad = false;
                 for (int i = 0; i < 9 && !bad; ++i) {
                     vec2 q = c + vec2((i % 3 - 1) * 9.f, (i / 3 - 1) * 9.f);
-                    if (waterDist(q) < 5.5f || p.hillAmount(q.x, q.y) > 0 || p.torAmount(q.x, q.y) > 0 || length(q - p.circle) < 9.f || length(q - p.abbey) < 20.f) bad = true;
+                    if (waterDist(q) < 5.5f || p.hillAmount(q.x, q.y) > 0 || p.torAmount(q.x, q.y) > 0 || length(q - p.circle) < 9.f || abbeyDist(q) < 20.f) bad = true;
                 }
                 if (j == 1 && length(c - p.paddock) < 22.f) bad = true;
                 if (length(c - p.spawn) < 16.f || mountainDist(c) < 14.f || courtDist(c) < 24.f || townDist(c) < 18.f) bad = true;
@@ -963,35 +1243,88 @@ struct Planner {
     }
 
     // ---- towers: spread over the land, the first one within sight of the camp ----
+    // The towers a hand-drawn world marks. One that cannot stand near its mark is left out.
+    bool placeTowersUser(const std::vector<const UserLand::Mark*>& mk) {
+        p.towers.clear(); p.userName[WS_TOWER].clear(); p.userArea[WS_TOWER].clear();
+        for (size_t n = 0; n < mk.size(); ++n) {
+            bool placed = false;
+            for (int k = 0; k < 240 && !placed; ++k) {
+                TowerSite t;
+                t.c = round(cand(mk[n]->p, k));
+                int dir = (int)(rng.next() & 3u);
+                if (!inside(t.c, 16.f)) continue;
+                if (waterDist(t.c) < 17.f || p.castleBox(t.c.x, t.c.y) < 32.f || hillDist(t.c) < 42.f || caveDist(t.c) < 12.f) continue;
+                if (abbeyDist(t.c) < 34.f || level1Dist(t.c) < 14.f || length(t.c - p.circle) < 20.f) continue;
+                if (mountainDist(t.c) < 14.f || courtDist(t.c) < 30.f || townDist(t.c) < 30.f || length(t.c - p.spawn) < 30.f) continue;
+                if (rectDist(t.c, p.paddock - vec2(7, 7.5f), p.paddock + vec2(7, 7.5f)) < 12.f || rectDist(t.c, p.graveyard - vec2(6, 7), p.graveyard + vec2(6, 7)) < 12.f) continue;
+                bool clash = false;
+                for (const Tor& o : p.tors) if (length(o.c - t.c) < o.outer + 12.f) clash = true;
+                for (const TowerSite& o : p.towers) if (length(o.c - t.c) < 34.f) clash = true;
+                if (clash) continue;
+                t.kind = mk[n]->towerKind >= 0 ? mk[n]->towerKind : (int)(n % 3);
+                t.floors = t.kind == 0 ? 4 : t.kind == 1 ? 3 : 5;
+                if (mk[n]->floors > 0) t.floors = mk[n]->floors;
+                t.dir = dir;
+                p.towers.push_back(t);
+                nameSite(WS_TOWER, mk[n]);
+                placed = true;
+            }
+            if (!placed) notes.push_back("tower " + std::to_string(mk[n]->number) + " cannot stand where it is marked (water, mountains or another site in the way): it is left out");
+        }
+        return true;
+    }
     bool placeTowers() {
-        int want = rng.irange(8, 11);
-        if (p.spread > 0) want += (int)(5.f * p.spread);
-        want = (int)std::lround(want * (1.f + 0.6f * clamp(p.more() - 1.f, 0.f, 1.f)));          // more towers on more land, though not twice as many
-        const float nearCamp = sp(42.f, 90.f), firstMax = sp(85.f, 190.f), apart = sp(55.f, 150.f);
-        int kinds[3] = { 0, 1, 2 };
-        for (int i = 2; i > 0; --i) std::swap(kinds[i], kinds[rng.next() % (uint32_t)(i + 1)]);
+        if (U) { const std::vector<const UserLand::Mark*> mk = marks(WS_TOWER); if (!mk.empty()) return placeTowersUser(mk); }
+        // A tower stands where a hex's dice put one: on a 1 of the hex's d6 it holds a point of interest, and a 1 or a
+        // 2 on the d20 makes that a small tower or a fortified keep (Overland.h). A land too small for the dice to
+        // give it six gets the rest set down anywhere, as all towers once were.
+        const float nearCamp = sp(42.f, 90.f), apartFill = sp(55.f, 150.f);
         p.towers.clear();
-        for (int k = 0; k < 6000 + 20000 * (p.spread > 0) * (int)std::ceil(p.more()) && (int)p.towers.size() < want; ++k) {
-            TowerSite t;
-            t.c = round(rnd2(16.f, p.sizeX - 16.f, 16.f, p.sizeZ - 16.f));
-            float ds = length(t.c - p.spawn);
-            if (p.towers.empty() ? (ds < nearCamp || ds > firstMax) : ds < nearCamp) continue;
-            if (!inside(t.c, 16.f)) continue;
-            if (waterDist(t.c) < 17.f || p.castleBox(t.c.x, t.c.y) < 32.f || length(t.c - p.hill) < 42.f || caveDist(t.c) < 12.f) continue;
-            if (length(t.c - p.abbey) < 34.f || level1Dist(t.c) < 14.f || length(t.c - p.circle) < 20.f) continue;
-            if (mountainDist(t.c) < 14.f || courtDist(t.c) < 30.f || townDist(t.c) < 30.f) continue;
-            if (rectDist(t.c, p.paddock - vec2(7, 7.5f), p.paddock + vec2(7, 7.5f)) < 12.f || rectDist(t.c, p.graveyard - vec2(6, 7), p.graveyard + vec2(6, 7)) < 12.f) continue;
-            bool clash = false;
-            for (const Tor& o : p.tors) if (length(o.c - t.c) < o.outer + 12.f) clash = true;
-            for (const TowerSite& o : p.towers) if (length(o.c - t.c) < apart) clash = true;
-            if (clash) continue;
-            t.kind = kinds[p.towers.size() % 3];
+        auto fits = [&](const TowerSite& t, float apart) {
+            if (length(t.c - p.spawn) < nearCamp) return false;
+            if (!inside(t.c, 16.f)) return false;
+            if (waterDist(t.c) < 17.f || p.castleBox(t.c.x, t.c.y) < 32.f || hillDist(t.c) < 42.f || caveDist(t.c) < 12.f) return false;
+            if (abbeyDist(t.c) < 34.f || level1Dist(t.c) < 14.f || length(t.c - p.circle) < 20.f) return false;
+            if (mountainDist(t.c) < 14.f || courtDist(t.c) < 30.f || townDist(t.c) < 30.f) return false;
+            if (rectDist(t.c, p.paddock - vec2(7, 7.5f), p.paddock + vec2(7, 7.5f)) < 12.f || rectDist(t.c, p.graveyard - vec2(6, 7), p.graveyard + vec2(6, 7)) < 12.f) return false;
+            for (const Tor& o : p.tors) if (length(o.c - t.c) < o.outer + 12.f) return false;
+            for (const TowerSite& o : p.towers) if (length(o.c - t.c) < apart) return false;
+            return true;
+        };
+        auto finishTower = [&](TowerSite& t) {
             t.floors = t.kind == 0 ? 4 : t.kind == 1 ? 3 : 5;
             if (p.towers.size() >= 3 && t.kind != 2) t.floors += 1;
             t.dir = (int)(rng.next() & 3u);
             p.towers.push_back(t);
+        };
+        const float A = kHexAcross;
+        const int hexCols = (int)std::ceil(p.sizeX / A) + 1, hexRows = (int)std::ceil(p.sizeZ / (A * 0.8660254f)) + 1;
+        int small = 0;
+        for (int r = 0; r < hexRows; ++r) for (int c = 0; c < hexCols; ++c) {
+            const HexRoll h = rollHex(p.seed, c, r);
+            if (!h.poi() || (h.location != PL_TOWER && h.location != PL_KEEP)) continue;
+            const vec2 ctr = hexCentreOf(c, r, A);
+            for (int k = 0; k < 80; ++k) {
+                const float an = rng.range(0.f, 6.2832f), rad = A * 0.44f * std::sqrt(rng.f());
+                TowerSite t;
+                t.c = round(ctr + vec2(std::cos(an), std::sin(an)) * rad);
+                int hc, hr; hexAtPoint(t.c, A, hc, hr);
+                if (hc != c || hr != r || !fits(t, 46.f)) continue;
+                t.kind = h.location == PL_KEEP ? 1 : ((small++ & 1) ? 2 : 0);          // small towers: a watchtower, then a wizard's spire, by turns
+                finishTower(t);
+                break;
+            }
         }
-        return p.towers.size() >= 6;
+        int kinds[3] = { 0, 1, 2 };
+        for (int i = 2; i > 0; --i) std::swap(kinds[i], kinds[rng.next() % (uint32_t)(i + 1)]);
+        for (int k = 0; k < 6000 + 20000 * (p.spread > 0) && (int)p.towers.size() < 6; ++k) {
+            TowerSite t;
+            t.c = round(rnd2(16.f, p.sizeX - 16.f, 16.f, p.sizeZ - 16.f));
+            if (!fits(t, apartFill)) continue;
+            t.kind = kinds[p.towers.size() % 3];
+            finishTower(t);
+        }
+        return p.towers.size() >= 6 || U;
     }
 
     // ---- roads: cheapest routes over a coarse grid ----
@@ -1010,11 +1343,12 @@ struct Planner {
             float slope = length(vec2(baseHeight(q.x + 0.8f, q.y) - baseHeight(q.x - 0.8f, q.y), baseHeight(q.x, q.y + 0.8f) - baseHeight(q.x, q.y - 0.8f))) / 1.6f;
             c += 5.f * slope;
             bool blocked = !inside(q, 3.5f) || p.castleBox(q.x, q.y) < 8.5f || p.lakeDist(q.x, q.y) < 3.f || p.hillAmount(q.x, q.y) > 0.04f
-                        || p.torAmount(q.x, q.y) > 0.02f || length(q - p.circle) < 6.f || length((q - p.abbey) / vec2(1.25f, 1.f)) < 11.5f
+                        || p.torAmount(q.x, q.y) > 0.02f || length(q - p.circle) < 6.f || abbeyOval(q) < 11.5f
                         || rectDist(q, p.paddock - vec2(7, 7.5f), p.paddock + vec2(7, 7.5f)) < 2.2f || rectDist(q, p.graveyard - vec2(6, 7), p.graveyard + vec2(6, 7)) < 2.2f
                         || length(q - (p.spawn + vec2(2.8f, -2.4f))) < 2.6f || p.towerDist(q) < 9.5f || townDist(q) < 2.5f;
             // the ranges are closed to roads, but for the passes over them
-            if (!blocked && mountainDist(q) < 1.5f) { if (p.passAmount(q) > kPassOpen + 0.06f && length(q - p.mountain) > p.mountainR + 2.f) c += 1.5f; else blocked = true; }
+            if (!blocked && mountainDist(q) < 1.5f) { bool onMount = false; for (const CitySite& ct : p.cities) if (length(q - ct.mountain) <= ct.mountainR + 2.f) onMount = true;
+                if (p.passAmount(q) > kPassOpen + 0.06f && !onMount) c += 1.5f; else blocked = true; }
             if (!blocked && !p.swamps.empty() && p.swampIn(q.x, q.y) > 0.f) c += 4.f;                 // a road through a swamp needs a causeway: only where it saves a long way round
             float rd = riverDist(q);
             if (rd < 4.f) c += 30.f; else if (rd < 8.f) c += 2.5f;      // a ford is a last resort, and roads do not hug the bank
@@ -1091,7 +1425,7 @@ struct Planner {
         p.pathCave.push_back(p.caveToWorld(vec2(0, -23)));
         p.pathCave.push_back(p.caveToWorld(vec2(0, -18)));
         float L = polyLength(p.pathCave);
-        if (L < 38.f || L > sp(140.f, 520.f)) return false;
+        if (L < 38.f || (L > sp(140.f, 520.f) && !U)) return false;
         mark(p.pathCave, 0.18f, 0.72f);
         // castle: over the bridge from the west
         vec2 gate = p.castle + vec2(-27.f, 0);
@@ -1131,7 +1465,7 @@ struct Planner {
         for (const Pass& ps : p.passes) {
             open(ps.a, 3.f); open(ps.b, 3.f);
             std::vector<vec2> up, down;
-            if (!route(ps.a, ps.c, false, up) || !route(ps.c, ps.b, false, down)) return false;
+            if (!route(ps.a, ps.c, false, up) || !route(ps.c, ps.b, false, down)) { if (U) continue; return false; }
             std::vector<std::pair<size_t, float>> shut;                // the saddle is closed while the ends look for their roads
             for (int z = 0; z < gz; ++z) for (int x = 0; x < gx; ++x) if (length(centre(ivec2(x, z)) - ps.c) < 22.f) { size_t i = (size_t)z * gx + x; shut.push_back({ i, cost[i] }); cost[i] = -1.f; }
             std::vector<vec2> ends[2];
@@ -1164,9 +1498,20 @@ struct Planner {
             vec2 near = polyClosest(*nearestPath(t.c), t.c), d = near - t.c;
             t.dir = std::fabs(d.x) > std::fabs(d.y) ? (d.x > 0 ? 0 : 1) : (d.y > 0 ? 2 : 3);
             vec2 dv = Plan::dirVec(t.dir);
-            if (!spur(t.c + dv * 10.5f, t.c + dv * 6.5f)) return false;
+            if (!spur(t.c + dv * 10.5f, t.c + dv * 6.5f) && !U) return false;
         }
-        if (p.city && !spur(p.gate - p.cityU() * 24.f, p.gate - p.cityU() * 1.f)) return false;
+        for (const CitySite& c : p.cities) if (!spur(c.gate - c.U() * 24.f, c.gate - c.U() * 1.f) && !U) return false;
+        // the further cave systems and abbeys: a track from the nearest road to each mouth and each west door
+        for (size_t i = 1; i < p.caves.size(); ++i) {
+            const CaveSite& c = p.caves[i];
+            if (!spur(c.toWorld(vec2(0, -27.5f)), c.toWorld(vec2(0, -23)))) { if (U) continue; return false; }
+            p.tracks.back().push_back(c.toWorld(vec2(0, -18)));
+        }
+        for (size_t i = 1; i < p.abbeys.size(); ++i) if (!spur(p.abbeys[i] + vec2(-16.5f, 0), p.abbeys[i] + vec2(-11.5f, 0)) && !U) return false;
+        for (const Settlement& st : p.settlements) {           // a road to each settlement's gate, and on up its gate street
+            const vec2 g = st.gate();
+            if (spur(g + st.U() * 6.5f, g - st.U() * 1.5f)) p.tracks.back().push_back(st.toWorld(vec2(0.f, st.plan.gateV())));
+        }
         if (p.hasTown) {                                       // out of the town gate to the camp
             vec2 dv = Plan::dirVec(p.townDir);
             p.tracks.push_back({ p.town + dv * (kTownHalf - 1.f), p.town + dv * (kTownHalf + 5.f), p.spawn });
@@ -1186,7 +1531,7 @@ struct Planner {
                 in = wet;
             }
         }
-        return fordsOnMain == 0 && (int)p.fords.size() <= 6 + (int)(18 * p.spread * p.more());
+        return U || (fordsOnMain == 0 && (int)p.fords.size() <= 6 + (int)(18 * p.spread * p.more()));
     }
 
     // ---- swamps and deep forests: large stretches of one kind of country, set where no site stands ----
@@ -1194,9 +1539,9 @@ struct Planner {
         p.swamps.clear(); p.deepwoods.clear();
         if (p.island <= 0) return true;
         const float k = clamp(std::sqrt(p.landKm2 / 3.79f), 0.4f, 1.f);        // smaller on the small test islands
-        int nS = clamp((int)std::lround(p.landKm2 * rng.range(0.85f, 1.15f)), 1, 5);
-        int nD = clamp((int)std::lround(p.landKm2 * rng.range(0.8f, 1.1f)), 1, 5);
-        for (int t = 0; t < 600 && (int)p.swamps.size() < nS; ++t) {
+        int nS = clamp((int)std::lround(p.landKm2 * rng.range(0.85f, 1.15f)), 1, 9);
+        int nD = clamp((int)std::lround(p.landKm2 * rng.range(0.8f, 1.1f)), 1, 9);
+        for (int t = 0; t < 1500 && (int)p.swamps.size() < nS; ++t) {
             Patch s; s.r = rng.range(90.f, 170.f) * k;
             float a = rng.range(0.f, 6.2832f); vec2 any = rnd2(40.f, p.sizeX - 40.f, 40.f, p.sizeZ - 40.f);
             uint32_t pick = rng.next();
@@ -1205,18 +1550,18 @@ struct Planner {
             else s.c = any;
             vec2 c = s.c; float r = s.r;
             if (!inside(c, 30.f) || mountainDist(c) < 24.f) continue;
-            if (p.castleBox(c.x, c.y) < r + 70.f || length(c - p.hill) < r + 75.f || dungeonDist(c) < r + 40.f) continue;
+            if (p.castleBox(c.x, c.y) < r + 70.f || hillDist(c) < r + 75.f || dungeonDist(c) < r + 40.f) continue;
             if (townDist(c) < r + 45.f || length(c - p.spawn) < r + 55.f || courtDist(c) < r + 70.f || upperCityDist(c) < r + 30.f || length(c - p.circle) < r + 25.f) continue;
             bool clash = false;
             for (const Patch& o : p.swamps) if (length(o.c - c) < o.r + r + 60.f) clash = true;
             if (!clash) p.swamps.push_back(s);
         }
-        for (int t = 0; t < 600 && (int)p.deepwoods.size() < nD; ++t) {
+        for (int t = 0; t < 1500 && (int)p.deepwoods.size() < nD; ++t) {
             Patch s; s.r = rng.range(130.f, 260.f) * k;
             s.c = rnd2(40.f, p.sizeX - 40.f, 40.f, p.sizeZ - 40.f);
             vec2 c = s.c; float r = s.r;
             if (!inside(c, 40.f) || mountainDist(c) < 10.f) continue;
-            if (p.castleBox(c.x, c.y) < r + 60.f || length(c - p.hill) < r + 40.f || length(c - p.abbey) < r + 45.f) continue;
+            if (p.castleBox(c.x, c.y) < r + 60.f || hillDist(c) < r + 40.f || abbeyDist(c) < r + 45.f) continue;
             if (townDist(c) < r + 50.f || length(c - p.spawn) < r + 60.f || courtDist(c) < r + 60.f || length(c - p.circle) < r + 25.f) continue;
             if (p.patchDist(p.swamps, c) < r + 30.f) continue;
             bool clash = false;
@@ -1230,9 +1575,14 @@ struct Planner {
     // behind them: from the camp every stretch of it must be within reach. (Needs the range grid.)
     bool landConnected() {
         if (p.ranges.empty()) return true;
+        std::vector<uint8_t> st; int nx = 0, nz = 0;
+        return reach(st, nx, nz) <= 30;                                 // a sliver between two crags is no country
+    }
+    // Marks every stretch of open land that can be reached from the camp on foot; returns how many cells cannot.
+    int reach(std::vector<uint8_t>& st, int& nx, int& nz) {
         const float C = 8.f;
-        int nx = (int)(p.sizeX / C), nz = (int)(p.sizeZ / C);
-        std::vector<uint8_t> st((size_t)nx * nz, 0);                     // 0 closed, 1 open, 2 reached
+        nx = (int)(p.sizeX / C); nz = (int)(p.sizeZ / C);
+        st.assign((size_t)nx * nz, 0);                                   // 0 closed, 1 open, 2 reached
         for (int z = 0; z < nz; ++z) for (int x = 0; x < nx; ++x) {
             float mx = (x + 0.5f) * C, mz = (z + 0.5f) * C;
             if (p.coast(mx, mz) < 3.f || p.cragged(mx, mz)) continue;
@@ -1256,8 +1606,186 @@ struct Planner {
         }
         int cut = 0;
         for (uint8_t t : st) cut += t == 1;
-        return cut <= 30;                                               // a sliver between two crags is no country
+        return cut;
     }
+
+    // ---- the hand-drawn world ----
+    // What the map draws is put into the plan before anything is placed: the ranges, the swamps, the deep forests,
+    // the lakes and the rivers.
+    void setupUser() {
+        p.user = U; p.worldName.clear();
+        p.ranges.clear(); p.passes.clear(); p.swamps.clear(); p.deepwoods.clear(); p.lakes.clear(); p.streams.clear();
+        for (const UserLand::Blob& b : U->mounts) { Range r; r.ridge = { b.c, b.c + vec2(1.f, 0.f) }; r.width = clamp(b.in, 30.f, 95.f); r.height = 17.f + 0.34f * r.width; p.ranges.push_back(r); }
+        for (const UserLand::Blob& b : U->swamps) p.swamps.push_back({ b.c, b.r });
+        for (const UserLand::Blob& b : U->deeps) p.deepwoods.push_back({ b.c, b.r });
+        for (const UserLand::Blob& b : U->lakes) p.lakes.push_back({ b.c, std::max(b.r / 12.5f, 0.4f) });
+        p.userLakes = (int)p.lakes.size();
+        p.streams = U->rivers;
+    }
+    // The mines at their marks. A gate looks out of the mountains the map draws beside it; a mine marked in open
+    // country gets a mountain of its own.
+    bool placeCitiesUser() {
+        p.cities.clear(); p.city = false;
+        p.userName[WS_MINES].clear(); p.userArea[WS_MINES].clear();
+        const std::vector<const UserLand::Mark*> mk = marks(WS_MINES);
+        auto fits = [&](const CitySite& c) {
+            const vec2 out = -c.U();
+            if (!inside(c.gate + out * 30.f, 30.f) || !inside(c.mountain, c.mountainR + 20.f)) return false;
+            for (float uu : { 0.f, 95.f, kCityLen }) for (float v : { -kCityHalf, 0.f, kCityHalf }) {
+                vec2 q = c.toWorld(vec2(uu, v));
+                if (q.x < 8.f || q.y < 8.f || q.x > p.sizeX - 8.f || q.y > p.sizeZ - 8.f || p.coast(q.x, q.y) < 12.f) return false;
+            }
+            for (const CitySite& o : p.cities) {
+                for (float uu = -40.f; uu <= kCityLen + 0.1f; uu += 23.f) for (float v = -kCityHalf; v <= kCityHalf + 0.1f; v += 20.5f)
+                    if (rectDist(o.toCity(c.toWorld(vec2(uu, v))), vec2(-60.f, -kCityHalf), vec2(kCityLen, kCityHalf)) < 90.f) return false;
+                for (float t : { 20.f, 35.f, 55.f }) if (length(c.gate + out * t - o.mountain) < o.mountainR + 30.f) return false;
+            }
+            for (float t : { 20.f, 35.f, 55.f }) if (p.rangeDist(c.gate + out * t) < 0.f) return false;        // open ground before the gate
+            for (float uu : { -30.f, 0.f, 40.f, 90.f, 124.f }) for (float v : { -46.f, 0.f, 46.f }) if (!userWaterClear(c.toWorld(vec2(uu, v)), 16.f)) return false;
+            return userWaterClear(c.mountain, c.mountainR + 10.f);
+        };
+        for (size_t n = 0; n < mk.size(); ++n) {
+            bool placed = false;
+            for (int k = 0; k < 400 && !placed; ++k) {
+                const vec2 g0 = round(cand(mk[n]->p, k));
+                const float R = rng.range(42.f, 47.f), Hh = rng.range(24.f, 28.f);
+                // the gate looks away from where the mountains lie deepest
+                int order[4] = { 0, 1, 2, 3 }; float deep[4];
+                for (int d = 0; d < 4; ++d) deep[d] = p.rangeDist(g0 - Plan::dirVec(d) * 70.f);
+                for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) if (deep[order[j]] < deep[order[i]]) std::swap(order[i], order[j]);
+                for (int oi = 0; oi < 4 && !placed; ++oi) {
+                    CitySite c; c.gateDir = order[oi]; c.mountainR = R; c.mountainH = Hh;
+                    const vec2 out = Plan::dirVec(c.gateDir);
+                    vec2 g = g0;
+                    for (int s = 0; s < 40 && p.rangeDist(g + out * 20.f) < 0.f; ++s) g += out * 6.f;       // out of the range, until the forecourt lies open
+                    c.gate = round(g); c.mountain = c.gate + c.U() * 36.f;
+                    if (!fits(c)) continue;
+                    p.cities.push_back(c);
+                    nameSite(WS_MINES, mk[n]);
+                    placed = true;
+                }
+            }
+            if (!placed) return false;
+        }
+        p.city = !p.cities.empty();
+        if (p.city) p.useCity(0);
+        return true;
+    }
+    // The ways over the ranges: where the map marks a pass, and wherever else a stretch of the land would be shut
+    // in behind the crags.
+    bool connectUser() {
+        for (vec2 c : U->passes) {
+            float best = 1e9f; Pass ps; ps.c = c;
+            bool same = false;                                   // a mark the ragged border broke in two is still one pass
+            for (const Pass& o : p.passes) if (length(o.c - c) < 110.f) same = true;
+            if (same) continue;
+            for (int i = 0; i < 16; ++i) {
+                const float a = i * 0.19635f;
+                const vec2 d(std::cos(a), std::sin(a));
+                float t[2]; bool ok = true;
+                for (int side = 0; side < 2 && ok; ++side) {
+                    float s = 0;
+                    for (; s < 420.f; s += 6.f) if (p.rangeDist(c + d * (side ? s : -s)) > 14.f) break;
+                    if (s >= 420.f || !inside(c + d * (side ? s : -s), 12.f)) ok = false;
+                    t[side] = s;
+                }
+                if (ok && t[0] + t[1] < best) { best = t[0] + t[1]; ps.a = c - d * t[0]; ps.b = c + d * t[1]; }
+            }
+            if (best < 1e8f) p.passes.push_back(ps);
+            else notes.push_back("the pass marked on the map has no open ground on both sides of its range: it is left out");
+        }
+        p.buildRangeGrid();
+        for (int round = 0; round < 12; ++round) {
+            std::vector<uint8_t> st; int nx = 0, nz = 0;
+            if (reach(st, nx, nz) <= 30) return true;
+            // only a real stretch of country is worth a pass: a hollow among the crests is left to the climbers
+            {
+                std::vector<int> stack, cells;
+                for (int s0 = 0; s0 < nx * nz; ++s0) {
+                    if (st[(size_t)s0] != 1) continue;
+                    cells.clear(); stack.assign(1, s0); st[(size_t)s0] = 3;
+                    while (!stack.empty()) {
+                        const int i = stack.back(); stack.pop_back(); cells.push_back(i);
+                        for (int d : { 1, -1, nx, -nx }) { const int j = i + d; if (j < 0 || j >= nx * nz || (d == 1 && j % nx == 0) || (d == -1 && i % nx == 0)) continue; if (st[(size_t)j] == 1) { st[(size_t)j] = 3; stack.push_back(j); } }
+                    }
+                    for (int i : cells) st[(size_t)i] = cells.size() >= 160 ? 4 : 0;
+                }
+                for (uint8_t& t : st) if (t == 4) t = 1;
+            }
+            // from the land within reach through the crags to the nearest stretch of open land beyond them
+            const float C = 8.f;
+            std::vector<int> par((size_t)nx * nz, -2), queue;
+            for (int i = 0; i < nx * nz; ++i) if (st[(size_t)i] == 2) { par[(size_t)i] = -1; queue.push_back(i); }
+            int goal = -1;
+            for (size_t h = 0; h < queue.size() && goal < 0; ++h) {
+                const int i = queue[h], x = i % nx, z = i / nx;
+                const int dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
+                for (int k = 0; k < 4 && goal < 0; ++k) {
+                    const int xx = x + dx[k], zz = z + dz[k];
+                    if (xx < 1 || zz < 1 || xx >= nx - 1 || zz >= nz - 1) continue;
+                    const int j = zz * nx + xx;
+                    if (par[(size_t)j] != -2) continue;
+                    if (st[(size_t)j] == 1) {
+                        par[(size_t)j] = i;
+                        if (st[(size_t)j + 1] == 1 && st[(size_t)j - 1] == 1 && st[(size_t)(j + nx)] == 1 && st[(size_t)(j - nx)] == 1) goal = j;      // country, not a sliver
+                        else queue.push_back(j);
+                        continue;
+                    }
+                    if (!p.cragged((xx + 0.5f) * C, (zz + 0.5f) * C)) continue;             // water is no way across
+                    par[(size_t)j] = i; queue.push_back(j);
+                }
+            }
+            if (goal < 0) break;                                           // what is left lies over the water
+            int from = goal;
+            while (par[(size_t)from] >= 0) from = par[(size_t)from];
+            Pass ps;
+            ps.b = vec2((goal % nx + 0.5f) * C, (goal / nx + 0.5f) * C); ps.a = vec2((from % nx + 0.5f) * C, (from / nx + 0.5f) * C);
+            ps.c = (ps.a + ps.b) * 0.5f;
+            bool again = false;
+            for (const Pass& o : p.passes) if (length(o.c - ps.c) < 24.f) again = true;
+            if (again) break;
+            p.passes.push_back(ps);
+            p.buildRangeGrid();
+        }
+        return true;
+    }
+    bool runUser() {
+        static const bool dbg = getenv("VX_PLAN_DEBUG") != nullptr;
+        auto fail = [&](const char* what) { if (dbg) printf("[plan] try %d: no %s\n", p.attempt, what); failed = what; return false; };
+        setupUser();
+        if (!placeCitiesUser()) return fail("room for the mines at their marks (each needs dry land 190 m into its mountain and 82 m to either side)");
+        if (!placeCastleAndWater()) return fail("room for the castle, its moat, the river that feeds it and its lake");
+        if (!placeHill()) return fail("room for a cave system at its mark (dry land 60 m round, away from mountains and other sites)");
+        if (!placeAbbey()) return fail("room for a dungeon's abbey at its mark (dry level land 50 m round)");
+        if (!placeTown()) return fail("room for the town (dry level land 35 m round, away from the other sites)");
+        placeSettlements();
+        if (!placeLandmarks()) return fail("room for the stone circle, the tors and the castle's paddock");
+        if (!placeTowers()) return fail("towers");
+        if (!connectUser()) return fail("way into every part of the land");
+        p.buildHillMask();
+        p.buildLand();
+        if (!placeRoads()) return fail("way on foot from the town's gate to the first cave system, the castle and the first dungeon");
+        float west = std::min(polyDist(p.riverMid, p.lake + vec2(-14.f * p.lakeScale, -2.f)), polyDist(p.riverOut, p.lake + vec2(-14.f * p.lakeScale, -2.f)));
+        float east = std::min(polyDist(p.riverMid, p.lake + vec2(14.f * p.lakeScale, -2.f)), polyDist(p.riverOut, p.lake + vec2(14.f * p.lakeScale, -2.f)));
+        p.jettySide = west >= east ? -1 : 1;
+        vec2 d = polyAt(p.pathCave, 7.f) - p.spawn;
+        p.spawnYaw = std::atan2(d.x, d.y);
+        // say where a place could not stand at its mark
+        auto moved = [&](int kind, size_t i, vec2 at) {
+            const std::vector<const UserLand::Mark*> mk = marks(kind);
+            if (i >= mk.size()) return;
+            const float far = length(at - mk[i]->p);
+            if (far < std::max(1.5f * U->cell, 45.f)) return;
+            char b[200]; snprintf(b, sizeof(b), "%s %d stands %.0f m from its mark (%.1f squares): the ground at the mark could not carry it", worldSiteName(kind), mk[i]->number, far, far / U->cell);
+            notes.push_back(b);
+        };
+        moved(WS_CASTLE, 0, p.castle); moved(WS_TOWN, 0, p.town);
+        for (size_t i = 0; i < p.caves.size(); ++i) moved(WS_CAVES, i, p.caves[i].hill);
+        for (size_t i = 0; i < p.abbeys.size(); ++i) moved(WS_DUNGEON, i, p.abbeys[i]);
+        for (size_t i = 0; i < p.cities.size(); ++i) moved(WS_MINES, i, p.cities[i].gate);
+        return true;
+    }
+    const char* failed = "";
 
     // Shifts the two biome fields so that woodland and moor each cover the share of the land this seed asks for.
     void balanceBiomes() {
@@ -1283,13 +1811,16 @@ struct Planner {
         p.relief = rng.range(1.2f, 2.0f);
         p.hillHeight = rng.range(10.5f, 12.5f);
         if (p.island > 0) p.rollHeight = rng.range(9.f, 13.f);
+        if (U) return runUser();
         static const bool dbg = getenv("VX_PLAN_DEBUG") != nullptr;
         auto fail = [&](const char* what) { if (dbg) printf("[plan] try %d: no %s\n", p.attempt, what); return false; };
         if (!placeMountain() && p.island > 0) return fail("mountain");
+        if ((int)p.cities.size() < kCities && !placeSecondCity() && fullLand()) return fail("second mine");
         if (!placeCastleAndWater()) return fail("castle and water");
-        if (!placeHill()) return fail("cave hill");
-        if (!placeAbbey()) return fail("abbey");
+        if (!placeHill()) return fail("cave hills");
+        if (!placeAbbey()) return fail("abbeys");
         if (!placeTown()) return fail("town");
+        placeSettlements();
         if (!placeLandmarks()) return fail("landmarks");
         if (!placeTowers()) return fail("towers");
         if (!placeBiomes()) return fail("swamps and deep forests");
@@ -1320,9 +1851,11 @@ Plan makePlan(uint32_t seed, float sizeX, float sizeZ) {
         spread = clamp((side - 435.2f) / (1638.4f - 435.2f), 0.f, 1.f);
         // past the 1638 m grid the land grows on: twice the area again on the full grid of 2355 m
         float grow = clamp((side - 1638.4f) / (2355.2f - 1638.4f), 0.f, 1.f);
-        wobble = mix(30.f, 150.f, spread) + 35.f * grow;
+        // and twice that again on the full grid of 3328 m (7.58 square kilometers)
+        float grow2 = clamp((side - 2355.2f) / (3328.f - 2355.2f), 0.f, 1.f);
+        wobble = mix(30.f, 150.f, spread) + 35.f * grow + 25.f * grow2;
         Plan t; t.sizeX = sizeX; t.sizeZ = sizeZ; t.coastWobble = wobble;
-        float want = mix(mix(0.84f, 0.7056f, spread), 0.68292f, grow) * sizeX * sizeZ, lo = -60.f, hi = side * 0.3f;
+        float want = mix(mix(mix(0.84f, 0.7056f, spread), 0.68292f, grow), 0.6844f, grow2) * sizeX * sizeZ, lo = -60.f, hi = side * 0.3f;
         for (int it = 0; it < 14; ++it) {
             t.island = (lo + hi) * 0.5f;
             int n = 0, st = 12;
@@ -1332,6 +1865,38 @@ Plan makePlan(uint32_t seed, float sizeX, float sizeZ) {
         island = std::max((lo + hi) * 0.5f, 0.01f);
         t.island = island;
         { int n = 0; for (float z = 4.f; z < sizeZ; z += 8.f) for (float x = 4.f; x < sizeX; x += 8.f) n += t.coast(x, z) > 0.f; landKm2 = n * 64.f * 1e-6f; }
+    }
+    if (const WorldMap* wm = userWorld()) {
+        // A hand-drawn world: the map is laid over the grid once, then the sites are set at their marks. A site that
+        // the ground at its mark cannot carry is tried ever further from it.
+        std::shared_ptr<const UserLand> land = buildUserLand(*wm, sizeX, sizeZ);
+        std::vector<std::pair<std::string, int>> why;
+        for (int attempt = 0; attempt < 240; ++attempt) {
+            Planner pl(noise::hash32(seed * 0x9E3779B9u + (uint32_t)attempt * 7919u + 29u));
+            pl.U = land;
+            pl.p.seed = seed; pl.p.attempt = attempt;
+            pl.p.sizeX = sizeX; pl.p.sizeZ = sizeZ;
+            pl.p.tors.clear();
+            pl.p.spread = spread; pl.p.island = 1.f; pl.p.coastWobble = 0; pl.p.landKm2 = land->landKm2;
+            if (!pl.run()) {
+                bool had = false;
+                for (auto& w : why) if (w.first == pl.failed) { ++w.second; had = true; }
+                if (!had) why.push_back({ pl.failed, 1 });
+                continue;
+            }
+            pl.p.worldName = wm->name;
+            pl.p.finish();
+            static uint32_t told = 0xffffffffu;
+            if (told != seed) {
+                told = seed;
+                printf("[world map] the land is drawn from %s (%d by %d squares of %.1f m, %.2f square kilometers of land)\n", wm->file.c_str(), wm->W, wm->H, land->cell, land->landKm2);
+                for (const std::string& n : pl.notes) printf("[world map] %s\n", n.c_str());
+            }
+            return pl.p;
+        }
+        printf("[world map] %s cannot be built as it is drawn; the land is laid out by the seed instead. What stood in the way:\n", wm->file.c_str());
+        std::sort(why.begin(), why.end(), [](const std::pair<std::string, int>& a, const std::pair<std::string, int>& b) { return a.second > b.second; });
+        for (const auto& w : why) printf("[world map]   no %s (%d of 240 tries)\n", w.first.c_str(), w.second);
     }
     for (int attempt = 0; attempt < 400; ++attempt) {
         Planner pl(noise::hash32(seed * 0x9E3779B9u + (uint32_t)attempt * 7919u + 17u));

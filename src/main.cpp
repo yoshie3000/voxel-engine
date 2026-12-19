@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <glm/glm.hpp>
@@ -19,6 +21,8 @@
 #include "app/Benchmark.h"
 #include "game/Game.h"
 #include "render/Renderer.h"
+#include "world/SiteMap.h"
+#include "world/WorldMap.h"
 #include "world/Lighting.h"
 #include "world/VoxelWorld.h"
 #include "world/Materials.h"
@@ -46,6 +50,65 @@ static std::string findShaderDir(const char* argv0) {
 }
 
 int main(int argc, char** argv) {
+    // --world <file>: lay the land out from this hand-drawn world map (docs/WORLD_MAPS.md). Without it the first
+    // world map in the maps folder is used, if there is one. --world none: the seed alone, whatever the folder holds.
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--world") worldgen::setWorldFile(std::string(argv[i + 1]) == "none" ? "/dev/null/none" : argv[i + 1]);
+    // --read-world <picture or world text> [out.txt] [--squares W H]: read a world map and write it as the text the
+    // map creator opens, with a count of what it shows
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--read-world") {
+        const std::string file = argv[i + 1];
+        int sw = 0, sh = 0; std::string outFile;
+        for (int k = i + 2; k < argc; ++k) {
+            if (std::string(argv[k]) == "--squares" && k + 2 < argc) { sw = atoi(argv[k + 1]); sh = atoi(argv[k + 2]); k += 2; }
+            else if (argv[k][0] != '-' && outFile.empty()) outFile = argv[k];
+        }
+        std::string ext = file.find_last_of('.') == std::string::npos ? "" : file.substr(file.find_last_of('.'));
+        for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+        worldgen::WorldMap m; std::string err; bool ok;
+        if (ext == ".txt") { std::ifstream in(file, std::ios::binary); std::stringstream ss; ss << in.rdbuf(); const size_t sl = file.find_last_of("/\\"); ok = worldgen::parseWorldText(ss.str(), sl == std::string::npos ? "" : file.substr(0, sl), m, err); }
+        else if (sw < 8 || sh < 8) { ok = false; err = "say how many squares the picture holds: --squares <across> <down>"; }
+        else ok = worldgen::readWorldImage(file, sw, sh, m, err);
+        if (!ok) { fprintf(stderr, "%s: %s\n", file.c_str(), err.c_str()); return 1; }
+        const std::string text = worldgen::writeWorldText(m);
+        if (!outFile.empty()) { std::ofstream out(outFile, std::ios::binary); out << text; } else fputs(text.c_str(), stdout);
+        static const char* names[worldgen::WT_COUNT] = { "sea", "plains", "moor", "hills", "forest", "wooded hills", "deep forest", "swamp", "mountains", "pass", "lake", "river" };
+        int n[worldgen::WT_COUNT] = { 0 }, rivers = 0;
+        for (uint8_t c : m.cell) ++n[c];
+        for (uint8_t r : m.river) rivers += r;
+        fprintf(stderr, "%s: %d by %d squares:", m.name.empty() ? file.c_str() : m.name.c_str(), m.W, m.H);
+        for (int t = 0; t < worldgen::WT_COUNT; ++t) if (n[t]) fprintf(stderr, " %s %d,", names[t], n[t]);
+        fprintf(stderr, " river %d\n", rivers);
+        for (int k = 0; k < worldgen::WS_COUNT; ++k) if (m.count(k)) fprintf(stderr, "  %s: %d marked\n", worldgen::worldSiteName(k), m.count(k));
+        return 0;
+    }
+    // --read-map <picture or map text> [out.txt]: read a map on squared paper and write it as the text the map
+    // creator opens (to check what the game saw in a picture, and to put right what it misread)
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--read-map") {
+        const std::string file = argv[i + 1];
+        worldgen::GridMap g; worldgen::GridPlan plan; std::string err;
+        std::string ext = file.size() > 4 ? file.substr(file.find_last_of('.') == std::string::npos ? 0 : file.find_last_of('.')) : "";
+        for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+        bool ok;
+        if (ext == ".txt") { std::ifstream in(file, std::ios::binary); std::stringstream ss; ss << in.rdbuf(); ok = worldgen::parseGridText(ss.str(), g, err); }
+        else ok = worldgen::readGridImage(file, g, err);
+        if (!ok) { fprintf(stderr, "%s: %s\n", file.c_str(), err.c_str()); return 1; }
+        const bool planned = worldgen::planGrid(g, plan, err);
+        if (planned) { g.entX = plan.entX; g.entY = plan.entY; }
+        const std::string text = worldgen::writeGridText(g);
+        if (i + 2 < argc && argv[i + 2][0] != '-') { std::ofstream out(argv[i + 2], std::ios::binary); out << text; } else fputs(text.c_str(), stdout);
+        int doors = 0, walls = 0, pillars = 0, stairs = 0, caves = 0;
+        for (uint8_t e : g.ev) { doors += e == worldgen::GE_DOOR; walls += e == worldgen::GE_WALL; }
+        for (uint8_t e : g.eh) { doors += e == worldgen::GE_DOOR; walls += e == worldgen::GE_WALL; }
+        for (uint8_t f : g.feat) { pillars += f == worldgen::GF_PILLAR; stairs += worldgen::gridStairDir(f) >= 0; }
+        for (uint8_t c : g.corner) pillars += c != 0;
+        for (uint8_t c : g.cell) caves += c == worldgen::GC_CAVE;
+        fprintf(stderr, "%s: %d by %d squares of %g ft (%.0f by %.0f m), %d floor squares (%d of them cave), %d doors, %d stretches of wall between floors, %d pillars, %d flights of steps\n",
+                g.name.empty() ? file.c_str() : g.name.c_str(), g.W, g.H, g.feet, g.W * g.meters(), g.H * g.meters(), g.floors(), caves, doors, walls, pillars, stairs);
+        if (!planned) { fprintf(stderr, "it cannot be built: %s\n", err.c_str()); return 1; }
+        fprintf(stderr, "the way in is square %d, %d; %d squares can be reached from it, %d cannot; %zu rooms; the floors lie %d flights below to %d above the way in\n",
+                plan.entX, plan.entY, plan.reached, g.floors() - plan.reached, plan.rooms.size(), -plan.hMin, plan.hMax);
+        return 0;
+    }
     Options opt;
     if (!opt.parse(argc, argv)) return 0;
     setMaterialLook(opt.look);
@@ -107,6 +170,11 @@ int main(int argc, char** argv) {
     WorldStream stream;
     LightStore lightStore;
     std::string cache = "world_" + std::to_string(opt.seed) + "_v" + std::to_string(worldgen::kVersion);
+    if (const uint32_t mh = worldgen::userMapsHash()) {       // dungeons from the maps folder, or a hand-drawn world map: a world of its own
+        char b[16]; snprintf(b, sizeof(b), "_m%08x", mh); cache += b;
+        if (const worldgen::WorldMap* wm = worldgen::userWorld()) printf("[maps] the world is drawn from %s\n", wm->file.c_str());
+        for (const auto& m : worldgen::userMaps()) printf("[maps] %s %d from %s\n", worldgen::mapKindName(m.kind), m.dungeon, m.file.c_str());
+    }
     if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
@@ -150,6 +218,27 @@ int main(int argc, char** argv) {
         if (road.size() > 2) { info.botCaveRoute = road; info.spawn.x = road[0].x; info.spawn.z = road[0].z; opt.hasSpawn = true; printf("[test] walking the road over pass %d, %zu waypoints\n", atoi(e), road.size()); }
         else printf("[test] this land has no pass %d\n", atoi(e));
     }
+    // VX_BOT_SITE=n: the test walker goes into one of the further sites: cave system n (1, 2, 3), dungeon n - 10 (11, 12)
+    // or mine n - 20 (21). The first of each kind are --bot, --bot dungeon and --bot city.
+    if (const char* e = getenv("VX_BOT_SITE")) {
+        std::vector<vec3> road; bool mine = false;
+        for (const vec3& q : info.siteRoads) { if (q.x == WorldInfo::kRoadMark) mine = (int)q.y == atoi(e); else if (mine) road.push_back(q); }
+        const int n = atoi(e);
+        if (road.size() > 2 && n > 10 && n < 20) {              // a dungeon: the stair needs the careful walker of --bot dungeon
+            int k = 0;
+            for (const auto& a : info.areas) if (a.kind == AR_DUNGEON && k++ == n - 10) info.abbeyDoor = a.pos + glm::vec3(-18.8f, 0, 0);
+            info.botDungeonRoute.assign(road.begin() + 1, road.end()); opt.botRoute = 1;
+            printf("[test] walking into site %d, %zu waypoints\n", n, road.size());
+        }
+        else if (road.size() > 2 && n >= 30) {                  // a hand-drawn map under the castle (30) or a cave system (40 + its index): the stair walker of --bot tower
+            info.botTowerRoute = road; opt.botRoute = 3;
+            printf("[test] walking into site %d, %zu waypoints\n", n, road.size());
+        }
+        else if (road.size() > 2) { info.botCaveRoute = road; info.spawn.x = road[0].x; info.spawn.z = road[0].z; opt.hasSpawn = true; printf("[test] walking into site %d, %zu waypoints\n", n, road.size()); }
+        else printf("[test] this land has no site %d\n", n);
+    }
+    // VX_BOT_CAREFUL=1 with --bot city: the stair walker of --bot tower takes the mine's route (for mines drawn by hand).
+    if (getenv("VX_BOT_CAREFUL") && opt.botRoute == 2 && info.botCityRoute.size() > 1) { info.botTowerRoute = info.botCityRoute; opt.botRoute = 3; }
     // VX_BOT_LINE="x0,z0,x1,z1": the test walker goes straight from one point to the other (to check what stops it).
     if (const char* e = getenv("VX_BOT_LINE")) {
         float x0, z0, x1, z1;

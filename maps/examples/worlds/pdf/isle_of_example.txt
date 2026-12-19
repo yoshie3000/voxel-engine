@@ -1,0 +1,18 @@
+world: Isle of Example
+size: 1400
+picture: outside_map.pdf
+squares: 70 50
+margins: 5, 9, 5, 7
+colour: 170, 205, 225 = sea
+colour: 236, 222, 180 = plains
+colour: 120, 160, 90 = forest
+colour: 60, 105, 60 = deep forest
+colour: 150, 110, 80 = mountains
+colour: 90, 150, 210 = lake
+colour: 175, 190, 140 = swamp
+colour: 40, 40, 40 = sea
+town: at = 33, 24
+castle: at = 36, 31
+caves 1: at = 40, 20
+dungeon 1: at = 25, 15
+mines 1: at = 44, 26

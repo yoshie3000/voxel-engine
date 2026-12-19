@@ -17,9 +17,13 @@ struct BuiltSite {
     float y1 = 0;                  // floor of the first level dug into the ground, meters
     int first = 0;                 // tower floors come before this room
     bool cave = false;
+    int inst = 0;                  // which cave system, abbey or tower of the plan
+    bool grid = false;             // built from a map on squared paper: buildSiteRooms only dresses and records its rooms
+    std::vector<vec3> route;       // grid: the walk from the hall to the boss, in the world
 };
 std::vector<BuiltSite> gBuilt;
-int gAbbeyBuilt = -1, gCaveBuilt = -1;
+int gAbbeyBuilt = -1, gCaveBuilt = -1;     // the first abbey's dungeon; the cave system in use (useCave)
+std::vector<int> gAbbeyBuilts;             // the dungeon of every abbey
 
 int detailOf(const SiteRoom& r, int column) { return worldgen::detailIndex(r.type, column, column ? r.b : r.a); }
 
@@ -215,7 +219,7 @@ void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotS
     const int n = (int)L.rooms.size();
     auto yOf = [&](const SiteRoom& r) { return bs.y1 + r.y; };
     std::vector<RoomPlan> plans((size_t)n);
-    for (int i = bs.first; i < n; ++i) plans[(size_t)i] = planRoom(L, i);
+    for (int i = bs.first; i < n; ++i) { plans[(size_t)i] = planRoom(L, i); if (bs.grid) plans[(size_t)i].pit = false; }
     // the stretches of passage: level ones, and flights of steps
     struct Run { vec2 a, b; float y, ylo, yhi; bool stair, alongU; vec2 d; };
     std::vector<Run> runs;
@@ -243,6 +247,7 @@ void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotS
             }
         }
     }
+    if (!bs.grid) {
     // 1: the stone everything is cut from
     for (int i = bs.first; i < n; ++i) {
         const SiteRoom& r = L.rooms[(size_t)i]; const RoomPlan& rp = plans[(size_t)i]; const float y = yOf(r);
@@ -280,6 +285,7 @@ void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotS
         vec2 p = d.P(rp.pa1 - 0.75f, -rp.pb), q = d.P(rp.pa1, -rp.pb + run), rise = -rp.S;
         k.stairs(p.x, d.y - rp.pitDepth, p.y, q.x, d.y, q.y, rise.x > 0.5f ? 0 : (rise.x < -0.5f ? 1 : (rise.y > 0.5f ? 2 : 3)), 1);
     }
+    }
     // 5: what stands in the rooms, and the records the game reads
     const bool swapAxes = std::fabs(k.U.x) < 0.5f;
     const bool tomb = L.type == worldgen::ST_TOMB;
@@ -301,7 +307,7 @@ void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotS
         if (hf >= 5.f) { d.sconce(-0.5f, 1.3f, hs - 0.25f, 0.8f); d.sconce(-0.5f, 1.3f, -hs + 0.25f, 0.8f); }
         d.web(hf - 0.4f, H - 0.4f, hs - 0.4f, vec2(-rp.F.x - rp.S.x, -rp.F.y - rp.S.y)); d.web(-hf + 0.4f, H - 0.4f, -hs + 0.4f, vec2(rp.F.x + rp.S.x, rp.F.y + rp.S.y));
         for (int j = 0; j < 5; ++j) { float a = rng.range(-hf + 0.5f, hf - 0.5f), b = rng.range(-hs + 0.5f, hs - 0.5f); if (!d.taken(a, b, 0.3f)) d.rubble(a, b, rng.range(0.07f, 0.18f), Mat::DungeonStone); }
-        if (hf >= 4.5f && hs >= 4.f && r.type != RT_BOSS) for (int j = 0; j < 4; ++j) { float a = (j & 1 ? 1.f : -1.f) * (hf - 1.5f), b = (j & 2 ? 1.f : -1.f) * (hs - 1.5f); if (!d.taken(a, b, 0.4f)) d.pillar(a, b, H); }
+        if (!bs.grid && hf >= 4.5f && hs >= 4.f && r.type != RT_BOSS) for (int j = 0; j < 4; ++j) { float a = (j & 1 ? 1.f : -1.f) * (hf - 1.5f), b = (j & 2 ? 1.f : -1.f) * (hs - 1.5f); if (!d.taken(a, b, 0.4f)) d.pillar(a, b, H); }
         if (tomb && (r.type == RT_EMPTY || r.type == RT_SOLO || r.type == RT_TRAP)) {
             for (int j = 0; j < 3; ++j) for (int sg = -1; sg <= 1; sg += 2) { float a = -hf * 0.5f + j * hf * 0.5f, b = sg * (hs - 0.9f); if (!d.taken(a, b, 0.9f)) d.coffin(a, b, true, j == 1 && sg > 0 ? (uint8_t)Mat::Gold : (uint8_t)0); }
         }
@@ -466,7 +472,7 @@ void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotS
 void sitePath(const BuiltSite& bs, int from, int to, std::vector<vec3>& out) {
     std::vector<int> rooms = bs.L.path(from, to);
     vec2 U = worldgen::Plan::dirVec(bs.dir), V(-U.y, U.x);
-    auto world = [&](vec2 q, float y) { vec2 w = bs.cave ? gPlan.caveToWorld(q) : bs.origin + U * q.x + V * q.y; return vec3(w.x, y, w.y); };
+    auto world = [&](vec2 q, float y) { vec2 w = bs.cave ? gPlan.caves[(size_t)bs.inst].toWorld(q) : bs.origin + U * q.x + V * q.y; return vec3(w.x, y, w.y); };
     auto floorY = [&](const SiteRoom& r) { return bs.cave ? kCaveY + r.y - 0.55f * r.height : bs.y1 + bs.yw + r.y; };
     for (size_t i = 0; i + 1 < rooms.size(); ++i) {
         const int a = rooms[i], b = rooms[i + 1];
@@ -510,15 +516,364 @@ SiteSpec abbeySpec() {
     // a dungeon is a tomb or a ruin: the type die is rolled until it shows one of them (3, or 5-6)
     return s;
 }
-SiteLayout rollAbbey(uint32_t seed) {
-    SiteSpec s = abbeySpec();
-    s.type = (noise::hash3i((int)seed, 3, 5, 0xD6u) % 3u) == 0 ? worldgen::ST_TOMB : worldgen::ST_RUINS;
-    if (const char* e = getenv("VX_SITE_SIZE")) s.size = clamp(atoi(e), 0, 2);
-    return worldgen::rollSite(seed, 1, s);
+// ---------------------------------------------------------------------------
+// A dungeon from a map on squared paper (world/GridMap.h)
+// ---------------------------------------------------------------------------
+// The abbey's stair comes down into the usual first hall; from its west wall a long stair leads down to the
+// square the map is entered by, deep enough that the whole map lies in solid ground. One square is the map's
+// 5 ft; a flight of steps on the map is one meter of height.
+const float kGridCH = 3.0f, kGridFlight = 1.0f;
+const float kUnderY = -5.4f;       // the first level under a tower: 27 steps down from the ground floor
+struct GridSite {
+    bool ok = false; std::string why;
+    const worldgen::UserMap* m = nullptr;
+    int kind = 0, index = 0;                   // MapKind, and which area of that kind
+    // the frame the map is built in (Kit::frame): its origin in the world, its direction, and the height of y = 0
+    vec2 origin{0}; int dir = 0; float base = 0;
+    // the hall the area's own way in leads to; the long stair down to the map leaves by its -u wall
+    vec2 hallC{-3.5f, 0}, hallHalf{4.5f, 4.f}; float hallY = 0, hallH = 3.f;
+    float drop = 12.f, y0 = 0; int rot = 0; vec2 F{0}; float cs = 1.524f; int ex = 0, ey = 0;
+    SiteLayout L;                              // room 0 is the hall
+    std::vector<vec3> route;                   // from the hall to the boss, in the generator's world
+    float stairTop() const { return hallC.x - hallHalf.x; }
+    float stairFoot() const { return stairTop() - 1.5f * drop; }
+    // frame position of a point of the map, in squares
+    vec2 S(float mx, float my) const { vec2 d = (vec2(mx, my) - vec2((float)ex + 0.5f, (float)ey + 0.5f)) * cs; for (int i = 0; i < rot; ++i) d = vec2(-d.y, d.x); return F + d; }
+    vec2 world(vec2 q) const { const vec2 U = worldgen::Plan::dirVec(dir), V(-U.y, U.x); return origin + U * q.x + V * q.y; }
+    int sheetDir(int mapDir) const { vec2 d((float)worldgen::gridDx(mapDir), (float)worldgen::gridDy(mapDir)); for (int i = 0; i < rot; ++i) d = vec2(-d.y, d.x); return d.x > 0.5f ? 0 : d.x < -0.5f ? 1 : d.y > 0.5f ? 2 : 3; }
+    float floorY(int x, int y) const { return y0 + (float)m->plan.h[(size_t)(y * m->grid.W + x)] * kGridFlight; }
+    bool reached(int x, int y) const { return m->grid.in(x, y) && m->plan.h[(size_t)(y * m->grid.W + x)] != worldgen::GridPlan::kNoH; }
+};
+// May a square of a map lie under w? top: its ceiling. kind, self: the area the map belongs to, which is not in its own way.
+const char* gridBlocked(vec2 w, float top, int kind, int self) {
+    const worldgen::Plan& P = gPlan;
+    if (w.x < 8.f || w.y < 8.f || w.x > P.sizeX - 8.f || w.y > P.sizeZ - 8.f) return "it would reach past the edge of the land";
+    if (P.island > 0 && P.coast(w.x, w.y) < 30.f) return "it would reach under the shore";
+    const float ground = terrainHeight(w.x, w.y);
+    if (ground < top + 2.5f) return "the ground above it is too low";
+    if (ground < top + 8.f && (P.riverDist(w) < 8.f || P.lakeDist(w.x, w.y) < 8.f)) return "a river or a lake lies above it";
+    if (kind != worldgen::MK_CAVE) { if (length(w - P.hillNear(w)) < 62.f) return "it would run into a cave system"; }
+    else for (size_t i = 0; i < P.caves.size(); ++i) if ((int)i != self && length(w - P.caves[i].hill) < 62.f) return "it would run into another cave system";
+    { const int c = P.cityAt(w, 20.f); if (c >= 0 && !(kind == worldgen::MK_MINE && c == self)) return "it would run into the mines"; }
+    if (kind != worldgen::MK_CASTLE && P.castleBox(w.x, w.y) < 20.f) return "it would run under the castle";
+    if (P.townBox(w.x, w.y) < 10.f) return "it would run under the town";
+    for (size_t i = 0; i < P.towers.size(); ++i) if (!(kind == worldgen::MK_TOWER && (int)i == self) && length(w - P.towers[i].c) < 34.f) return "it would run under a tower";
+    for (size_t i = 0; i < P.abbeys.size(); ++i) { if (kind == worldgen::MK_DUNGEON && (int)i == self) continue; vec2 d = w - P.abbeys[i]; if (d.x > -34.f && d.x < 56.f && d.y > -24.f && d.y < 31.f) return "it would run into a dungeon"; }
+    return nullptr;
 }
-void buildAbbeyDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng) {
+// Where the frame and the hall of an area of a kind lie (false: the land has no such area).
+bool gridAnchor(uint32_t seed, int kind, int index, int turn, GridSite& gs);
+const GridSite* gridSite(uint32_t seed, int kind, int index) {
+    static std::map<std::tuple<uint32_t, int, int>, GridSite> cache;
+    const auto key = std::make_tuple(seed, kind, index);
+    auto it = cache.find(key);
+    if (it != cache.end()) return &it->second;
+    GridSite& gs = cache[key];
+    gs.kind = kind; gs.index = index;
+    const worldgen::UserMap* m = worldgen::userMapFor(kind, index + 1);
+    if (!m || !m->isGrid) { gs.why = "no map"; return &gs; }
+    if (!gridAnchor(seed, kind, index, 0, gs)) {
+        char b[160]; snprintf(b, sizeof(b), "this land has no %s number %d", worldgen::mapKindName(kind), index + 1); gs.why = b;
+        static std::vector<std::string> told;
+        if (std::find(told.begin(), told.end(), m->file) == told.end()) { told.push_back(m->file); printf("[maps] %s is not used: %s\n", m->file.c_str(), gs.why.c_str()); }
+        return &gs;
+    }
+    const worldgen::GridMap& g = m->grid; const worldgen::GridPlan& P = m->plan;
+    gs.m = m; gs.cs = g.meters(); gs.ex = P.entX; gs.ey = P.entY;
+    for (gs.rot = 0; gs.rot < 4 && gs.sheetDir(P.entDir) != 1; ++gs.rot) {}
+    const float cs = gs.cs;
+    // deep enough for the ground above every square (an area that may turn its stair tries each way it can)
+    const char* why = nullptr; int bad = 0;
+    for (int turn = 0; turn < 4; ++turn) {
+    if (turn > 0 && !gridAnchor(seed, kind, index, turn, gs)) break;
+    for (float drop : { 12.f, 17.f, 22.f, 28.f, 34.f }) {
+        gs.drop = drop; gs.y0 = gs.hallY - drop; gs.F = vec2(gs.stairFoot() - 1.f - cs * 0.5f, gs.hallC.y);
+        why = nullptr; bad = 0;
+        for (int y = 0; y < g.H; ++y) for (int x = 0; x < g.W; ++x) {
+            if (!gs.reached(x, y)) continue;
+            const char* b = gridBlocked(gs.world(gs.S((float)x + 0.5f, (float)y + 0.5f)), gs.base + gs.floorY(x, y) + kGridCH, kind, index);
+            if (b) { ++bad; if (!why || std::strstr(b, "ground")) why = b; }
+        }
+        if (!bad) break;
+    }
+    if (!bad) break;
+    }
+    if (bad) {
+        char b[220]; snprintf(b, sizeof(b), "there is no room for it under the %s at (%.0f, %.0f): for %d of its squares, %s", worldgen::mapKindName(kind), gs.origin.x, gs.origin.y, bad, why); gs.why = b;
+        static std::vector<std::string> told;
+        if (std::find(told.begin(), told.end(), m->file) == told.end()) { told.push_back(m->file); printf("[maps] %s is not used: %s\n", m->file.c_str(), gs.why.c_str()); }
+        return &gs;
+    }
+    // the rooms: the hall under the abbey, then the map's, nearest first
+    SiteLayout& L = gs.L;
+    auto die = [&](int i, int salt, int sides) { return 1 + (int)(noise::hash3i((int)seed, 77 + index * 13 + kind * 1013, i, (uint32_t)salt) % (uint32_t)sides); };
+    { SiteRoom r; r.c = gs.hallC; r.half = gs.hallHalf; r.height = gs.hallH; r.y = 0; r.level = 1; r.roll = 1; r.type = RT_EMPTY; L.rooms.push_back(r); }
+    int boss = -1, far = -1;
+    for (size_t i = 0; i < P.rooms.size(); ++i) {
+        const worldgen::GridRoom& gr = P.rooms[i];
+        SiteRoom r;
+        const vec2 a = gs.S((float)gr.x0, (float)gr.y0), b = gs.S((float)gr.x1, (float)gr.y1);
+        r.c = (a + b) * 0.5f; r.half = abs(b - a) * 0.5f - 0.02f; r.height = kGridCH;
+        r.y = gs.y0 + (float)gr.h * kGridFlight - gs.hallY;
+        r.level = clamp(2 + (P.hMax - gr.h) / 2, 2, 6);
+        r.roll = std::min(die((int)i, 1, 10), 9); if (gr.mark) r.roll = 9;
+        r.a = die((int)i, 2, 6); r.b = die((int)i, 3, 6);
+        r.reach = gs.hallHalf.x + 1.5f * gs.drop + (float)P.ways[i].size() * cs;
+        L.rooms.push_back(r);
+        if (gr.mark) boss = (int)i + 1;          // the farthest marked room, or the farthest room
+        far = (int)i + 1;
+    }
+    if (boss < 0) boss = far;
+    L.rooms[(size_t)boss].roll = 10;
+    for (size_t i = 1; i < L.rooms.size(); ++i) { SiteRoom& r = L.rooms[i]; r.type = worldgen::roomTypeOf(r.roll); r.objective = (int)i == boss; }
+    L.boss = boss;
+    for (size_t i = 0; i < P.rooms.size(); ++i) {
+        SiteLink l; l.a = 0; l.b = (int)i + 1;
+        l.line.push_back(gs.hallC); l.line.push_back(vec2(gs.stairFoot() - 1.f, gs.hallC.y));
+        for (const glm::ivec2& c : P.ways[i]) {
+            const vec2 q = gs.S((float)c.x + 0.5f, (float)c.y + 0.5f);
+            const size_t n = l.line.size();
+            if (n >= 2 && std::fabs((l.line[n - 1].x - l.line[n - 2].x) * (q.y - l.line[n - 1].y) - (l.line[n - 1].y - l.line[n - 2].y) * (q.x - l.line[n - 1].x)) < 1e-3f) l.line[n - 1] = q; else l.line.push_back(q);
+        }
+        L.links.push_back(l);
+    }
+    L.levels = 1 + (P.hMax - P.hMin + 2) / 3;
+    L.size = L.rooms.size() <= 5 ? worldgen::SZ_SMALL : L.rooms.size() <= 8 ? worldgen::SZ_MEDIUM : worldgen::SZ_LARGE;
+    L.type = worldgen::ST_RUINS;
+    { const int d6 = die(99, 4, 6); L.danger = d6 <= 3 ? worldgen::SD_UNSAFE : d6 <= 5 ? worldgen::SD_RISKY : worldgen::SD_DEADLY; }
+    L.name = !g.name.empty() ? g.name : worldgen::rollName(seed, 300u + (uint32_t)index + (uint32_t)kind * 40u, worldgen::nameMaskFor(worldgen::SK_DUNGEON));
+    for (char& c : L.name) c = (char)std::toupper((unsigned char)c);
+    L.attempt = 0;
+    // the walk to the boss
+    auto W3 = [&](vec2 q, float y) { const vec2 w = gs.world(q); return vec3(w.x, gs.base + y, w.y); };
+    gs.route.push_back(W3(gs.hallC, gs.hallY)); gs.route.push_back(W3(vec2(gs.stairTop(), gs.hallC.y), gs.hallY));
+    gs.route.push_back(W3(vec2(gs.stairFoot(), gs.hallC.y), gs.y0)); gs.route.push_back(W3(vec2(gs.stairFoot() - 1.f, gs.hallC.y), gs.y0));
+    const auto& way = P.ways[(size_t)boss - 1];
+    for (size_t k = 0; k < way.size(); ++k) {
+        const bool turn = k > 0 && k + 1 < way.size() && (way[k + 1] - way[k]) != (way[k] - way[k - 1]);
+        const bool steps = worldgen::gridStairDir(g.featAt(way[k].x, way[k].y)) >= 0 || (k > 0 && worldgen::gridStairDir(g.featAt(way[k - 1].x, way[k - 1].y)) >= 0) || (k + 1 < way.size() && worldgen::gridStairDir(g.featAt(way[k + 1].x, way[k + 1].y)) >= 0);
+        if (!(turn || steps || k % 3 == 0 || k + 1 == way.size())) continue;
+        const float y = gs.floorY(way[k].x, way[k].y) - (worldgen::gridStairDir(g.featAt(way[k].x, way[k].y)) >= 0 ? 0.5f * kGridFlight : 0.f);
+        gs.route.push_back(W3(gs.S((float)way[k].x + 0.5f, (float)way[k].y + 0.5f), y));
+    }
+    if (getenv("VX_SITE_DEBUG")) {
+        vec2 lo(1e9f), hi(-1e9f);
+        for (int y = 0; y < g.H; ++y) for (int x = 0; x < g.W; ++x) if (gs.reached(x, y)) { const vec2 w = gs.world(gs.S((float)x + 0.5f, (float)y + 0.5f)); lo = min(lo, w); hi = max(hi, w); }
+        const vec2 h = gs.world(gs.hallC);
+        printf("[maps] %s %d: hall at (%.0f, %.0f), map from (%.0f, %.0f) to (%.0f, %.0f), %.0f m below the hall\n", worldgen::mapKindName(kind), index + 1, h.x, h.y, lo.x, lo.y, hi.x, hi.y, gs.drop);
+    }
+    gs.ok = true;
+    return &gs;
+}
+// The cave parts of the maps: hollows of the cave kind, so their walls are living rock and wander.
+void buildGridCaves() {
+    for (int kind = 0; kind < worldgen::MK_COUNT; ++kind) for (int index = 0; index < 64; ++index) {
+        if (!worldgen::userMapFor(kind, index + 1)) continue;
+        const GridSite* gp = gridSite(gPlan.seed, kind, index);
+        if (!gp->ok) continue;
+        const GridSite& gs = *gp; const worldgen::GridMap& g = gs.m->grid;
+        noise::Rng rng(gPlan.seed ^ 0x6A1D5u ^ ((uint32_t)(index + kind * 97) * 0x9E3779B9u));
+        std::vector<uint8_t> done((size_t)(g.W * g.H), 0);
+        auto cave = [&](int x, int y) { return gs.reached(x, y) && g.at(x, y) == worldgen::GC_CAVE && !done[(size_t)(y * g.W + x)]; };
+        for (int n = 3; n >= 1; --n) for (int y = 0; y + n <= g.H; ++y) for (int x = 0; x + n <= g.W; ++x) {
+            bool all = true; const float fy = cave(x, y) ? gs.floorY(x, y) : 0;
+            for (int b = 0; b < n && all; ++b) for (int a = 0; a < n && all; ++a) all = cave(x + a, y + b) && gs.floorY(x + a, y + b) == fy;
+            if (!all) continue;
+            for (int b = 0; b < n; ++b) for (int a = 0; a < n; ++a) done[(size_t)((y + b) * g.W + x + a)] = 1;
+            const vec2 q = gs.world(gs.S((float)x + (float)n * 0.5f, (float)y + (float)n * 0.5f));
+            const float rh = gs.cs * (n == 3 ? 2.05f : n == 2 ? 1.5f : 0.9f) * rng.range(0.95f, 1.1f), ry = (n == 3 ? 2.5f : n == 2 ? 2.1f : 1.8f) * rng.range(0.95f, 1.1f);
+            addChamber(vec3(q.x, gs.base + fy + 0.55f * ry, q.y), vec3(rh, ry, rh));
+        }
+    }
+}
+// The hall, the long stair and the map itself, in the frame the Kit is set to (gs.origin, gs.dir, gs.base).
+// The caller builds the area's own way into the hall, before (its stone) and after (its hollows).
+void buildGridBody(Kit& k, WorldInfo& info, const GridSite& gs, uint32_t seed) {
+    const worldgen::GridMap& g = gs.m->grid; const worldgen::GridPlan& P = gs.m->plan;
+    const int index = gs.index + gs.kind * 101;
+    const float T = 0.4f, CH = kGridCH, cs = gs.cs, hv = gs.hallC.y;
+    const int flights = (int)std::ceil(gs.drop / 3.4f); const float fd = gs.drop / (float)flights, fr = fd * 1.5f;
+    const float uTop = gs.stairTop(), uFoot = gs.stairFoot();
+    const vec2 h0 = gs.hallC - gs.hallHalf, h1 = gs.hallC + gs.hallHalf;
+    k.box(BS_DUNGEON, 0, h0.x - T, gs.hallY - T, h0.y - T, h1.x + T, gs.hallY + gs.hallH + T, h1.y + T);
+    for (int f = 0; f < flights; ++f) { const float u0 = uTop - (float)f * fr, yhi = gs.hallY - (float)f * fd; k.box(BS_DUNGEON, 0, u0 - fr - T, yhi - fd - T, hv - 1 - T, u0 + T, yhi + CH + T, hv + 1 + T); }
+    k.box(BS_DUNGEON, 0, uFoot - 1.f - T, gs.y0 - T, hv - 1 - T, uFoot + T, gs.y0 + CH + T, hv + 1 + T);
+    // the map: the stone its worked parts are cut from
+    struct Run { vec2 a, b; float y; };
+    std::vector<Run> runs;
+    auto worked = [&](int x, int y) { return gs.reached(x, y) && g.at(x, y) == worldgen::GC_FLOOR; };
+    auto isStair = [&](int x, int y) { return worldgen::gridStairDir(g.featAt(x, y)) >= 0; };
+    for (int y = 0; y < g.H; ++y) for (int x = 0; x < g.W;) {
+        if (!worked(x, y) || isStair(x, y)) { ++x; continue; }
+        int x1 = x + 1; const float fy = gs.floorY(x, y);
+        while (x1 < g.W && worked(x1, y) && !isStair(x1, y) && gs.floorY(x1, y) == fy) ++x1;
+        const vec2 a = gs.S((float)x, (float)y), b = gs.S((float)x1, (float)y + 1.f);
+        runs.push_back({ min(a, b), max(a, b), fy });
+        x = x1;
+    }
+    for (const Run& r : runs) k.box(BS_DUNGEON, 0, r.a.x - T, r.y - T, r.a.y - T, r.b.x + T, r.y + CH + T, r.b.y + T);
+    for (int y = 0; y < g.H; ++y) for (int x = 0; x < g.W; ++x) if (gs.reached(x, y) && isStair(x, y)) {
+        const vec2 a = gs.S((float)x, (float)y), b = gs.S((float)x + 1.f, (float)y + 1.f), lo = min(a, b), hi = max(a, b); const float fy = gs.floorY(x, y);
+        k.box(BS_DUNGEON, 0, lo.x - T, fy - kGridFlight - T, lo.y - T, hi.x + T, fy + CH + T, hi.y + T);
+    }
+    // floors
+    k.box(BS_DFLOOR, 0, h0.x, gs.hallY - 0.2f, h0.y, h1.x, gs.hallY, h1.y);
+    k.box(BS_DFLOOR, 0, uFoot - 1.f, gs.y0 - 0.2f, hv - 1, uFoot, gs.y0, hv + 1);
+    for (const Run& r : runs) k.box(BS_DFLOOR, 0, r.a.x, r.y - 0.2f, r.a.y, r.b.x, r.y, r.b.y);
+    // hollows
+    k.air(h0.x, gs.hallY, h0.y, h1.x, gs.hallY + gs.hallH, h1.y);
+    for (int f = 0; f < flights; ++f) {
+        const float u0 = uTop - (float)f * fr, yhi = gs.hallY - (float)f * fd;
+        k.air(u0 - fr, yhi - fd, hv - 1, u0, yhi + CH, hv + 1);
+        k.stairs(u0 - fr, yhi - fd, hv - 1, u0, yhi, hv + 1, 0, 1);
+        k.sconce(u0 - 0.6f, yhi + 1.6f, hv - 0.94f, 0.6f);
+    }
+    k.air(uFoot - 1.f - 0.3f, gs.y0, hv - 1, uFoot, gs.y0 + CH, hv + 1);
+    if (gs.kind == worldgen::MK_CAVE) k.air(h1.x - 0.1f, gs.hallY, hv - 1.f, h1.x + T + 1.2f, gs.hallY + 2.4f, hv + 1.f, 1);      // the stair head opens into the chamber
+    for (const Run& r : runs) k.air(r.a.x, r.y, r.a.y, r.b.x, r.y + CH, r.b.y);
+    for (int y = 0; y < g.H; ++y) for (int x = 0; x < g.W; ++x) if (gs.reached(x, y) && isStair(x, y)) {
+        const vec2 a = gs.S((float)x, (float)y), b = gs.S((float)x + 1.f, (float)y + 1.f), lo = min(a, b), hi = max(a, b); const float fy = gs.floorY(x, y);
+        k.air(lo.x, fy - kGridFlight, lo.y, hi.x, fy + CH, hi.y);
+        k.stairs(lo.x, fy - kGridFlight, lo.y, hi.x, fy, hi.y, gs.sheetDir(worldgen::gridStairDir(g.featAt(x, y)) ^ 1), 1);
+    }
+    // edges: walls and doors between squares, the mouths of the caves, and walls where floors of two heights meet
+    auto edgeBox = [&](int x, int y, int d, float halfLen, float halfThick, vec2& lo, vec2& hi) {       // the edge of square (x, y) toward d
+        const float mx = (float)x + 0.5f + 0.5f * (float)worldgen::gridDx(d), my = (float)y + 0.5f + 0.5f * (float)worldgen::gridDy(d);
+        const vec2 c = gs.S(mx, my); const int sd = gs.sheetDir(d);
+        const vec2 h = sd < 2 ? vec2(halfThick, halfLen) : vec2(halfLen, halfThick);
+        lo = c - h; hi = c + h;
+    };
+    auto seam = [&](int x, int y, int d) { for (const glm::ivec3& s : P.seams) if (s.x == x && s.y == y && s.z == d) return true; return false; };
+    int doorCount = 0;
+    for (int y = 0; y < g.H; ++y) for (int x = 0; x < g.W; ++x) for (int d = 0; d < 4; d += 2) {
+        const int a = x + worldgen::gridDx(d), b = y + worldgen::gridDy(d);
+        if (!gs.reached(x, y) || !gs.reached(a, b)) continue;
+        const uint8_t e = g.edge(x, y, d);
+        const float f0 = gs.floorY(x, y) - (isStair(x, y) ? kGridFlight : 0.f), f1 = gs.floorY(a, b) - (isStair(a, b) ? kGridFlight : 0.f);
+        const float lo_y = std::min(f0, f1), hi_y = std::max(gs.floorY(x, y), gs.floorY(a, b)) + CH;
+        vec2 lo, hi;
+        if (e == worldgen::GE_WALL || seam(x, y, d)) { edgeBox(x, y, d, cs * 0.5f + 0.12f, 0.12f, lo, hi); k.box(BS_DUNGEON, 0, lo.x, lo_y, lo.y, hi.x, hi_y, hi.y); continue; }
+        if (e == worldgen::GE_DOOR) {
+            edgeBox(x, y, d, cs * 0.5f + 0.12f, 0.15f, lo, hi); k.box(BS_DUNGEON, 0, lo.x, lo_y, lo.y, hi.x, hi_y, hi.y);
+            const float fy = std::max(f0, f1), DH = WorldInfo::kDoorHeight, DT = WorldInfo::kDoorThick * 0.5f;
+            edgeBox(x, y, d, 0.5f, 0.2f, lo, hi); k.air(lo.x, fy, lo.y, hi.x, fy + DH, hi.y);
+            // the door itself: planks that fill the doorway, an iron plate where the lock is
+            const bool locked = worldgen::gridDoorLocked(seed ^ (uint32_t)(index * 7919), doorCount++);
+            const bool spansV = gs.sheetDir(d) < 2;              // the passage runs along u, so the leaf spans v
+            edgeBox(x, y, d, 0.5f, 0.05f, lo, hi); k.box(BS_DOOR, 0, lo.x, fy, lo.y, hi.x, fy + DH, hi.y);
+            { const vec2 c = (lo + hi) * 0.5f; const vec2 off = spansV ? vec2(0, 0.32f) : vec2(0.32f, 0), th = spansV ? vec2(DT - 0.02f, 0.07f) : vec2(0.07f, DT - 0.02f);
+              k.box(BS_PLAIN, locked ? Mat::Iron : Mat::Plank, c.x + off.x - th.x, fy + 0.95f, c.y + off.y - th.y, c.x + off.x + th.x, fy + (locked ? 1.2f : 1.05f), c.y + off.y + th.y);
+              info.doors.push_back(k.M(c.x, fy, c.y)); info.doors.push_back(vec3(spansV ? 1.f : 0.f, locked ? 1.f : 0.f, 0.5f)); }
+            continue;
+        }
+        const bool c0 = g.at(x, y) == worldgen::GC_CAVE, c1 = g.at(a, b) == worldgen::GC_CAVE;
+        if (c0 != c1) { edgeBox(x, y, d, cs * 0.5f - 0.1f, 0.75f, lo, hi); k.air(lo.x, std::max(f0, f1), lo.y, hi.x, std::max(f0, f1) + 2.3f, hi.y); }      // out of the masonry into the cave
+    }
+    // pillars, marked spots, light
+    for (int y = 0; y < g.H; ++y) for (int x = 0; x < g.W; ++x) {
+        if (!gs.reached(x, y)) continue;
+        const vec2 c = gs.S((float)x + 0.5f, (float)y + 0.5f); const float fy = gs.floorY(x, y);
+        const uint8_t f = g.featAt(x, y);
+        if (f == worldgen::GF_PILLAR) k.cyl(CS_DPILLAR, 0, c.x, fy, c.y, 0.3f, CH);
+        if (f == worldgen::GF_MARK) k.brazier(c.x, fy, c.y, 0.35f, 0.9f, 1.1f);
+        if (g.corner[(size_t)(y * (g.W + 1) + x)] && gs.reached(x - 1, y) && gs.reached(x, y - 1) && gs.reached(x - 1, y - 1)) { const vec2 q = gs.S((float)x, (float)y); k.cyl(CS_DPILLAR, 0, q.x, fy, q.y, 0.3f, CH); }
+        if (f || isStair(x, y) || noise::hash3i(x, y, (int)seed, 0x70C4u) % 9u != 0) continue;
+        for (int d = 0; d < 4; ++d) {
+            if (g.floor(x + worldgen::gridDx(d), y + worldgen::gridDy(d))) continue;
+            const vec2 q = gs.S((float)x + 0.5f + 0.42f * (float)worldgen::gridDx(d), (float)y + 0.5f + 0.42f * (float)worldgen::gridDy(d));
+            if (g.at(x, y) == worldgen::GC_CAVE) info.lights.push_back({ k.M(c.x, fy + 1.6f, c.y), kTorchLight * 0.5f });      // a glow in the caves, no bracket in living rock
+            else k.sconce(q.x, fy + 1.5f, q.y, 0.7f);
+            break;
+        }
+    }
+}
+bool gridOk(int kind, int index) { return gridSite(gPlan.seed, kind, index)->ok; }
+std::string gridName(int kind, int index) { return gridSite(gPlan.seed, kind, index)->L.name; }
+// A map drawn by hand under an area that has no rolled rooms of its own (the castle, a mine, a cave system): the caller
+// builds the way to the hall, this the hall, the stair and the map. wayIn: where the area is entered, meters.
+void buildGridArea(Kit& k, WorldInfo& info, uint32_t seed, const GridSite& gs, int siteKind, vec3 wayIn) {
     BuiltSite bs;
-    bs.L = rollAbbey(seed);
+    bs.L = gs.L; bs.inst = gs.index; bs.grid = true; bs.route = gs.route;
+    bs.origin = gs.origin; bs.dir = gs.dir; bs.y1 = gs.hallY; bs.yw = gs.base; bs.first = 0;
+    bs.room.assign(bs.L.rooms.size(), -1);
+    bs.site = addSite(info, bs.L, siteKind, wayIn);
+    buildGridBody(k, info, gs, seed);
+    buildSiteRooms(k, info, bs, 2, ES_DUNGEON, seed);
+    gBuilt.push_back(bs);
+    printf("  %s %d: %s, from the map %s: %d squares, %zu rooms, %.0f m below its hall\n", worldgen::mapKindName(gs.kind), gs.index + 1, bs.L.name.c_str(), gs.m->file.c_str(), gs.m->plan.reached, gs.m->plan.rooms.size(), gs.drop);
+}
+// The caves drawn by hand: called once the rolled caves are registered.
+void buildGridCaveSites(WorldInfo& info, uint32_t seed) {
+    for (size_t i = 0; i < gPlan.caves.size(); ++i) {
+        const GridSite* gs = gridSite(seed, worldgen::MK_CAVE, (int)i);
+        if (!gs->ok) continue;
+        noise::Rng rng(seed ^ 0x6A4D11u ^ ((uint32_t)i * 0x9E3779B9u));
+        Kit k(info, rng); k.frame(gs->origin, gs->dir, gs->base);
+        buildGridArea(k, info, seed, *gs, ES_CAVE, vec3(gs->origin.x, gs->hallY, gs->origin.y));
+    }
+}
+// The castle's: a stair in the floor of the keep's hall.
+void buildGridCastle(WorldInfo& info, uint32_t seed) {
+    const GridSite* gs = gridSite(seed, worldgen::MK_CASTLE, 0);
+    if (!gs->ok) return;
+    noise::Rng rng(seed ^ 0xCA5711u);
+    Kit k(info, rng); k.frame(gs->origin, gs->dir, gs->base);
+    const float T = 0.4f, top = 2.6f, foot = top + kUnderY * 1.5f;
+    k.box(BS_DUNGEON, 0, foot - T, kUnderY - T, -T, top + 0.2f, -0.3f, 2.f + T);
+    buildGridArea(k, info, seed, *gs, ES_DUNGEON, k.M(3.2f, 0, 1.f));
+    k.air(foot, kUnderY, 0, top, -0.3f, 2.f);
+    k.air(-1.4f, -0.4f, 0, top, 0.02f, 2.f);
+    k.stairs(foot, kUnderY, 0, top, 0, 2.f, 0, 1);
+    k.sconce(-3.f, kUnderY + 3.f, 0.06f, 0.6f);
+    std::vector<vec3>& rt = info.siteRoads;                       // a test walk (VX_BOT_SITE=30) from the keep's door
+    rt.push_back(vec3(WorldInfo::kRoadMark, 30.f, 0));
+    const float cv = gs->origin.y > castleKeepMid(seed).y ? -1.2f : 3.2f;      // the middle of the keep, across the frame
+    const float far = cv + (cv < 0 ? -1.6f : 1.6f);                            // round the table by the side away from the stair, to the stair's top by the hearth
+    rt.push_back(k.M(-9.f, 0, cv)); rt.push_back(k.M(-2.7f, 0, cv)); rt.push_back(k.M(-2.6f, 0, far)); rt.push_back(k.M(2.35f, 0, far)); rt.push_back(k.M(2.35f, 0, cv));
+    rt.push_back(k.M(2.95f, 0, 1.f)); rt.push_back(k.M(2.3f, 0, 1.f)); rt.push_back(k.M(foot + 0.3f, kUnderY, 1.f));
+    for (const vec3& q : gs->route) rt.push_back(q);
+}
+void buildGridDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng, int index, const GridSite& gs) {
+    const worldgen::GridPlan& P = gs.m->plan;
+    BuiltSite bs;
+    bs.L = gs.L; bs.inst = index; bs.grid = true; bs.route = gs.route;
+    bs.origin = kAbbey; bs.dir = 0; bs.y1 = kDun1; bs.first = 0;
+    bs.room.assign(bs.L.rooms.size(), -1);
+    bs.site = addSite(info, bs.L, ES_DUNGEON, vec3(kAbbey.x + 8.f, kAbbeyY, kAbbey.y));
+    Kit k(info, rng);
+    k.frame(kAbbey, 0, 0.f);
+    const float T = 0.4f, ay = kAbbeyY;
+    k.box(BS_DUNGEON, 0, 1.0f - T, kDun1 - T, -1 - T, 7.9f + T, ay, 1 + T);          // the stair from the abbey floor
+    buildGridBody(k, info, gs, seed);
+    k.air(1.0f, kDun1, -1, 7.9f, ay + 3.2f, 1);
+    k.stairs(1.0f, kDun1, -1, 7.9f, ay, 1, 0, 1);
+    buildSiteRooms(k, info, bs, 1, ES_DUNGEON, seed);
+    // a low wall round the stairwell in the abbey floor (open at the top of the steps)
+    k.box(BS_MASON, 0, 0.6f, ay, -1.4f, 7.2f, ay + 0.55f, -1.0f); k.box(BS_MASON, 0, 0.6f, ay, 1.0f, 7.2f, ay + 0.55f, 1.4f); k.box(BS_MASON, 0, 0.6f, ay, -1.4f, 1.0f, ay + 0.55f, 1.4f);
+    k.sconce(4.f, kDun1 + 3.6f, -0.94f, 0.6f);
+    if (index == 0) gAbbeyBuilt = (int)gBuilt.size();
+    gAbbeyBuilts.push_back((int)gBuilt.size());
+    gBuilt.push_back(bs);
+    printf("  the abbey's dungeon: %s, from the map %s: %d squares, %zu rooms, %.0f m below the hall\n", bs.L.name.c_str(), gs.m->file.c_str(), P.reached, P.rooms.size(), gs.drop);
+}
+
+SiteLayout rollAbbey(uint32_t seed, int index = 0) {
+    SiteSpec s = abbeySpec();
+    s.type = (noise::hash3i((int)seed, 3 + index * 11, 5, 0xD6u) % 3u) == 0 ? worldgen::ST_TOMB : worldgen::ST_RUINS;
+    if (const char* e = getenv("VX_SITE_SIZE")) s.size = clamp(atoi(e), 0, 2);
+    if (const worldgen::UserMap* m = worldgen::userMapFor(index + 1)) {      // a map drawn by hand takes the place of the dice
+        SiteLayout L; std::string err;
+        if (m->isGrid) { const GridSite* gs = gridSite(seed, worldgen::MK_DUNGEON, index); if (gs->ok) return gs->L; return worldgen::rollSite(seed, siteId(1, index), s); }
+        else if (worldgen::parseSiteMap(m->text, s, seed, L, err)) return L;
+        static std::vector<std::string> told;
+        if (std::find(told.begin(), told.end(), m->file) == told.end()) { told.push_back(m->file); printf("[maps] %s is not used: %s\n", m->file.c_str(), err.c_str()); }
+    }
+    return worldgen::rollSite(seed, siteId(1, index), s);
+}
+void buildAbbeyDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng, int index) {
+    if (const GridSite* gs = gridSite(seed, worldgen::MK_DUNGEON, index); gs->ok) { buildGridDungeon(info, seed, rng, index, *gs); return; }
+    BuiltSite bs;
+    bs.L = rollAbbey(seed, index); bs.inst = index;
     bs.origin = kAbbey; bs.dir = 0; bs.y1 = kDun1; bs.first = 0;
     bs.room.assign(bs.L.rooms.size(), -1);
     bs.site = addSite(info, bs.L, ES_DUNGEON, vec3(kAbbey.x + 8.f, kAbbeyY, kAbbey.y));
@@ -533,7 +888,8 @@ void buildAbbeyDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng) {
     // a low wall round the stairwell in the abbey floor (open at the top of the steps)
     k.box(BS_MASON, 0, 0.6f, ay, -1.4f, 7.2f, ay + 0.55f, -1.0f); k.box(BS_MASON, 0, 0.6f, ay, 1.0f, 7.2f, ay + 0.55f, 1.4f); k.box(BS_MASON, 0, 0.6f, ay, -1.4f, 1.0f, ay + 0.55f, 1.4f);
     k.sconce(4.f, kDun1 + 3.6f, -0.94f, 0.6f);
-    gAbbeyBuilt = (int)gBuilt.size();
+    if (index == 0) gAbbeyBuilt = (int)gBuilt.size();
+    gAbbeyBuilts.push_back((int)gBuilt.size());
     gBuilt.push_back(bs);
     printf("  the abbey's dungeon: %s (%s %s, %s): %zu rooms on %d levels\n", bs.L.name.c_str(), worldgen::sizeName(bs.L.size), worldgen::typeName(bs.L.type), worldgen::dangerName(bs.L.danger), bs.L.rooms.size(), bs.L.levels);
 }
@@ -544,7 +900,7 @@ void buildAbbeyDungeon(WorldInfo& info, uint32_t seed, noise::Rng& rng) {
 void registerCaves(WorldInfo& info) {
     if (gCaveLayout.rooms.empty()) return;
     BuiltSite bs;
-    bs.L = gCaveLayout; bs.cave = true; bs.first = 0;
+    bs.L = gCaveLayout; bs.cave = true; bs.first = 0; bs.inst = gCaveNow;
     bs.room.assign(bs.L.rooms.size(), -1);
     bs.site = addSite(info, bs.L, ES_CAVE, vec3(kEntrance.x, kEntrance.y, kEntrance.z));
     for (size_t i = 0; i < bs.L.rooms.size(); ++i) {
@@ -569,7 +925,6 @@ void registerCaves(WorldInfo& info) {
 // ---------------------------------------------------------------------------
 // Towers: the dice that fall on the tower are its floors, the rest are rooms under it
 // ---------------------------------------------------------------------------
-const float kUnderY = -5.4f;       // the first level under a tower: 27 steps down from the ground floor
 int gBlockWhy[8] = {0};
 bool towerLandBlocked(const worldgen::TowerSite& t, vec2 w, float rad) {
     const worldgen::Plan& P = gPlan;
@@ -577,7 +932,7 @@ bool towerLandBlocked(const worldgen::TowerSite& t, vec2 w, float rad) {
         if (P.island > 0 && P.coast(w.x, w.y) < 30.f) ++gBlockWhy[0];
         if (P.riverDist(w) < 9.f + rad || P.lakeDist(w.x, w.y) < 9.f + rad) ++gBlockWhy[1];
         if (P.castleBox(w.x, w.y) < 20.f + rad || P.townBox(w.x, w.y) < 10.f + rad) ++gBlockWhy[2];
-        if (length(w - P.hill) < 62.f) ++gBlockWhy[3];
+        if (length(w - P.hillNear(w)) < 62.f) ++gBlockWhy[3];
         if (terrainHeight(w.x, w.y) < t.baseY - 1.2f) ++gBlockWhy[4];
         for (const worldgen::TowerSite& o : P.towers) if (&o != &t && length(w - o.c) < 34.f) ++gBlockWhy[5];
         ++gBlockWhy[7];
@@ -586,9 +941,9 @@ bool towerLandBlocked(const worldgen::TowerSite& t, vec2 w, float rad) {
     if (P.island > 0 && P.coast(w.x, w.y) < 30.f) return true;
     if (P.riverDist(w) < 9.f + rad || P.lakeDist(w.x, w.y) < 9.f + rad) return true;
     if (P.castleBox(w.x, w.y) < 20.f + rad || P.townBox(w.x, w.y) < 10.f + rad) return true;
-    if (length(w - P.hill) < 62.f) return true;
-    { vec2 d = w - P.abbey; if (d.x > -32.f - rad && d.x < 54.f + rad && d.y > -22.f - rad && d.y < 29.f + rad) return true; }
-    if (P.city) { vec2 uv = P.worldToCity(w); if (uv.x > -40.f - rad && uv.x < worldgen::kCityLen + 12.f && std::fabs(uv.y) < worldgen::kCityHalf + 12.f + rad) return true; }
+    if (length(w - P.hillNear(w)) < 62.f) return true;
+    for (vec2 ab : P.abbeys) { vec2 d = w - ab; if (d.x > -32.f - rad && d.x < 54.f + rad && d.y > -22.f - rad && d.y < 29.f + rad) return true; }
+    if (P.cityAt(w, 12.f + rad) >= 0) return true;
     for (const worldgen::TowerSite& o : P.towers) if (&o != &t && length(w - o.c) < 34.f) return true;
     // the ground must not fall away: the rooms lie only a few meters under the tower's foot
     if (terrainHeight(w.x, w.y) < t.baseY - 1.9f) return true;
@@ -611,11 +966,61 @@ SiteLayout rollTower(uint32_t seed, int index, const worldgen::TowerSite& t, int
     if (const char* e = getenv("VX_SITE_SIZE")) s.size = clamp(atoi(e), 0, 2);
     return worldgen::rollSite(seed, 16u + (uint32_t)index, s);
 }
+vec2 castleStairSpot(uint32_t seed);
+vec2 castleKeepMid(uint32_t seed);
+bool gridAnchor(uint32_t seed, int kind, int index, int turn, GridSite& gs) {
+    const worldgen::Plan& P = gPlan;
+    if (index < 0) return false;
+    if (kind == worldgen::MK_CAVE) {                            // a stair head in the far wall of the first chamber, turned the way that has room
+        if (index >= (int)P.caves.size()) return false;
+        const worldgen::CaveSite& c = P.caves[(size_t)index];
+        const worldgen::SiteLayout L = rollCaves(seed, index);
+        if (L.rooms.empty()) return false;
+        const worldgen::SiteRoom& r = L.rooms[0];
+        const vec2 want = c.dir(normalize(r.c - vec2(-7, -4)));                 // away from the mouth
+        int order[4] = { 0, 1, 2, 3 };
+        std::sort(order, order + 4, [&](int a, int b) { return dot(-worldgen::Plan::dirVec(a), want) > dot(-worldgen::Plan::dirVec(b), want); });
+        const float R = std::min(r.half.x, r.half.y);
+        gs.origin = c.toWorld(r.c); gs.dir = order[turn]; gs.base = 0;
+        gs.hallC = vec2(-(R - 0.5f), 0); gs.hallHalf = vec2(1.5f, 1.5f); gs.hallY = kCaveY + r.y - 0.55f * r.height + 0.3f; gs.hallH = 2.8f;
+        return true;
+    }
+    if (turn > 0) return false;
+    if (kind == worldgen::MK_CASTLE) {                          // a stair in the floor of the keep's hall, a hall under the yard
+        if (index > 0) return false;
+        gs.origin = castleStairSpot(seed); gs.dir = 0; gs.base = kYardY;
+        gs.hallC = vec2(-9.5f, 1.f); gs.hallHalf = vec2(4.f, 3.5f); gs.hallY = kUnderY; gs.hallH = 3.f;
+        return true;
+    }
+    if (kind == worldgen::MK_MINE) {                            // the gate hall, the stair from its far end
+        if (index >= (int)P.cities.size()) return false;
+        const worldgen::CitySite& c = P.cities[(size_t)index];
+        gs.origin = c.gate - worldgen::Plan::dirVec(c.gateDir) * 44.f; gs.dir = c.gateDir; gs.base = 0;
+        gs.hallC = vec2(22.f, 0); gs.hallHalf = vec2(12.f, 9.f); gs.hallY = worldgen::kGateY; gs.hallH = 10.f;
+        return true;
+    }
+    if (kind == worldgen::MK_DUNGEON) {
+        if (index >= (int)P.abbeys.size()) return false;
+        gs.origin = P.abbeys[(size_t)index]; gs.dir = 0; gs.base = 0;
+        gs.hallC = vec2(-3.5f, 0); gs.hallHalf = vec2(4.5f, 4.f); gs.hallY = kDun1; gs.hallH = 3.f;
+        return true;
+    }
+    if (kind == worldgen::MK_TOWER) {
+        if (index >= (int)P.towers.size()) return false;
+        const worldgen::TowerSite& t = P.towers[(size_t)index];
+        gs.origin = t.c; gs.dir = t.dir; gs.base = t.baseY;
+        gs.hallC = vec2(-9.5f, 1.f); gs.hallHalf = vec2(4.f, 3.5f); gs.hallY = kUnderY; gs.hallH = 3.f;      // at the foot of the stair from the ground floor
+        return true;
+    }
+    return false;
+}
 // Called by buildTowers for each tower once its walls and floors stand. F: its floors; Ri: half the width inside.
 int buildTowerSite(Kit& k, WorldInfo& info, uint32_t seed, int index, const worldgen::TowerSite& t, int F, float FH, float Ri, const std::vector<vec3>& floorSpots) {
     BuiltSite bs;
+    const GridSite* gsp = gridSite(seed, worldgen::MK_TOWER, index);
+    const bool grid = gsp->ok;
     bs.L = rollTower(seed, index, t, F);
-    if (bs.L.rooms.empty()) {                                   // no room under this tower for what the dice asked: its floors alone
+    if (bs.L.rooms.empty() || grid) {                                   // no room under this tower for what the dice asked: its floors alone
         SiteSpec s; s.kind = worldgen::SK_TOWER; s.type = worldgen::ST_RUINS; s.size = worldgen::SZ_SMALL; s.towerFloors = 5; s.towerHalf = vec2(Ri); s.nameMask = worldgen::nameMaskFor(s.kind);
         bs.L = worldgen::rollSite(seed, 16u + (uint32_t)index, s);
         bs.L.rooms.resize((size_t)std::min(F, 5)); bs.L.links.resize(bs.L.rooms.size() - 1);
@@ -623,6 +1028,15 @@ int buildTowerSite(Kit& k, WorldInfo& info, uint32_t seed, int index, const worl
         for (size_t i = 0; i < bs.L.rooms.size(); ++i) bs.L.rooms[i].objective = (int)i == bs.L.boss;
     }
     bs.origin = t.c; bs.dir = t.dir; bs.first = std::min(F, (int)bs.L.rooms.size());
+    if (grid) {                                                 // a map drawn by hand lies under this tower: its floors, then the hall and the map's rooms
+        const int n0 = (int)bs.L.rooms.size();
+        for (const SiteRoom& r : gsp->L.rooms) bs.L.rooms.push_back(r);
+        for (SiteLink l : gsp->L.links) { l.a += n0; l.b += n0; bs.L.links.push_back(l); }
+        for (size_t i = 0; i < bs.L.rooms.size(); ++i) bs.L.rooms[i].objective = (int)i == n0 + gsp->L.boss;
+        if (bs.L.boss < n0 && bs.L.rooms[(size_t)bs.L.boss].type == RT_BOSS) bs.L.rooms[(size_t)bs.L.boss].type = RT_SOLO;
+        bs.L.boss = n0 + gsp->L.boss; bs.L.name = gsp->L.name; bs.L.size = gsp->L.size; bs.L.levels = gsp->L.levels;
+        bs.grid = true; bs.route = gsp->route;
+    }
     bs.y1 = kUnderY; bs.yw = t.baseY;                           // the kit's frame stands on the tower's foot
     bs.room.assign(bs.L.rooms.size(), -1);
     bs.L.levels += bs.first;
@@ -650,6 +1064,7 @@ int buildTowerSite(Kit& k, WorldInfo& info, uint32_t seed, int index, const worl
     if (bs.first < (int)bs.L.rooms.size()) {
         const float T = 0.4f, top = 2.6f, foot = top + kUnderY * 1.5f;          // -5.5
         k.box(BS_DUNGEON, 0, foot - T, kUnderY - T, -T, top + 0.2f, -0.3f, 2.f + T);
+        if (grid) buildGridBody(k, info, *gsp, seed);
         buildSiteRooms(k, info, bs, 2, ES_DUNGEON, seed);
         k.air(foot, kUnderY, 0, top, -0.3f, 2.f);
         k.air(-1.4f, -0.4f, 0, top, 0.02f, 2.f);                                  // the opening in the ground floor
@@ -663,7 +1078,8 @@ int buildTowerSite(Kit& k, WorldInfo& info, uint32_t seed, int index, const worl
             const vec3 hall = k.M(bs.L.rooms[(size_t)bs.first].c.x, kUnderY, bs.L.rooms[(size_t)bs.first].c.y);
             rt.push_back(hall);
             const size_t n0 = rt.size();
-            sitePath(bs, bs.first, goal, rt);
+            if (grid) { for (const vec3& q : bs.route) rt.push_back(q); }
+            else sitePath(bs, bs.first, goal, rt);
             if (rt.size() > n0 && distance(rt[n0], hall) > 0.2f && distance(rt[n0], hall) > 12.f) printf("  tower route: frames disagree (%.1f %.1f %.1f) vs (%.1f %.1f %.1f)\n", rt[n0].x, rt[n0].y, rt[n0].z, hall.x, hall.y, hall.z);
         }
     }

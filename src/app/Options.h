@@ -68,6 +68,7 @@ struct Options {
             else if (a == "--seed") seed = (uint32_t)atoi(next());
             else if (a == "--screenshot") screenshot = next();
             else if (a == "--map") map = next();
+            else if (a == "--world") next();                 // read in main(): the hand-drawn world map
             else if (a == "--sites") sites = true;
             else if (a == "--frame") screenshotFrame = atoi(next());
             else if (a == "--cam") { hasCam = true; fly = true; sscanf(next(), "%f,%f,%f,%f,%f", &cam.pos.x, &cam.pos.y, &cam.pos.z, &cam.yaw, &cam.pitch); cam.yaw = glm::radians(cam.yaw); cam.pitch = glm::radians(cam.pitch); }
@@ -145,6 +146,9 @@ struct Options {
                        "  --seed N           world seed (default 1337): every seed gives a different land, always with the castle,\n"
                        "                     the abbey over its dungeon and the cave system somewhere in it\n"
                        "  --map f.bmp        write a top-down map of the land the seed gives and exit (no window, takes seconds)\n"
+                       "  --world f          lay the land out from the hand-drawn world map f (none: by the seed alone); see docs/WORLD_MAPS.md\n"
+                       "  --read-world f [out] [--squares W H]  read a world map (text, or a picture in the map colours) and write it as map text\n"
+                       "  --read-map f [out] read a map on squared paper (picture or text) and write it as map text; see docs/DUNGEON_MAPS.md\n"
                        "  --sites            print the dungeon, the caves and the towers the seed gives, as the dice fell, and exit\n"
                        "  --regen            regenerate the world even if a cached one exists\n"
                        "  --radius M         meters around the camera kept at full detail (default 66); further land is drawn in 20 cm blocks\n"

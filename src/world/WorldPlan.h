@@ -3,11 +3,16 @@
 // the roads and the smaller landmarks go. Everything here is in meters and independent of the voxel size.
 // The terrain and the structures are generated from a Plan (see WorldGen.cpp); structures only need their
 // anchor points, so they can be built or stamped separately from the terrain.
+#include "world/Overland.h"
 #include <glm/glm.hpp>
 #include <cstdint>
+#include <memory>
+#include <string>
 #include <vector>
 
 namespace worldgen {
+
+struct UserLand;     // WorldMap.h: a hand-drawn world map laid over the land
 
 // Segments of several polylines in a coarse grid, for fast "distance to the nearest line" queries.
 struct LineIndex {
@@ -41,6 +46,38 @@ struct Range { std::vector<glm::vec2> ridge; float width = 60.f, height = 28.f; 
 struct Pass { glm::vec2 a, c, b; int range = 0; };
 // A stretch of country of one kind (a swamp, a deep forest): roughly a disc, its edge drawn ragged by noise.
 struct Patch { glm::vec2 c; float r = 100.f; };
+// A cave system: the middle of its hill and the frame its tunnels are laid out in (cave coordinates are authored
+// relative to the hill centre with the mouth toward -z; every system is turned, mirrored and bent differently).
+struct CaveSite {
+    glm::vec2 hill{54, 62}; float yaw = 0; bool mirror = false; glm::vec4 warp{0};
+    glm::vec2 dir(glm::vec2 localDir) const;               // rotates a direction (no warp)
+    glm::vec2 toWorld(glm::vec2 local) const;
+    float hillAmount(float x, float z) const;              // 0 outside its hill, 1 on its top
+};
+// A dwarven city (the mines): its gate, which way the gate looks out (0 +x, 1 -x, 2 +z, 3 -z), and the mountain over it.
+struct CitySite {
+    glm::vec2 gate{-1000, -1000}, mountain{-1000, -1000}; int gateDir = 1; float mountainR = 44.f, mountainH = 26.f;
+    glm::vec2 U() const { return gateDir == 0 ? glm::vec2(-1, 0) : gateDir == 1 ? glm::vec2(1, 0) : gateDir == 2 ? glm::vec2(0, -1) : glm::vec2(0, 1); }   // into the mountain
+    glm::vec2 V() const { glm::vec2 u = U(); return glm::vec2(-u.y, u.x); }
+    glm::vec2 toWorld(glm::vec2 uv) const { return gate + U() * uv.x + V() * uv.y; }
+    glm::vec2 toCity(glm::vec2 p) const { return glm::vec2(glm::dot(p - gate, U()), glm::dot(p - gate, V())); }
+    float mountainAmount(float x, float z) const;          // 0 outside its mountain, 1 on its top
+};
+// A settlement rolled by the rules (Overland.h): a village, a town, a city or a metropolis. Its street grid runs
+// along dir (0 +x, 1 -x, 2 +z, 3 -z), the side its gate or its way in is on. y, the level of its streets, is filled
+// in by the generator.
+struct Settlement {
+    glm::vec2 c{0}; int dir = 0; float y = 12.f;
+    uint32_t id = 0;                                         // the id its dice were rolled with
+    SettlePlan plan;
+    glm::vec2 U() const { return dir == 0 ? glm::vec2(1, 0) : dir == 1 ? glm::vec2(-1, 0) : dir == 2 ? glm::vec2(0, 1) : glm::vec2(0, -1); }
+    glm::vec2 V() const { glm::vec2 u = U(); return glm::vec2(-u.y, u.x); }
+    glm::vec2 worldHalf() const { glm::vec2 h = plan.half(); return dir < 2 ? h : glm::vec2(h.y, h.x); }
+    glm::vec2 toWorld(glm::vec2 uv) const { return c + U() * uv.x + V() * uv.y; }
+    glm::vec2 gate() const { return toWorld(glm::vec2(plan.half().x, plan.gateV())); }   // where the gate street meets the edge
+    float box(float x, float z) const;                       // signed distance to its edge
+};
+constexpr float kHexAcross = 64.f;     // the travel hexes: meters from flat side to flat side
 constexpr float kCragAt = 0.7f;        // how far up the flank of a range (0 foot, 1 crest) the wall of crags stands: below it lie slopes anyone can climb
 constexpr float kWaterLevel = 11.25f;  // the level of the sea, the lakes and the rivers (meters, generator height)
 constexpr float kPassHalf = 64.f;      // a pass is a valley this wide to either side of its line (meters); its floor is far narrower
@@ -61,6 +98,9 @@ struct Plan {
     // townY (the level of its streets) is filled in by the generator.
     bool hasTown = false;
     glm::vec2 town{-1000, -1000}; int townDir = 0; float townY = 12.f;
+    std::string townName;            // by the settlement name table
+    // the further settlements of the land, each rolled by the rules; townBox answers for them as for the first town
+    std::vector<Settlement> settlements;
     float spawnYaw = 0.6f;           // the hero looks down the path
     glm::vec2 circle{22, 97};        // standing stones
     glm::vec2 lake{108, 122}; float lakeScale = 1.f;      // the lake below the castle (the one with the jetty)
@@ -73,6 +113,21 @@ struct Plan {
     bool city = false;
     glm::vec2 mountain{-1000, -1000}; float mountainR = 44.f, mountainH = 26.f;
     glm::vec2 gate{-1000, -1000}; int gateDir = 1;         // the gate looks out along 0 +x, 1 -x, 2 +z, 3 -z
+
+    // The land holds several cave systems, dungeons (each under an abbey ruin) and mines. The fields above (hill and
+    // the cave frame, abbey, gate and mountain) are the one of each kind that is being built at the moment: the first
+    // of each list unless useCave / useAbbey / useCity chose another. Everything that asks about the land as a whole
+    // (hillAmount, mountainAmount, ...) answers for all of them.
+    std::vector<CaveSite> caves;     // the first is the one the hero's road from the camp leads to
+    std::vector<glm::vec2> abbeys;
+    std::vector<CitySite> cities;
+    void useCave(int i) { const CaveSite& c = caves[(size_t)i]; hill = c.hill; caveYaw = c.yaw; caveMirror = c.mirror; caveWarp = c.warp; }
+    void useAbbey(int i) { abbey = abbeys[(size_t)i]; }
+    void useCity(int i) { const CitySite& c = cities[(size_t)i]; gate = c.gate; mountain = c.mountain; gateDir = c.gateDir; mountainR = c.mountainR; mountainH = c.mountainH; }
+    CaveSite caveNow() const { CaveSite c; c.hill = hill; c.yaw = caveYaw; c.mirror = caveMirror; c.warp = caveWarp; return c; }
+    glm::vec2 hillNear(glm::vec2 q) const;                 // the middle of the nearest cave hill
+    glm::vec2 abbeyNear(glm::vec2 q) const;                // the middle of the nearest abbey
+    int cityAt(glm::vec2 q, float margin) const;           // the city whose gate, forecourt or halls q lies over (within margin), or -1
 
     // ---- lines (xz polylines) ----
     std::vector<glm::vec2> pathCave;      // spawn -> cave mouth
@@ -97,6 +152,15 @@ struct Plan {
     float spread = 0;                // 0 = the 435 m land, 1 = the land ten times its area: how far apart things are set
     float landKm2 = 0;               // the island's area in square kilometers (0 = no island)
     float more() const { return landKm2 > 1.9f ? landKm2 / 1.894f : 1.f; }   // how much more land than the island of ten times: scales how many of a thing there are
+
+    // ---- a hand-drawn world map (WorldMap.h, docs/WORLD_MAPS.md) ----
+    // With one, the shore, the lakes, the ranges, the swamps, the woods, the moors and the hill country are read from
+    // the map's fields in place of the seed's noise, and the sites stand where the map marks them.
+    std::shared_ptr<const UserLand> user;
+    int userLakes = 0;               // the first lakes of `lakes` are the map's (their shores come from its field)
+    // what the map calls its places and the area maps it names for them: [WorldSiteKind][index in the plan's list]
+    std::vector<std::string> userName[8], userArea[8];
+    std::string worldName;
 
     // ---- derived ----
     LineIndex paths, rivers;
@@ -135,18 +199,18 @@ struct Plan {
     bool brookAt(float x, float z, float& d, float& waterY, float& halfWidth, glm::vec2* flow = nullptr) const;
 
     // Cave coordinates are authored relative to the hill centre with the mouth toward -z; this maps them into the world.
-    glm::vec2 caveToWorld(glm::vec2 local) const;
+    glm::vec2 caveToWorld(glm::vec2 local) const { return caveNow().toWorld(local); }
     glm::vec3 caveToWorld(glm::vec3 local) const { glm::vec2 w = caveToWorld(glm::vec2(local.x, local.z)); return glm::vec3(w.x, local.y, w.y); }
-    glm::vec2 caveDir(glm::vec2 localDir) const;           // rotates a direction (no warp)
+    glm::vec2 caveDir(glm::vec2 localDir) const { return caveNow().dir(localDir); }   // rotates a direction (no warp)
 
     static glm::vec2 dirVec(int d) { return d == 0 ? glm::vec2(1, 0) : d == 1 ? glm::vec2(-1, 0) : d == 2 ? glm::vec2(0, 1) : glm::vec2(0, -1); }
     glm::vec2 cityU() const { return -dirVec(gateDir); }                 // into the mountain
     glm::vec2 cityV() const { glm::vec2 u = cityU(); return glm::vec2(-u.y, u.x); }
     glm::vec2 cityToWorld(glm::vec2 uv) const { return gate + cityU() * uv.x + cityV() * uv.y; }
     glm::vec2 worldToCity(glm::vec2 p) const { return glm::vec2(glm::dot(p - gate, cityU()), glm::dot(p - gate, cityV())); }
-    float mountainAmount(float x, float z) const;          // 0 outside the mountain, 1 on its top
+    float mountainAmount(float x, float z, float* height = nullptr) const;   // 0 outside the mountains over the mines, 1 on a top; height: that mountain's
     float towerDist(glm::vec2 p) const;                    // distance to the nearest tower centre
-    float hillAmount(float x, float z) const;              // 0 outside the hill, 1 on its top
+    float hillAmount(float x, float z) const;              // 0 outside the cave hills, 1 on a top
     float lakeDist(float x, float z, int* which = nullptr) const;   // signed distance to the nearest lake shore (negative inside); which: -1 the castle's lake, else index into lakes
     float coast(float x, float z) const;                   // meters inland from the shoreline (negative out at sea); huge when the land is no island
     glm::vec2 seaward(float x, float z) const;             // unit vector toward the open sea
@@ -154,7 +218,9 @@ struct Plan {
     void buildHillMask();                                  // needs the sites and the water; called by the planner before the roads are laid
     float torAmount(float x, float z) const;
     float castleBox(float x, float z) const;               // signed distance to the castle platform (a square)
-    float townBox(float x, float z) const;                 // signed distance to the outer face of the town wall (huge without a town)
+    // Signed distance to the outer face of the nearest town wall or settlement edge (huge where the land has none).
+    // level: the height of that place's streets.
+    float townBox(float x, float z, float* level = nullptr) const;
     float pathDist(glm::vec2 p) const { return paths.dist(p); }
     float riverDist(glm::vec2 p, glm::vec2* flow = nullptr) const { return rivers.dist(p, flow); }
     float fordDist(glm::vec2 p) const;

@@ -103,7 +103,7 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
             return id;
         }
         // the strongest of a dungeon or a cave is the troll the land has always had (spawnAll)
-        if (a == 0 && si.kind != ES_TOWER) return -1;
+        if (a == 0 && (si.kind == ES_DUNGEON || si.kind == ES_CAVE)) return -1;
         int id = pick(rm.tier + 1, [&](const rpg::Creature& c) {
             if (!walker(c) || c.foe.level < 2) return false;
             if (a == 3) return c.trick == rpg::K_BOLT || c.trick == rpg::K_FIREBLAST || c.trick == rpg::K_DARKNESS;         // sorcerer
@@ -177,7 +177,9 @@ void Game::updateSites(float dt) {
         const RoomInfo& r = info->rooms[i];
         if (std::fabs(p.x - r.pos.x) < r.half.x && std::fabs(p.z - r.pos.z) < r.half.y && p.y > r.pos.y - 4.2f && p.y < r.pos.y + r.height) { in = (int)i; break; }
     }
-    if (in >= 0 && info->rooms[(size_t)in].site != siteNow) {
+    // the posts of the castle and the mines are rooms by their dice only: those areas announce themselves (Areas.cpp)
+    const bool post = in >= 0 && (info->sites[info->rooms[(size_t)in].site].kind == ES_CASTLE || info->sites[info->rooms[(size_t)in].site].kind == ES_CITY);
+    if (in >= 0 && !post && info->rooms[(size_t)in].site != siteNow) {
         siteNow = info->rooms[(size_t)in].site;
         const SiteInfo& si = info->sites[(size_t)siteNow];
         char b[160], sub[96];

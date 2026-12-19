@@ -14,8 +14,9 @@ Three rules drive the design:
 ![Cave mouth](docs/cave_mouth.png)
 ![Crystal grotto](docs/crystal_grotto.png)
 
-The demo is an island of 3.8 square kilometers (twenty times the earlier 435 m land) in a 2355 m x 2355 m sea,
-144 m from its deepest cave to the sky (94208 x 5760 x 94208 voxels, paged from disk around the hero), and
+The demo is an island of 7.6 square kilometers (forty times the earlier 435 m land) in a 3328 m x 3328 m sea,
+144 m from its deepest cave to the sky (133120 x 5760 x 133120 voxels, paged from disk around the hero). It holds
+a castle, three dungeons under abbey ruins, four cave systems, two dwarven mines and some two dozen towers, and
 **every seed gives a different one**: `--seed N` decides the shoreline, where everything lies, how the hills
 roll and what grows on them. Lakes lie in the open country and drain to the sea by streams; a head lake feeds
 the river to the castle moat. A beach runs all round the island. Rivers, moats and lake shores can be waded,
@@ -114,9 +115,14 @@ Eighty-six kinds of creature live in the land, and the deeper you go the worse t
 crowded with them; on the open land between, what you meet is rolled hex by hex as you travel: see
 [docs/TRAVEL.md](docs/TRAVEL.md).
 
+Every hex of the land rolls its danger and, one time in six, a point of interest (a temple, barrows, a monster
+nest, a hermit, a shrine ...) with what has become of it; three settlements to a land are rolled as villages,
+towns, cities or a metropolis with their districts, alignment and names; the castle and the mines roll their
+rooms like every other encounter area. All by the rule book: see [docs/OVERLAND.md](docs/OVERLAND.md).
+
 The land is divided into biomes (plains, forest, mountains, swamp) and encounter areas (dungeon, castle, towers,
 caves, mines). Each is peopled from the rule book's encounter table for its kind, every encounter area has a name
-from the rule book's name table, and the name is shown as you enter: see [docs/BIOMES.md](docs/BIOMES.md).
+from the rule book's name table, and the name is shown as you enter: see [docs/BIOMES.md](docs/BIOMES.md). Every area's layout comes from the seed, and a dungeon can be built from a map you draw, as a picture on squared paper or with the map creator (`tools/map_creator.html`): see [docs/DUNGEON_MAPS.md](docs/DUNGEON_MAPS.md). The whole land can be drawn too: the world generator lays it out from a world map of your own, with its country, rivers and places (`tools/world_creator.html`, `--world file`): see [docs/WORLD_MAPS.md](docs/WORLD_MAPS.md).
 
 | Hero | Left click | Right click | Number keys (the hot bar) |
 |---|---|---|---|

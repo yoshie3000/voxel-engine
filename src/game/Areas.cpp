@@ -36,7 +36,7 @@ void Game::initAreas() {
         if (spotArea[i] >= 0) continue;
         const EncounterSpot& es = info->encounters[i];
         if (es.site == ES_CASTLE) { spotArea[i] = castleArea; continue; }
-        if (es.site == ES_CITY) { spotArea[i] = minesArea; continue; }
+        if (es.site == ES_CITY) { spotArea[i] = minesAt(es.pos); continue; }
         if (es.site != ES_DUNGEON && es.site != ES_CAVE && es.site != ES_TOWER) continue;
         const int kind = es.site == ES_DUNGEON ? AR_DUNGEON : (es.site == ES_CAVE ? AR_CAVES : AR_TOWER);
         float best = 1e30f;                                       // a place outside the rolled rooms: the nearest area of its kind
@@ -46,6 +46,17 @@ void Game::initAreas() {
             if (d < best) { best = d; spotArea[i] = (int)k; }
         }
     }
+}
+
+// The mines a place under the ground belongs to: those whose gate is nearest (the land may hold more than one).
+int Game::minesAt(vec3 p) const {
+    int best = minesArea; float bd = 1e30f;
+    for (size_t k = 0; k < info->areas.size(); ++k) {
+        if (info->areas[k].kind != AR_MINES) continue;
+        float d = distance(vec2(p.x, p.z), vec2(info->areas[k].pos.x, info->areas[k].pos.z));
+        if (d < bd) { bd = d; best = (int)k; }
+    }
+    return best;
 }
 
 int Game::biomeAt(vec3 p) const { int b = info->biomeCellAt(p.x, p.z); return b < 0 ? -1 : (b & 7); }
@@ -135,15 +146,17 @@ void Game::updateAreas(float dt) {
             else if (in == castleArea && d > a.radius - 4.f) in = -1;
         }
         if (minesArea >= 0) {
-            if (nearSite == ES_CITY) { in = minesArea; areaOutT = 0; }
-            else if (in == minesArea && (areaOutT += 0.25f) > 2.f && !world->raycast(p + vec3(0, 1.6f, 0), UP, 90.f, true).hit) in = -1;
+            if (nearSite == ES_CITY) { in = minesAt(p); areaOutT = 0; }
+            else if (in >= 0 && info->areas[(size_t)in].kind == AR_MINES && (areaOutT += 0.25f) > 2.f && !world->raycast(p + vec3(0, 1.6f, 0), UP, 90.f, true).hit) in = -1;
         }
         if (in != areaNow) {
             if (areaNow >= 0 && logAreas(opt)) printf("[area] left %s\n", info->areas[(size_t)areaNow].name);
             areaNow = in; areaCrawlT = 0; areaRound = 0;
             if (in >= 0) {
                 const AreaInfo& a = info->areas[(size_t)in];
-                char b[96]; snprintf(b, sizeof(b), "%s  -  %s", a.kind == AR_MINES ? "DWARVEN MINES" : worldgen::areaKindName(a.kind), rpg::dangerName(a.danger));
+                char b[96];
+                if (a.pad > 0) snprintf(b, sizeof(b), "%s  -  %s, %s", a.kind == AR_MINES ? "DWARVEN MINES" : worldgen::areaKindName(a.kind), worldgen::sizeName(a.pad - 1), rpg::dangerName(a.danger));     // its size die (the castle and the mines)
+                else snprintf(b, sizeof(b), "%s  -  %s", a.kind == AR_MINES ? "DWARVEN MINES" : worldgen::areaKindName(a.kind), rpg::dangerName(a.danger));
                 showTitle(a.name, b);
             }
             biomeShown = -1;
@@ -162,7 +175,7 @@ void Game::updateAreas(float dt) {
                 biomeShown = b;
                 static const char* kThe[BI_COUNT] = { "", "THE PLAINS", "THE FOREST", "THE MOUNTAINS", "THE SWAMP" };
                 const int hx = info->hexAt(p.x, p.z);
-                char sub[64]; snprintf(sub, sizeof(sub), "%s COUNTRY", rpg::dangerName(hx >= 0 ? info->hexes[(size_t)hx] >> 4 : 0));
+                char sub[64]; snprintf(sub, sizeof(sub), "%s COUNTRY", rpg::dangerName(hx >= 0 ? hexDanger(info->hexes[(size_t)hx]) : 0));
                 if (!first) showTitle(kThe[b], sub);
             }
         }

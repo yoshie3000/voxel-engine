@@ -7,6 +7,7 @@
 #include "game/GameUtil.h"
 #include "game/Travel.h"
 #include "world/SitePlan.h"
+#include "world/Overland.h"
 #include <cstdio>
 
 using namespace glm;
@@ -16,15 +17,75 @@ namespace {
 bool wet(const VoxelWorld& w, vec3 p) { ivec3 v = ivec3(floor(p * VOXELS_PER_METER)); return matWater(w.get(v.x, v.y, v.z)); }
 }
 
+// Safe ground: the town the hero starts in, and every lawful or neutral settlement that still stands. A chaotic
+// settlement is no refuge: the rules treat it as risky country for random encounters.
 bool Game::inTown(vec3 p, float margin) const {
-    if (info->townHalf <= 0) return false;
-    return std::max(std::fabs(p.x - info->town.x), std::fabs(p.z - info->town.z)) < info->townHalf + margin;
+    if (info->townHalf > 0 && std::max(std::fabs(p.x - info->town.x), std::fabs(p.z - info->town.z)) < info->townHalf + margin) return true;
+    const int s = settlementAt(p, margin);
+    return s >= 0 && info->settlements[(size_t)s].alignment != worldgen::AL_CHAOTIC;
+}
+int Game::settlementAt(vec3 p, float margin) const {
+    const int s = info->settlementAt(p.x, p.z, margin);
+    return s >= 0 && !info->settlements[(size_t)s].ruined ? s : -1;
+}
+
+// Names on arriving: a settlement's name with its kind and alignment, a point of interest with what has become
+// of it. A development that hides a treasure gives it up to whoever walks to the spot.
+void Game::updateOverland(float dt) {
+    if (overrideCam || flyMode || !player.alive) return;
+    if ((overlandT -= dt) > 0) return;
+    overlandT = 0.25f;
+    const vec3 p = player.pos;
+    const bool log = opt.bot || getenv("VX_TRAVEL");
+    const int s = info->settlementAt(p.x, p.z, 1.f);
+    if (s != settleNow) {
+        settleNow = s;
+        if (s >= 0 && time > 2.f) {
+            const SettlementInfo& st = info->settlements[(size_t)s];
+            char sub[96];
+            if (st.ruined) snprintf(sub, sizeof(sub), "AN ABANDONED %s", worldgen::settleTypeName(st.type));
+            else snprintf(sub, sizeof(sub), "%s %s  -  %s", worldgen::alignmentName(st.alignment), worldgen::settleTypeName(st.type), st.alignment == worldgen::AL_CHAOTIC ? "WATCH YOUR BACK" : "SAFE WITHIN");
+            showTitle(st.name, sub);
+            if (!st.ruined && st.alignment != worldgen::AL_CHAOTIC) audio::play(audio::A_TOWN_ENTER);
+            if (log) printf("[settlement] entered %s (%s)\n", st.name, sub);
+        }
+    }
+    if (poiLooted.size() != info->pois.size()) poiLooted.assign(info->pois.size(), 0);
+    int near = -1;
+    for (size_t i = 0; i < info->pois.size(); ++i) {
+        const PoiInfo& q = info->pois[i];
+        if (q.settlement != -1 || q.location == worldgen::PL_TOWER || q.location == worldgen::PL_KEEP) continue;     // those have names of their own
+        if (distance(vec2(p.x, p.z), vec2(q.pos.x, q.pos.z)) < q.radius + 3.f && std::fabs(p.y - q.pos.y) < 14.f) { near = (int)i; break; }
+    }
+    if (near != poiNow) {
+        poiNow = near;
+        if (near >= 0 && siteNow < 0 && areaNow < 0) {
+            const PoiInfo& q = info->pois[(size_t)near];
+            char sub[96];
+            if (q.cataclysm) snprintf(sub, sizeof(sub), "%s: %s", worldgen::poiDevelopmentName(q.development), worldgen::cataclysmName(q.cataclysm));
+            else snprintf(sub, sizeof(sub), "%s", worldgen::poiDevelopmentName(q.development));
+            showTitle(worldgen::poiLocationName(q.location), sub);
+            if (log) printf("[poi] at %s: %s\n", worldgen::poiLocationName(q.location), sub);
+        }
+    }
+    if (near >= 0 && (info->pois[(size_t)near].flags & PF_TREASURE) && !poiLooted[(size_t)near]) {
+        const PoiInfo& q = info->pois[(size_t)near];
+        if (distance(p, q.cache) < 2.2f) {
+            poiLooted[(size_t)near] = 1;
+            const int hx = info->hexAt(q.pos.x, q.pos.z);
+            const int level = std::min(2 + (hx >= 0 ? hexDanger(info->hexes[(size_t)hx]) : 0), 6);
+            loot.push_back({ q.cache + vec3(0, 0.1f, 0), rpg::rollTreasure(level, dice), time });
+            message = "A HIDDEN TREASURE"; messageT = 2.5f;
+            if (log) printf("[poi] treasure found\n");
+        }
+    }
 }
 
 // Seconds one hour of travel lasts: a hex takes four hours to cross at a walk.
 float Game::hourSeconds() const { return info->hexAcross / rpg::kHoursPerHex / 4.4f; }
 
 void Game::updateTravel(float dt) {
+    updateOverland(dt);
     if (!opt.enemies || info->hexes.empty() || getenv("VX_OLD_SPAWNS")) return;
     const bool cam = overrideCam || flyMode;
     const vec3 focus = cam ? camPos : player.pos;
@@ -49,13 +110,14 @@ void Game::updateTravel(float dt) {
     // grid fall back on the hex's own terrain
     const int biomeCell = info->biomeCellAt(focus.x, focus.z);
     const int terrain = biomeCell > 0 && (biomeCell & 7) != BI_NONE ? rpg::biomeTerrain(biomeCell & 7) : (info->hexes[hx] & 15);
-    const int danger = info->hexes[hx] >> 4;
+    int danger = hexDanger(info->hexes[hx]);
     const bool town = inTown(focus, 6.f);
+    { const int st = settlementAt(focus, 0.f); if (st >= 0 && info->settlements[(size_t)st].alignment == worldgen::AL_CHAOTIC) danger = std::max(danger, (int)rpg::DG_RISKY); }   // a chaotic settlement counts as risky
     const bool abroad = !town && (heroTier & 7) == 0 && siteNow < 0 && areaNow < 0;
     if (!cam) {
         if (town != wasInTown) {
             wasInTown = town;
-            if (town && time > 2.f) { audio::play(audio::A_TOWN_ENTER); message = "WITHIN THE TOWN WALLS  -  NOTHING WILL HARM YOU HERE"; messageT = 3.f; }
+            if (town && time > 2.f) { audio::play(audio::A_TOWN_ENTER); if (settlementAt(focus, 6.f) < 0) { message = info->townName[0] ? std::string("WITHIN THE WALLS OF ") + info->townName + "  -  NOTHING WILL HARM YOU HERE" : std::string("WITHIN THE TOWN WALLS  -  NOTHING WILL HARM YOU HERE"); messageT = 3.f; } }
             hexNow = -1;
         }
         if (abroad && hx != hexNow) {

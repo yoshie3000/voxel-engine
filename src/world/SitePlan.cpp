@@ -417,6 +417,24 @@ std::vector<int> SiteLayout::path(int from, int to) const {
     return order;
 }
 
+AreaDice rollAreaDice(uint32_t seed, uint32_t id, int size) {
+    AreaDice out;
+    Rng dice(mix(seed * 0x9E3779B1u + id * 0x85EBCA77u + 0xA4EAD1CEu));
+    { int d = dice.die(6); out.size = size >= 0 ? size : (d <= 2 ? SZ_SMALL : (d <= 5 ? SZ_MEDIUM : SZ_LARGE)); }
+    { int d = dice.die(6); out.danger = d <= 3 ? SD_UNSAFE : (d <= 5 ? SD_RISKY : SD_DEADLY); }
+    const int N = roomsOf(out.size);
+    out.dice.resize((size_t)N);
+    for (SiteRoom& r : out.dice) { r.roll = dice.die(10); r.a = dice.die(6); r.b = dice.die(6); }
+    int best = 0;
+    for (int i = 1; i < N; ++i) if (out.dice[(size_t)i].roll > out.dice[(size_t)best].roll) best = i;
+    if (best == 0 && N > 1) std::swap(out.dice[0], out.dice[(size_t)(N - 1)]);
+    best = 0;
+    for (int i = 1; i < N; ++i) if (out.dice[(size_t)i].roll >= out.dice[(size_t)best].roll) best = i;
+    for (int i = 0; i < N; ++i) { out.dice[(size_t)i].type = roomTypeOf(out.dice[(size_t)i].roll); out.dice[(size_t)i].objective = i == best; }
+    out.boss = best;
+    return out;
+}
+
 SiteLayout rollSite(uint32_t seed, uint32_t id, const SiteSpec& spec) {
     SiteLayout out;
     Rng dice(mix(seed * 0x9E3779B1u + id * 0x85EBCA77u + 0x51735u));
