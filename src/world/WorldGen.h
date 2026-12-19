@@ -72,6 +72,29 @@ struct AreaInfo {
     int16_t pad;
 };
 
+// A settlement rolled by the rules (world/Overland.h): its name, its kind (SettleType), its alignment and its
+// districts, each with the die that made it and its points of interest (SettleBuilding).
+struct SettlementInfo {
+    char name[32];
+    glm::vec3 pos;                 // the middle, at street level
+    glm::vec2 half;                // half its size along x and z
+    glm::vec3 gate;                // where its gate street meets its edge
+    uint8_t type, alignment, dir, districts, seat, walled, ruined, pad;
+    struct District { glm::vec3 pos; uint8_t type, roll, pois, pad; uint8_t poi[4]; } d[8];
+};
+// A point of interest of a hex (world/Overland.h): what stands there and what has become of it.
+struct PoiInfo {
+    glm::vec3 pos;                 // where it stands (a tower: its door; a settlement: its gate)
+    glm::vec3 cache;               // where its treasure lies, when its development hides one
+    float radius;                  // how far it reaches
+    uint8_t location, development, cataclysm, flags;   // PoiLocation, PoiDevelopment, the cataclysm's d8 (0: none), PF_
+    int16_t col, row;              // its hex
+    int16_t settlement;            // index into WorldInfo::settlements, -2 the town the hero starts in, -1 neither
+    int16_t pad;
+};
+enum : uint8_t { PF_CHOSEN = 1,    // set on the map and not rolled (the first town, a tower the dice did not ask for)
+                 PF_TREASURE = 2 };
+
 struct WorldInfo {
     glm::vec3 spawn{16, 14, 12};          // meters
     glm::vec3 caveEntrance{54, 12, 40};
@@ -108,11 +131,19 @@ struct WorldInfo {
     // hexAcross meters from flat side to flat side; every second row is shifted by half a hex.
     float hexAcross = 64.f; int hexCols = 0, hexRows = 0;
     float seaY = 0;                       // height of the sea around the island in meters, 0 = the land has no sea
-    std::vector<uint8_t> hexes;                                // terrain (HT_) in the low four bits, danger (HD_) above
+    std::vector<uint8_t> hexes;                                // terrain (HT_) in the low four bits, danger (HD_) in the next two, HX_POI above
     // Biomes: a grid of square cells biomeCell meters across over the whole land (BI_ in the low bits).
     float biomeCell = 16.f; int biomeCols = 0, biomeRows = 0;
     std::vector<uint8_t> biomes;
     std::vector<AreaInfo> areas;                               // the dungeons, the castle, the towers, the cave systems and the mines
+    char townName[32] = "THE TOWN";                            // the town the hero starts in, by the settlement name table
+    std::vector<SettlementInfo> settlements;                   // the further settlements, each rolled by the rules
+    std::vector<PoiInfo> pois;                                 // the points of interest of the hexes
+    // The settlement a point lies in (within margin of its edge), or -1.
+    int settlementAt(float x, float z, float margin = 0.f) const {
+        for (size_t i = 0; i < settlements.size(); ++i) { const SettlementInfo& s = settlements[i]; if (std::fabs(x - s.pos.x) < s.half.x + margin && std::fabs(z - s.pos.z) < s.half.y + margin) return (int)i; }
+        return -1;
+    }
     int biomeCellAt(float x, float z) const {                  // the cell's byte, flags included; -1 where the land has no biome grid
         if (biomes.empty()) return -1;
         int c = (int)std::floor(x / biomeCell), r = (int)std::floor(z / biomeCell);
@@ -137,9 +168,11 @@ struct WorldInfo {
 };
 enum : uint8_t { HT_GRASSLAND = 0, HT_FOREST, HT_SWAMP, HT_RIVER, HT_MOUNTAIN, HT_COUNT };
 enum : uint8_t { HD_SAFE = 0, HD_UNSAFE, HD_RISKY, HD_DEADLY };
+enum : uint8_t { HX_POI = 64 };      // the hex holds a point of interest (WorldInfo::pois)
+inline int hexDanger(uint8_t hex) { return (hex >> 4) & 3; }
 
 namespace worldgen {
-constexpr int kVersion = 31;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 32;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 constexpr int kFullRegions = 130;   // regions (25.6 m) along one side of the full grid

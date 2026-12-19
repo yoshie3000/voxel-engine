@@ -115,6 +115,11 @@ Eighty-six kinds of creature live in the land, and the deeper you go the worse t
 crowded with them; on the open land between, what you meet is rolled hex by hex as you travel: see
 [docs/TRAVEL.md](docs/TRAVEL.md).
 
+Every hex of the land rolls its danger and, one time in six, a point of interest (a temple, barrows, a monster
+nest, a hermit, a shrine ...) with what has become of it; three settlements to a land are rolled as villages,
+towns, cities or a metropolis with their districts, alignment and names; the castle and the mines roll their
+rooms like every other encounter area. All by the rule book: see [docs/OVERLAND.md](docs/OVERLAND.md).
+
 The land is divided into biomes (plains, forest, mountains, swamp) and encounter areas (dungeon, castle, towers,
 caves, mines). Each is peopled from the rule book's encounter table for its kind, every encounter area has a name
 from the rule book's name table, and the name is shown as you enter: see [docs/BIOMES.md](docs/BIOMES.md). Every area's layout comes from the seed, and a dungeon can be built from a map you draw, as a picture on squared paper or with the map creator (`tools/map_creator.html`): see [docs/DUNGEON_MAPS.md](docs/DUNGEON_MAPS.md). The whole land can be drawn too: the world generator lays it out from a world map of your own, with its country, rivers and places (`tools/world_creator.html`, `--world file`): see [docs/WORLD_MAPS.md](docs/WORLD_MAPS.md).

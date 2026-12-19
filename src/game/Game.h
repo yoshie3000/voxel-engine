@@ -339,6 +339,11 @@ private:
     void updateTravel(float dt);
     void drawTravelHud(int fbW, int fbH, float s);
     bool inTown(glm::vec3 p, float margin) const;
+    // Settlements and the points of interest of the hexes (world/Overland.h)
+    int settleNow = -1, poiNow = -1; float overlandT = 0;
+    std::vector<uint8_t> poiLooted;
+    int settlementAt(glm::vec3 p, float margin) const;    // the settlement p lies in (or -1); ruins do not count
+    void updateOverland(float dt);
     float hourSeconds() const;
     float travelHours = 8.f, sinceCheck = 0, travelTickT = 0;
     int hexNow = -1, wildSerial = 0, travelChecks = 0, travelMet = 0;

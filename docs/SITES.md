@@ -91,6 +91,8 @@ These are choices made to fit a real-time 3D land. Each is easy to change.
 8. **The physically strongest boss of the dungeon or the caves is the cave troll** the game has always had.
 9. **Treasure appears as pouches by the chest** when you reach it; the chests themselves do not open.
 10. **NPCs stand where they are**; there is no talking yet. Captives and the wounded are simply friendly.
+12. **The castle and the mines take the same dice** (size, danger, a d10 with its details for each room), laid on
+    the posts of their own halls: see `docs/OVERLAND.md`.
 11. **The name word lists and the encounter lines the game can show are in the source** as game data, like the
     bestiary. The rule book itself is not in the repository.
 

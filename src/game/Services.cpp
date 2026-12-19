@@ -108,7 +108,7 @@ void Game::serviceScript(const char* script) {
 
 // The keeper the hero is looking at from close by, if any.
 Actor* Game::keeperAimed() {
-    if (!inTown(player.pos, 2.f) || !player.alive || choosing) return nullptr;
+    if ((!inTown(player.pos, 2.f) && settlementAt(player.pos, 2.f) < 0) || !player.alive || choosing) return nullptr;
     Actor* best = nullptr; float bestDot = 0.72f;
     for (auto& e : enemies) {
         if (!e.keeper || !e.alive || e.removed) continue;

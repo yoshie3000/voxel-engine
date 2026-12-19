@@ -83,6 +83,12 @@ struct SiteLayout {
 
 // Rolls a site. The same seed, id and spec always give the same site.
 SiteLayout rollSite(uint32_t seed, uint32_t id, const SiteSpec& spec);
+// The dice of an encounter area whose rooms were built before the dice were thrown (the castle, the mines under
+// the mountain): the size (d6: 5, 8 or 12 d10), the danger (d6), and for every die its d10 and the two d6 for its
+// details, with the highest die marked as the objective. Where each die lies is for the caller to say. The first
+// die is the way in; as in rollSite it changes places with the last if it shows the highest roll.
+struct AreaDice { int size = SZ_SMALL, danger = SD_UNSAFE, boss = 0; std::vector<SiteRoom> dice; };
+AreaDice rollAreaDice(uint32_t seed, uint32_t id, int size = -1);
 // Name masks: the first words of the name table that fit a kind of site.
 uint32_t nameMaskFor(SiteKind kind);
 

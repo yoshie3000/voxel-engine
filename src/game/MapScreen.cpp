@@ -16,6 +16,7 @@
 #include "game/Input.h"
 #include "game/GameUtil.h"
 #include "game/Travel.h"
+#include "world/Overland.h"
 #include "world/Materials.h"
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -472,7 +473,7 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
     ty += 26 * s;
     static const char* kThe[BI_COUNT] = { "OPEN WATER", "THE PLAINS", "THE FOREST", "THE MOUNTAINS", "THE SWAMP" };
     const int hx = info->hexAt(player.pos.x, player.pos.z);
-    const int danger = hx >= 0 ? info->hexes[(size_t)hx] >> 4 : 0;
+    const int danger = hx >= 0 ? hexDanger(info->hexes[(size_t)hx]) : 0;
     std::string title = M.level == 0 ? "THE WORLD" : M.level == 1 ? kThe[clamp(M.biomeKind, 0, BI_COUNT - 1)] : (A ? A->name : "");
     {   // the title, broken into lines that fit the panel
         const float k = 2.f; const size_t fit = (size_t)std::max(8.f, sideW / (6 * s * k));
@@ -489,7 +490,7 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
         const vec2 land(world->dim.x / VOXELS_PER_METER, world->dim.z / VOXELS_PER_METER);
         snprintf(buf, sizeof(buf), "%.1f KM ACROSS", std::max(land.x, land.y) / 1000.f); line(buf, kText);
     } else if (M.level == 1) {
-        if (hudTown || inTown(player.pos, 0.f)) line("THE TOWN: SAFE", dangerColor(0));
+        if (hudTown || inTown(player.pos, 0.f)) { const int st = settlementAt(player.pos, 6.f); snprintf(buf, sizeof(buf), "%s: SAFE", st >= 0 ? info->settlements[(size_t)st].name : (info->townName[0] ? info->townName : "THE TOWN")); line(buf, dangerColor(0)); }
         else { snprintf(buf, sizeof(buf), "%s COUNTRY HERE", rpg::dangerName(danger)); line(buf, dangerColor(danger)); }
         if (!M.biomeWhole && M.biome.ready) line("THE PART AROUND YOU", kDim);
     } else if (A) {
@@ -572,7 +573,13 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
             }
             return false;
         };
-        if (info->townHalf > 0) places.push_back({ at(info->town.x, info->town.z), IC_TOWN, dangerColor(0), "THE TOWN", true, !mine(info->town) });
+        if (info->townHalf > 0) places.push_back({ at(info->town.x, info->town.z), IC_TOWN, dangerColor(0), info->townName[0] ? info->townName : "THE TOWN", true, !mine(info->town) });
+        for (const SettlementInfo& st : info->settlements)       // a chaotic settlement shows as risky, an abandoned one grey
+            places.push_back({ at(st.pos.x, st.pos.z), IC_TOWN, st.ruined ? vec4(0.6f, 0.6f, 0.6f, 1.f) : dangerColor(st.alignment == worldgen::AL_CHAOTIC ? 2 : 0), st.name, true, !mine(st.pos) });
+        if (M.level == 1) for (const PoiInfo& q : info->pois) {  // the biome map names the points of interest of its hexes
+            if (q.settlement != -1 || q.location == worldgen::PL_TOWER || q.location == worldgen::PL_KEEP || !mine(q.pos)) continue;
+            places.push_back({ at(q.pos.x, q.pos.z), AR_CAVES, vec4(0.78f, 0.74f, 0.62f, 1.f), worldgen::poiLocationName(q.location), false, false });
+        }
         for (const AreaInfo& a : info->areas) {
             vec3 q = a.pos;
             if (a.kind == AR_DUNGEON) q = a.pos + vec3(-18.8f, 0, 0);      // the abbey's west door (the area's own place is the stair down inside)

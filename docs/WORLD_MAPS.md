@@ -108,6 +108,7 @@ After the line `map`, one sign for every square:
 | `V` | a cave system under a hill (up to 6). The road from the town leads to caves 1. |
 | `M` | mines: a dwarven city with its gate at the foot of the mountains (up to 3) |
 | `W` | a tower (up to 40) |
+| `S` | a settlement rolled by the rule book: a village, town, city or metropolis (up to 6). `settlement 1: kind = village` sets the kind. A map without any gets three. See `docs/OVERLAND.md`. |
 
 ## How the drawing becomes land
 

@@ -7,6 +7,7 @@
 #include "world/SiteMap.h"
 #include "world/GridMap.h"
 #include "world/WorldMap.h"
+#include "world/Overland.h"
 #include "core/Noise.h"
 #include "game/DoorRules.h"
 #include <cmath>
@@ -734,6 +735,76 @@ int main() {
             CHECK(e.W == 56 && e.H == 56 && e.count(WS_DUNGEON) == 2 && e.count(WS_CAVES) == 2 && e.count(WS_MINES) == 1 && e.count(WS_TOWER) == 5 && e.site(WS_DUNGEON, 1)->map == "sunken_vault.txt");
         }
         printf(fails ? "%d checks FAILED\n" : "world map checks passed\n", fails);
+    }
+    // ---- overland hexes, settlements and the dice of an encounter area (rulebook pages 130 to 135) ----
+    {
+        using namespace worldgen;
+        const int before = fails;
+        // hex danger d6: 1 safe, 2-3 unsafe, 4-5 risky, 6 deadly
+        { const int want[7] = { 0, 0, 1, 1, 2, 2, 3 }; for (int d = 1; d <= 6; ++d) CHECK(hexDangerOf(d) == want[d]); }
+        // the location d20
+        CHECK(poiLocationOf(1) == PL_TOWER && poiLocationOf(2) == PL_KEEP && poiLocationOf(3) == PL_LANDMARK && poiLocationOf(4) == PL_LANDMARK);
+        CHECK(poiLocationOf(5) == PL_TEMPLE && poiLocationOf(6) == PL_BARROWS && poiLocationOf(7) == PL_VILLAGE && poiLocationOf(8) == PL_VILLAGE);
+        CHECK(poiLocationOf(9) == PL_TOWN && poiLocationOf(10) == PL_TOWN && poiLocationOf(11) == PL_CITY && poiLocationOf(12) == PL_RAVINE);
+        CHECK(poiLocationOf(13) == PL_NEST && poiLocationOf(14) == PL_NEST && poiLocationOf(15) == PL_HERMIT && poiLocationOf(16) == PL_CAVES && poiLocationOf(17) == PL_CAVES);
+        CHECK(poiLocationOf(18) == PL_DOLMENS && poiLocationOf(19) == PL_CAMP && poiLocationOf(20) == PL_SHRINE);
+        for (int d = 1; d <= 20; ++d) CHECK(poiDevelopmentName(poiDevelopmentOf(d))[0] != 0 && poiLocationName(poiLocationOf(d))[0] != 0);
+        for (int d = 1; d <= 8; ++d) CHECK(cataclysmName(d)[0] != 0);
+        // the dice of the hexes: the same every time, one hex in six holds a point of interest, the danger die is fair
+        int poi = 0, dropped = 0, n = 0, danger[4] = { 0 }, loc[20] = { 0 };
+        for (int r = 0; r < 120; ++r) for (int c = 0; c < 120; ++c) {
+            const HexRoll h = rollHex(7, c, r), again = rollHex(7, c, r), all = rollHex(7, c, r, true);
+            CHECK(h.dangerD6 == again.dangerD6 && h.poiD6 == again.poiD6 && h.location == again.location && h.development == again.development);
+            CHECK(h.danger == hexDangerOf(h.dangerD6) && h.dangerD6 >= 1 && h.dangerD6 <= 6);
+            ++n; ++danger[h.danger];
+            if (all.poi()) { ++poi; ++loc[all.locationD20 - 1]; CHECK(all.location == poiLocationOf(all.locationD20) && all.developmentD20 >= 1 && all.developmentD20 <= 20); }
+            if (all.poi() && !h.poi()) { ++dropped; CHECK(all.location == PL_VILLAGE || all.location == PL_TOWN || all.location == PL_CITY); }
+            if (h.poi()) CHECK(h.location != PL_VILLAGE && h.location != PL_TOWN && h.location != PL_CITY && h.location != PL_NONE);
+            if (h.poi() && h.cataclysm) CHECK(h.cataclysm >= 1 && h.cataclysm <= 8);
+        }
+        CHECK(std::abs(poi - n / 6) < n / 60 && std::abs(dropped - poi / 4) < poi / 20);
+        CHECK(std::abs(danger[0] - n / 6) < n / 60 && std::abs(danger[1] - n / 3) < n / 60 && std::abs(danger[2] - n / 3) < n / 60 && std::abs(danger[3] - n / 6) < n / 60);
+        for (int d = 0; d < 20; ++d) CHECK(loc[d] > poi / 40);
+        // settlements: the kind by the d6, so many dice, the seat of government on the highest, 1d4 points of interest to a district
+        { const int dice[4] = { 3, 4, 6, 8 }, sides[4] = { 4, 4, 6, 8 }; for (int t = 0; t < 4; ++t) CHECK(settleDice(t) == dice[t] && settleSides(t) == sides[t]); }
+        int kinds[4] = { 0 }, align[3] = { 0 };
+        for (uint32_t id = 0; id < 600; ++id) {
+            const SettlePlan p = rollSettlement(99, id), q = rollSettlement(99, id);
+            CHECK(p.name == q.name && p.type == q.type && p.districts.size() == q.districts.size() && !p.name.empty());
+            CHECK(p.type == (p.typeD6 == 1 ? SE_VILLAGE : p.typeD6 <= 3 ? SE_TOWN : p.typeD6 <= 5 ? SE_CITY : SE_METROPOLIS));
+            CHECK((int)p.districts.size() == settleDice(p.type) && p.cols * p.rows >= (int)p.districts.size() && p.walled() == (p.type != SE_VILLAGE));
+            ++kinds[p.type]; ++align[p.alignment];
+            int top = 0, seats = 0; std::vector<int> cells;
+            for (const SettleDistrict& d : p.districts) {
+                CHECK(d.roll >= 1 && d.roll <= settleSides(p.type) && d.pois >= 1 && d.pois <= 4 && d.cell >= 0 && d.cell < p.cols * p.rows);
+                for (int k = 0; k < d.pois; ++k) CHECK(d.poi[k] >= 1 && d.poi[k] <= 6 && buildingName(districtBuilding(d.roll, d.poi[k]))[0] != 0);
+                top = std::max(top, d.roll); seats += d.seat ? 1 : 0; cells.push_back(d.cell);
+            }
+            std::sort(cells.begin(), cells.end());
+            CHECK(std::adjacent_find(cells.begin(), cells.end()) == cells.end());            // a block to a district
+            CHECK(seats == 1 && p.seat >= 0 && p.seat < (int)p.districts.size() && p.districts[(size_t)p.seat].seat && p.districts[(size_t)p.seat].roll == top);
+        }
+        CHECK(std::abs(kinds[0] - 100) < 40 && std::abs(kinds[1] - 200) < 50 && std::abs(kinds[2] - 200) < 50 && std::abs(kinds[3] - 100) < 40);
+        CHECK(std::abs(align[0] - 300) < 60 && std::abs(align[1] - 200) < 50 && std::abs(align[2] - 100) < 40);
+        CHECK(rollSettlement(5, 1, SE_VILLAGE).type == SE_VILLAGE && rollSettlement(5, 1, SE_METROPOLIS).districts.size() == 8);
+        CHECK(std::string(districtName(DS_SLUMS)) != districtName(DS_CASTLE) && std::string(settlementNameOf(SE_TOWN, 1)) != settlementNameOf(SE_TOWN, 8));
+        // an encounter area's dice: the size die says how many d10, the highest is the master and never lies at the way in
+        for (uint32_t id = 0; id < 300; ++id) {
+            const AreaDice a = rollAreaDice(11, id), b = rollAreaDice(11, id);
+            CHECK((int)a.dice.size() == roomsOf(a.size) && a.size == b.size && a.boss == b.boss && a.boss > 0 && a.boss < (int)a.dice.size());
+            int top = 0, masters = 0;
+            for (const SiteRoom& r : a.dice) { CHECK(r.roll >= 1 && r.roll <= 10 && r.a >= 1 && r.a <= 6 && r.b >= 1 && r.b <= 6 && r.type == roomTypeOf(r.roll)); top = std::max(top, r.roll); masters += r.objective ? 1 : 0; }
+            CHECK(masters == 1 && a.dice[(size_t)a.boss].objective && a.dice[(size_t)a.boss].roll == top);
+        }
+        CHECK(roomsOf(SZ_SMALL) == 5 && roomsOf(SZ_MEDIUM) == 8 && roomsOf(SZ_LARGE) == 12);
+        // a world map with settlements
+        {
+            std::string text = "world: Two Towns\nsettlement 2: name = Low Ford; kind = village\nmap\n~~~~~~~~\n~..S...~\n~.T....~\n~......~\n~......~\n~......~\n~....S.~\n~~~~~~~~\n", err;
+            WorldMap w; CHECK(parseWorldText(text, "", w, err)); if (!err.empty()) printf("%s\n", err.c_str());
+            CHECK(w.count(WS_SETTLEMENT) == 2 && w.site(WS_SETTLEMENT, 2) && w.site(WS_SETTLEMENT, 2)->name == "Low Ford" && w.site(WS_SETTLEMENT, 2)->towerKind == SE_VILLAGE && w.site(WS_SETTLEMENT, 1)->towerKind < 0);
+            WorldMap w2; CHECK(parseWorldText(writeWorldText(w), "", w2, err) && w2.count(WS_SETTLEMENT) == 2 && w2.site(WS_SETTLEMENT, 2)->towerKind == SE_VILLAGE && w2.site(WS_SETTLEMENT, 2)->name == "Low Ford");
+        }
+        printf(fails > before ? "%d checks FAILED\n" : "overland checks passed\n", fails - before);
     }
     return fails ? 1 : 0;
 }

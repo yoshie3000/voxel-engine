@@ -82,6 +82,7 @@
       <label>Name in the game (blank: rolled)</label><input id="pname" type="text">
       <label>Its own area map (file name, blank: rolled)</label><input id="pmap" type="text" placeholder="my_dungeon.txt">
       <div id="towerOnly"><label>Kind of tower</label><select id="pkind"><option value="-1">by turns</option><option value="0">watchtower</option><option value="1">keep</option><option value="2">spire</option></select></div>
+      <div id="settleOnly"><label>Kind of settlement</label><select id="skind"><option value="-1">rolled (d6)</option><option value="0">village</option><option value="1">town</option><option value="2">city</option><option value="3">metropolis</option></select></div>
     </div>
   </div>
 </main>
@@ -96,7 +97,8 @@ const T = [                                   // sign, name, colour: the same as
   ["f", "Forest", [70, 160, 70]], ["w", "Wooded hills", [140, 140, 50]], ["d", "Deep forest", [20, 80, 30]], ["s", "Swamp", [60, 150, 144]],
   ["^", "Mountains", [140, 140, 140]], ["=", "Pass over mountains", [240, 140, 20]], ["l", "Lake", [127, 200, 240]], ["r", "River", [0, 0, 255]] ];
 const RIVER = 11, PASS = 9;
-const P = [["T", "town", "Town (the start)", 1], ["C", "castle", "Castle", 1], ["D", "dungeon", "Dungeon", 6], ["V", "caves", "Caves", 6], ["M", "mines", "Mines", 3], ["W", "tower", "Tower", 40]];
+const P = [["T", "town", "Town (the start)", 1], ["C", "castle", "Castle", 1], ["D", "dungeon", "Dungeon", 6], ["V", "caves", "Caves", 6], ["M", "mines", "Mines", 3], ["W", "tower", "Tower", 40], ["S", "settlement", "Settlement", 6]];
+const SK = ["village", "town", "city", "metropolis"];
 let S = 12;                                   // pixels per square on screen
 let map = null, tool = "t1", undoStack = [], chosen = -1;
 const $ = id => document.getElementById(id);
@@ -119,6 +121,7 @@ function toText(m) {
     if (s.name) keys.push("name = " + s.name);
     if (s.map) keys.push("map = " + s.map);
     if (s.kind === 5 && s.tower >= 0) keys.push("kind = " + ["watchtower", "keep", "spire"][s.tower]);
+    if (s.kind === 6 && s.tower >= 0) keys.push("kind = " + SK[s.tower]);
     if (keys.length) t += P[s.kind][1] + " " + numberOf(s) + ": " + keys.join("; ") + "\n";
   }
   t += "map\n";
@@ -165,7 +168,7 @@ function fromText(text) {
     if (!s) continue;
     if (parts.name) s.name = parts.name;
     if (parts.map) s.map = parts.map;
-    if (parts.kind) s.tower = ["watchtower", "keep", "spire"].indexOf(parts.kind.toLowerCase());
+    if (parts.kind) s.tower = (s.kind === 6 ? SK : ["watchtower", "keep", "spire"]).indexOf(parts.kind.toLowerCase());
   }
   return m;
 }
@@ -211,12 +214,13 @@ function listPlaces() {
 function choose(i) {
   chosen = i; const s = map.sites[i];
   $("edit").hidden = !s;
-  if (s) { $("editTitle").textContent = P[s.kind][2] + (P[s.kind][3] > 1 ? " " + numberOf(s) : ""); $("pname").value = s.name; $("pmap").value = s.map; $("pkind").value = s.tower; $("towerOnly").hidden = s.kind !== 5; $("pmap").parentElement.querySelectorAll("label")[1].hidden = $("pmap").hidden = s.kind === 0; }
+  if (s) { $("editTitle").textContent = P[s.kind][2] + (P[s.kind][3] > 1 ? " " + numberOf(s) : ""); $("pname").value = s.name; $("pmap").value = s.map; $("pkind").value = s.tower; $("towerOnly").hidden = s.kind !== 5; $("settleOnly").hidden = s.kind !== 6; $("skind").value = s.kind === 6 ? s.tower : -1; $("pmap").parentElement.querySelectorAll("label")[1].hidden = $("pmap").hidden = s.kind === 0 || s.kind === 6; }
   draw();
 }
 $("pname").addEventListener("input", () => { if (map.sites[chosen]) { map.sites[chosen].name = $("pname").value.trim(); listPlaces(); } });
 $("pmap").addEventListener("input", () => { if (map.sites[chosen]) { map.sites[chosen].map = $("pmap").value.trim(); listPlaces(); } });
 $("pkind").addEventListener("change", () => { if (map.sites[chosen]) map.sites[chosen].tower = +$("pkind").value; });
+$("skind").addEventListener("change", () => { if (map.sites[chosen]) map.sites[chosen].tower = +$("skind").value; });
 
 let dragging = false;
 function apply(ev, first) {

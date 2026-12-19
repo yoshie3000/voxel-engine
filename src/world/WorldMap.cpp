@@ -32,8 +32,8 @@ std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((uns
 uint32_t mixu(uint32_t h) { h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16; return h; }
 
 const char kTerrainChar[WT_COUNT] = { '~', '.', 'm', 'h', 'f', 'w', 'd', 's', '^', '=', 'l', 'r' };
-const char kSiteChar[WS_COUNT] = { 'T', 'C', 'D', 'V', 'M', 'W' };
-const char* kSiteName[WS_COUNT] = { "town", "castle", "dungeon", "caves", "mines", "tower" };
+const char kSiteChar[WS_COUNT] = { 'T', 'C', 'D', 'V', 'M', 'W', 'S' };
+const char* kSiteName[WS_COUNT] = { "town", "castle", "dungeon", "caves", "mines", "tower", "settlement" };
 const uint8_t kColour[WT_COUNT][3] = {
     { 47, 95, 158 },     // sea
     { 180, 220, 130 },   // plains
@@ -56,6 +56,7 @@ int siteNamed(const std::string& s) {
     if (s == "mine") return WS_MINES;
     if (s == "dungeons") return WS_DUNGEON;
     if (s == "towers") return WS_TOWER;
+    if (s == "settlements" || s == "village" || s == "city") return WS_SETTLEMENT;
     return -1;
 }
 
@@ -126,6 +127,7 @@ void siteKeys(const std::string& rest, WorldSite& s, bool& haveAt, std::string& 
         if (k == "name") s.name = v;
         else if (k == "map") s.map = v;
         else if (k == "at") { float x = 0, y = 0; if (sscanf(v.c_str(), "%f , %f", &x, &y) == 2 || sscanf(v.c_str(), "%f %f", &x, &y) == 2) { s.x = x + 0.5f; s.y = y + 0.5f; haveAt = true; } else err = "at = needs two numbers, the square across and down"; }
+        else if (k == "kind" && s.kind == WS_SETTLEMENT) { const std::string t = lower(v); s.towerKind = t == "village" ? 0 : t == "town" ? 1 : t == "city" ? 2 : t == "metropolis" ? 3 : -1; if (s.towerKind < 0) err = "a settlement's kind is village, town, city or metropolis (leave it out and the dice decide)"; }
         else if (k == "kind") { const std::string t = lower(v); s.towerKind = t == "watchtower" ? 0 : t == "keep" ? 1 : t == "spire" ? 2 : -1; if (s.towerKind < 0) err = "a tower's kind is watchtower, keep or spire"; }
         else if (k == "floors") s.floors = std::clamp(atoi(v.c_str()), 2, 7);
         else err = "\"" + k + "\" is not understood (name, map, at, kind, floors)";
@@ -255,6 +257,7 @@ bool parseWorldText(const std::string& text, const std::string& dir, WorldMap& o
     if (land < 24) { err = "the map shows hardly any land"; return false; }
     if (out.count(WS_TOWN) > 1 || out.count(WS_CASTLE) > 1) { err = "a land has one town and one castle"; return false; }
     if (out.count(WS_DUNGEON) > 6 || out.count(WS_CAVES) > 6 || out.count(WS_MINES) > 3 || out.count(WS_TOWER) > 40) { err = "a land holds at most 6 dungeons, 6 cave systems, 3 mines and 40 towers"; return false; }
+    if (out.count(WS_SETTLEMENT) > 6) { err = "a land holds at most 6 settlements beside the town the hero starts in"; return false; }
     if (out.size != 0 && (out.size < 600.f || out.size > 3328.f)) { err = "size: is the length of the map's longer side in meters, 600 to 3328"; return false; }
     return true;
 }
@@ -279,7 +282,8 @@ std::string writeWorldText(const WorldMap& m) {
         std::string keys;
         if (!w->name.empty()) keys += "name = " + w->name;
         if (!w->map.empty()) keys += std::string(keys.empty() ? "" : "; ") + "map = " + w->map;
-        if (w->towerKind >= 0) keys += std::string(keys.empty() ? "" : "; ") + "kind = " + (w->towerKind == 0 ? "watchtower" : w->towerKind == 1 ? "keep" : "spire");
+        if (w->towerKind >= 0 && w->kind == WS_SETTLEMENT) keys += std::string(keys.empty() ? "" : "; ") + "kind = " + (w->towerKind == 0 ? "village" : w->towerKind == 1 ? "town" : w->towerKind == 2 ? "city" : "metropolis");
+        else if (w->towerKind >= 0) keys += std::string(keys.empty() ? "" : "; ") + "kind = " + (w->towerKind == 0 ? "watchtower" : w->towerKind == 1 ? "keep" : "spire");
         if (w->floors > 0) keys += std::string(keys.empty() ? "" : "; ") + "floors = " + std::to_string(w->floors);
         if (keys.empty()) continue;
         s += std::string(kSiteName[w->kind]) + " " + std::to_string(num) + ": " + keys + "\n";

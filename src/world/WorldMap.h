@@ -13,8 +13,8 @@
 namespace worldgen {
 
 enum WorldTerrain : uint8_t { WT_SEA = 0, WT_PLAINS, WT_MOOR, WT_HILLS, WT_FOREST, WT_WOODHILLS, WT_DEEP, WT_SWAMP, WT_MOUNT, WT_PASS, WT_LAKE, WT_RIVER, WT_COUNT };
-enum WorldSiteKind : uint8_t { WS_TOWN = 0, WS_CASTLE, WS_DUNGEON, WS_CAVES, WS_MINES, WS_TOWER, WS_COUNT };
-const char* worldSiteName(int kind);           // "town", "castle", "dungeon", "caves", "mines", "tower"
+enum WorldSiteKind : uint8_t { WS_TOWN = 0, WS_CASTLE, WS_DUNGEON, WS_CAVES, WS_MINES, WS_TOWER, WS_SETTLEMENT, WS_COUNT };
+const char* worldSiteName(int kind);           // "town", "castle", "dungeon", "caves", "mines", "tower", "settlement"
 char worldTerrainChar(int terrain);            // the sign of a kind of country in the map text
 char worldSiteChar(int kind);
 const uint8_t* worldTerrainColour(int terrain);  // r, g, b: the colour of a kind of country in a picture of a world map
@@ -23,7 +23,7 @@ struct WorldSite {
     int kind = WS_TOWER, number = 1;           // number: 1, 2, 3 ... among the places of its kind, in reading order
     float x = 0, y = 0;                        // in squares from the map's top left corner (the middle of square 0,0 is 0.5, 0.5)
     std::string name, map;                     // its name in the game, and the file of its own area map (both optional)
-    int towerKind = -1, floors = 0;            // towers only: 0 watchtower, 1 keep, 2 spire; floors 0 = by the kind
+    int towerKind = -1, floors = 0;            // towers: 0 watchtower, 1 keep, 2 spire; floors 0 = by the kind. Settlements: 0 village, 1 town, 2 city, 3 metropolis (-1: rolled)
 };
 // How a picture or a PDF of a world map is read: which page, how much of its margins to cut off (parts of the
 // width and height: left, top, right, bottom), and what its own colours stand for (none: the creator's colours).

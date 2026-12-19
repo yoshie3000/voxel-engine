@@ -154,7 +154,9 @@ void Game::updateAreas(float dt) {
             areaNow = in; areaCrawlT = 0; areaRound = 0;
             if (in >= 0) {
                 const AreaInfo& a = info->areas[(size_t)in];
-                char b[96]; snprintf(b, sizeof(b), "%s  -  %s", a.kind == AR_MINES ? "DWARVEN MINES" : worldgen::areaKindName(a.kind), rpg::dangerName(a.danger));
+                char b[96];
+                if (a.pad > 0) snprintf(b, sizeof(b), "%s  -  %s, %s", a.kind == AR_MINES ? "DWARVEN MINES" : worldgen::areaKindName(a.kind), worldgen::sizeName(a.pad - 1), rpg::dangerName(a.danger));     // its size die (the castle and the mines)
+                else snprintf(b, sizeof(b), "%s  -  %s", a.kind == AR_MINES ? "DWARVEN MINES" : worldgen::areaKindName(a.kind), rpg::dangerName(a.danger));
                 showTitle(a.name, b);
             }
             biomeShown = -1;
@@ -173,7 +175,7 @@ void Game::updateAreas(float dt) {
                 biomeShown = b;
                 static const char* kThe[BI_COUNT] = { "", "THE PLAINS", "THE FOREST", "THE MOUNTAINS", "THE SWAMP" };
                 const int hx = info->hexAt(p.x, p.z);
-                char sub[64]; snprintf(sub, sizeof(sub), "%s COUNTRY", rpg::dangerName(hx >= 0 ? info->hexes[(size_t)hx] >> 4 : 0));
+                char sub[64]; snprintf(sub, sizeof(sub), "%s COUNTRY", rpg::dangerName(hx >= 0 ? hexDanger(info->hexes[(size_t)hx]) : 0));
                 if (!first) showTitle(kThe[b], sub);
             }
         }

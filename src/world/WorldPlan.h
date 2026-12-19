@@ -3,6 +3,7 @@
 // the roads and the smaller landmarks go. Everything here is in meters and independent of the voxel size.
 // The terrain and the structures are generated from a Plan (see WorldGen.cpp); structures only need their
 // anchor points, so they can be built or stamped separately from the terrain.
+#include "world/Overland.h"
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
@@ -62,6 +63,21 @@ struct CitySite {
     glm::vec2 toCity(glm::vec2 p) const { return glm::vec2(glm::dot(p - gate, U()), glm::dot(p - gate, V())); }
     float mountainAmount(float x, float z) const;          // 0 outside its mountain, 1 on its top
 };
+// A settlement rolled by the rules (Overland.h): a village, a town, a city or a metropolis. Its street grid runs
+// along dir (0 +x, 1 -x, 2 +z, 3 -z), the side its gate or its way in is on. y, the level of its streets, is filled
+// in by the generator.
+struct Settlement {
+    glm::vec2 c{0}; int dir = 0; float y = 12.f;
+    uint32_t id = 0;                                         // the id its dice were rolled with
+    SettlePlan plan;
+    glm::vec2 U() const { return dir == 0 ? glm::vec2(1, 0) : dir == 1 ? glm::vec2(-1, 0) : dir == 2 ? glm::vec2(0, 1) : glm::vec2(0, -1); }
+    glm::vec2 V() const { glm::vec2 u = U(); return glm::vec2(-u.y, u.x); }
+    glm::vec2 worldHalf() const { glm::vec2 h = plan.half(); return dir < 2 ? h : glm::vec2(h.y, h.x); }
+    glm::vec2 toWorld(glm::vec2 uv) const { return c + U() * uv.x + V() * uv.y; }
+    glm::vec2 gate() const { return toWorld(glm::vec2(plan.half().x, plan.gateV())); }   // where the gate street meets the edge
+    float box(float x, float z) const;                       // signed distance to its edge
+};
+constexpr float kHexAcross = 64.f;     // the travel hexes: meters from flat side to flat side
 constexpr float kCragAt = 0.7f;        // how far up the flank of a range (0 foot, 1 crest) the wall of crags stands: below it lie slopes anyone can climb
 constexpr float kWaterLevel = 11.25f;  // the level of the sea, the lakes and the rivers (meters, generator height)
 constexpr float kPassHalf = 64.f;      // a pass is a valley this wide to either side of its line (meters); its floor is far narrower
@@ -82,6 +98,9 @@ struct Plan {
     // townY (the level of its streets) is filled in by the generator.
     bool hasTown = false;
     glm::vec2 town{-1000, -1000}; int townDir = 0; float townY = 12.f;
+    std::string townName;            // by the settlement name table
+    // the further settlements of the land, each rolled by the rules; townBox answers for them as for the first town
+    std::vector<Settlement> settlements;
     float spawnYaw = 0.6f;           // the hero looks down the path
     glm::vec2 circle{22, 97};        // standing stones
     glm::vec2 lake{108, 122}; float lakeScale = 1.f;      // the lake below the castle (the one with the jetty)
@@ -140,7 +159,7 @@ struct Plan {
     std::shared_ptr<const UserLand> user;
     int userLakes = 0;               // the first lakes of `lakes` are the map's (their shores come from its field)
     // what the map calls its places and the area maps it names for them: [WorldSiteKind][index in the plan's list]
-    std::vector<std::string> userName[6], userArea[6];
+    std::vector<std::string> userName[8], userArea[8];
     std::string worldName;
 
     // ---- derived ----
@@ -199,7 +218,9 @@ struct Plan {
     void buildHillMask();                                  // needs the sites and the water; called by the planner before the roads are laid
     float torAmount(float x, float z) const;
     float castleBox(float x, float z) const;               // signed distance to the castle platform (a square)
-    float townBox(float x, float z) const;                 // signed distance to the outer face of the town wall (huge without a town)
+    // Signed distance to the outer face of the nearest town wall or settlement edge (huge where the land has none).
+    // level: the height of that place's streets.
+    float townBox(float x, float z, float* level = nullptr) const;
     float pathDist(glm::vec2 p) const { return paths.dist(p); }
     float riverDist(glm::vec2 p, glm::vec2* flow = nullptr) const { return rivers.dist(p, flow); }
     float fordDist(glm::vec2 p) const;
