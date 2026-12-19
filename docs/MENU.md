@@ -10,6 +10,7 @@ A person who starts the game sees the title screen first, over the four heroes s
 | NEW GAME | the hero selection screen, then day 1 in the town |
 | LOAD GAME | the list of saved games |
 | CONTROLS, GRAPHICS, MUSIC AND SOUND | the menu's pages |
+| KEY HELP ON SCREEN: ON / OFF | shows or hides the lines of keys at the bottom of the screen |
 | QUIT | leaves |
 
 Runs that name what they want (`--hero`, `--bot`, `--benchmark`, `--screenshot`, `--cam`, `--choose` and the
@@ -21,12 +22,19 @@ like) skip it, as does `--no-title`; `--title` shows it even then.
 
 | Page | Holds |
 | --- | --- |
-| THE GAME | resume, save game, load game, restart, new game, quit to the title screen, quit the game |
+| THE GAME | resume, save game, load game, restart, new game, key help on screen on or off, quit to the title screen, quit the game |
 | CONTROLS | every action of play with its key, mouse button and gamepad button; look speed and swapped up/down for mouse and gamepad |
 | GRAPHICS | what F2 used to open: resolution, fullscreen and the picture's switches (`graphics.cfg`) |
 | MUSIC AND SOUND | what F10 used to open: the three volumes, music by area, sounds by action (`docs/AUDIO.md`) |
 
 F2 and F10 still work: they open the menu on their page.
+
+**Key help on screen.** The lines of keys at the bottom of the screen (the five lines of play, the line of keys
+in a party's turn fight, and "H: the next hero leads" under the party list) can be switched off, since the
+controls page lists every key. The row KEY HELP ON SCREEN on the game page does it, as does **F1** during play
+(the action "key help on screen on / off" on the controls page). The choice is kept in `controls.cfg` (line
+`key_help`) and holds until it is changed; it starts on. `--no-help` hides the lines for one run without
+changing the choice.
 
 | Input | In the menu |
 | --- | --- |
