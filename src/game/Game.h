@@ -463,7 +463,7 @@ private:
     void drawPartyHud(int fbW, int fbH, float s);
     void drawParty();
     void partyLights(FrameParams& p, float daySky);
-    glm::vec3 lightProbe() const { return combat.camK > 0.5f ? combat.focus + glm::vec3(0, 1.4f, 0) : camPos; }
+    glm::vec3 lightProbe() const;
     std::vector<Actor> enemies;
     std::vector<Projectile> projectiles;
     std::vector<Particle> particles;
@@ -587,7 +587,27 @@ private:
     glm::vec3 camPos{0}, camFwd{0, 0, 1};
     bool flyMode = false, overrideCam = false, mouseCaptured = false;
     bool firstPerson = false; float fpBlend = 0;     // V: seen through the hero's eyes; fpBlend eases between the two views
-    bool fpView() const { return fpBlend > 0.5f && !(partyOn && combat.on) && camp.lie <= 0 && player.alive && !flyMode && !overrideCam && !choosing; }
+    // The old-school view (OldSchool.cpp): the land seen from high above at an angle, the mouse free as a pointer the
+    // hero aims at, and a status window with the heroes' heads that the mouse drags about.
+    struct OldSchool {
+        bool on = false, freed = false;          // freed: it was this view that let the mouse go
+        float k = 0, zoom = 24.f, dist = 24.f;   // k eases between the views; meters from the hero
+        glm::vec3 focus{0}; float cutY = 0, cutR = 0, roofT = 0;
+        glm::vec2 mouse{0}, win{-1}, grab{0};    // the pointer (pixels); the window's corner (in units of the HUD's scale; below zero: not placed yet)
+        glm::vec2 winSize{0};
+        bool dragging = false, overWin = false, lmbWas = false, pointer = true, cfgRead = false;
+        double mx = 0, my = 0; float padT = 0; int frame = 0;
+        glm::vec3 aimAt{0}; bool aimOk = false;
+        int tex[HERO_COUNT] = { -1, -1, -1, -1 }; bool texTried = false;
+    } old;
+    bool oldPointer() const { return old.on && !choosing && !flyMode && !overrideCam && !opt.benchmark; }   // the mouse is a pointer on the screen
+    bool oldWindowUp() const { return old.on && !choosing && !flyMode && !overrideCam && !packOpen && !sheetOpen && svc.keeper == 0; }
+    void setView(int v);                     // 0 over the shoulder, 1 first person, 2 old-school
+    int viewNow() const { return old.on ? 2 : (firstPerson ? 1 : 0); }
+    void updateOldSchool(float dt);          // once a frame of play: the pointer, the window being dragged, what the hero aims at
+    void oldSchoolCamera(float dt, glm::vec3& pos, glm::vec3& fwd);
+    void drawStatusWindow(int fbW, int fbH, float s);
+    bool fpView() const { return fpBlend > 0.5f && !old.on && !(partyOn && combat.on) && camp.lie <= 0 && player.alive && !flyMode && !overrideCam && !choosing; }
     CamPose camOverride, flyCam;
     double lastMx = 0, lastMy = 0; bool haveMouse = false;
     bool prevKeys[400] = {}; bool prevLmb = false, prevRmb = false;

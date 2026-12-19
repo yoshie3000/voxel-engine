@@ -24,6 +24,7 @@ struct Options {
     std::string map;                       // --map: write a top-down map of the seed's land and exit
     bool sites = false;                    // --sites: print the dungeon, the caves and the towers the seed gives, room by room, and exit
     bool hasCam = false; CamPose cam;
+    bool oldSchool = false;                    // --old-school: start in the old-school view from above (V switches in play)
     bool firstPerson = false;                  // --first-person: start seen through the hero's eyes (V switches in play)
     int shadowMode = 1;
     int aoMode = 1;
@@ -74,6 +75,7 @@ struct Options {
             else if (a == "--cam") { hasCam = true; fly = true; sscanf(next(), "%f,%f,%f,%f,%f", &cam.pos.x, &cam.pos.y, &cam.pos.z, &cam.yaw, &cam.pitch); cam.yaw = glm::radians(cam.yaw); cam.pitch = glm::radians(cam.pitch); }
             else if (a == "--fly") fly = true;
             else if (a == "--first-person") firstPerson = true;
+            else if (a == "--old-school") oldSchool = true;
             else if (a == "--no-shadows") shadowMode = 0;
             else if (a == "--shadows") { std::string m = next(); shadowMode = m == "off" ? 0 : m == "edges" ? 2 : m == "traced" ? 3 : 1; }
             else if (a == "--no-ao") aoMode = 0;

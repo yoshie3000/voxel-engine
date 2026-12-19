@@ -805,7 +805,7 @@ void Game::combatCamera(float dt, vec3 followPos, vec3 followFwd) {
 }
 
 void Game::partyLights(FrameParams& p, float daySky) {
-    if (combat.camK > 0.35f && opt.cutaway && !opt.painted) p.cut = vec4(combat.focus.x, combat.cutY, combat.focus.z, combat.dist * 1.5f + 5.f);
+    if (combat.camK > 0.35f && combat.camK >= old.k * 0.7f && opt.cutaway && !opt.painted) p.cut = vec4(combat.focus.x, combat.cutY, combat.focus.z, combat.dist * 1.5f + 5.f);
     for (int h = 0; h < HERO_COUNT; ++h) {
         if (h == hero) continue;
         const Seat& s = seats[h];
@@ -839,8 +839,8 @@ void Game::drawPartyHud(int fbW, int fbH, float s) {
         return true;
     };
     const int turnOf = combat.on && combat.phase == 1 ? combat.order[(size_t)combat.turn] : -1;
-    // the party: a line for each hero on the left
-    {
+    // the party: a line for each hero on the left (the old-school view has its status window instead)
+    if (!oldWindowUp()) {
         const float x = 12 * s, w = 118 * s, rowH = 17 * s;
         float y = 62 * s;
         for (int h = 0; h < HERO_COUNT; ++h) {

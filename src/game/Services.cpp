@@ -115,8 +115,8 @@ Actor* Game::keeperAimed() {
         vec3 d = e.pos - player.pos;
         const float flat = length(vec2(d.x, d.z));
         if (flat > 3.4f || std::fabs(d.y) > 1.8f) continue;
-        vec3 c = e.pos + vec3(0, 1.2f, 0) - camPos;
-        const float along = dot(normalize(vec3(c.x, 0, c.z) + vec3(1e-4f, 0, 0)), normalize(vec3(camFwd.x, 0, camFwd.z) + vec3(0, 0, 1e-4f)));
+        vec3 c = e.pos + vec3(0, 1.2f, 0) - aimPos;
+        const float along = dot(normalize(vec3(c.x, 0, c.z) + vec3(1e-4f, 0, 0)), normalize(vec3(aimFwd.x, 0, aimFwd.z) + vec3(0, 0, 1e-4f)));
         if (along > bestDot) { bestDot = along; best = &e; }
     }
     return best;
