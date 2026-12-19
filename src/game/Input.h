@@ -14,7 +14,7 @@ enum Action {
     ATTACK, AIM, QUICK, INTERACT,
     SLOT1, SLOT2, SLOT3, SLOT4, SLOT5, SLOT6, SLOT7, SLOT8, SLOT9, SLOT10,
     LIGHT, PACK, SHEET, CAMP, FORAGE, HERO, VIEW, MAP,
-    END_TURN, NEXT_TARGET, FIRST_AID, ZOOM_IN, ZOOM_OUT,
+    END_TURN, NEXT_TARGET, FIRST_AID, ZOOM_IN, ZOOM_OUT, TURN_LEFT, TURN_RIGHT,
     MENU, HELP, FREE_CAM, CLOCK_BACK, CLOCK_FWD, WEATHER,
     ACTION_COUNT
 };
@@ -30,6 +30,7 @@ Bind& bind(int action);
 struct Settings {
     float mouseSens = 1.f, padSens = 1.f;       // 0.2 to 3
     bool mouseInvertY = false, padInvertY = false;
+    bool keyHelp = true;                        // the lines of key help at the bottom of the screen
 };
 Settings& settings();
 

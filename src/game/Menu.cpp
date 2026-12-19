@@ -18,7 +18,7 @@ using namespace glm;
 
 namespace {
 enum { HIT_TAB = 1, HIT_ROW, HIT_SLOT, HIT_CTL, HIT_GFX, HIT_AUD_TAB, HIT_AUD_ROW, HIT_AUD_FILE };
-enum { ACT_RESUME = 1, ACT_CONTINUE, ACT_NEW, ACT_SAVE, ACT_LOAD, ACT_RESTART, ACT_TITLE, ACT_QUIT, ACT_CONTROLS, ACT_GRAPHICS, ACT_SOUND };
+enum { ACT_RESUME = 1, ACT_CONTINUE, ACT_NEW, ACT_SAVE, ACT_LOAD, ACT_RESTART, ACT_TITLE, ACT_QUIT, ACT_CONTROLS, ACT_GRAPHICS, ACT_SOUND, ACT_VIEW, ACT_HELP };
 const char* kPages[4] = { "THE GAME", "CONTROLS", "GRAPHICS", "MUSIC AND SOUND" };
 const vec4 kGold(1, 0.85f, 0.4f, 1), kPlain(0.8f, 0.82f, 0.85f, 1), kDim(0.55f, 0.57f, 0.6f, 1), kWhite(1), kGreen(0.55f, 0.9f, 0.55f, 1), kRed(0.9f, 0.5f, 0.45f, 1);
 const vec4 kPanel(0.05f, 0.06f, 0.08f, 0.94f), kMark(0.85f, 0.7f, 0.35f, 0.25f);
@@ -149,28 +149,44 @@ void Game::closeMenu() {
 // ---------------------------------------------------------------------------
 std::vector<Game::MenuRow> Game::menuRows() const {
     std::vector<MenuRow> v;
+    static const char* viewName[3] = { "OVER THE SHOULDER", "FIRST PERSON", "OLD-SCHOOL, FROM ABOVE" };
+    static const char* viewNote = "ENTER CHANGES IT: OVER THE SHOULDER, FIRST PERSON, OR THE OLD-SCHOOL VIEW FROM ABOVE WITH ITS STATUS WINDOW.";
     bool anySave = false;
     for (auto& sl : menu.slots) anySave = anySave || (sl.there && sl.fits);
     std::string why;
     const bool savable = canSave(&why);
+    const bool help = input::settings().keyHelp;
+    const MenuRow helpRow{ help ? "KEY HELP ON SCREEN: ON" : "KEY HELP ON SCREEN: OFF", help ? "THE KEYS ARE LISTED AT THE BOTTOM OF THE SCREEN." : "HIDDEN. THE CONTROLS PAGE LISTS EVERY KEY.", ACT_HELP, true };
     if (menu.title) {
         v.push_back({ "CONTINUE", anySave ? "TAKE UP THE NEWEST SAVED GAME." : "NO GAME HAS BEEN SAVED YET.", ACT_CONTINUE, anySave });
         v.push_back({ "NEW GAME", "CHOOSE A HERO, OR ALL FOUR, AND SET OUT FROM THE TOWN.", ACT_NEW, true });
         v.push_back({ "LOAD GAME", anySave ? "CHOOSE ONE OF THE SAVED GAMES." : "NO GAME HAS BEEN SAVED YET.", ACT_LOAD, anySave });
+        v.push_back({ std::string("VIEW: ") + viewName[viewNow()], viewNote, ACT_VIEW, true });
         v.push_back({ "CONTROLS", "KEYBOARD, MOUSE AND GAMEPAD.", ACT_CONTROLS, true });
         v.push_back({ "GRAPHICS", "RESOLUTION, AND WHAT THE PICTURE SHOWS.", ACT_GRAPHICS, true });
         v.push_back({ "MUSIC AND SOUND", "VOLUMES, AND THE MUSIC AND SOUND EDITOR.", ACT_SOUND, true });
+        v.push_back(helpRow);
         v.push_back({ "QUIT", "LEAVE THE GAME.", ACT_QUIT, true });
     } else {
         v.push_back({ "RESUME", "BACK TO THE GAME.", ACT_RESUME, true });
         v.push_back({ "SAVE GAME", savable ? "KEEP THE HEROES AND WHERE THE ADVENTURE STANDS IN ONE OF SIX SLOTS." : why, ACT_SAVE, savable });
         v.push_back({ "LOAD GAME", anySave ? "GO BACK TO A SAVED GAME. WHAT IS NOT SAVED IS LOST." : "NO GAME HAS BEEN SAVED YET.", ACT_LOAD, anySave });
+        v.push_back({ std::string("VIEW: ") + viewName[viewNow()], viewNote, ACT_VIEW, true });
         v.push_back({ "RESTART", "BACK TO WHERE YOU SET OUT, OR TO THE GAME YOU LOADED LAST.", ACT_RESTART, true });
         v.push_back({ "NEW GAME", "BEGIN AGAIN ON DAY 1 IN THE TOWN, WITH THE HERO YOU CHOOSE.", ACT_NEW, true });
+        v.push_back(helpRow);
         v.push_back({ "QUIT TO THE TITLE SCREEN", savable ? "THE GAME IS KEPT AS THE AUTOSAVE." : "NOT SAVED NOW: " + why, ACT_TITLE, true });
         v.push_back({ "QUIT THE GAME", savable ? "THE GAME IS KEPT AS THE AUTOSAVE." : "NOT SAVED NOW: " + why, ACT_QUIT, true });
     }
     return v;
+}
+
+bool Game::keyHelpOn() const { return opt.help && input::settings().keyHelp; }
+
+void Game::setKeyHelp(bool on) {
+    input::settings().keyHelp = on;
+    if (!input::save(kControlsFile)) printf("could not write %s\n", kControlsFile);
+    if (!menu.open) { message = on ? "KEY HELP SHOWN" : "KEY HELP HIDDEN (F1 OR THE MENU BRINGS IT BACK)"; messageT = 2.f; }
 }
 
 void Game::menuAct(int act) {
@@ -184,6 +200,7 @@ void Game::menuAct(int act) {
     const bool playing = !m.title && !choosing;
     switch (act) {
     case ACT_RESUME: closeMenu(); break;
+    case ACT_VIEW: setView((viewNow() + 1) % 3); break;
     case ACT_CONTINUE: {
         const SlotInfo* best = nullptr;
         for (auto& sl : m.slots) if (sl.there && sl.fits && (!best || sl.stamp > best->stamp)) best = &sl;
@@ -219,6 +236,7 @@ void Game::menuAct(int act) {
     case ACT_CONTROLS: setMenuPage(PG_CONTROLS); break;
     case ACT_GRAPHICS: setMenuPage(PG_GRAPHICS); break;
     case ACT_SOUND: setMenuPage(PG_SOUND); break;
+    case ACT_HELP: setKeyHelp(!input::settings().keyHelp); break;
     default: break;
     }
 }

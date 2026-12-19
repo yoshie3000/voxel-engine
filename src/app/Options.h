@@ -24,10 +24,11 @@ struct Options {
     std::string map;                       // --map: write a top-down map of the seed's land and exit
     bool sites = false;                    // --sites: print the dungeon, the caves and the towers the seed gives, room by room, and exit
     bool hasCam = false; CamPose cam;
+    bool oldSchool = false;                    // --old-school: start in the old-school view from above (V switches in play)
     bool firstPerson = false;                  // --first-person: start seen through the hero's eyes (V switches in play)
     int shadowMode = 1;
     int aoMode = 1;
-    bool fly = false, enemies = true, hud = true, bot = false, chop = false, gallery = false;
+    bool fly = false, enemies = true, hud = true, help = true, bot = false, chop = false, gallery = false;
     int debug = 0, variant = 0;
     int botRoute = 0;                      // 0 = forest and caves, 1 = abbey and dungeon
     bool hasIgnite = false, hasSmash = false; glm::vec3 ignite{0}, smash{0};   // test hooks: start a fire / hammer a spot
@@ -74,12 +75,14 @@ struct Options {
             else if (a == "--cam") { hasCam = true; fly = true; sscanf(next(), "%f,%f,%f,%f,%f", &cam.pos.x, &cam.pos.y, &cam.pos.z, &cam.yaw, &cam.pitch); cam.yaw = glm::radians(cam.yaw); cam.pitch = glm::radians(cam.pitch); }
             else if (a == "--fly") fly = true;
             else if (a == "--first-person") firstPerson = true;
+            else if (a == "--old-school") oldSchool = true;
             else if (a == "--no-shadows") shadowMode = 0;
             else if (a == "--shadows") { std::string m = next(); shadowMode = m == "off" ? 0 : m == "edges" ? 2 : m == "traced" ? 3 : 1; }
             else if (a == "--no-ao") aoMode = 0;
             else if (a == "--ao") { std::string m = next(); aoMode = m == "off" ? 0 : m == "full" ? 2 : 1; }
             else if (a == "--no-enemies") enemies = false;
             else if (a == "--no-hud") hud = false;
+            else if (a == "--no-help") help = false;
             else if (a == "--bot") { bot = true; if (i + 1 < argc && argv[i + 1][0] != '-') { std::string r = next(); botRoute = r == "dungeon" ? 1 : r == "city" ? 2 : r == "tower" ? 3 : 0; } }
             else if (a == "--chop") chop = true;
             else if (a == "--gallery") gallery = true;
@@ -201,7 +204,7 @@ struct Options {
                        "  --debug N          1 = traversal step heat map, 2 = normals, 3 = light volume\n"
                        "  --variant N        cost experiments, bit flags: 1 = unused, 2 = traced shadows within 30 m only,\n"
                        "                     4 = 40-step shadow rays, 8 = shadow rays go coarse after 5 cm\n"
-                       "  --no-enemies, --no-hud\n"
+                       "  --no-enemies, --no-hud, --no-help (no lines of key help at the bottom)\n"
                        "  --no-title         skip the title screen (it is skipped anyway when --hero, --bot and the like are given);\n"
                        "                     --title shows it even then\n"
                        "  --hero NAME        knight, wizard, thief or priest: start as that hero without the selection screen\n"

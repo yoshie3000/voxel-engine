@@ -41,15 +41,17 @@ const ActionInfo kActions[ACTION_COUNT] = {
     { "camp",          "MAKE CAMP, GET UP",            "THE HERO", B(GLFW_KEY_Z, -1, GLFW_GAMEPAD_BUTTON_DPAD_DOWN) },
     { "forage",        "FORAGE",                       "THE HERO", B(GLFW_KEY_G) },
     { "change_hero",   "CHANGE HERO, NEXT LEADER",     "THE HERO", B(GLFW_KEY_H, -1, GLFW_GAMEPAD_BUTTON_DPAD_RIGHT) },
-    { "view",          "FIRST PERSON OR OVER THE SHOULDER", "THE HERO", B(GLFW_KEY_V, -1, GLFW_GAMEPAD_BUTTON_RIGHT_THUMB) },
+    { "view",          "VIEW: SHOULDER, FIRST PERSON, OLD-SCHOOL", "THE HERO", B(GLFW_KEY_V, -1, GLFW_GAMEPAD_BUTTON_RIGHT_THUMB) },
     { "map",           "THE MAP",                      "THE HERO", B(GLFW_KEY_M, -1, GLFW_GAMEPAD_BUTTON_LEFT_BUMPER) },
     { "end_turn",      "END THE TURN",                 "A FIGHT IN TURNS", B(GLFW_KEY_F, -1, GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER) },
     { "next_target",   "NEXT TARGET",                  "A FIGHT IN TURNS", B(GLFW_KEY_E, -1, GLFW_GAMEPAD_BUTTON_X) },
     { "first_aid",     "FIRST AID",                    "A FIGHT IN TURNS", B(GLFW_KEY_M, -1, GLFW_GAMEPAD_BUTTON_LEFT_BUMPER) },
-    { "zoom_in",       "FIGHT VIEW CLOSER",            "A FIGHT IN TURNS", B(GLFW_KEY_EQUAL) },
-    { "zoom_out",      "FIGHT VIEW FARTHER",           "A FIGHT IN TURNS", B(GLFW_KEY_MINUS) },
+    { "zoom_in",       "VIEW FROM ABOVE: CLOSER",      "THE VIEW FROM ABOVE", B(GLFW_KEY_EQUAL) },
+    { "zoom_out",      "VIEW FROM ABOVE: FARTHER",     "THE VIEW FROM ABOVE", B(GLFW_KEY_MINUS) },
+    { "turn_left",     "OLD-SCHOOL VIEW: TURN LEFT",   "THE VIEW FROM ABOVE", B(GLFW_KEY_COMMA) },
+    { "turn_right",    "OLD-SCHOOL VIEW: TURN RIGHT",  "THE VIEW FROM ABOVE", B(GLFW_KEY_PERIOD) },
     { "menu",          "THIS MENU",                    "OTHER", B(GLFW_KEY_TAB, -1, GLFW_GAMEPAD_BUTTON_START) },
-    { "help",          "SHOW OR HIDE THE HELP LINES",  "OTHER", B(GLFW_KEY_F1) },
+    { "help",          "KEY HELP ON SCREEN ON / OFF",  "OTHER", B(GLFW_KEY_F1) },
     { "free_camera",   "FREE CAMERA",                  "OTHER", B(GLFW_KEY_GRAVE_ACCENT) },
     { "clock_back",    "TURN THE CLOCK BACK",          "OTHER", B(GLFW_KEY_LEFT_BRACKET) },
     { "clock_forward", "TURN THE CLOCK FORWARD",       "OTHER", B(GLFW_KEY_RIGHT_BRACKET) },
@@ -206,7 +208,9 @@ int sharedWith(int action, int device) {
 
 void resetDefaults() {
     gBindsSet = false; ensure();
+    const bool help = gSettings.keyHelp;        // not a control: the reset leaves it be
     gSettings = Settings();
+    gSettings.keyHelp = help;
 }
 
 bool load(const std::string& path) {
@@ -218,6 +222,7 @@ bool load(const std::string& path) {
         const std::string k = key;
         if (k == "mouse") { gSettings.mouseSens = std::clamp(a / 100.f, 0.2f, 3.f); gSettings.mouseInvertY = b != 0; continue; }
         if (k == "gamepad") { gSettings.padSens = std::clamp(a / 100.f, 0.2f, 3.f); gSettings.padInvertY = b != 0; continue; }
+        if (k == "key_help") { gSettings.keyHelp = a != 0; continue; }
         for (int i = 0; i < ACTION_COUNT; ++i)
             if (k == kActions[i].id) {
                 gBinds[i].code[K] = a >= GLFW_KEY_SPACE && a <= GLFW_KEY_LAST ? a : -1;
@@ -236,6 +241,7 @@ bool save(const std::string& path) {
     FILE* f = fopen(path.c_str(), "w");
     if (!f) return false;
     fprintf(f, "mouse %d %d 0\ngamepad %d %d 0\n", (int)std::lround(gSettings.mouseSens * 100), (int)gSettings.mouseInvertY, (int)std::lround(gSettings.padSens * 100), (int)gSettings.padInvertY);
+    fprintf(f, "key_help %d 0 0\n", (int)gSettings.keyHelp);
     for (int i = 0; i < ACTION_COUNT; ++i) fprintf(f, "%s %d %d %d\n", kActions[i].id, gBinds[i].code[K], gBinds[i].code[M], gBinds[i].code[P]);
     return fclose(f) == 0;
 }
