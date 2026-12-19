@@ -54,7 +54,7 @@ bool Game::saveGame(const std::string& slot) {
     fprintf(f, "land %u %d %d\n", opt.seed, worldgen::kVersion, worldgen::landRegions());
     fprintf(f, "stamp %lld %s\n", (long long)now, when);
     fprintf(f, "summary %s\n", saveSummary().c_str());
-    fprintf(f, "hero %d %d %d\n", hero, (int)partyOn, (int)firstPerson);
+    fprintf(f, "hero %d %d %d\n", hero, (int)partyOn, viewNow());
     fprintf(f, "cam %.4f %.4f\n", camYaw, camPitch);
     fprintf(f, "clock %.4f %d %.3f\n", dayHours, dayNumber, travelHours);
     fprintf(f, "tally %d %d\n", kills, (int)trollSlain);
@@ -177,7 +177,7 @@ bool Game::loadGame(const std::string& slot, std::string* why) {
         if (h != hero) seats[h].lastPos = a.pos;
     }
     trail.clear();
-    camYaw = yaw; camPitch = pitch; firstPerson = sFirst != 0; fpBlend = firstPerson ? 1.f : 0.f;
+    camYaw = yaw; camPitch = pitch; setView(sFirst); fpBlend = firstPerson ? 1.f : 0.f; old.k = old.on ? 1.f : 0.f;
     kills = sKills; trollSlain = sTroll != 0;
     lights.torchLit = torch != 0; lights.lanternLit = lantern != 0; lights.torchT = torchT; lights.lanternT = lanternT; lightBearer = partyOn ? bearer : hero;
     campfire.pos = vec3(fireAt); campfire.left = fireAt.w;
