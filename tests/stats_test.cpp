@@ -6,6 +6,7 @@
 #include "world/SitePlan.h"
 #include "world/SiteMap.h"
 #include "world/GridMap.h"
+#include "world/MegaDungeon.h"
 #include "world/WorldMap.h"
 #include "world/Overland.h"
 #include "core/Noise.h"
@@ -686,6 +687,52 @@ int main() {
         CHECK(rpg::doorWay(rpg::FIGHTER) == rpg::DOOR_FORCE && rpg::doorWay(rpg::PRIEST) == rpg::DOOR_FORCE && rpg::doorWay(rpg::THIEF) == rpg::DOOR_PICK && rpg::doorWay(rpg::WIZARD) == rpg::DOOR_KNOCK);
         CHECK(rpg::doorAbility(rpg::FIGHTER) == rpg::STR && rpg::doorAbility(rpg::PRIEST) == rpg::STR && rpg::doorAbility(rpg::THIEF) == rpg::DEX && rpg::doorAbility(rpg::WIZARD) == rpg::INT);
         printf(fails ? "%d checks FAILED\n" : "squared paper map checks passed\n", fails);
+    }
+    // ---- mega dungeons (MegaDungeon.h) ----
+    {
+        using namespace worldgen;
+        // a level as rows of squares (# stone, . floor, E the way in, X the stair down), written as the drawing mega.txt holds
+        auto drawing = [](const std::vector<std::string>& rows) {
+            const int H = (int)rows.size(), W = (int)rows[0].size(); std::string o;
+            for (int r = 0; r <= 2 * H; ++r) { std::string line; for (int c = 0; c <= 2 * W; ++c) line += (r & 1) && (c & 1) ? rows[(size_t)(r / 2)][(size_t)(c / 2)] : ' '; o += line + "\n"; }
+            return o;
+        };
+        const std::vector<std::string> one = { "##########", "#....#####", "E....#####", "#.......X#", "#....#####", "##########" };
+        const std::vector<std::string> two = { "##########", "####.....#", "E...ooo..#", "####.....#", "##########", "##########" };
+        const std::string head = "megadungeon: Test Deeps\ntheme: ruin\ndanger: deadly\nrest: empty\nstory: A test.\nreference: reference/a.jpg\n";
+        const std::string l1 = "level: Upper\nsquares: 10 6\nfeet: 5\nmap\n" + drawing(one) + "area 3: Guard room\n  at: 1 1 4 4\n  creatures: 4 goblin, 1 hobgoblin\n  gold: 40\n  text: First line.\n  text: Second line.\n";
+        const std::string l2 = "level: Lower\nsquares: 10 6\nmap\n" + drawing(two) + "area 1: Hall\n  at: 4 1 8 3\n  kind: boss\n  creatures: 1 bugbear\n  items: silver chalice 50, iron key\n";
+        MegaDungeon m; std::string err;
+        CHECK(parseMega(head + l1 + l2, m, err)); if (!err.empty()) printf("%s\n", err.c_str());
+        CHECK(m.name == "Test Deeps" && m.kind == MK_DUNGEON && m.danger == SD_DEADLY && !m.restRolled && m.levels.size() == 2 && m.refs.size() == 1);
+        if (m.levels.size() == 2) {
+            const MegaLevel& a = m.levels[0]; const MegaLevel& b = m.levels[1];
+            CHECK(a.grid.entX == 0 && a.grid.entY == 2 && a.grid.exitX == 8 && a.grid.exitY == 3 && a.plan.exitDir == 0 && a.plan.exitWay.size() >= 9);
+            CHECK(a.plan.rooms.size() == 1 && a.plan.rooms[0].key == 3 && a.plan.rooms[0].x1 == 5);
+            CHECK(b.grid.exitX < 0 && b.plan.rooms.size() == 1 && b.plan.rooms[0].key == 1);
+            const MegaArea* g = m.area(1, 3); const MegaArea* h = m.area(2, 1);
+            CHECK(g && g->creatures.size() == 2 && g->creatures[0].count == 4 && g->creatures[0].creature == "GOBLIN" && g->gold == 40 && g->text == "First line. Second line." && g->type == -1);
+            CHECK(h && h->type == RT_BOSS && h->items.size() == 2 && h->items[0] == "silver chalice 50" && !m.area(2, 3) && !m.area(3, 1));
+            for (const MegaLevel& L : m.levels) for (const MegaArea& ar : L.areas) for (const MegaGroup& mg : ar.creatures) CHECK(rpg::creatureByName(mg.creature.c_str()) >= 0);
+        }
+        // what an area holds is not part of the world's shape; where it lies and what kind it is are
+        { MegaDungeon o; std::string t = head + l1 + l2; t.replace(t.find("4 goblin, 1 hobgoblin"), 21, "2 orc"); t.replace(t.find("First line."), 11, "Other words"); CHECK(parseMega(t, o, err) && o.shape == m.shape); }
+        { MegaDungeon o; std::string t = head + l1 + l2; t.replace(t.find("at: 1 1 4 4"), 11, "at: 1 1 4 3"); CHECK(parseMega(t, o, err) && o.shape != m.shape); }
+        { MegaDungeon o; std::string t = head + l1 + l2; t.replace(t.find("kind: boss"), 10, "kind: trap"); CHECK(parseMega(t, o, err) && o.shape != m.shape); }
+        // what is refused, each with its reason
+        { MegaDungeon o; std::string t = head + l1 + l2; t.replace(t.find("X"), 1, "."); CHECK(!parseMega(t, o, err) && err.find("stair down") != std::string::npos); }
+        { MegaDungeon o; CHECK(!parseMega(head, o, err) && err.find("no levels") != std::string::npos); }
+        { MegaDungeon o; std::string t = head + l1 + l2; t.replace(t.find("at: 4 1 8 3"), 11, "at: 0 4 3 5"); CHECK(!parseMega(t, o, err) && err.find("area 1") != std::string::npos); }
+        { MegaDungeon o; std::string t = head + l1 + l2; t.replace(t.find("theme: ruin"), 11, "theme: moon"); CHECK(!parseMega(t, o, err) && err.find("line 2") != std::string::npos); }
+        { MegaDungeon o; std::string two2 = l2; two2.replace(two2.find("E"), 1, "."); CHECK(!parseMega(head + l1 + two2, o, err) && err.find("way in") != std::string::npos); }
+        CHECK(megaThemeKind("mine") == MK_MINE && megaThemeKind("Castle") == MK_CASTLE && megaThemeKind("tower") == MK_TOWER && megaThemeKind("sea") < 0);
+        {   // the stand-in the repository ships
+            std::ifstream in(std::string(VX_SOURCE_DIR) + "/megadungeons/examples/hollow-deeps/mega.txt", std::ios::binary); std::stringstream ss; ss << in.rdbuf();
+            MegaDungeon e; err.clear(); const bool read = parseMega(ss.str(), e, err); CHECK(read && e.levels.size() == 3); if (!read) printf("%s\n", err.c_str());
+            int areas = 0; for (const MegaLevel& L : e.levels) { areas += (int)L.areas.size(); CHECK(L.plan.reached == L.grid.floors()); for (const MegaArea& ar : L.areas) for (const MegaGroup& mg : ar.creatures) CHECK(rpg::creatureByName(mg.creature.c_str()) >= 0); }
+            CHECK(areas == 60);
+        }
+        printf(fails ? "%d checks FAILED\n" : "mega dungeon checks passed\n", fails);
     }
     // ---- the hand-drawn world map (WorldMap.h) ----
     {

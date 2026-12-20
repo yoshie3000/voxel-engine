@@ -26,6 +26,7 @@ struct GridMap {
     int kind = 0;                     // MapKind: which kind of encounter area the map is for
     int dungeon = 0;                  // which of the land's areas of that kind (0: the next free one)
     int entX = -1, entY = -1;         // the square the way in leads to (-1: found by findEntrance)
+    int exitX = -1, exitY = -1;       // a level of a mega dungeon: the square the stair down to the next level leaves from (-1: none)
     std::vector<uint8_t> cell, feat;  // W * H
     std::vector<uint8_t> ev;          // (W + 1) * H: the edge west of square (x, y)
     std::vector<uint8_t> eh;          // W * (H + 1): the edge north of square (x, y)
@@ -61,18 +62,22 @@ bool parseGridText(const std::string& text, GridMap& out, std::string& err);
 std::string writeGridText(const GridMap& g);
 
 // What the builder needs beyond the squares.
-struct GridRoom { int x0, y0, x1, y1; int h; bool mark; };      // squares x0..x1-1, y0..y1-1
+struct GridRoom { int x0, y0, x1, y1; int h; bool mark; int key = 0; };      // squares x0..x1-1, y0..y1-1; key: the number of a keyed encounter area (0: a room the planner found)
 struct GridPlan {
     int entX = 0, entY = 0, entDir = 2;      // the way in, and the direction that leads on into the map
+    int exitDir = -1;                        // the direction the stair down to the next level leaves the exit square by (-1: no exit)
     std::vector<int16_t> h;                  // W * H: height of every floor square in flights (0 at the way in; a
                                              // square with steps has the height of its upper end); kNoH: not reached
     int hMin = 0, hMax = 0;
     std::vector<GridRoom> rooms;             // rooms[0] is the largest reachable ... see planGrid
     std::vector<std::vector<glm::ivec2>> ways;   // ways[i]: squares from the way in to the middle of room i
+    std::vector<glm::ivec2> exitWay;         // squares from the way in to the exit square (empty: no exit)
     std::vector<glm::ivec3> seams;           // (x, y, dir): open edges where two floors of different height meet; walled
     int reached = 0;
     static constexpr int16_t kNoH = 32767;
 };
-bool planGrid(const GridMap& g, GridPlan& out, std::string& err);
+// keyed: encounter areas set by hand (x0..x1-1, y0..y1-1, key); they become rooms first, each as drawn. autoRooms: how
+// many further rooms the planner may find by itself (the largest clear rectangles left over).
+bool planGrid(const GridMap& g, GridPlan& out, std::string& err, const std::vector<GridRoom>* keyed = nullptr, int autoRooms = 14);
 
 }  // namespace worldgen

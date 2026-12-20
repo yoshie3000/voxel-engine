@@ -42,6 +42,11 @@ struct SiteRoom {
     int a = 1, b = 1;           // the two d6 for the room's details
     bool objective = false;     // the highest roll of the site: the boss, or what the site is entered for
     float reach = 0;            // meters of passage from the entrance
+    // A level of a mega dungeon (MegaDungeon.h): which level (from 1; 0: not one), the number of the keyed encounter
+    // area the room is (0: a room the planner found), whether the area is anything but a clear rectangle of floor,
+    // and up to four places in it where its creatures stand.
+    int megaLevel = 0, key = 0; bool rough = false;
+    int stands = 0; glm::vec2 stand[4] = {};
 };
 // A passage between two rooms: a line from the centre of a to the centre of b, with at most one flight of steps.
 struct SiteLink {

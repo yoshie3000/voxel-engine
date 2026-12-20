@@ -1,0 +1,226 @@
+// Mega dungeons: reading megadungeons/<name>/mega.txt (docs/MEGA_DUNGEONS.md).
+#include "world/MegaDungeon.h"
+#include "world/SitePlan.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace worldgen {
+namespace {
+
+std::string trim(const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && std::isspace((unsigned char)s[a])) ++a;
+    while (b > a && std::isspace((unsigned char)s[b - 1])) --b;
+    return s.substr(a, b - a);
+}
+std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
+uint32_t mixu(uint32_t h) { h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16; return h; }
+uint32_t mixs(uint32_t h, const std::string& s) { for (char c : s) h = mixu(h ^ (uint8_t)c); return mixu(h ^ 0xA5u); }
+std::vector<std::string> split(const std::string& s, char sep) {
+    std::vector<std::string> out; std::string cur;
+    for (char c : s) { if (c == sep) { out.push_back(trim(cur)); cur.clear(); } else cur += c; }
+    cur = trim(cur); if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+const struct { const char* word; int type; } kKinds[] = {
+    { "empty", RT_EMPTY }, { "trap", RT_TRAP }, { "hazard", RT_MINOR }, { "monster", RT_SOLO }, { "npc", RT_NPC }, { "mob", RT_MOB },
+    { "danger", RT_MAJOR }, { "treasure", RT_TREASURE }, { "boss", RT_BOSS } };
+
+std::string gChoice;
+std::vector<MegaDungeon> gMegas;
+bool gLoaded = false;
+
+}  // namespace
+
+int megaThemeKind(const std::string& theme) {
+    const std::string t = lower(theme);
+    if (t == "ruin" || t == "ruins" || t == "dungeon") return MK_DUNGEON;
+    if (t == "mine" || t == "mines" || t == "dwarven mine") return MK_MINE;
+    if (t == "castle") return MK_CASTLE;
+    if (t == "tower") return MK_TOWER;
+    if (t == "cave" || t == "caves") return MK_CAVE;
+    return -1;
+}
+
+const MegaArea* MegaDungeon::area(int level, int key) const {
+    if (level < 1 || level > (int)levels.size()) return nullptr;
+    for (const MegaArea& a : levels[(size_t)level - 1].areas) if (a.key == key) return &a;
+    return nullptr;
+}
+
+bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
+    md = MegaDungeon();
+    std::istringstream in(text);
+    std::string line;
+    int lineNo = 0;
+    bool underSet = false;
+    MegaLevel* lv = nullptr; MegaArea* ar = nullptr;
+    auto fail = [&](const std::string& what) { err = "line " + std::to_string(lineNo) + ": " + what; return false; };
+    std::string head;                   // the head of the level being read, handed to parseGridText with its drawing
+    auto closeArea = [&]() { ar = nullptr; };
+    while (std::getline(in, line)) {
+        ++lineNo;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::string t = trim(line);
+        if (t.empty() || t[0] == ';') continue;
+        if (t == "map") {
+            if (!lv) return fail("\"map\" comes after a \"level:\" line");
+            if (lv->grid.W > 0) return fail("this level already has its drawing");
+            std::string g = head + "map\n";
+            int W = 0, H = 0;
+            { std::istringstream hs(head); std::string hl; while (std::getline(hs, hl)) if (hl.rfind("squares:", 0) == 0) sscanf(hl.c_str() + 8, "%d %d", &W, &H); }
+            if (W < 3 || H < 3) return fail("the level needs a line \"squares: across down\" before its drawing");
+            for (int r = 0; r <= 2 * H; ++r) { if (!std::getline(in, line)) line.clear(); ++lineNo; if (!line.empty() && line.back() == '\r') line.pop_back(); g += line + "\n"; }
+            std::string e;
+            if (!parseGridText(g, lv->grid, e)) return fail("level " + std::to_string(md.levels.size()) + ": " + e);
+            lv->grid.name = lv->name;
+            continue;
+        }
+        const size_t c = t.find(':');
+        if (c == std::string::npos) return fail("\"" + t + "\" is not understood (lines read \"key: value\")");
+        std::string key = lower(trim(t.substr(0, c)));
+        const std::string val = trim(t.substr(c + 1)), vl = lower(val);
+        if (key.rfind("area", 0) == 0 && (key.size() == 4 || key[4] == ' ')) {
+            if (!lv || lv->grid.W == 0) return fail("an encounter area comes after the drawing of its level");
+            MegaArea a; a.key = key.size() > 4 ? atoi(key.c_str() + 4) : (int)lv->areas.size() + 1; a.name = val;
+            if (a.key < 1 || a.key > 999) return fail("an encounter area is numbered 1 to 999");
+            for (const MegaArea& o : lv->areas) if (o.key == a.key) return fail("this level already has an area " + std::to_string(a.key));
+            lv->areas.push_back(a); ar = &lv->areas.back();
+            continue;
+        }
+        if (key == "level") {
+            closeArea();
+            if (md.levels.size() >= 8) return fail("a mega dungeon has at most 8 levels");
+            md.levels.emplace_back(); lv = &md.levels.back(); lv->name = val; head.clear();
+            continue;
+        }
+        if (ar) {
+            if (key == "at") {
+                int a, b, x, y;
+                if (sscanf(val.c_str(), "%d %d %d %d", &a, &b, &x, &y) != 4 || x < a || y < b) return fail("at: wants four numbers, the first and the last square across and down");
+                ar->x0 = a; ar->y0 = b; ar->x1 = x + 1; ar->y1 = y + 1;
+            } else if (key == "kind") {
+                ar->type = -2;
+                for (const auto& k : kKinds) if (vl == k.word) ar->type = k.type;
+                if (ar->type == -2) return fail("kind: is one of empty, trap, hazard, monster, npc, mob, danger, treasure, boss");
+            } else if (key == "creatures") {
+                for (const std::string& part : split(val, ',')) {
+                    MegaGroup g; size_t i = 0;
+                    while (i < part.size() && std::isdigit((unsigned char)part[i])) ++i;
+                    if (i > 0) g.count = std::max(1, atoi(part.substr(0, i).c_str()));
+                    g.creature = trim(part.substr(i));
+                    for (char& ch : g.creature) ch = (char)std::toupper((unsigned char)ch);
+                    if (g.creature.empty()) return fail("creatures: reads like \"4 goblin, 1 ogre\"");
+                    if ((int)ar->creatures.size() >= kMegaGroups) return fail("an encounter area holds at most 4 kinds of creature");
+                    ar->creatures.push_back(g);
+                }
+            } else if (key == "gold") ar->gold = std::max(0, atoi(val.c_str()));
+            else if (key == "items") { for (const std::string& s : split(val, ',')) ar->items.push_back(s); }
+            else if (key == "text") { if (!ar->text.empty()) ar->text += ' '; ar->text += val; }
+            else return fail("an encounter area has no line \"" + key + "\" (known: at, kind, creatures, gold, items, text)");
+            continue;
+        }
+        if (lv) {
+            if (key == "squares" || key == "feet") { head += key + ": " + val + "\n"; continue; }
+            if (key == "trace") { lv->trace = val; continue; }
+            return fail("a level has no line \"" + key + "\" (known: squares, feet, trace, then \"map\" and the drawing, then its areas)");
+        }
+        if (key == "megadungeon" || key == "name") md.name = val;
+        else if (key == "theme") { const int k = megaThemeKind(val); if (k < 0) return fail("theme: is one of ruin, mine, castle, tower, cave"); md.theme = vl; if (!underSet) md.kind = k; }
+        else if (key == "under") { const int k = mapKindOf(val); if (k < 0) return fail("under: is one of dungeon, cave, tower, castle, mine"); md.kind = k; underSet = true; }
+        else if (key == "danger") { md.danger = vl == "unsafe" ? SD_UNSAFE : vl == "risky" ? SD_RISKY : vl == "deadly" ? SD_DEADLY : -1; if (md.danger < 0) return fail("danger: is unsafe, risky or deadly"); }
+        else if (key == "table") { md.table = vl == "cave" ? ST_CAVE : vl == "tomb" ? ST_TOMB : vl == "tunnels" ? ST_TUNNELS : vl == "ruins" ? ST_RUINS : -2; if (md.table == -2) return fail("table: is cave, tomb, tunnels or ruins"); }
+        else if (key == "rest") { if (vl != "rolled" && vl != "empty") return fail("rest: is rolled or empty"); md.restRolled = vl == "rolled"; }
+        else if (key == "story") { if (!md.story.empty()) md.story += ' '; md.story += val; }
+        else if (key == "reference") md.refs.push_back(val);
+        else return fail("the head has no line \"" + key + "\" (known: megadungeon, theme, under, danger, table, rest, story, reference, level)");
+    }
+    if (md.name.empty()) { err = "the file has no \"megadungeon: name\" line"; return false; }
+    if (md.levels.empty()) { err = "the mega dungeon has no levels"; return false; }
+    uint32_t h = mixs(0x4D454741u, md.theme);
+    h = mixu(h ^ (uint32_t)md.kind ^ ((uint32_t)md.danger << 8) ^ ((uint32_t)(md.table + 1) << 12) ^ (md.restRolled ? 0x10000u : 0u));
+    h = mixs(h, md.name);
+    for (size_t i = 0; i < md.levels.size(); ++i) {
+        MegaLevel& L = md.levels[i];
+        const std::string at = "level " + std::to_string(i + 1) + (L.name.empty() ? "" : " (" + L.name + ")") + ": ";
+        if (L.grid.W == 0) { err = at + "it has no drawing"; return false; }
+        if (i + 1 < md.levels.size() && L.grid.exitX < 0) { err = at + "it has no stair down to the next level (an X square)"; return false; }
+        if (i + 1 == md.levels.size()) L.grid.exitX = L.grid.exitY = -1;
+        if (i > 0 && L.grid.entX < 0) { err = at + "it has no way in (an E square) for the stair from the level above"; return false; }
+        std::vector<GridRoom> keyed;
+        for (const MegaArea& a : L.areas) {
+            if (a.x1 <= a.x0) { err = at + "area " + std::to_string(a.key) + " has no \"at:\" line"; return false; }
+            keyed.push_back({ a.x0, a.y0, a.x1, a.y1, 0, false, a.key });
+        }
+        std::string e;
+        if (!planGrid(L.grid, L.plan, e, &keyed, md.restRolled ? 14 : 0)) { err = at + e; return false; }
+        h = mixs(h, writeGridText(L.grid)); h = mixs(h, L.name);
+        for (const MegaArea& a : L.areas) {
+            // what an area is built as: its kind, or what its contents make it
+            h = mixu(h ^ (uint32_t)a.key); h = mixu(h ^ (uint32_t)(a.x0 + a.y0 * 256 + a.x1 * 65536)); h = mixu(h ^ (uint32_t)(a.y1 * 16 + a.type + 2));
+            h = mixu(h ^ (a.creatures.empty() ? 0u : 1u) ^ (a.gold > 0 || !a.items.empty() ? 2u : 0u));
+        }
+    }
+    md.shape = h ? h : 1u;
+    return true;
+}
+
+const std::vector<MegaDungeon>& megaDungeons() {
+    if (gLoaded) return gMegas;
+    gLoaded = true;
+    namespace fs = std::filesystem;
+    std::vector<std::string> dirs;
+    if (const char* e = std::getenv("VX_MEGA")) dirs.push_back(e);
+    else { dirs.push_back("megadungeons"); dirs.push_back("../megadungeons"); }
+    std::error_code ec;
+    for (const std::string& d : dirs) {
+        if (!fs::is_directory(d, ec)) continue;
+        std::vector<std::string> files;
+        for (const auto& e : fs::directory_iterator(d, ec)) {
+            if (e.is_directory(ec)) { const fs::path f = e.path() / "mega.txt"; if (fs::is_regular_file(f, ec)) files.push_back(f.string()); }
+            else if (e.is_regular_file(ec) && lower(e.path().extension().string()) == ".txt" && lower(e.path().filename().string()) != "readme.txt") files.push_back(e.path().string());
+        }
+        std::sort(files.begin(), files.end());
+        for (const std::string& f : files) {
+            std::ifstream in(f, std::ios::binary);
+            std::stringstream ss; ss << in.rdbuf();
+            MegaDungeon md; std::string err;
+            if (!parseMega(ss.str(), md, err)) { printf("[mega] %s is not used: %s\n", f.c_str(), err.c_str()); continue; }
+            md.file = f;
+            gMegas.push_back(std::move(md));
+        }
+        break;
+    }
+    return gMegas;
+}
+
+void setMegaChoice(const std::string& name) { gChoice = name; }
+
+const MegaDungeon* megaFor(uint32_t seed) {
+    const std::vector<MegaDungeon>& all = megaDungeons();
+    std::string want = gChoice;
+    if (want.empty()) if (const char* e = std::getenv("VX_MEGA_PICK")) want = e;
+    if (lower(want) == "none" || all.empty()) return nullptr;
+    if (!want.empty()) {
+        const std::string w = lower(want);
+        for (const MegaDungeon& m : all) if (lower(m.name) == w) return &m;
+        for (const MegaDungeon& m : all) {
+            const std::filesystem::path p(m.file);
+            const std::string folder = lower(p.filename() == "mega.txt" ? p.parent_path().filename().string() : p.stem().string());
+            if (folder == w || lower(m.name).rfind(w, 0) == 0) return &m;
+        }
+        static bool told = false;
+        if (!told) { told = true; printf("[mega] no saved mega dungeon is called \"%s\": the seed picks one\n", want.c_str()); }
+    }
+    return &all[mixu(seed ^ 0x4D47u) % all.size()];
+}
+
+uint32_t megaHash(uint32_t seed) { const MegaDungeon* m = megaFor(seed); return m ? m->shape : 0u; }
+
+}  // namespace worldgen

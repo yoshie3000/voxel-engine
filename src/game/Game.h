@@ -124,6 +124,7 @@ struct Particle {
     float life, maxLife, size, emissive, gravity;
 };
 
+namespace worldgen { struct MegaDungeon; struct MegaArea; }
 class Game {
 public:
     void init(GLFWwindow* window, VoxelWorld* world, WorldInfo* info, LightVolume* light, Renderer* renderer, const Options& opt,
@@ -360,6 +361,14 @@ private:
     bool heroSafe = false;                 // the hero is inside the town walls: nothing notices or attacks them
     // Adventuring sites (Sites.cpp): what the rolled rooms of the dungeon, the caves and the towers hold.
     struct RoomState { bool entered = false, sprung = false, looted = false, fell = false; float roundT = 0; };
+    // The mega dungeon this world holds (world/MegaDungeon.h): its key is read when the game starts, so who waits in an
+    // encounter area, its treasure and its text can change without building the world again.
+    const worldgen::MegaDungeon* megaKeyFile = nullptr; bool megaKeyRead = false;
+    const worldgen::MegaArea* megaArea(const RoomInfo& r);
+    float storyShotT = 0; int storyShots = 0;
+    std::string storyText; float storyT = 0, storyLife = 0;      // an area's text, shown in a panel at the foot of the screen
+    void showStory(const std::string& head, const std::string& text);
+    void drawStory(int fbW, int fbH, float s);
     std::vector<RoomState> roomStates;
     std::vector<int> spotRoom;             // the room an encounter spot belongs to, or -1
     int siteNow = -1, roomNow = -1, crawlRound = 0, crawlChecks = 0, crawlMet = 0;

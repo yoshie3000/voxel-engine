@@ -10,6 +10,8 @@
 #include "core/Noise.h"
 #include "world/Materials.h"
 #include "world/SitePlan.h"
+#include "world/MegaDungeon.h"
+#include <cctype>
 #include <cstdio>
 
 using namespace glm;
@@ -41,10 +43,54 @@ int firstKnown(std::initializer_list<const char*> names, uint32_t h) {
 }
 }  // namespace
 
+const worldgen::MegaArea* Game::megaArea(const RoomInfo& r) {
+    if (r.megaKey <= 0) return nullptr;
+    if (!megaKeyRead) { megaKeyRead = true; megaKeyFile = worldgen::megaFor(opt.seed); }
+    return megaKeyFile ? megaKeyFile->area(r.megaLevel, r.megaKey) : nullptr;
+}
+void Game::showStory(const std::string& head, const std::string& text) {
+    storyText = head;
+    if (!text.empty()) { if (!storyText.empty()) storyText += "\n"; storyText += text; }
+    for (char& c : storyText) c = (char)std::toupper((unsigned char)c);
+    storyLife = storyT = 3.5f + 0.055f * (float)storyText.size();
+    if (getenv("VX_SHOTS") && storyShots < 40) { ++storyShots; storyShotT = 1.2f; }      // test hook: a picture of the panel
+}
+void Game::drawStory(int fbW, int fbH, float s) {
+    if (storyT <= 0 || storyText.empty()) return;
+    const float ts = s * 1.5f, maxW = fbW * 0.56f, lineH = 11.f * ts;
+    std::vector<std::string> lines;
+    {   // the head on a line of its own, the text wrapped at words
+        size_t at = 0;
+        while (at <= storyText.size()) {
+            size_t nl = storyText.find('\n', at); if (nl == std::string::npos) nl = storyText.size();
+            std::string para = storyText.substr(at, nl - at), line;
+            size_t w0 = 0;
+            while (w0 < para.size()) {
+                size_t w1 = para.find(' ', w0); if (w1 == std::string::npos) w1 = para.size();
+                const std::string word = para.substr(w0, w1 - w0);
+                if (!line.empty() && Renderer::textWidth(line + " " + word, ts) > maxW) { lines.push_back(line); line.clear(); }
+                line += (line.empty() ? "" : " ") + word;
+                w0 = w1 + 1;
+            }
+            if (!line.empty()) lines.push_back(line);
+            at = nl + 1;
+        }
+    }
+    if (lines.empty()) return;
+    const float a = clamp(std::min((storyLife - storyT) / 0.4f, storyT / 0.8f), 0.f, 1.f);
+    float widest = 0; for (const std::string& l : lines) widest = std::max(widest, Renderer::textWidth(l, ts));
+    const float h = lineH * (float)lines.size() + 10.f * ts, w = widest + 16.f * ts, x = (fbW - w) * 0.5f, y = fbH * 0.74f - h;
+    r->hudRect(x, y, w, h, vec4(0.04f, 0.035f, 0.03f, 0.78f * a));
+    r->hudRect(x, y, w, 1.5f * s, vec4(0.75f, 0.6f, 0.3f, 0.9f * a)); r->hudRect(x, y + h - 1.5f * s, w, 1.5f * s, vec4(0.75f, 0.6f, 0.3f, 0.9f * a));
+    for (size_t i = 0; i < lines.size(); ++i)
+        r->hudText(x + 8.f * ts, y + 5.f * ts + lineH * (float)i, ts, lines[i], i == 0 ? vec4(1.f, 0.85f, 0.45f, a) : vec4(0.93f, 0.9f, 0.82f, a));
+}
+
 void Game::initSites() {
     spotRoom.assign(info->encounters.size(), -1);
     for (size_t i = 0; i < info->rooms.size(); ++i) {
         const RoomInfo& r = info->rooms[i];
+        if (r.megaKey > 0) for (int j = 1; j < kMegaSpots; ++j) if (r.spot + j < (int)spotRoom.size()) spotRoom[(size_t)(r.spot + j)] = (int)i;
         if (r.spot >= 0 && r.spot < (int)spotRoom.size()) spotRoom[(size_t)r.spot] = (int)i;
         if (r.spot2 >= 0 && r.spot2 < (int)spotRoom.size()) spotRoom[(size_t)r.spot2] = (int)i;
     }
@@ -61,6 +107,15 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
     const SiteInfo& si = info->sites[rm.site];
     const EncounterSpot& es = info->encounters[(size_t)spot];
     const float far = distance(es.pos, info->spawn);
+    if (const worldgen::MegaArea* key = megaArea(rm)) {            // a keyed area of the mega dungeon: who its key names, one kind a spot
+        const int g = spot - rm.spot;
+        if (g < 0 || g >= (int)key->creatures.size()) return -1;
+        const int id = rpg::creatureByName(key->creatures[(size_t)g].creature.c_str());
+        if (id < 0) { printf("[mega] area %d of level %d: the bestiary has no creature called %s\n", rm.megaKey, rm.megaLevel, key->creatures[(size_t)g].creature.c_str()); return -1; }
+        count = key->creatures[(size_t)g].count;
+        return id;
+    }
+    if (rm.megaKey > 0 && spot != rm.spot) return -1;              // the key is gone: the area is filled as a rolled room
     const bool second = spot == rm.spot2;
     const int a = roomDetail(rm, 0), b = roomDetail(rm, 1);
     auto walker = [](const rpg::Creature& c) { return !(c.traits & (rpg::TR_ROOTED | rpg::TR_AQUATIC)) && c.body != rpg::B_FISH; };
@@ -133,6 +188,7 @@ void Game::dressRoomActor(Actor& a, int spot, int k) {
     const RoomInfo& rm = info->rooms[(size_t)spotRoom[(size_t)spot]];
     const int da = roomDetail(rm, 0), db = roomDetail(rm, 1);
     const uint32_t h = noise::hash3i(spot, (int)opt.seed, 77, 4409u);
+    if (megaArea(rm)) { if (rm.type == RT_BOSS && spot == rm.spot && k == 0) { a.hp *= 2.f; a.size = 1.25f; a.notice = 1.4f; } return; }     // a keyed area: its creatures are as the key names them
     switch (rm.type) {
     case RT_SOLO:
         if (da == 0 || db == 0) a.notice = 0.45f;                                 // sneaky, an ambusher: it lets the hero come close
@@ -186,6 +242,13 @@ void Game::updateSites(float dt) {
         snprintf(b, sizeof(b), "%s  -  %s %s, %s", si.name, worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
         if (si.kind == ES_CAVE) snprintf(sub, sizeof(sub), "%s CAVES  -  %s", worldgen::sizeName(si.size), worldgen::dangerName(si.danger));
         else snprintf(sub, sizeof(sub), "%s  -  %s %s, %s", si.kind == ES_TOWER ? "TOWER" : "DUNGEON", worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
+        if (const int ml = info->rooms[(size_t)in].megaLevel) {             // a level of the mega dungeon
+            megaArea(info->rooms[(size_t)in]);
+            snprintf(sub, sizeof(sub), "LEVEL %d  -  %s", ml, worldgen::dangerName(si.danger));
+            if (megaKeyFile && ml > 1) { showTitle(megaKeyFile->name, std::string(sub) + "  -  " + si.name); for (char& c : titleText) c = (char)std::toupper((unsigned char)c); }
+            else showTitle(si.name, sub);
+            if (megaKeyFile && ml == 1 && !megaKeyFile->story.empty()) showStory("", megaKeyFile->story);
+        } else
         showTitle(si.name, sub);                                            // the site's name, large across the screen
         crawlT = 0; crawlRound = 0;
         if (log) printf("[site] entered %s\n", b);
@@ -213,6 +276,11 @@ void Game::updateSites(float dt) {
                 if (r.type == RT_MINOR) note = a == 1 ? "A BARRIER, FORCED LONG AGO" : a == 2 ? "FALLEN STONE CHOKES THE FLOOR" : a == 3 ? "THE WALLS HERE ARE READY TO FALL" : a == 4 ? "YOUR ARMS GROW HEAVY: AN OLD MAGIC SAPS YOUR STRENGTH" : nullptr;
                 if (r.type == RT_MAJOR) note = a == 1 ? "A FOUL VAPOR HANGS IN THE AIR" : a == 2 ? "WEBS AND MIRE CLING TO YOUR LEGS" : a == 3 ? "NO MAGIC ANSWERS IN THIS PLACE" : a == 4 ? "DARK WATER: DO NOT LINGER IN IT" : nullptr;
                 if (note && messageT <= 0.5f) { message = note; messageT = 2.5f; }
+                if (const worldgen::MegaArea* key = megaArea(r)) {
+                    char head[96]; snprintf(head, sizeof(head), "%d. %s", key->key, key->name.c_str());
+                    if (!key->text.empty() || !key->name.empty()) showStory(head, key->text);
+                    if (log) printf("[mega] area %d of level %d: %s\n", key->key, r.megaLevel, key->name.c_str());
+                }
                 if (log) printf("[site] room %d of %s: %s %s %s\n", in - info->sites[r.site].firstRoom + 1, info->sites[r.site].name, worldgen::roomTypeName(r.type), worldgen::detailName(r.type, 0, r.a), worldgen::detailName(r.type, 1, r.b));
             }
         }
@@ -283,6 +351,22 @@ void Game::updateSites(float dt) {
         }
         // -- treasure --
         const bool hoard = (r.flags & RF_OBJECTIVE) != 0;
+        if (const worldgen::MegaArea* key = megaArea(r)) {                  // a keyed area holds what its key says and nothing else
+            if (!st.looted) {
+                st.looted = true;
+                int n = 0;
+                auto put = [&](const rpg::Treasure& t) { loot.push_back({ r.chest + vec3(0.28f * (float)((n + 1) / 2) * (n & 1 ? 1.f : -1.f), 0, 0.2f * (float)(n & 1)), t, time }); ++n; };
+                if (key->gold > 0) put({ "COINS", key->gold, key->gold >= 500 ? 3 : key->gold >= 100 ? 1 : 0 });
+                for (const std::string& it : key->items) {                  // "silver chalice 50": a thing and what it is worth
+                    std::string name = it; int gp = 0;
+                    const size_t sp = name.find_last_of(' ');
+                    if (sp != std::string::npos && sp + 1 < name.size() && std::isdigit((unsigned char)name[sp + 1])) { gp = atoi(name.c_str() + sp + 1); name = name.substr(0, sp); }
+                    for (char& c : name) c = (char)std::toupper((unsigned char)c);
+                    put({ name, gp, gp >= 500 ? 3 : gp >= 100 ? 1 : 0 });
+                }
+                if (n && log) printf("[mega] treasure of area %d, level %d: %d gold, %zu things\n", key->key, r.megaLevel, key->gold, key->items.size());
+            }
+        } else
         if ((r.type == RT_TREASURE || hoard) && !st.looted) {
             const bool own = r.type == RT_TREASURE;
             const float d = distance(vec2(p.x, p.z), vec2(r.chest.x, r.chest.z));

@@ -1261,6 +1261,8 @@ void Game::playFrame(float dt) {
     if (keyPressed(GLFW_KEY_F9)) { spawnAll(); message = "ENEMIES RESPAWNED"; messageT = 2; trollSlain = false; }
     updateSky(dt);
     messageT -= dt;
+    storyT = std::max(0.f, storyT - dt);
+    if (storyShotT > 0 && (storyShotT -= dt) <= 0) ++shotRequest;
     if (opt.bot) {
         botLogT -= dt;
         if (botLogT <= 0) {
@@ -1941,6 +1943,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     r->hudText(fbW - Renderer::textWidth(buf, s) - 10 * s, fbH - 16 * s, s, buf, vec4(1, 1, 1, 0.9f));
 
     drawTitle(fbW, fbH, s);
+    drawStory(fbW, fbH, s);
     if (oldWindowUp()) drawStatusWindow(fbW, fbH, s);      // over the names that fade in and out
     if (messageT > 0 && !message.empty()) {
         float ms = s * 3;
