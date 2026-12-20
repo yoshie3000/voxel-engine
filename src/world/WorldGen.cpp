@@ -3801,6 +3801,7 @@ static void liftInfo(WorldInfo& info) {
     for (auto& p : info.siteRoads) if (p.x != WorldInfo::kRoadMark) p.y += L;
     for (auto& e : info.encounters) e.pos.y += L;
     for (size_t d = 0; d + 1 < info.doors.size(); d += 2) info.doors[d].y += L;
+    for (size_t d = 0; d + 1 < info.props.size(); d += 2) info.props[d].y += L;
     for (auto& s : info.sites) s.pos.y += L;
     for (auto& a : info.areas) a.pos.y += L;
     for (auto& r : info.rooms) { r.pos.y += L; r.feature.y += L; r.chest.y += L; }
@@ -3978,6 +3979,7 @@ static void fillAreas(WorldInfo& info, const Plan& P, uint32_t seed) {
     for (size_t i = 0; i < info.sites.size(); ++i) {
         SiteInfo& si = info.sites[i];
         if (si.kind != ES_DUNGEON && si.kind != ES_CAVE && si.kind != ES_TOWER) continue;
+        if (std::find(gMegaLower.begin(), gMegaLower.end(), (int)i) != gMegaLower.end()) continue;     // a lower level of the mega dungeon
         const std::string* nm = &names.dungeons[0]; int kind = AR_DUNGEON; float radius = 45.f;
         if (si.kind == ES_DUNGEON) nm = &names.dungeons[std::min(nDungeon++, names.dungeons.size() - 1)];
         if (si.kind == ES_CAVE) { nm = &names.caves[std::min(nCave++, names.caves.size() - 1)]; kind = AR_CAVES; radius = 60.f; }
@@ -4474,6 +4476,20 @@ bool megaPlace(uint32_t seed, glm::vec3& hall, glm::vec2& mid, float& radius, st
     mid = (lo + hi) * 0.5f; radius = length(hi - lo) * 0.5f;
     return true;
 }
+bool megaAreaAt(uint32_t seed, int level, int key, glm::vec3& stand, glm::vec3& mid) {
+    plan(seed);
+    const MegaSite& M = megaSite(seed);
+    if (!M.ok || level < 1 || level > (int)M.lv.size()) return false;
+    const GridSite& gs = M.lv[(size_t)level - 1];
+    for (const SiteRoom& r : gs.L.rooms) if (r.key == key) {
+        const vec2 ax = r.half.x >= r.half.y ? vec2(1, 0) : vec2(0, 1);
+        const vec2 c = gs.world(r.c), e = gs.world(r.c - ax * (std::max(r.half.x, r.half.y) - 1.0f));
+        const float y = gs.base + gs.hallY + r.y + kLift;
+        mid = vec3(c.x, y, c.y); stand = vec3(e.x, y, e.y);
+        return true;
+    }
+    return false;
+}
 void printMega(uint32_t seed) {
     plan(seed);
     const std::vector<worldgen::MegaDungeon>& all = worldgen::megaDungeons();
@@ -4497,7 +4513,11 @@ void printMega(uint32_t seed) {
             const worldgen::MegaArea* a = pick->area((int)l + 1, r.key);
             std::string who;
             for (const worldgen::MegaGroup& g : a->creatures) who += (who.empty() ? "" : ", ") + std::to_string(g.count) + " " + g.creature;
-            printf("    area %d %s: %s%s%s%s%s\n", r.key, a->name.c_str(), worldgen::roomTypeName(r.type), who.empty() ? "" : "; ", who.c_str(), a->gold > 0 ? ("; " + std::to_string(a->gold) + " gold").c_str() : "", r.rough ? "" : " (a clear room)");
+            const vec2 wm = gs.world(r.c);
+            printf("    area %d %s: %s%s%s%s%s%s%s", r.key, a->name.c_str(), worldgen::roomTypeName(r.type), who.empty() ? "" : "; ", who.c_str(), a->gold > 0 ? ("; " + std::to_string(a->gold) + " gold").c_str() : "", r.rough ? "" : " (a clear room)",
+                   r.look ? ", furnished as a " : (a->look ? ", NOT furnished as asked: it is no clear room" : ""), r.look ? worldgen::megaLookName(r.look) : "");
+            if (getenv("VX_SITE_DEBUG")) printf(" at (%.1f, %.1f, %.1f), %.1f by %.1f m", wm.x, gs.base + gs.hallY + r.y + kLift, wm.y, r.half.x * 2.f, r.half.y * 2.f);
+            printf("\n");
         }
     }
 }
@@ -4777,7 +4797,7 @@ template <class B, class I> void infoFields(B& b, I& i, bool write) {
     f(i.town); f(i.townHalf); f(i.camp); f(i.hexAcross); f(i.hexCols); f(i.hexRows); fv(i.hexes); f(i.seaY);
     fv(i.sites); fv(i.rooms);
     f(i.biomeCell); f(i.biomeCols); f(i.biomeRows); fv(i.biomes); fv(i.areas);
-    fv(i.doors);
+    fv(i.doors); fv(i.props);
     f(i.townName); fv(i.settlements); fv(i.pois);
 }
 }

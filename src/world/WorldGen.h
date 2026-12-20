@@ -41,6 +41,7 @@ struct SiteInfo {
     int16_t boss, levels;          // the room with the highest roll (index into WorldInfo::rooms); how many levels or floors
 };
 // One room of a site: where it is, what its die showed and where its creatures stand.
+enum PropKind { PK_THRONE = 0, PK_RACK, PK_STILL, PK_TOMB, PK_HOARD, PK_ALTAR, PK_CAGE, PK_COUNT };
 constexpr int kMegaSpots = 4;
 struct RoomInfo {
     glm::vec3 pos;                 // the middle of the floor
@@ -112,6 +113,10 @@ struct WorldInfo {
     // kDoorHeight high and fills the doorway, kDoorThick deep.
     std::vector<glm::vec3> doors;
     static constexpr float kDoorHeight = 2.1f, kDoorThick = 0.2f;
+    // Set pieces that the game draws as models over a plain core of voxels (game/Props.cpp). Two entries a piece: the
+    // middle of its foot, then (PropKind, the way it faces as a turn about y in radians, its size in meters: its
+    // height, or for the long pieces its length).
+    std::vector<glm::vec3> props;
     glm::vec3 castle{118, 12.3f, 38};     // centre of the castle yard
     float spawnYaw = 0.6f;                // the hero looks down the path
     glm::vec3 abbeyDoor{29.2f, 14, 114};  // just outside the west door of the first abbey
@@ -196,6 +201,8 @@ void printSites(uint32_t seed);
 // The mega dungeon of this seed's world (world/MegaDungeon.h): where its first hall lies and the middle and reach of
 // all its levels on the land, in world meters. False, with the reason, if the world has none.
 bool megaPlace(uint32_t seed, glm::vec3& hall, glm::vec2& mid, float& radius, std::string& why);
+// Where encounter area `key` of level `level` (from 1) lies: `stand` a place by its short wall, `mid` its middle (floor height, meters).
+bool megaAreaAt(uint32_t seed, int level, int key, glm::vec3& stand, glm::vec3& mid);
 void printMega(uint32_t seed);
 const char* biomeName(int biome);      // "PLAINS", "FOREST", "MOUNTAINS", "SWAMP"
 const char* areaKindName(int kind);    // "DUNGEON", "CASTLE", "TOWER", "CAVES", "MINES"

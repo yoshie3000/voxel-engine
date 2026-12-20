@@ -725,12 +725,26 @@ int main() {
         { MegaDungeon o; std::string t = head + l1 + l2; t.replace(t.find("at: 4 1 8 3"), 11, "at: 0 4 3 5"); CHECK(!parseMega(t, o, err) && err.find("area 1") != std::string::npos); }
         { MegaDungeon o; std::string t = head + l1 + l2; t.replace(t.find("theme: ruin"), 11, "theme: moon"); CHECK(!parseMega(t, o, err) && err.find("line 2") != std::string::npos); }
         { MegaDungeon o; std::string two2 = l2; two2.replace(two2.find("E"), 1, "."); CHECK(!parseMega(head + l1 + two2, o, err) && err.find("way in") != std::string::npos); }
+        {   // looks, a creature's own square, the wandering table, creatures played by others, notes
+            MegaDungeon o; std::string t = "art: Grey stone.\nwandering: 1d4 giant rat\nwandering: 2 ghoul; from the crypt\ncreature: Metallic Sister = ghoul\n" + head + l1 + l2;
+            t.replace(t.find("creatures: 4 goblin, 1 hobgoblin"), 32, "look: Torture Chamber\n  creatures: 4 goblin at 2 3, 1 metallic sister\n  notes: The floor tilts.\n  art: Rust and soot.");
+            const bool ok = parseMega(t, o, err); CHECK(ok); if (!ok) printf("%s\n", err.c_str());
+            const MegaArea* g = o.area(1, 3);
+            CHECK(g && g->look == RL_TORTURE && g->creatures.size() == 2 && g->creatures[0].creature == "GOBLIN" && g->creatures[0].x == 2 && g->creatures[0].y == 3 && g->creatures[1].x < 0);
+            CHECK(g && g->notes == "The floor tilts." && g->art == "Rust and soot." && o.art == "Grey stone.");
+            CHECK(o.wander.size() == 2 && o.wander[0].dice == 1 && o.wander[0].sides == 4 && o.wander[0].creature == "GIANT RAT" && o.wander[1].add == 2 && o.wander[1].creature == "GHOUL" && o.wander[1].note == "from the crypt");
+            CHECK(o.creatureFor("METALLIC SISTER") == "ghoul" && o.creatureFor("goblin") == "goblin" && rpg::creatureByName(o.creatureFor(g ? g->creatures[1].creature : "").c_str()) >= 0);
+            CHECK(o.shape != m.shape);                  // the look and the square are built
+            std::string u = t; u.replace(u.find("look: Torture Chamber"), 21, "look: ballroom"); CHECK(!parseMega(u, o, err) && err.find("look:") != std::string::npos);
+            CHECK(std::string(megaLookName(RL_LAB)) == "wizard's lab" && std::string(megaLookName(0)).empty());
+        }
         CHECK(megaThemeKind("mine") == MK_MINE && megaThemeKind("Castle") == MK_CASTLE && megaThemeKind("tower") == MK_TOWER && megaThemeKind("sea") < 0);
         {   // the stand-in the repository ships
             std::ifstream in(std::string(VX_SOURCE_DIR) + "/megadungeons/examples/hollow-deeps/mega.txt", std::ios::binary); std::stringstream ss; ss << in.rdbuf();
             MegaDungeon e; err.clear(); const bool read = parseMega(ss.str(), e, err); CHECK(read && e.levels.size() == 3); if (!read) printf("%s\n", err.c_str());
             int areas = 0; for (const MegaLevel& L : e.levels) { areas += (int)L.areas.size(); CHECK(L.plan.reached == L.grid.floors()); for (const MegaArea& ar : L.areas) for (const MegaGroup& mg : ar.creatures) CHECK(rpg::creatureByName(mg.creature.c_str()) >= 0); }
-            CHECK(areas == 60);
+            CHECK(areas == 60 && e.refs.size() == 3 && e.wander.size() == 4 && !e.art.empty());
+            { int looks = 0; for (const MegaLevel& L : e.levels) for (const MegaArea& ar : L.areas) if (ar.look) ++looks; CHECK(looks >= 10); }
         }
         printf(fails ? "%d checks FAILED\n" : "mega dungeon checks passed\n", fails);
     }

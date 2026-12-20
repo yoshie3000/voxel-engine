@@ -110,7 +110,7 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
     if (const worldgen::MegaArea* key = megaArea(rm)) {            // a keyed area of the mega dungeon: who its key names, one kind a spot
         const int g = spot - rm.spot;
         if (g < 0 || g >= (int)key->creatures.size()) return -1;
-        const int id = rpg::creatureByName(key->creatures[(size_t)g].creature.c_str());
+        const int id = rpg::creatureByName(megaKeyFile->creatureFor(key->creatures[(size_t)g].creature).c_str());
         if (id < 0) { printf("[mega] area %d of level %d: the bestiary has no creature called %s\n", rm.megaKey, rm.megaLevel, key->creatures[(size_t)g].creature.c_str()); return -1; }
         count = key->creatures[(size_t)g].count;
         return id;
@@ -411,7 +411,13 @@ void Game::updateSites(float dt) {
     for (auto& e : enemies) if (e.alive && e.spot <= kWildSpot) ++live;
     if (live >= 10) return;
     rpg::Encounter enc;
-    if (!rpg::rollSiteEncounter(si.type, dice, sheet().mod(rpg::CHA), enc)) return;
+    bool own = false;                                                     // a mega dungeon with a wandering table of its own
+    if (megaKeyFile && !megaKeyFile->wander.empty() && roomNow >= 0 && info->rooms[(size_t)roomNow].megaLevel > 0) {
+        const worldgen::MegaWander& w = megaKeyFile->wander[(size_t)(dice.dice(1, (int)megaKeyFile->wander.size()) - 1)];
+        const int id = rpg::creatureByName(megaKeyFile->creatureFor(w.creature).c_str());
+        if (id >= 0) { enc.bands = 1; enc.band[0].creature = id; enc.band[0].count = std::max(1, (w.dice > 0 ? dice.dice(w.dice, w.sides) : 0) + w.add); enc.attitude = rpg::AT_HOSTILE; enc.treasure = false; own = true; }
+    }
+    if (!own && !rpg::rollSiteEncounter(si.type, dice, sheet().mod(rpg::CHA), enc)) return;
     // they come from a room nearby that the hero is not in, by preference one out of sight
     int from = -1; float best = 1e9f;
     for (int i = si.firstRoom; i < si.firstRoom + si.rooms; ++i) {

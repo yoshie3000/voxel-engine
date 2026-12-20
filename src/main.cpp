@@ -70,8 +70,11 @@ int main(int argc, char** argv) {
             printf("  level %zu %s: %d by %d squares, %d of %d floor squares reached from the way in, %zu encounter areas, %zu further rooms%s\n", l + 1, L.name.c_str(), L.grid.W, L.grid.H, L.plan.reached, L.grid.floors(),
                    L.areas.size(), L.plan.rooms.size() - L.areas.size(), L.grid.exitX >= 0 ? ", a stair down" : "");
             for (const worldgen::MegaArea& a : L.areas) for (const worldgen::MegaGroup& g : a.creatures)
-                if (rpg::creatureByName(g.creature.c_str()) < 0) { ++unknown; printf("    area %d: the bestiary has no creature called %s\n", a.key, g.creature.c_str()); }
+                if (rpg::creatureByName(md.creatureFor(g.creature).c_str()) < 0) { ++unknown; printf("    area %d: the bestiary has no creature called %s\n", a.key, g.creature.c_str()); }
         }
+        for (const worldgen::MegaWander& w : md.wander) if (rpg::creatureByName(md.creatureFor(w.creature).c_str()) < 0) { ++unknown; printf("    wandering: the bestiary has no creature called %s\n", w.creature.c_str()); }
+        for (const auto& si : md.standIns) if (rpg::creatureByName(si.second.c_str()) < 0) { ++unknown; printf("    creature %s: the bestiary has no creature called %s to play it\n", si.first.c_str(), si.second.c_str()); }
+        if (unknown) printf("  (a creature the bestiary lacks can be played by one it has: a head line \"creature: its name = goblin\")\n");
         return unknown ? 1 : 0;
     }
     for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--world") worldgen::setWorldFile(std::string(argv[i + 1]) == "none" ? "/dev/null/none" : argv[i + 1]);
@@ -145,6 +148,13 @@ int main(int argc, char** argv) {
         snprintf(b, sizeof(b), "%.0f,%.0f,%.0f", mid.x, mid.y, radius + 24.f); setenv("VX_GEN_ONLY", b, 0);
         snprintf(b, sizeof(b), "%.1f,%.1f,%.1f", hall.x, hall.y + 1.f, hall.z); setenv("VX_START", b, 0);
         printf("[mega] test land: the ground within %.0f m of (%.0f, %.0f); the hero starts in the first hall\n", radius + 24.f, mid.x, mid.y);
+        // --mega-area L.K: the hero starts in encounter area K of level L instead
+        for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--mega-area") {
+            int lv = 1, key = 0; glm::vec3 st, md;
+            if (sscanf(argv[i + 1], "%d.%d", &lv, &key) != 2 || !worldgen::megaAreaAt(opt.seed, lv, key, st, md)) { fprintf(stderr, "--mega-area: there is no encounter area %s (write level.number, as in 2.7)\n", argv[i + 1]); return 1; }
+            snprintf(b, sizeof(b), "%.1f,%.1f,%.1f", st.x, st.y + 1.f, st.z); setenv("VX_START", b, 1);
+            printf("[mega] the hero starts in area %d of level %d at (%.1f, %.1f, %.1f); its middle is (%.1f, %.1f, %.1f)\n", key, lv, st.x, st.y, st.z, md.x, md.y, md.z);
+        }
     }
     if (!opt.map.empty()) {
         bool ok = worldgen::writeMap(opt.seed, opt.map);
@@ -195,6 +205,7 @@ int main(int argc, char** argv) {
     renderer.swayClasses = opt.sway; renderer.rainDrops = opt.rainDrops;
     VoxelWorld::swayClasses = opt.sway;
     renderer.taaQuality = opt.taaQuality;
+    g_assetDir = findAssetDir(argv[0]);          // the renderer reads its stonework pictures from there
     if (!renderer.init(opt.renderW, opt.renderH, findShaderDir(argv[0]))) { fprintf(stderr, "Renderer init failed\n"); return 1; }
 
     // ---- world: open the cached one or generate it ----

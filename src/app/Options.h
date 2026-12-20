@@ -71,6 +71,7 @@ struct Options {
             else if (a == "--map") map = next();
             else if (a == "--world") next();                 // read in main(): the hand-drawn world map
             else if (a == "--mega") next();                  // read in main(): which saved mega dungeon the world holds
+            else if (a == "--mega-area") next();             // read in main(): with --mega-test, the area the hero starts in
             else if (a == "--mega-test") {}                  // read in main(): a quick land over the mega dungeon alone
             else if (a == "--sites") sites = true;
             else if (a == "--frame") screenshotFrame = atoi(next());

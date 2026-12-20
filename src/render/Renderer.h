@@ -179,6 +179,7 @@ private:
     GLuint brickBuf[4] = {0, 0, 0, 0}, brickTex[4] = {0, 0, 0, 0};
     GLuint sunTex[2] = {0, 0}; glm::vec3 sunU[2], sunV[2]; glm::vec4 sunParams[2]; int sunSize = 0;
     glm::ivec3 lightDim{1};
+    GLuint surfTex = 0; bool surfOn = false; float surfGain[3] = {1, 1, 1};
     GLuint bounceTex = 0, lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     GLuint fineBuf = 0, fineTex = 0;
     uint32_t fineStart = 0, fineCount = 0;

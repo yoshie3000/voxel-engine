@@ -213,6 +213,276 @@ struct Dress {
     }
 };
 
+
+const float kLookRise = 2.0f;                 // how far the ceiling of a great room of a mega dungeon rises over the level's own
+bool lookTall(int look) { return look == worldgen::RL_THRONE || look == worldgen::RL_VAULT || look == worldgen::RL_CRYPT || look == worldgen::RL_ALTAR || look == worldgen::RL_HALL || look == worldgen::RL_ARENA; }
+// A keyed room of a mega dungeon furnished as what its key calls it: the throne room, the vault, the torture chamber,
+// the wizard's laboratory and the common rooms of the place. a runs to the back wall (+hf), b across (+-hs).
+// Returns true if it set where the room's treasure is taken.
+bool dressLook(Dress& d, RoomInfo& out, int look, float hf, float hs, float H, bool tall, noise::Rng& rng) {
+    using namespace worldgen;
+    const float T = 0.4f;
+    bool chest = false;
+    auto candle = [&](float a, float yy, float b, bool lit) {
+        d.box(BS_PLAIN, Mat::Bone, a - 0.03f, yy, b - 0.03f, a + 0.03f, yy + 0.14f, b + 0.03f);
+        if (lit) d.light(a, yy + 0.25f, b, kTorchLight * 0.22f);
+    };
+    auto table = [&](float a0, float b0, float a1, float b1, float top = 0.78f) {
+        d.box(BS_PLANKS_X, Mat::Plank, a0, top - 0.08f, b0, a1, top, b1);
+        for (int j = 0; j < 4; ++j) { const float a = j & 1 ? a1 - 0.12f : a0 + 0.04f, b = j & 2 ? b1 - 0.12f : b0 + 0.04f; d.box(BS_PLAIN, Mat::PlankDark, a, 0, b, a + 0.08f, top - 0.08f, b + 0.08f); }
+    };
+    // shelves against a side wall (sg: which), from a0 to a1, with what stands on them
+    auto shelves = [&](float a0, float a1, int sg, int what) {
+        const float bw = (float)sg * (hs - 0.02f), bf = (float)sg * (hs - 0.42f), b0 = std::min(bw, bf), b1 = std::max(bw, bf);
+        d.box(BS_PLAIN, Mat::PlankDark, a0, 0, b0, a0 + 0.07f, 2.1f, b1); d.box(BS_PLAIN, Mat::PlankDark, a1 - 0.07f, 0, b0, a1, 2.1f, b1);
+        for (int s = 0; s < 4; ++s) {
+            const float sy = 0.1f + (float)s * 0.62f;
+            d.box(BS_PLANKS_X, Mat::Plank, a0, sy, b0, a1, sy + 0.05f, b1);
+            for (float a = a0 + 0.14f; a < a1 - 0.2f; a += rng.range(0.16f, 0.34f)) {
+                const float w = rng.range(0.05f, 0.11f), h = rng.range(0.16f, 0.36f); const int pick = (int)(rng.f() * 6.f);
+                uint8_t m = Mat::LeatherDark;
+                if (what == 0) { const uint8_t books[6] = { Mat::LeatherDark, Mat::ClothRedDark, Mat::ClothBlueDark, Mat::ClothGreenDark, Mat::Leather, Mat::LinenDark }; m = books[pick]; }
+                else if (what == 1) { const uint8_t jars[6] = { Mat::GlassRed, Mat::GlassBlue, Mat::GlassAmber, Mat::Slime, Mat::Clay, Mat::GlassDark }; m = jars[pick]; }
+                else { const uint8_t gold[6] = { Mat::Gold, Mat::GoldDark, Mat::Gold, Mat::Brass, Mat::Gem, Mat::Gold }; m = gold[pick]; }
+                if (rng.f() < 0.8f) d.box(BS_PLAIN, m, a, sy + 0.05f, (b0 + b1) * 0.5f - 0.1f, a + w, sy + 0.05f + (what == 2 ? h * 0.5f : h), (b0 + b1) * 0.5f + 0.1f);
+            }
+        }
+    };
+    // a set piece the game draws as a model over the plain core built here: where its foot is, the way it faces, its size
+    auto prop = [&](int kind, float a, float yy, float b, float fa, float fb, float size) {
+        const vec3 p0 = d.M(a, yy, b), p1 = d.M(a + fa, yy, b + fb);
+        d.k.info.props.push_back(p0); d.k.info.props.push_back(vec3((float)kind, std::atan2(p1.x - p0.x, p1.z - p0.z), size));
+    };
+    auto chain = [&](float a, float y0, float b, float y1) { addPrim(P_BEAM, d.W(a, y0, b), d.W(a, y1, b), 1.3f, 1.3f, Mat::Chain, 1, rng.next()); };
+    auto banner = [&](float b, uint8_t cloth) { d.box(BS_BANNER, cloth, hf - 0.1f, 1.5f, b - 0.55f, hf - 0.05f, H - 0.3f, b + 0.55f); };
+    // two rows of pillars down the room
+    auto colonnade = [&](float R, float inset) {
+        const int np = std::max(2, (int)((2.f * hf - 3.f) / 3.2f) + 1);
+        for (int j = 0; j < np; ++j) for (int sg = -1; sg <= 1; sg += 2) {
+            const float a = -hf + 1.5f + (float)j * (2.f * hf - 3.f - (look == RL_THRONE ? 2.2f : 0.f)) / (float)std::max(1, np - 1), b = (float)sg * (hs - inset);
+            if (!d.taken(a, b, R + 0.1f)) { d.pillar(a, b, H, R); d.box(BS_PLAIN, Mat::DungeonStoneDark, a - R - 0.1f, 0, b - R - 0.1f, a + R + 0.1f, 0.3f, b + R + 0.1f); d.box(BS_PLAIN, Mat::DungeonStoneDark, a - R - 0.1f, H - 0.3f, b - R - 0.1f, a + R + 0.1f, H, b + R + 0.1f); }
+        }
+    };
+    // a great room: its ceiling raised into a vault with ribs across it
+    if (tall) {
+        const float c0 = H - kLookRise;
+        d.box(BS_DUNGEON, 0, -hf - 0.12f, c0, -hs - 0.12f, hf + 0.12f, H + T, hs + 0.12f);
+        d.air(-hf, c0 - 0.05f, -hs, hf, H, hs);
+        for (float a = -hf + 1.5f; a < hf - 0.8f; a += 3.f) {
+            d.box(BS_PLAIN, Mat::DungeonStoneDark, a - 0.2f, H - 0.3f, -hs, a + 0.2f, H, hs);
+            for (int sg = -1; sg <= 1; sg += 2) for (int s = 0; s < 3; ++s) {
+                const float w = 0.45f * (float)(3 - s), b0 = (float)sg * hs, b1 = (float)sg * (hs - w);
+                d.box(BS_PLAIN, Mat::DungeonStoneDark, a - 0.2f, H - 0.3f - 0.4f * (float)(s + 1), std::min(b0, b1), a + 0.2f, H - 0.3f - 0.4f * (float)s, std::max(b0, b1));
+            }
+        }
+    }
+    switch (look) {
+    case RL_THRONE: {
+        colonnade(0.45f, 1.5f);
+        d.box(BS_PLAIN, Mat::ClothRedDark, -hf + 0.4f, 0, -0.7f, hf - 2.6f, 0.025f, 0.7f);                // the carpet
+        d.box(BS_PLAIN, Mat::GoldDark, -hf + 0.4f, 0, -0.8f, hf - 2.6f, 0.02f, -0.7f); d.box(BS_PLAIN, Mat::GoldDark, -hf + 0.4f, 0, 0.7f, hf - 2.6f, 0.02f, 0.8f);
+        const float dw = std::min(hs - 0.5f, 3.2f);
+        for (int s = 0; s < 3; ++s) d.box(BS_DFLOOR, 0, hf - 2.6f + 0.35f * (float)s, 0, -dw + 0.3f * (float)s, hf, 0.18f * (float)(s + 1), dw - 0.3f * (float)s);
+        const float dy = 0.54f, ta = hf - 0.95f;
+        d.box(BS_PLAIN, Mat::DungeonStoneDark, ta - 0.35f, dy, -0.4f, ta + 0.35f, dy + 0.5f, 0.4f);        // the core of the throne
+        d.box(BS_PLAIN, Mat::DungeonStoneDark, ta + 0.1f, dy, -0.35f, ta + 0.4f, dy + 2.0f, 0.35f);
+        prop(PK_THRONE, ta, dy, 0, -1, 0, 3.1f);
+        for (int sg = -1; sg <= 1; sg += 2) {
+            if (dw > 2.2f) { const vec2 p = d.P(hf - 1.6f, (float)sg * (dw - 0.9f)); d.k.brazier(p.x, d.y + dy, p.y, 0.35f, 0.9f, 1.1f); }
+            banner((float)sg * std::min(hs - 0.8f, 2.4f), Mat::ClothRedDark);
+        }
+        for (int j = 0; j < 10; ++j) { const float a = rng.range(-hf + 0.6f, hf - 3.f), b = rng.range(-hs + 0.6f, hs - 0.6f); if (std::fabs(b) > 1.f && !d.taken(a, b, 0.2f)) d.rubble(a, b, rng.range(0.06f, 0.16f), Mat::DungeonStone); }
+        out.feature = d.M(hf - 3.f, 0, 0); out.chest = d.M(hf - 3.f, 0, 0); chest = true;
+        break;
+    }
+    case RL_VAULT: {
+        const float R = std::min(hf, hs);
+        // the heap in the middle, chests about it, coin across the floor
+        const float heap = std::min(3.4f, R * 0.95f);
+        addPrim(P_ROCK, d.W(0, 0.15f, 0), vec3(heap * 0.3f, 0.3f, heap * 0.3f) * VPM, 0, 0, Mat::Gold, 0, rng.next());      // the core of the heap
+        prop(PK_HOARD, 0, 0, 0, -1, 0, heap);
+        for (int j = 0; j < 6; ++j) { const float an = 0.5f + (float)j * 1.047f, rr = std::min(R - 1.1f, 2.6f), a = std::cos(an) * rr, b = std::sin(an) * rr; if (rr > 1.6f && !d.taken(a, b, 0.5f)) { d.box(BS_CRATE, 0, a - 0.4f, 0, b - 0.3f, a + 0.4f, 0.5f, b + 0.3f); d.box(BS_PLAIN, Mat::Brass, a - 0.42f, 0.2f, b - 0.1f, a + 0.42f, 0.28f, b + 0.1f); d.box(BS_PLAIN, j & 1 ? Mat::Gold : Mat::GoldDark, a - 0.34f, 0.5f, b - 0.24f, a + 0.34f, 0.56f, b + 0.24f); } }
+        for (int j = 0; j < 60; ++j) { const float a = rng.range(-hf + 0.3f, hf - 0.3f), b = rng.range(-hs + 0.3f, hs - 0.3f), s = rng.range(0.03f, 0.09f); d.box(BS_PLAIN, j % 5 ? Mat::Gold : Mat::GoldDark, a - s, 0, b - s, a + s, 0.02f, b + s); }
+        for (int sg = -1; sg <= 1; sg += 2) for (float a = -hf + 0.8f; a + 1.8f < hf - 0.6f; a += 2.6f) if (!d.taken(a + 0.9f, (float)sg * (hs - 0.4f), 0.25f)) shelves(a, a + 1.8f, sg, 2);
+        for (int sg = -1; sg <= 1; sg += 2) banner((float)sg * std::min(hs - 0.8f, 2.2f), Mat::ClothBlueDark);
+        chain(0, H, 0, H - 1.2f);                                                                   // the chandelier
+        d.box(BS_PLAIN, Mat::Iron, -0.6f, H - 1.3f, -0.05f, 0.6f, H - 1.22f, 0.05f); d.box(BS_PLAIN, Mat::Iron, -0.05f, H - 1.3f, -0.6f, 0.05f, H - 1.22f, 0.6f);
+        d.light(0, H - 1.1f, 0, vec3(1.6f, 1.2f, 0.45f));
+        out.chest = d.M(-std::min(1.9f, R * 0.5f), 0, 0); out.feature = d.M(0, 0, 0); chest = true;
+        break;
+    }
+    case RL_TORTURE: {
+        // the rack down the middle
+        const float ra = std::min(hf - 2.f, 1.0f);
+        for (const float rb : { 0.f, -hs * 0.45f }) if (!d.taken(ra, rb, 0.8f)) {                        // in the middle, or beside the way through
+            d.box(BS_PLANKS_X, Mat::PlankDark, ra - 1.1f, 0.35f, rb - 0.32f, ra + 1.1f, 0.7f, rb + 0.32f);   // the core of the rack
+            prop(PK_RACK, ra, 0, rb, 0, -1, 2.9f);
+            break;
+        }
+        // a cage hung from the ceiling, chains on the back wall, a brazier with irons, a table of tools
+        const float ca = -hf * 0.35f, cb = hs - 1.3f;
+        chain(ca, H, cb, 2.55f);
+        d.box(BS_PLAIN, Mat::Iron, ca - 0.28f, 1.02f, cb - 0.28f, ca + 0.28f, 1.1f, cb + 0.28f);            // the core of the cage: its floor plate
+        prop(PK_CAGE, ca, 0.95f, cb, 0, -1, 1.75f);
+        for (int j = -1; j <= 1; ++j) { const float b = (float)j * std::min(1.6f, hs - 1.f); if (!d.taken(hf - 0.3f, b, 0.2f)) { chain(hf - 0.08f, 2.1f, b - 0.25f, 1.1f); chain(hf - 0.08f, 2.1f, b + 0.25f, 1.1f); d.box(BS_PLAIN, Mat::Iron, hf - 0.14f, 2.05f, b - 0.32f, hf - 0.02f, 2.15f, b + 0.32f); d.box(BS_PLAIN, Mat::Blood, hf - 0.7f, 0, b - 0.35f, hf - 0.1f, 0.012f, b + 0.3f); } }
+        if (!d.taken(-hf + 1.1f, -hs + 1.1f, 0.5f)) { const vec2 p = d.P(-hf + 1.1f, -hs + 1.1f); d.k.brazier(p.x, d.y, p.y, 0.4f, 0.8f, 0.9f); for (int j = 0; j < 3; ++j) d.box(BS_PLAIN, Mat::SteelDark, -hf + 1.0f + 0.1f * (float)j, 0.7f, -hs + 1.1f, -hf + 1.04f + 0.1f * (float)j, 1.5f, -hs + 1.14f); }
+        if (!d.taken(hf * 0.3f, -hs + 0.7f, 0.6f)) {
+            table(hf * 0.3f - 0.9f, -hs + 0.25f, hf * 0.3f + 0.9f, -hs + 0.95f);
+            for (int j = 0; j < 6; ++j) { const float a = hf * 0.3f - 0.75f + 0.27f * (float)j; d.box(BS_PLAIN, j & 1 ? Mat::Steel : Mat::Rust, a, 0.78f, -hs + 0.4f, a + 0.05f, 0.81f, -hs + 0.4f + rng.range(0.2f, 0.45f)); }
+        }
+        // the chair
+        if (!d.taken(-hf * 0.4f, -hs + 0.8f, 0.5f)) { const float a = -hf * 0.4f, b = -hs + 0.6f; d.box(BS_PLAIN, Mat::Iron, a - 0.3f, 0, b - 0.3f, a + 0.3f, 0.5f, b + 0.3f); d.box(BS_PLAIN, Mat::Iron, a - 0.3f, 0.5f, b - 0.3f, a + 0.3f, 1.5f, b - 0.2f); for (int sg = -1; sg <= 1; sg += 2) d.box(BS_PLAIN, Mat::Rust, a + (float)sg * 0.3f - 0.04f, 0.5f, b - 0.2f, a + (float)sg * 0.3f + 0.04f, 0.75f, b + 0.3f); }
+        for (int j = 0; j < 8; ++j) { const float a = rng.range(-hf + 0.5f, hf - 0.5f), b = rng.range(-hs + 0.5f, hs - 0.5f), s = rng.range(0.15f, 0.4f); if (j < 4) d.box(BS_PLAIN, Mat::Blood, a - s, 0, b - s * 0.7f, a + s, 0.012f, b + s * 0.7f); else if (!d.taken(a, b, 0.2f)) d.bone(a, b); }
+        out.feature = d.M(ra, 0, -1.2f);
+        break;
+    }
+    case RL_LAB: {
+        // the long table: flasks, candles, an open book; the furnace and its still; books and jars on the walls; the circle
+        const float la = std::min(hf - 1.6f, 0.8f), tl = std::min(hf - 1.2f, 2.2f);
+        float tb = 0; bool tableFits = false;                                                    // the middle of the room, or beside the way through it
+        for (const float c : { 0.f, hs * 0.45f, -hs * 0.45f }) if (!d.taken(la, c, 0.6f)) { tb = c; tableFits = true; break; }
+        if (tableFits) {
+            table(la - tl, tb - 0.55f, la + tl, tb + 0.55f);
+            for (float a = la - tl + 0.2f; a < la + tl - 0.2f; a += rng.range(0.22f, 0.4f)) {
+                const uint8_t fl[5] = { Mat::GlassRed, Mat::GlassBlue, Mat::GlassAmber, Mat::Slime, Mat::CrystalPurple }; const int pick = (int)(rng.f() * 5.f);
+                const float b = tb + rng.range(-0.4f, 0.4f), w = rng.range(0.04f, 0.08f), h = rng.range(0.1f, 0.28f);
+                d.box(BS_PLAIN, fl[pick], a - w, 0.78f, b - w, a + w, 0.78f + h, b + w);
+                if (pick < 3) d.box(BS_PLAIN, Mat::GlassDark, a - 0.02f, 0.78f + h, b - 0.02f, a + 0.02f, 0.78f + h + 0.08f, b + 0.02f);
+            }
+            candle(la - tl + 0.15f, 0.78f, tb + 0.35f, true); candle(la + tl - 0.15f, 0.78f, tb - 0.35f, true); candle(la, 0.78f, tb + 0.4f, false);
+            d.box(BS_PLAIN, Mat::Linen, la - 0.25f, 0.78f, tb - 0.2f, la + 0.25f, 0.81f, tb + 0.15f); d.box(BS_PLAIN, Mat::LeatherDark, la - 0.02f, 0.78f, tb - 0.2f, la + 0.02f, 0.82f, tb + 0.15f);
+            d.light(la, 1.3f, tb, vec3(0.3f, 1.1f, 0.4f) * 0.6f);
+        }
+        if (!d.taken(hf - 0.7f, 0, 0.5f)) {                                                          // the furnace against the back wall
+            d.box(BS_DUNGEON, 0, hf - 1.05f, 0, -0.45f, hf - 0.15f, 1.0f, 0.45f);                              // the core of the furnace
+            prop(PK_STILL, hf - 0.7f, 0, 0, -1, 0, 2.3f);
+            d.light(hf - 1.5f, 0.6f, 0, vec3(2.4f, 1.0f, 0.3f) * 0.7f);
+        }
+        if (hf > 2.4f) { if (!d.taken(-hf * 0.3f, hs - 0.4f, 0.25f)) shelves(-hf * 0.3f - 1.1f, -hf * 0.3f + 1.1f, 1, 0); if (!d.taken(-hf * 0.3f, -hs + 0.4f, 0.25f)) shelves(-hf * 0.3f - 1.1f, -hf * 0.3f + 1.1f, -1, 1); if (!d.taken(hf * 0.45f, hs - 0.4f, 0.25f) && hf > 4.f) shelves(hf * 0.45f - 0.9f, hf * 0.45f + 0.9f, 1, 1); }
+        { const float ca = -hf + std::min(hf * 0.6f, 1.8f), cb = 0; const float rr = std::min(1.1f, hs - 1.f); d.ring(ca, cb, rr, Mat::ArcaneGlow); d.ring(ca, cb, rr * 0.5f, Mat::ArcaneGlow); d.light(ca, 0.7f, cb, vec3(0.9f, 0.3f, 1.6f) * 0.7f); }
+        if (!d.taken(hf - 0.6f, -hs + 0.6f, 0.4f)) { d.box(BS_PLAIN, Mat::DungeonStoneDark, hf - 0.8f, 0, -hs + 0.4f, hf - 0.4f, 0.9f, -hs + 0.8f); d.box(BS_PLAIN, Mat::CrystalPurple, hf - 0.68f, 0.9f, -hs + 0.52f, hf - 0.52f, 1.2f, -hs + 0.68f); d.light(hf - 0.6f, 1.4f, -hs + 0.6f, vec3(0.8f, 0.3f, 1.5f) * 0.5f); }
+        if (d.taken(hf - 0.5f, hs - 0.5f, 0.4f) == false) { d.barrel(hf - 0.5f, hs - 0.5f); for (int j = 0; j < 4; ++j) d.box(BS_PLAIN, Mat::Linen, hf - 1.3f + 0.08f * (float)j, 0, hs - 0.3f, hf - 1.24f + 0.08f * (float)j, 0.9f, hs - 0.24f); }
+        out.feature = d.M(la, 0, -1.1f);
+        break;
+    }
+    case RL_CELLS: {
+        // cells down both sides behind bars, their doors hanging open
+        const float cd = std::min(hs - 1.1f, 2.2f);                                                    // how deep a cell is
+        for (int sg = -1; sg <= 1; sg += 2) {
+            const float bb = (float)sg * (hs - cd);
+            for (float a = -hf + 0.3f; a + 1.9f <= hf; a += 2.2f) {
+                const float a1 = std::min(a + 2.2f, hf);
+                if (d.taken((a + a1) * 0.5f, (float)sg * (hs - cd * 0.5f), 0.3f)) continue;
+                d.box(BS_GRID, Mat::Iron, a, 0, bb - 0.04f, a1 - 0.9f, H, bb + 0.04f);                 // bars; the gap is the door
+                d.box(BS_GRID, Mat::Rust, a1 - 0.9f, 0, std::min(bb, bb - (float)sg * 0.85f), a1 - 0.82f, 2.1f, std::max(bb, bb - (float)sg * 0.85f));
+                d.box(BS_GRID, Mat::Iron, a - 0.04f, 0, std::min(bb, (float)sg * hs), a + 0.04f, H, std::max(bb, (float)sg * hs));
+                d.box(BS_GRID, Mat::Iron, a1 - 0.04f, 0, std::min(bb, (float)sg * hs), a1 + 0.04f, H, std::max(bb, (float)sg * hs));
+                d.box(BS_HAY, 0, a + 0.2f, 0, std::min((float)sg * (hs - 0.9f), (float)sg * (hs - 0.1f)), a + 1.6f, 0.1f, std::max((float)sg * (hs - 0.9f), (float)sg * (hs - 0.1f)));
+                chain(a + 1.9f, 1.5f, (float)sg * (hs - 0.08f), 0.5f);
+                if (rng.f() < 0.6f) d.skull(a + 0.7f, (float)sg * (hs - 0.6f), 0.1f);
+                if (rng.f() < 0.7f) d.bone(a + 1.1f, (float)sg * (hs - 0.5f), 0.1f);
+            }
+        }
+        for (int j = 0; j < 5; ++j) { const float a = rng.range(-hf + 0.5f, hf - 0.5f), b = rng.range(-0.6f, 0.6f); if (!d.taken(a, b, 0.2f)) d.bone(a, b); }
+        break;
+    }
+    case RL_CRYPT: {
+        colonnade(0.34f, std::min(hs * 0.5f, 2.4f));
+        for (int sg = -1; sg <= 1; sg += 2) for (float a = -hf + 1.6f; a < hf - 1.2f; a += 2.8f) {
+            const float b = (float)sg * (hs - 0.8f);
+            if (d.taken(a, b, 0.5f)) continue;
+            d.box(BS_PLAIN, Mat::DungeonStone, a - 0.95f, 0, b - 0.36f, a + 0.95f, 0.7f, b + 0.36f);         // the core of the tomb
+            prop(PK_TOMB, a, 0, b, 0, (float)-sg, 2.3f);
+            if (rng.f() < 0.3f) d.box(BS_PLAIN, Mat::DungeonStone, a - 0.9f, 0, b - (float)sg * 1.5f - 0.4f, a + 0.9f, 0.12f, b - (float)sg * 1.5f + 0.4f);       // a lid thrown down
+            // a figure in a niche above
+            d.box(BS_PLAIN, Mat::DungeonStoneLight, a - 0.22f, 1.2f, (float)sg * hs - (sg > 0 ? 0.3f : 0.f), a + 0.22f, 2.3f, (float)sg * hs + (sg > 0 ? 0.f : 0.3f));
+            d.box(BS_PLAIN, Mat::DungeonStoneLight, a - 0.13f, 2.3f, (float)sg * hs - (sg > 0 ? 0.26f : 0.f), a + 0.13f, 2.55f, (float)sg * hs + (sg > 0 ? 0.f : 0.26f));
+        }
+        if (hs > 3.4f) for (float a = -hf + 2.2f; a < hf - 1.6f; a += 3.4f) if (!d.taken(a, 0, 1.2f)) { d.box(BS_PLAIN, Mat::DungeonStone, a - 0.95f, 0, -0.36f, a + 0.95f, 0.7f, 0.36f); prop(PK_TOMB, a, 0, 0, 0, 1, 2.3f); }
+        for (int j = 0; j < 6; ++j) d.web(rng.range(-hf + 0.5f, hf - 0.5f), H - rng.range(0.3f, 1.2f), (j & 1 ? 1.f : -1.f) * (hs - 0.4f), vec2(rng.range(-1.f, 1.f), rng.range(-1.f, 1.f)));
+        for (int j = 0; j < 8; ++j) { const float a = rng.range(-hf + 0.5f, hf - 0.5f), b = rng.range(-hs + 0.5f, hs - 0.5f); if (!d.taken(a, b, 0.2f)) { if (j & 1) d.bone(a, b); else d.rubble(a, b, rng.range(0.08f, 0.2f), Mat::DungeonStone); } }
+        break;
+    }
+    case RL_ALTAR: {
+        const float dw = std::min(hs - 0.4f, 3.4f);
+        for (int s = 0; s < 3; ++s) d.box(BS_DFLOOR, 0, hf - 3.f + 0.4f * (float)s, 0, -dw + 0.25f * (float)s, hf, 0.16f * (float)(s + 1), dw - 0.25f * (float)s);
+        const float dy = 0.48f, aa = hf - 1.5f;
+        d.box(BS_PLAIN, Mat::DungeonStoneDark, aa - 0.4f, dy, -0.95f, aa + 0.4f, dy + 0.85f, 0.95f);        // the core of the altar
+        prop(PK_ALTAR, aa, dy, 0, -1, 0, 2.5f);
+        d.light(aa - 0.3f, dy + 1.7f, -0.7f, kTorchLight * 0.22f); d.light(aa - 0.3f, dy + 1.7f, 0.7f, kTorchLight * 0.22f);      // its candles
+        // the dark carving on the wall behind it
+        d.box(BS_PLAIN, Mat::Black, hf - 0.14f, dy + 0.6f, -1.3f, hf, H - 0.5f, 1.3f);
+        d.box(BS_PLAIN, Mat::DungeonStoneDark, hf - 0.2f, dy + 0.6f, -1.5f, hf, H - 0.3f, -1.3f); d.box(BS_PLAIN, Mat::DungeonStoneDark, hf - 0.2f, dy + 0.6f, 1.3f, hf, H - 0.3f, 1.5f);
+        d.box(BS_PLAIN, Mat::ClothRedDark, hf - 0.18f, dy + 1.6f, -0.08f, hf - 0.14f, H - 0.9f, 0.08f); d.box(BS_PLAIN, Mat::ClothRedDark, hf - 0.18f, H - 1.7f, -0.6f, hf - 0.14f, H - 1.55f, 0.6f);
+        for (int sg = -1; sg <= 1; sg += 2) {
+            if (dw > 2.f) { const vec2 p = d.P(hf - 2.2f, (float)sg * (dw - 0.8f)); d.k.brazier(p.x, d.y + 0.32f, p.y, 0.35f, 0.7f, 1.0f); }
+            banner((float)sg * std::min(hs - 0.8f, 2.6f), Mat::ClothPurpleDark);
+            chain(hf * 0.2f, H, (float)sg * std::min(hs - 1.f, 2.f), H - 1.4f);
+        }
+        colonnade(0.4f, 1.2f);
+        d.light(aa - 0.8f, dy + 1.6f, 0, vec3(1.6f, 0.35f, 0.25f) * 0.6f);
+        out.feature = d.M(hf - 3.6f, 0, 0);
+        break;
+    }
+    case RL_STORE: {
+        for (int sg = -1; sg <= 1; sg += 2) for (float a = -hf + 0.7f; a + 1.8f < hf - 0.5f; a += 2.5f) if (!d.taken(a + 0.9f, (float)sg * (hs - 0.4f), 0.25f)) shelves(a, a + 1.8f, sg, sg > 0 ? 0 : 1);
+        float wa = 0, wb = 0;
+        for (int j = 0; j < 5; ++j) if (d.wallSpot(0.45f, wa, wb, j * 3 + 1)) {
+            if (j & 1) { d.barrel(wa, wb); if (!d.taken(wa - 0.8f, wb, 0.35f)) d.barrel(wa - 0.8f, wb); }
+            else { d.crate(wa, wb, 0.4f); if (!d.taken(wa - 0.9f, wb, 0.35f)) d.crate(wa - 0.9f, wb, 0.3f); d.crate(wa, wb, 0.25f, 0.8f); }
+        }
+        if (!d.taken(0, 0, 1.f) && hs > 2.2f) {
+            table(-0.9f, -0.5f, 0.9f, 0.5f);
+            for (int sg = -1; sg <= 1; sg += 2) { d.box(BS_PLAIN, Mat::PlankDark, -0.2f, 0, (float)sg * 0.95f - 0.2f, 0.2f, 0.45f, (float)sg * 0.95f + 0.2f); d.box(BS_PLAIN, Mat::PlankDark, -0.2f, 0.45f, (float)sg * 1.1f - 0.04f, 0.2f, 1.0f, (float)sg * 1.1f + 0.04f); }
+            d.box(BS_PLAIN, Mat::Linen, -0.4f, 0.78f, -0.2f, 0.1f, 0.79f, 0.2f); candle(0.5f, 0.78f, 0.2f, true);
+        }
+        for (int j = 0; j < 6; ++j) { const float a = rng.range(-hf + 0.5f, hf - 0.5f), b = rng.range(-hs + 0.5f, hs - 0.5f); if (!d.taken(a, b, 0.3f)) d.rubble(a, b, rng.range(0.1f, 0.2f), Mat::Clay); }
+        break;
+    }
+    case RL_HALL: {
+        // a forest of great pillars, a torch on each
+        const int na = std::max(2, (int)((2.f * hf - 2.4f) / 3.4f) + 1), nb = std::max(2, (int)((2.f * hs - 2.4f) / 3.4f) + 1);
+        for (int j = 0; j < na; ++j) for (int q = 0; q < nb; ++q) {
+            const float a = -hf + 1.2f + (float)j * (2.f * hf - 2.4f) / (float)(na - 1), b = -hs + 1.2f + (float)q * (2.f * hs - 2.4f) / (float)(nb - 1);
+            if (d.taken(a, b, 0.7f)) continue;
+            d.pillar(a, b, H, 0.5f);
+            d.box(BS_PLAIN, Mat::DungeonStoneDark, a - 0.65f, 0, b - 0.65f, a + 0.65f, 0.35f, b + 0.65f); d.box(BS_PLAIN, Mat::DungeonStoneDark, a - 0.65f, H - 0.4f, b - 0.65f, a + 0.65f, H, b + 0.65f);
+            if ((j + q) % 2 == 0) d.sconce(a - 0.58f, 1.7f, b, 0.7f);
+        }
+        for (int j = 0; j < 14; ++j) { const float a = rng.range(-hf + 0.5f, hf - 0.5f), b = rng.range(-hs + 0.5f, hs - 0.5f); if (!d.taken(a, b, 0.3f)) d.rubble(a, b, rng.range(0.1f, 0.3f), Mat::DungeonStone); }
+        break;
+    }
+    case RL_ARENA: {
+        // the corners filled to make the room round, a ring of half pillars, the leavings of old fights
+        const float R = std::min(hf, hs);
+        for (int ca = -1; ca <= 1; ca += 2) for (int cb = -1; cb <= 1; cb += 2) {
+            bool door = false;
+            for (vec2 dr : d.rp.doors) { const float a = dot(dr, d.rp.F), b = dot(dr, d.rp.S); if (std::fabs(a - (float)ca * hf) < R * 0.5f && std::fabs(b - (float)cb * hs) < R * 0.5f) door = true; }
+            if (door || d.taken((float)ca * (hf - R * 0.15f), (float)cb * (hs - R * 0.15f), 0.1f)) continue;
+            for (int s = 0; s < 4; ++s) {
+                const float wa2 = R * (0.07f + 0.075f * (float)(3 - s)), wb2 = R * (0.07f + 0.075f * (float)s);
+                const float a0 = (float)ca * hf, a1 = (float)ca * (hf - wa2 * 1.3f), b0 = (float)cb * hs, b1 = (float)cb * (hs - wb2 * 1.3f);
+                d.box(BS_DUNGEON, 0, std::min(a0, a1), 0, std::min(b0, b1), std::max(a0, a1), H, std::max(b0, b1));
+            }
+        }
+        for (int j = 0; j < 12; ++j) { const float an = (float)j * 0.5236f + 0.2618f, a = std::cos(an) * (hf - 0.5f) * 0.97f, b = std::sin(an) * (hs - 0.5f) * 0.97f; if (!d.taken(a, b, 0.4f)) d.pillar(a, b, H, 0.36f); }
+        d.ring(0, 0, R * 0.55f, Mat::DungeonFloorDark);
+        for (int j = 0; j < 26; ++j) {
+            const float a = rng.range(-hf + 1.f, hf - 1.f), b = rng.range(-hs + 1.f, hs - 1.f);
+            if (d.taken(a, b, 0.3f)) continue;
+            if (j % 6 == 0) { const vec2 p = d.P(a, b); d.k.cyl(CS_PLAIN, j % 12 ? Mat::SteelDark : Mat::Rust, p.x, d.y, p.y, 0.32f, 0.05f); }                   // a shield
+            else if (j % 6 == 1) d.box(BS_PLAIN, Mat::Steel, a - 0.5f, 0, b - 0.03f, a + 0.5f, 0.025f, b + 0.03f);                                             // a blade
+            else if (j % 6 == 2) d.skull(a, b);
+            else if (j % 6 == 3) d.rubble(a, b, rng.range(0.1f, 0.25f), Mat::DungeonStone);
+            else d.bone(a, b);
+        }
+        break;
+    }
+    default: break;
+    }
+    return chest;
+}
+
 // Builds the rooms of a site that are dug into the ground (those from bs.first on) and the passages between them,
 // in the frame the Kit is set to, and records them in the world's lists. tier0: the tier of the first level.
 void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotSite, uint32_t seed) {
@@ -332,8 +602,12 @@ void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotS
         if (tomb && (r.type == RT_EMPTY || r.type == RT_SOLO || r.type == RT_TRAP)) {
             for (int j = 0; j < 3; ++j) for (int sg = -1; sg <= 1; sg += 2) { float a = -hf * 0.5f + j * hf * 0.5f, b = sg * (hs - 0.9f); if (!d.taken(a, b, 0.9f)) d.coffin(a, b, true, j == 1 && sg > 0 ? (uint8_t)Mat::Gold : (uint8_t)0); }
         }
+        // a room its key names (the throne room, the vault ...) is furnished as that; only a trap or a hazard keeps its own things besides
+        const bool looked = r.look != 0;
+        bool lookChest = false;
+        if (looked) lookChest = dressLook(d, out, r.look, hf, hs, H, H > 3.5f && lookTall(r.look), rng);
         float wa = 0, wb = 0;
-        switch (r.type) {
+        switch (looked && r.type != RT_TRAP && r.type != RT_MINOR && r.type != RT_MAJOR ? (int)worldgen::RT_COUNT : (int)r.type) {
         case RT_EMPTY: {
             for (int j = 0; j < 3; ++j) { float a = rng.range(-hf + 0.6f, hf - 0.6f), b = rng.range(-hs + 0.6f, hs - 0.6f); if (!d.taken(a, b, 0.3f)) { if (j) d.bone(a, b); else d.skull(a, b); } }
             if (d.wallSpot(0.45f, wa, wb, i)) { d.crate(wa, wb, 0.35f); if (!d.taken(wa - 0.9f, wb, 0.35f)) d.barrel(wa - 0.9f, wb); }
@@ -438,7 +712,10 @@ void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotS
         }
         case RT_BOSS: default: break;
         }
-        if (r.type == RT_BOSS) {                                                            // a hall: pillars in two rows, a dais and a throne, braziers, banners
+        if (looked && r.type == RT_TREASURE && !lookChest) {                                // its treasure: a chest against a wall
+            if (d.wallSpot(0.5f, wa, wb, i)) { d.chest(wa, wb, r.objective); out.chest = d.M(wa - (wa > 0 ? 0.9f : -0.9f), 0, wb); }
+        }
+        if (r.type == RT_BOSS && !looked) {                                                            // a hall: pillars in two rows, a dais and a throne, braziers, banners
             const int np = std::max(2, (int)(hf / 2.6f));
             for (int j = 0; j < np; ++j) for (int sg = -1; sg <= 1; sg += 2) { float a = -hf + 2.f + j * (2.f * hf - 5.f) / std::max(1, np - 1), b = sg * (hs - 1.6f); if (!d.taken(a, b, 0.5f)) d.pillar(a, b, H, 0.5f); }
             d.rune(-hf + 1.f, -0.06f, hf - 2.4f, 0.06f); d.ring(0, 0, std::min(hf, hs) * 0.55f, Mat::RuneGlow);
@@ -646,6 +923,12 @@ void gridLayout(uint32_t seed, GridSite& gs) {
                 if (ok && g.featAt(x, y) == worldgen::GF_NONE) free.push_back({ x, y });
             }
             if (gr.x1 - gr.x0 < 3 || gr.y1 - gr.y0 < 3) r.rough = true;
+            if (!r.rough && ar->look > 0) {               // furnished as its key says; the great rooms get a raised vault if they are all masonry
+                r.look = ar->look;
+                bool masonry = true;
+                for (int y = gr.y0; y < gr.y1; ++y) for (int x = gr.x0; x < gr.x1; ++x) if (g.at(x, y) != worldgen::GC_FLOOR) masonry = false;
+                if (masonry && lookTall(r.look)) r.height = kGridCH + kLookRise;
+            }
             // the standing places: the square nearest the middle, then each time the one farthest from those chosen
             const glm::ivec2 mid((gr.x0 + gr.x1 - 1) / 2, (gr.y0 + gr.y1 - 1) / 2);
             std::vector<glm::ivec2> chosen;
@@ -660,6 +943,13 @@ void gridLayout(uint32_t seed, GridSite& gs) {
                 chosen.push_back(free[best]); free.erase(free.begin() + (long)best);
             }
             for (const glm::ivec2& c : chosen) r.stand[r.stands++] = gs.S((float)c.x + 0.5f, (float)c.y + 0.5f);
+            // a creature group with a letter on the map stands on that square
+            for (size_t gi = 0; gi < ar->creatures.size() && gi < 4; ++gi) {
+                const worldgen::MegaGroup& mg = ar->creatures[gi];
+                if (mg.x < 0 || !gs.reached(mg.x, mg.y) || P.h[(size_t)(mg.y * g.W + mg.x)] != gr.h) continue;
+                while (r.stands <= (int)gi) { r.stand[r.stands] = r.stands > 0 ? r.stand[r.stands - 1] : r.c; ++r.stands; }
+                r.stand[gi] = gs.S((float)mg.x + 0.5f, (float)mg.y + 0.5f);
+            }
         } else if (gr.mark && !md) boss = (int)i + 1;          // the farthest marked room, or the farthest room
         L.rooms.push_back(r);
         far = (int)i + 1;
@@ -764,7 +1054,7 @@ bool megaFitChild(uint32_t seed, const GridSite& par, GridSite& gs) {
     gs.cs = g.meters(); gs.ex = P.entX; gs.ey = P.entY;
     for (gs.rot = 0; gs.rot < 4 && gs.sheetDir(P.entDir) != 1; ++gs.rot) {}
     const float parBottom = par.y0 + (float)pp.hMin * kGridFlight - 0.2f - T;
-    gs.drop = std::max(6.f, std::ceil(gs.hallY + (float)P.hMax * kGridFlight + kGridCH + T - parBottom + 0.6f));
+    gs.drop = std::max(6.f, std::ceil(gs.hallY + (float)P.hMax * kGridFlight + kGridCH + kLookRise + T - parBottom + 0.6f));
     gs.y0 = gs.hallY - gs.drop; gs.F = vec2(gs.stairFoot() - 1.f - gs.cs * 0.5f, gs.hallC.y);
     char b[260];
     if (gs.base + gs.y0 + (float)P.hMin * kGridFlight - 1.f < -kLift + 3.f) { snprintf(b, sizeof(b), "level %d would lie deeper than the world reaches (%.0f m under its first hall)", gs.megaLevel, par.hallY - gs.y0); gs.why = b; return false; }
@@ -956,7 +1246,28 @@ void buildGridBody(Kit& k, WorldInfo& info, const GridSite& gs, uint32_t seed) {
             continue;
         }
         const bool c0 = g.at(x, y) == worldgen::GC_CAVE, c1 = g.at(a, b) == worldgen::GC_CAVE;
-        if (c0 != c1) { edgeBox(x, y, d, cs * 0.5f - 0.1f, 0.75f, lo, hi); k.air(lo.x, std::max(f0, f1), lo.y, hi.x, std::max(f0, f1) + 2.3f, hi.y); }      // out of the masonry into the cave
+        if (c0 != c1) {                                         // out of the masonry into the cave: a wall broken through, its stones fallen to both sides
+            const float fy = std::max(f0, f1);
+            const uint32_t hsh = noise::hash3i(x, y, d + (int)seed, 0xB70Cu);
+            const float lean = ((float)(hsh & 255u) / 255.f - 0.5f) * 0.4f;          // the hole is ragged: wide at the foot, narrowing and leaning toward its top
+            edgeBox(x, y, d, cs * 0.5f - 0.1f, 0.75f, lo, hi); k.air(lo.x, fy, lo.y, hi.x, fy + 1.5f, hi.y);
+            const bool alongV = gs.sheetDir(d) < 2;
+            auto slice = [&](float half, float off, float y0, float y1) {
+                edgeBox(x, y, d, half, 0.75f, lo, hi);
+                if (alongV) { lo.y += off; hi.y += off; } else { lo.x += off; hi.x += off; }
+                k.air(lo.x, fy + y0, lo.y, hi.x, fy + y1, hi.y);
+            };
+            slice(cs * 0.5f - 0.28f, lean * 0.5f, 1.5f, 2.0f); slice(cs * 0.5f - 0.48f, lean, 2.0f, 2.35f); slice(cs * 0.5f - 0.66f, lean * 1.4f, 2.35f, 2.6f);
+            noise::Rng br(hsh ^ 0x51EDu);
+            const vec2 mid = gs.S((float)x + 0.5f + 0.5f * (float)worldgen::gridDx(d), (float)y + 0.5f + 0.5f * (float)worldgen::gridDy(d));
+            for (int j = 0; j < 11; ++j) {
+                const float along = br.range(-cs * 0.5f + 0.1f, cs * 0.5f - 0.1f), across = br.range(-1.5f, 1.5f);
+                const float edge = std::fabs(along) / (cs * 0.5f);                    // big stones lie to the sides, the middle stays walkable
+                const float rad = edge > 0.55f ? br.range(0.14f, 0.3f) : br.range(0.04f, 0.09f);
+                const vec2 q = mid + (alongV ? vec2(across, along) : vec2(along, across));
+                addPrim(P_ROCK, k.W(q.x, fy + rad * 0.35f, q.y), vec3(rad * br.range(0.9f, 1.4f), rad * br.range(0.5f, 0.8f), rad * br.range(0.8f, 1.3f)) * VPM, 0, 0, (j & 3) ? Mat::DungeonStone : Mat::DungeonStoneDark, 0, br.next());
+            }
+        }
     }
     // pillars, marked spots, light
     for (int y = 0; y < g.H; ++y) for (int x = 0; x < g.W; ++x) {
@@ -991,14 +1302,18 @@ void buildGridArea(Kit& k, WorldInfo& info, uint32_t seed, const GridSite& gs, i
     gBuilt.push_back(bs);
     printf("  %s %d: %s, from the map %s: %d squares, %zu rooms, %.0f m below its hall\n", worldgen::mapKindName(gs.kind), gs.index + 1, bs.L.name.c_str(), gs.m->file.c_str(), gs.m->plan.reached, gs.m->plan.rooms.size(), gs.drop);
 }
-// The levels of the mega dungeon below its first: called once every area is built. Each is a site of its own.
+// The levels of the mega dungeon below its first: called once every area is built. Each is a site of its own,
+// which keeps its level's name and belongs to the area of the first level.
+std::vector<int> gMegaLower;
 void buildMegaLower(WorldInfo& info, uint32_t seed) {
+    gMegaLower.clear();
     const MegaSite& M = megaSite(seed);
     if (!M.ok) return;
     for (size_t l = 1; l < M.lv.size(); ++l) {
         const GridSite& gs = M.lv[l];
         noise::Rng rng(seed ^ 0x4D3A11u ^ ((uint32_t)l * 0x9E3779B9u));
         Kit k(info, rng); k.frame(gs.origin, gs.dir, gs.base);
+        gMegaLower.push_back((int)info.sites.size());
         buildGridArea(k, info, seed, gs, ES_DUNGEON, k.M(0, gs.hallY, 0));
     }
     std::vector<vec3>& rt = info.siteRoads;                       // a test walk (VX_BOT_SITE=50) from the first hall to the bottom

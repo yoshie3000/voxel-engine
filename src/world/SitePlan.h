@@ -19,6 +19,8 @@ enum SiteSize : uint8_t { SZ_SMALL = 0, SZ_MEDIUM, SZ_LARGE };                  
 enum SiteDanger : uint8_t { SD_UNSAFE = 1, SD_RISKY, SD_DEADLY };               // d6: 1-3, 4-5, 6 (== HD_ in WorldGen.h)
 // What a room's d10 means: 1-2 empty, 3 trap, 4 minor hazard, 5 solo monster, 6 NPC, 7 monster mob,
 // 8 major hazard, 9 treasure, 10 boss monster.
+// What a keyed room of a mega dungeon is furnished as (its `look:` line); RL_NONE: by its kind, as rolled rooms are.
+enum RoomLook : uint8_t { RL_NONE = 0, RL_THRONE, RL_VAULT, RL_TORTURE, RL_LAB, RL_CELLS, RL_CRYPT, RL_ALTAR, RL_STORE, RL_HALL, RL_ARENA, RL_COUNT };
 enum RoomType : uint8_t { RT_EMPTY = 0, RT_TRAP, RT_MINOR, RT_SOLO, RT_NPC, RT_MOB, RT_MAJOR, RT_TREASURE, RT_BOSS, RT_COUNT };
 RoomType roomTypeOf(int d10);
 int roomsOf(int size);
@@ -46,6 +48,7 @@ struct SiteRoom {
     // area the room is (0: a room the planner found), whether the area is anything but a clear rectangle of floor,
     // and up to four places in it where its creatures stand.
     int megaLevel = 0, key = 0; bool rough = false;
+    int look = 0;                         // RoomLook
     int stands = 0; glm::vec2 stand[4] = {};
 };
 // A passage between two rooms: a line from the centre of a to the centre of b, with at most one flight of steps.

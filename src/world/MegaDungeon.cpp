@@ -32,12 +32,24 @@ const struct { const char* word; int type; } kKinds[] = {
     { "empty", RT_EMPTY }, { "trap", RT_TRAP }, { "hazard", RT_MINOR }, { "monster", RT_SOLO }, { "npc", RT_NPC }, { "mob", RT_MOB },
     { "danger", RT_MAJOR }, { "treasure", RT_TREASURE }, { "boss", RT_BOSS } };
 
+// the looks, each with the words that name it
+const struct { const char* word; int look; } kLooks[] = {
+    { "throne room", RL_THRONE }, { "throne", RL_THRONE }, { "vault", RL_VAULT }, { "treasury", RL_VAULT },
+    { "torture chamber", RL_TORTURE }, { "torture", RL_TORTURE }, { "wizard's lab", RL_LAB }, { "wizards lab", RL_LAB }, { "lab", RL_LAB }, { "laboratory", RL_LAB },
+    { "cells", RL_CELLS }, { "cell room", RL_CELLS }, { "prison", RL_CELLS }, { "crypt", RL_CRYPT }, { "altar chamber", RL_ALTAR }, { "altar", RL_ALTAR }, { "temple", RL_ALTAR },
+    { "storeroom", RL_STORE }, { "store", RL_STORE }, { "pillared hall", RL_HALL }, { "hall", RL_HALL }, { "battle room", RL_ARENA }, { "arena", RL_ARENA }, { "round room", RL_ARENA },
+    { "none", RL_NONE }, { "plain", RL_NONE } };
+
 std::string gChoice;
 std::vector<MegaDungeon> gMegas;
 bool gLoaded = false;
 
 }  // namespace
 
+const char* megaLookName(int look) {
+    static const char* n[RL_COUNT] = { "", "throne room", "vault", "torture chamber", "wizard's lab", "cells", "crypt", "altar chamber", "storeroom", "pillared hall", "battle room" };
+    return look > 0 && look < RL_COUNT ? n[look] : "";
+}
 int megaThemeKind(const std::string& theme) {
     const std::string t = lower(theme);
     if (t == "ruin" || t == "ruins" || t == "dungeon") return MK_DUNGEON;
@@ -48,6 +60,11 @@ int megaThemeKind(const std::string& theme) {
     return -1;
 }
 
+std::string MegaDungeon::creatureFor(const std::string& name) const {
+    const std::string n = lower(name);
+    for (const auto& s : standIns) if (lower(s.first) == n) return s.second;
+    return name;
+}
 const MegaArea* MegaDungeon::area(int level, int key) const {
     if (level < 1 || level > (int)levels.size()) return nullptr;
     for (const MegaArea& a : levels[(size_t)level - 1].areas) if (a.key == key) return &a;
@@ -105,6 +122,10 @@ bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
                 int a, b, x, y;
                 if (sscanf(val.c_str(), "%d %d %d %d", &a, &b, &x, &y) != 4 || x < a || y < b) return fail("at: wants four numbers, the first and the last square across and down");
                 ar->x0 = a; ar->y0 = b; ar->x1 = x + 1; ar->y1 = y + 1;
+            } else if (key == "look") {
+                ar->look = -1;
+                for (const auto& k : kLooks) if (vl == k.word) ar->look = k.look;
+                if (ar->look < 0) return fail("look: is one of throne room, vault, torture chamber, wizard's lab, cells, crypt, altar chamber, storeroom, pillared hall, battle room, none");
             } else if (key == "kind") {
                 ar->type = -2;
                 for (const auto& k : kKinds) if (vl == k.word) ar->type = k.type;
@@ -115,6 +136,8 @@ bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
                     while (i < part.size() && std::isdigit((unsigned char)part[i])) ++i;
                     if (i > 0) g.count = std::max(1, atoi(part.substr(0, i).c_str()));
                     g.creature = trim(part.substr(i));
+                    { const std::string lc = lower(g.creature); const size_t at = lc.rfind(" at ");      // "3 rust monster at 40 22": the square it stands on
+                      int px, py; if (at != std::string::npos && sscanf(lc.c_str() + at + 4, "%d %d", &px, &py) == 2) { g.x = px; g.y = py; g.creature = trim(g.creature.substr(0, at)); } }
                     for (char& ch : g.creature) ch = (char)std::toupper((unsigned char)ch);
                     if (g.creature.empty()) return fail("creatures: reads like \"4 goblin, 1 ogre\"");
                     if ((int)ar->creatures.size() >= kMegaGroups) return fail("an encounter area holds at most 4 kinds of creature");
@@ -123,7 +146,9 @@ bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
             } else if (key == "gold") ar->gold = std::max(0, atoi(val.c_str()));
             else if (key == "items") { for (const std::string& s : split(val, ',')) ar->items.push_back(s); }
             else if (key == "text") { if (!ar->text.empty()) ar->text += ' '; ar->text += val; }
-            else return fail("an encounter area has no line \"" + key + "\" (known: at, kind, creatures, gold, items, text)");
+            else if (key == "notes") { if (!ar->notes.empty()) ar->notes += ' '; ar->notes += val; }
+            else if (key == "art") { if (!ar->art.empty()) ar->art += ' '; ar->art += val; }
+            else return fail("an encounter area has no line \"" + key + "\" (known: at, kind, look, creatures, gold, items, text, notes, art)");
             continue;
         }
         if (lv) {
@@ -139,7 +164,23 @@ bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
         else if (key == "rest") { if (vl != "rolled" && vl != "empty") return fail("rest: is rolled or empty"); md.restRolled = vl == "rolled"; }
         else if (key == "story") { if (!md.story.empty()) md.story += ' '; md.story += val; }
         else if (key == "reference") md.refs.push_back(val);
-        else return fail("the head has no line \"" + key + "\" (known: megadungeon, theme, under, danger, table, rest, story, reference, level)");
+        else if (key == "art") { if (!md.art.empty()) md.art += ' '; md.art += val; }
+        else if (key == "wandering") {                  // "1d4 rust monster", "2 gargoyle", "ghoul": one line of the place's own table
+            MegaWander w; const char* c = val.c_str(); int n = 0, sd = 0, used = 0;
+            if (sscanf(c, "%dd%d%n", &n, &sd, &used) == 2 && n > 0 && sd > 0) { w.dice = n; w.sides = sd; w.add = 0; c += used; }
+            else if (sscanf(c, "%d%n", &n, &used) == 1 && n > 0) { w.add = n; c += used; }
+            w.creature = trim(c);
+            const size_t sc = w.creature.find(';'); if (sc != std::string::npos) { w.note = trim(w.creature.substr(sc + 1)); w.creature = trim(w.creature.substr(0, sc)); }
+            for (char& ch : w.creature) ch = (char)std::toupper((unsigned char)ch);
+            if (w.creature.empty()) return fail("wandering: reads like \"1d4 giant rat\"");
+            md.wander.push_back(w);
+        }
+        else if (key == "creature") {                   // "metallic sister = animated armor": a creature of the key played by one the bestiary has
+            const size_t eq = val.find('=');
+            if (eq == std::string::npos) return fail("creature: reads like \"metallic sister = animated armor\"");
+            md.standIns.push_back({ trim(val.substr(0, eq)), trim(val.substr(eq + 1)) });
+        }
+        else return fail("the head has no line \"" + key + "\" (known: megadungeon, theme, under, danger, table, rest, story, art, wandering, creature, reference, level)");
     }
     if (md.name.empty()) { err = "the file has no \"megadungeon: name\" line"; return false; }
     if (md.levels.empty()) { err = "the mega dungeon has no levels"; return false; }
@@ -163,7 +204,7 @@ bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
         h = mixs(h, writeGridText(L.grid)); h = mixs(h, L.name);
         for (const MegaArea& a : L.areas) {
             // what an area is built as: its kind, or what its contents make it
-            h = mixu(h ^ (uint32_t)a.key); h = mixu(h ^ (uint32_t)(a.x0 + a.y0 * 256 + a.x1 * 65536)); h = mixu(h ^ (uint32_t)(a.y1 * 16 + a.type + 2));
+            h = mixu(h ^ (uint32_t)a.key); h = mixu(h ^ (uint32_t)(a.x0 + a.y0 * 256 + a.x1 * 65536)); h = mixu(h ^ (uint32_t)(a.y1 * 16 + a.type + 2)); h = mixu(h ^ (uint32_t)(a.look * 977)); for (const MegaGroup& g : a.creatures) if (g.x >= 0) h = mixu(h ^ (uint32_t)(g.x * 4099 + g.y + 17));
             h = mixu(h ^ (a.creatures.empty() ? 0u : 1u) ^ (a.gold > 0 || !a.items.empty() ? 2u : 0u));
         }
     }

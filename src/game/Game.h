@@ -564,6 +564,10 @@ private:
     int startPick = 1; float newAskT = 0;    // the selection screen: the level a new hero sets out at; N pressed once
     int foragedDay[HERO_COUNT] = {};
     int bedMesh = -1, logsMesh = -1;
+    // set pieces of the great rooms drawn as models (Props.cpp)
+    int propMesh[8] = { -1, -1, -1, -1, -1, -1, -1, -1 }, propSkin[8] = {}; glm::vec3 propLo[8], propHi[8];
+    void initProps();
+    void drawProps();
     void initCamp();
     void rest(bool bed = false);             // lie down: a new rest, or the hours left of a broken one; bed: at the inn, which also feeds the hero
     void wake(bool stressed);

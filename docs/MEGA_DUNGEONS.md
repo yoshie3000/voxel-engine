@@ -26,14 +26,25 @@ are not read: `megadungeons/examples/` holds a stand-in to copy or to try (`VX_M
 Open `tools/mega_creator.html` in a browser. It is the map creator grown to hold a whole mega dungeon:
 
 - **Levels** along the top: add, name, reorder, resize. Each level is its own sheet of squares.
-- **Tracing picture**: load a scan or a photo of your own map of that level. It is stretched over the grid,
-  so set the squares across and down to the picture's own and press Resize; then paint floor, walls and
-  doors over it. The slider fades it. A clean black-on-white map on squared paper can instead be read by the
+- **Map to trace (picture or PDF)**: load a scan, a photo or a PDF page of your own map of that level. It is
+  stretched over the grid. **Cut picture to the map** lets you drag a box round the map itself, so that a
+  page with a title and text beside the map is cut down to the map; then set the squares across and down to
+  the map's own and press Resize, and paint floor, walls and doors over it. The slider fades it.
+- **Paste room key**: the numbered descriptions of an annotated map ("3. The Vault. Two ghouls guard ...").
+  From a PDF they are read for you and wait in this box. Each number becomes an encounter area with its
+  name, its first sentence as the text shown to the player, the whole description as notes, the creatures
+  it names with their numbers, and its gold. Areas already boxed on the map are filled in; the others wait
+  in the list, and you drag their boxes one after another in number order. Read what it found: it works by
+  rules of thumb (a number before a creature's name, "treat as peasants", "1,500 gp"). A clean black-on-white map on squared paper can instead be read by the
   game (`--read-map picture.png out.txt`, see DUNGEON_MAPS.md) and brought in with **Import map text**.
 - **The way in** (green) and **the stair down to the next level** (red): see "How levels join".
 - **Encounter area**: drag a box over a room. It gets a number, like the keyed rooms of a printed
-  adventure, and a form: name, kind, up to four kinds of creature with their numbers, gold, things, and the
-  text shown to the player on first entering.
+  adventure, and a form: name, kind, what it is furnished as, up to four kinds of creature with their
+  numbers, gold, things, the text shown to the player on first entering, notes (events, traps, rulings) and
+  art direction for the room.
+- **On map**, beside a creature group: click the square of the area where that group stands. Its letter shows
+  there, as the letters on an annotated map do, and the game puts the group on that square.
+- **Art direction**, **Wandering monsters** and **Creatures of your own** for the whole place, on the right.
 - **Reference pictures**: add the pictures that show how the place should look and feel. They travel with
   the package. The game does not read them: they are what the look of the theme is tuned from (stonework,
   light, colours, and models for anything the bestiary lacks).
@@ -116,7 +127,45 @@ level: The Crypts of the Nameless
 | `kind:` | `empty`, `monster`, `mob`, `boss`, `treasure`, `trap`, `hazard`, `danger` (a major hazard), `npc`. Left out: by what the area holds |
 | `creatures:` | numbers and names from the bestiary, at most four kinds |
 | `gold:` `items:` | what lies there. A thing may end in its worth in gold |
+| `look:` | what the room is furnished as, see below. Left out: by its kind |
+| `creatures:` ... `at x y` | `3 ghoul at 41 22`: the square that group stands on |
 | `text:` | shown in a panel when the area is first entered, under its number and name |
+| `notes:` | events, traps and rulings of the room. Kept with it, not shown in the game |
+| `art:` | art direction, in the head for the whole place or in an area for one room. Not shown in the game |
+| `wandering:` | in the head, one line each: `1d4 giant rat`, `2 ghoul`. With any such line the place has its own wandering monsters in place of its table's |
+| `creature:` | in the head: `metallic sister = animated armor`. A creature of your key that the game does not have is played by one it has |
+
+### Rooms by name
+
+`look:` furnishes a room as what it is, whatever waits in it:
+
+| look | what is built |
+| --- | --- |
+| `throne room` | raised vault, two rows of pillars, a carpet to a stepped dais, a high-backed throne, braziers, banners |
+| `vault` | raised vault, a heap of coin with chests about it, shelves of gold, coin across the floor, a chandelier |
+| `torture chamber` | a rack, a cage hung on a chain, shackles on the back wall, a brazier with irons, a table of tools, a chair |
+| `wizard's lab` | a long table of flasks and candles, a furnace with a still, shelves of books and jars, a circle on the floor, a crystal |
+| `cells` | barred cells down both sides, doors hanging open, straw, chains |
+| `crypt` | raised vault, pillars, tombs along the walls with figures in niches above them |
+| `altar chamber` | raised vault, a stepped dais, a dark altar with candles, a carving behind it, braziers, banners |
+| `storeroom` | shelves, casks, crates, a table |
+| `pillared hall` | raised vault, a forest of great pillars with torches |
+| `battle room` | raised vault, the corners filled to make it round, a ring of pillars, old weapons and bones |
+
+A look needs a clear rectangle of floor of at least 3 by 3 squares; the raised vault (5 m in place of 3) needs
+the rectangle to be all masonry. A room with a trap or a hazard keeps that besides its furniture.
+
+**Broken walls.** Where a masonry square meets a cave square with no wall drawn between them, the game
+builds a wall broken through: a ragged hole with its stones fallen to both sides. Draw cave floor against a
+room or a corridor to open it into the caves.
+
+**Models and stonework.** The great pieces (throne, treasure heap, rack, cage, still, tomb, altar) are
+models in `assets/props/` stood over a plain block of the same size; a missing model shows the block.
+Dungeon masonry everywhere in the game carries pictures of stonework from `assets/textures/`:
+`dungeon_wall.jpg` on upright faces, `dungeon_floor.jpg` on faces that look up, `dungeon_ceiling.jpg` on
+faces that look down (1024 pixels square, tiling; a wall and floor picture covers 3 m, the ceiling 2 m).
+Replace a file to change the look; `VX_SURF=0` shows the plain colours. Models and pictures were made
+with 3D AI Studio.
 
 A level may have at most 200 by 200 squares; a mega dungeon at most 8 levels, and as many as fit above the
 bottom of the world (about 55 m under the first hall).
@@ -136,6 +185,7 @@ gets light and, where it holds treasure, a chest, and nothing that needs a plain
 ./voxelgame --mega-check megadungeons/my-dungeon/mega.txt     what the file holds, or what is wrong with it
 ./voxelgame --seed 7 --sites                                  the saved mega dungeons, which one this seed takes, where it lies
 ./voxelgame --seed 7 --mega-test                              a quick land: only the ground over the mega dungeon, the hero in its first hall
+./voxelgame --seed 7 --mega-test --mega-area 2.7              the same, with the hero in area 7 of level 2
 ./voxelgame --seed 7 --mega "hollow deeps"                    this mega dungeon whatever the seed would pick
 ./voxelgame --seed 7 --mega none                              a world without one
 ```
@@ -152,7 +202,9 @@ A world with a mega dungeon is kept in a folder of its own (`world_<seed>_v<n>_g
   theme hangs the levels under the castle or tower that stands there.
 - The theme chooses between dungeon masonry and dwarven stone. Other stonework, set dressing and creatures
   made after the reference pictures are work done by hand for each mega dungeon.
-- The bestiary holds the rulebook's creatures of levels 1 to 3.
+- The bestiary holds the rulebook's creatures of levels 1 to 3. A creature of a key with its own numbers
+  (armour, hit points, attacks) is played by one the game has (`creature:`); its own numbers are not read.
+- Events of a room (a floor that tilts, lightning between poles, lava) are kept as notes and are not played.
 - Secret doors, and traps other than the kinds the dice know, are not on the map. Doors are locked one in
   four by the seed, as on any map.
 - Which areas were cleared is not kept in a saved game.

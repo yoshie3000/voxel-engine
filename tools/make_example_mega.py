@@ -134,6 +134,11 @@ class Level:
                     break
 
     def text(s):
+        # no pillar in line with a way into its room: whoever comes through the opening walks straight on
+        for (px, py), ch in list(s.feat.items()):
+            if ch != "o": continue
+            i = s.room[py][px]; x0, y0, x1, y1 = s.rooms[i]
+            if any(s.cell[b][a] != STONE for a, b in ((x0 - 1, py), (x1 + 1, py), (px, y0 - 1), (px, y1 + 1))): del s.feat[(px, py)]
         rows = []
         for r in range(2 * s.H + 1):
             y, line = r // 2, []
@@ -148,11 +153,11 @@ class Level:
         return "\n".join(rows)
 
 LEVELS = [
-    ("The Outer Halls", 64, 46, 20, 0.0,
+    ("The Outer Halls", 64, 46, 20, 0.12,
      [("4 goblin", 10), ("3 goblin, 1 hobgoblin", 25), ("2 bandit", 30), ("5 giant rat", 0), ("2 hobgoblin", 40), ("1 bugbear", 60), ("3 dire rat", 0), ("2 orc", 35)],
      "Broken pillars line a hall the roots have reached. Someone has swept the dust from the stair.",
      ("The Warlord's Hall", "1 bugbear, 4 hobgoblin", 300, "A banner of stitched hides hangs over a seat of piled shields.")),
-    ("The Crypts of the Nameless", 70, 50, 24, 0.0,
+    ("The Crypts of the Nameless", 70, 50, 24, 0.1,
      [("4 skeleton", 20), ("3 zombie", 0), ("2 ghoul", 60), ("6 skeleton", 40), ("1 shadow", 80), ("2 animated armor", 50), ("3 cultist, 1 acolyte", 70), ("1 gray ooze", 0)],
      "The air is cold and still. Niches in the walls hold the dead, row upon row.",
      ("The Sealed Tomb", "1 wight, 4 skeleton", 600, "The lid of the great sarcophagus lies broken on the floor.")),
@@ -162,11 +167,34 @@ LEVELS = [
      ("The Brood Mother's Web", "1 ettercap, 4 giant spider, 2 spider swarm", 1200, "Webs as thick as sailcloth hang from the roof, heavy with what they have caught.")),
 ]
 
+LOOKS = [
+    [("pillared hall", "The Hall of Pillars", "Rows of great pillars march into the dark, a torch guttering on each."),
+     ("battle room", "The Round Hall", "Broken shields and old bones lie where they fell on the round floor."),
+     ("cells", "The Cells", "Iron bars line both walls. Most of the doors hang open."),
+     ("torture chamber", "The Torture Chamber", "A rack, a hanging cage, and irons still warm in the brazier."),
+     ("wizard's lab", "The Wizard's Laboratory", "Glass gleams on a long table. Something still bubbles over the furnace."),
+     ("storeroom", "The Storeroom", "Shelves, casks and crates under a skin of dust."),
+     ("vault", "The Vault", "Coin lies heaped in the middle of the floor, and no dust has settled on it.")],
+    [("altar chamber", "The Dark Altar", "Candles burn on a black altar. The stone beneath them is stained."),
+     ("crypt", "The Crypt of the Abbots", "Stone figures watch from their niches over the tombs."),
+     ("vault", "The Reliquary Vault", "Gold on every shelf, and the tracks of bare feet in the dust."),
+     ("crypt", "The Lesser Crypt", "One of the lids has been thrown down from inside."),
+     ("pillared hall", "The Undercroft", "The pillars here are older than the abbey above."),
+     ("cells", "The Penitents' Cells", "The straw in the cells is fresh."),
+     ("wizard's lab", "The Embalmers' Room", "Jars of all colours, and a smell of spice and rot.")],
+    [("altar chamber", "The Drowned Shrine", "An altar older than the masonry around it."),
+     ("storeroom", "The Miners' Store", "Whoever left these stores meant to come back.")]]
+BOSS_LOOK = ["throne room", "crypt", ""]
+
 def main(out):
     rng = random.Random(20261220)
+    rng2 = random.Random(77)
     o = ["; A stand-in mega dungeon written by tools/make_example_mega.py: three large levels to try the code on.",
          "megadungeon: The Hollow Deeps", "theme: ruin", "danger: risky", "rest: rolled",
-         "story: Three levels of halls, crypts and caves under a ruined abbey. A stand-in until a drawn mega dungeon takes its place.", ""]
+         "story: Three levels of halls, crypts and caves under a ruined abbey. A stand-in until a drawn mega dungeon takes its place.",
+         "art: Grey-brown dressed stone in large blocks, round arches and ribbed vaults, torches in iron brackets, wet flagstones, bones and fallen masonry. Where a wall has broken, raw cave shows behind it.",
+         "reference: reference/dungeon_board_1_rooms.jpg", "reference: reference/dungeon_board_2_halls_and_caves.jpg", "reference: reference/dungeon_board_3_unique_rooms.jpg",
+         "wandering: 1d4 giant rat", "wandering: 1d4 skeleton", "wandering: 2 ghoul", "wandering: 1d6 goblin", ""]
     for li, (name, W, H, n, caves, table, first_text, boss) in enumerate(LEVELS):
         while True:
             L = Level(W, H, rng)
@@ -182,10 +210,26 @@ def main(out):
         o += ["level: " + name, "squares: %d %d" % (W, H), "feet: 5", "map", L.text()]
         far = max(range(len(L.rooms)), key=lambda i: L.rooms[i][0] + (0 if i == east and L.exit else 5)) if li + 1 == len(LEVELS) else None
         boss_room = far if far is not None else max((i for i in range(len(L.rooms)) if i not in (west, east)), key=lambda i: (L.rooms[i][2] - L.rooms[i][0]) * (L.rooms[i][3] - L.rooms[i][1]))
+        # the rooms the place is known for: the largest worked rooms are furnished as these, in this order
+        masonry = lambda i: L.cell[L.rooms[i][1] + 1][L.rooms[i][0] + 1] == FLOOR
+        big = sorted((i for i in range(len(L.rooms)) if i not in (west, east, boss_room) and masonry(i) and L.rooms[i][2] - L.rooms[i][0] >= 4 and L.rooms[i][3] - L.rooms[i][1] >= 4),
+                     key=lambda i: -(L.rooms[i][2] - L.rooms[i][0]) * (L.rooms[i][3] - L.rooms[i][1]))
+        look_of = dict(zip(big, LOOKS[li]))
         for i, (x0, y0, x1, y1) in enumerate(L.rooms):
             key = i + 1
             if i == boss_room:
-                o += ["area %d: %s" % (key, boss[0]), "  at: %d %d %d %d" % (x0, y0, x1, y1), "  kind: boss", "  creatures: " + boss[1], "  gold: %d" % boss[2], "  text: " + boss[3]]
+                o += ["area %d: %s" % (key, boss[0]), "  at: %d %d %d %d" % (x0, y0, x1, y1), "  kind: boss"] + (["  look: " + BOSS_LOOK[li]] if BOSS_LOOK[li] and masonry(i) else []) + ["  creatures: " + boss[1], "  gold: %d" % boss[2], "  text: " + boss[3]]
+                continue
+            if i in look_of:
+                look, name, text = look_of[i]
+                o += ["area %d: %s" % (key, name), "  at: %d %d %d %d" % (x0, y0, x1, y1)]
+                if look == "vault": o += ["  kind: treasure", "  look: " + look, "  gold: %d" % (900 * (li + 1)), "  items: a jewelled circlet 250, a silver ewer 120"]
+                else:
+                    o += ["  look: " + look]
+                    who, gold = table[rng2.randrange(len(table))]
+                    o.append("  creatures: " + who)
+                    if gold: o.append("  gold: %d" % gold)
+                o.append("  text: " + text)
                 continue
             o += ["area %d: %s" % (key, "The way in" if i == west else "Chamber %d" % key), "  at: %d %d %d %d" % (x0, y0, x1, y1)]
             if i == west: o += ["  kind: empty", "  text: " + first_text]; continue

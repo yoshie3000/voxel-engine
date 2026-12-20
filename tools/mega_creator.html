@@ -53,7 +53,7 @@
   <input id="folder" type="file" webkitdirectory multiple hidden>
   <input id="file" type="file" accept=".txt,text/plain" hidden>
   <input id="mapFile" type="file" accept=".txt,text/plain" hidden>
-  <input id="traceFile" type="file" accept="image/*" hidden>
+  <input id="traceFile" type="file" accept="image/*,.pdf,application/pdf" hidden>
   <input id="refFile" type="file" accept="image/*" multiple hidden>
 </header>
 <div id="levels">
@@ -66,7 +66,9 @@
   <button id="levelUp" title="Move this level up">↑</button><button id="levelDown" title="Move this level down">↓</button>
   <button id="delLevel">Delete level</button>
   <button id="importMap" title="A map saved by the map creator, or written by the game with --read-map from a picture">Import map text…</button>
-  <button id="traceBtn" title="A scan or photo of your own map, shown under the grid to draw over">Tracing picture…</button>
+  <button id="traceBtn" title="A scan, photo or PDF page of your own map, shown under the grid to draw over. From a PDF the room key is read too.">Map to trace (picture or PDF)…</button>
+  <button id="cropBtn" title="Drag a box round the map itself: the picture is cut to it, so that its squares can be matched to the grid">Cut picture to the map…</button>
+  <button id="keyBtn" title="Paste the numbered room descriptions of your key: each becomes an encounter area with its name, text, creatures and gold">Paste room key…</button>
   <label>shown <input id="traceA" type="range" min="0" max="100" value="55"></label>
 </div>
 <main>
@@ -101,18 +103,31 @@
       <div class="row"><span>Number</span><input id="aKey" type="number" min="1" max="999"><button id="aDel" style="margin-left:auto">Delete area</button></div>
       <div class="row"><span>Name</span><input id="aName" type="text"></div>
       <div class="row"><span>Kind</span><select id="aKind"><option value="">by what it holds</option><option>empty</option><option>monster</option><option>mob</option><option>boss</option><option>treasure</option><option>trap</option><option>hazard</option><option>danger</option><option>npc</option></select></div>
+      <div class="row"><span>Furnished as</span><select id="aLook"><option value="">by its kind</option><option>throne room</option><option>vault</option><option>torture chamber</option><option>wizard's lab</option><option>cells</option><option>crypt</option><option>altar chamber</option><option>storeroom</option><option>pillared hall</option><option>battle room</option></select></div>
       <div class="row"><span>Creatures</span><button id="aAdd">+ Add a kind</button></div>
+      <div class="hint">“On map” then a click on a square of the area puts that group's letter there, as on an annotated map.</div>
       <div id="aCreatures"></div>
       <div class="row"><span>Gold</span><input id="aGold" type="number" min="0" max="100000" style="width:90px"></div>
       <div class="row"><span>Things</span><input id="aItems" type="text" placeholder="silver chalice 50, iron key"></div>
       <div class="hint">Text shown to the player on first entering:</div>
       <textarea id="aText"></textarea>
+      <div class="hint">Events, traps and rulings (kept with the area, not shown in the game):</div>
+      <textarea id="aNotes"></textarea>
+      <div class="hint">Art direction for this room:</div>
+      <textarea id="aArt" style="min-height:44px"></textarea>
     </div>
     <p id="areaNone" class="hint">Pick “Encounter area” and drag a box over a room, or pick “Select an area” and click one. Each area gets a number, the creatures that wait there, its treasure and the text the player reads on entering.</p>
     <h2>Areas of this level</h2>
     <div id="areaList"></div>
     <h2>Story</h2>
     <textarea id="story" placeholder="Shown when the place is first entered"></textarea>
+    <h2>Art direction</h2>
+    <textarea id="art" placeholder="Architecture, light, colour, mood. Kept with the package for whoever builds its look."></textarea>
+    <h2>Wandering monsters</h2>
+    <textarea id="wander" style="min-height:54px" placeholder="One line each: 1d4 giant rat"></textarea>
+    <h2>Creatures of your own</h2>
+    <p class="hint">A creature the game does not have yet is played by one it has. One line each: metallic sister = animated armor</p>
+    <textarea id="standIns" style="min-height:44px"></textarea>
     <h2>Reference pictures</h2>
     <p class="hint">Pictures that show the tone and feel: architecture, light, colour, creatures. They are saved with the package in its reference folder.</p>
     <div id="refs"></div>
@@ -122,6 +137,14 @@
   </div>
 </main>
 <div id="note"></div>
+<dialog id="keyDlg" style="width:min(760px,92vw);border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)">
+  <h2>Room key for this level</h2>
+  <p class="hint">Paste the numbered descriptions (“1. Guard Room. Four goblins …”). Each number becomes an encounter area: its name, the text, the creatures and gold found in it. Areas already on the map are filled in; the others wait in the list until you drag their box.</p>
+  <textarea id="keyText" style="width:100%;min-height:300px"></textarea>
+  <div class="row" style="justify-content:flex-end"><button id="keyCancel">Cancel</button><button id="keyGo">Read the key</button></div>
+</dialog>
+<script src="vendor/pdfjs/pdf.min.js"></script>
+<script src="vendor/pdfjs/pdf.worker.min.js"></script>
 <datalist id="bestiary"></datalist>
 <script>
 "use strict";
@@ -136,7 +159,7 @@ const $ = id => document.getElementById(id);
 const canvas = $("c"), ctx = canvas.getContext("2d");
 CREATURES.forEach(n => { const o = document.createElement("option"); o.value = n.toLowerCase(); $("bestiary").appendChild(o); });
 
-let mega = null, cur = 0, sel = -1, tool = "floor", undoStack = [];
+let mega = null, cur = 0, sel = -1, tool = "floor", undoStack = [], placing = -1;
 let map = null;                      // the level being drawn: mega.levels[cur]
 // files that travel with the package: path inside it -> { blob, url, img }
 const files = new Map();
@@ -147,7 +170,7 @@ function blankLevel(W, H, name) {
     ev: new Uint8Array((W + 1) * H), eh: new Uint8Array(W * (H + 1)), corner: new Uint8Array((W + 1) * (H + 1)) };
 }
 function copyLevel(m) { return { ...m, areas: m.areas.map(a => ({ ...a, creatures: a.creatures.map(c => ({ ...c })) })), cell: m.cell.slice(), feat: m.feat.slice(), ev: m.ev.slice(), eh: m.eh.slice(), corner: m.corner.slice() }; }
-function blankMega() { return { name: "My Mega Dungeon", theme: "ruin", danger: "", rest: "rolled", story: "", refs: [], levels: [blankLevel(60, 40, "Level 1")] }; }
+function blankMega() { return { name: "My Mega Dungeon", theme: "ruin", danger: "", rest: "rolled", story: "", art: "", wander: [], standIns: [], refs: [], levels: [blankLevel(60, 40, "Level 1")] }; }
 function remember() { undoStack.push({ cur, level: copyLevel(map) }); if (undoStack.length > 60) undoStack.shift(); }
 function note(t) { $("note").textContent = t; }
 
@@ -195,29 +218,37 @@ function megaText(g) {
   if (g.danger) o += "danger: " + g.danger + "\n";
   o += "rest: " + g.rest + "\n";
   if (g.story.trim()) o += "story: " + g.story.replace(/\s+/g, " ").trim() + "\n";
+  if ((g.art || "").trim()) o += "art: " + g.art.replace(/\s+/g, " ").trim() + "\n";
+  (g.wander || []).filter(w => w.trim()).forEach(w => { o += "wandering: " + w.trim() + "\n"; });
+  (g.standIns || []).filter(w => w.includes("=")).forEach(w => { o += "creature: " + w.trim() + "\n"; });
   g.refs.forEach(r => { o += "reference: " + r + "\n"; });
   g.levels.forEach(m => {
     o += "\nlevel: " + m.name + "\nsquares: " + m.W + " " + m.H + "\nfeet: " + m.feet + "\n";
     if (m.trace) o += "trace: " + m.trace + "\n";
     o += "map\n" + drawingText(m);
     m.areas.slice().sort((a, b) => a.key - b.key).forEach(a => {
+      if (a.x0 < 0) { o += ";~ " + JSON.stringify(a) + "\n"; return; }       // read from a key, not on the map yet: kept for the editor, skipped by the game
       o += "area " + a.key + ": " + a.name + "\n  at: " + a.x0 + " " + a.y0 + " " + a.x1 + " " + a.y1 + "\n";
       if (a.kind) o += "  kind: " + a.kind + "\n";
-      const who = a.creatures.filter(c => c.name.trim()).map(c => Math.max(1, c.count | 0) + " " + c.name.trim().toLowerCase());
+      if (a.look) o += "  look: " + a.look + "\n";
+      const who = a.creatures.filter(c => c.name.trim()).map(c => Math.max(1, c.count | 0) + " " + c.name.trim().toLowerCase() + (c.x >= 0 && c.x >= a.x0 && c.x <= a.x1 && c.y >= a.y0 && c.y <= a.y1 ? " at " + c.x + " " + c.y : ""));
       if (who.length) o += "  creatures: " + who.join(", ") + "\n";
       if (a.gold > 0) o += "  gold: " + a.gold + "\n";
       if (a.items.trim()) o += "  items: " + a.items.trim() + "\n";
       if (a.text.trim()) o += "  text: " + a.text.replace(/\s+/g, " ").trim() + "\n";
+      if ((a.notes || "").trim()) o += "  notes: " + a.notes.replace(/\s+/g, " ").trim() + "\n";
+      if ((a.art || "").trim()) o += "  art: " + a.art.replace(/\s+/g, " ").trim() + "\n";
     });
   });
   return o;
 }
 function parseMega(text) {
   const lines = text.split(/\r?\n/);
-  const g = { name: "", theme: "ruin", danger: "", rest: "rolled", story: "", refs: [], levels: [] };
+  const g = { name: "", theme: "ruin", danger: "", rest: "rolled", story: "", art: "", wander: [], standIns: [], refs: [], levels: [] };
   let lv = null, ar = null, head = null;
   for (let i = 0; i < lines.length; ++i) {
     const t = lines[i].trim();
+    if (t.startsWith(";~ ") && lv && lv.cell) { try { const a = JSON.parse(t.slice(3)); a.x0 = a.y0 = a.x1 = a.y1 = -1; lv.areas.push(a); } catch (e) { /* a line someone edited by hand */ } continue; }
     if (!t || t[0] === ";") continue;
     const bad = what => { throw new Error("Line " + (i + 1) + ": " + what); };
     if (t === "map") {
@@ -231,14 +262,17 @@ function parseMega(text) {
     const key = t.slice(0, c).trim().toLowerCase(), val = t.slice(c + 1).trim();
     if (/^area( \d+)?$/.test(key)) {
       if (!lv || !lv.cell) bad("an encounter area comes after the drawing of its level");
-      ar = { key: Number(key.slice(4)) || lv.areas.length + 1, name: val, x0: 0, y0: 0, x1: 0, y1: 0, kind: "", creatures: [], gold: 0, items: "", text: "" };
+      ar = { key: Number(key.slice(4)) || lv.areas.length + 1, name: val, x0: 0, y0: 0, x1: 0, y1: 0, kind: "", look: "", creatures: [], gold: 0, items: "", text: "", notes: "", art: "" };
       lv.areas.push(ar); continue;
     }
     if (key === "level") { lv = { name: val, trace: "" }; head = { W: 0, H: 0, feet: 5 }; g.levels.push(lv); ar = null; continue; }
     if (ar) {
       if (key === "at") { const p = val.split(/\s+/).map(Number); [ar.x0, ar.y0, ar.x1, ar.y1] = p; }
       else if (key === "kind") ar.kind = val.toLowerCase();
-      else if (key === "creatures") val.split(",").forEach(part => { const m = part.trim().match(/^(\d+)?\s*(.+)$/); if (m) ar.creatures.push({ count: Number(m[1]) || 1, name: m[2].toLowerCase() }); });
+      else if (key === "creatures") val.split(",").forEach(part => { const m = part.trim().match(/^(\d+)?\s*(.+?)(?:\s+at\s+(\d+)\s+(\d+))?$/i); if (m) ar.creatures.push({ count: Number(m[1]) || 1, name: m[2].toLowerCase(), x: m[3] === undefined ? -1 : Number(m[3]), y: m[4] === undefined ? -1 : Number(m[4]) }); });
+      else if (key === "look") ar.look = val.toLowerCase();
+      else if (key === "notes") ar.notes += (ar.notes ? " " : "") + val;
+      else if (key === "art") ar.art += (ar.art ? " " : "") + val;
       else if (key === "gold") ar.gold = Number(val) | 0;
       else if (key === "items") ar.items = val;
       else if (key === "text") ar.text += (ar.text ? " " : "") + val;
@@ -258,6 +292,9 @@ function parseMega(text) {
     else if (key === "rest") g.rest = val.toLowerCase();
     else if (key === "story") g.story += (g.story ? " " : "") + val;
     else if (key === "reference") g.refs.push(val);
+    else if (key === "art") g.art += (g.art ? " " : "") + val;
+    else if (key === "wandering") g.wander.push(val);
+    else if (key === "creature") g.standIns.push(val);
     else if (key === "under" || key === "table") g[key] = val;
     else bad("the head has no line \"" + key + "\"");
   }
@@ -367,12 +404,19 @@ function draw() {
   if (m.exitX >= 0) badge(m.exitX, m.exitY, "#b3261e", "↓");
   // encounter areas
   m.areas.forEach((a, i) => {
+    if (a.x0 < 0) return;
     const x = a.x0 * s, y = a.y0 * s, w = (a.x1 - a.x0 + 1) * s, h = (a.y1 - a.y0 + 1) * s;
     ctx.fillStyle = i === sel ? "rgba(224,147,95,.30)" : "rgba(138,59,18,.13)"; ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = "#8a3b12"; ctx.lineWidth = i === sel ? 3 : 1.5; ctx.setLineDash(i === sel ? [] : [5, 4]); ctx.strokeRect(x + 1, y + 1, w - 2, h - 2); ctx.setLineDash([]);
     const label = String(a.key); ctx.font = "bold 13px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
     const tw = ctx.measureText(label).width + 8;
     ctx.fillStyle = "#8a3b12"; ctx.fillRect(x + 1, y + 1, tw, 17); ctx.fillStyle = "#fff"; ctx.fillText(label, x + 5, y + 3);
+    a.creatures.forEach((c, ci) => {                    // the letters of the creature groups that have a place
+      if (!(c.x >= a.x0 && c.x <= a.x1 && c.y >= a.y0 && c.y <= a.y1)) return;
+      ctx.fillStyle = i === sel && placing === ci ? "#b3261e" : "#555"; ctx.fillRect(c.x * s + 3, c.y * s + 3, s - 6, s - 6);
+      ctx.fillStyle = "#fff"; ctx.font = "bold " + Math.round(s * 0.5) + "px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText((c.name.trim()[0] || "?").toUpperCase(), (c.x + 0.5) * s, (c.y + 0.55) * s);
+    });
   });
   ctx.strokeStyle = "#000"; ctx.fillStyle = "#000";
   if (boxDrag) { ctx.strokeStyle = "#8a3b12"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]); const b = boxOf(boxDrag); ctx.strokeRect(b.x0 * s, b.y0 * s, (b.x1 - b.x0 + 1) * s, (b.y1 - b.y0 + 1) * s); ctx.setLineDash([]); }
@@ -395,10 +439,13 @@ function check() {
       let lost = 0; for (let i = 0; i < seen.length; ++i) if (m.cell[i] !== STONE && !seen[i]) ++lost;
       if (lost) out.push(at + lost + " floor squares cannot be reached from the way in and will not be built.");
       if (m.exitX >= 0 && !seen[m.exitY * m.W + m.exitX]) out.push(at + "the stair down cannot be reached from the way in.");
-      m.areas.forEach(a => { let ok = false; for (let y = a.y0; y <= a.y1 && !ok; ++y) for (let x = a.x0; x <= a.x1 && !ok; ++x) ok = fl(x, y) && !!seen[y * m.W + x]; if (!ok) out.push(at + "area " + a.key + " holds no floor that can be reached."); });
+      m.areas.filter(a => a.x0 >= 0).forEach(a => { let ok = false; for (let y = a.y0; y <= a.y1 && !ok; ++y) for (let x = a.x0; x <= a.x1 && !ok; ++x) ok = fl(x, y) && !!seen[y * m.W + x]; if (!ok) out.push(at + "area " + a.key + " holds no floor that can be reached."); });
     }
     const keys = new Set(); m.areas.forEach(a => { if (keys.has(a.key)) out.push(at + "two areas are numbered " + a.key + "."); keys.add(a.key); });
-    m.areas.forEach(a => a.creatures.forEach(c => { if (c.name.trim() && !CREATURES.includes(c.name.trim().toUpperCase())) out.push(at + "area " + a.key + ": the game has no creature called \"" + c.name.trim() + "\"."); }));
+    const waiting = m.areas.filter(a => a.x0 < 0).length;
+    if (waiting) out.push(at + waiting + " areas of the key are not on the map yet: pick one in the list and drag its box.");
+    const known = n => CREATURES.includes(n.trim().toUpperCase()) || (mega.standIns || []).some(w => { const q = w.split("="); return q.length === 2 && q[0].trim().toLowerCase() === n.trim().toLowerCase() && CREATURES.includes(q[1].trim().toUpperCase()); });
+    m.areas.forEach(a => a.creatures.forEach(c => { if (c.name.trim() && !known(c.name)) out.push(at + "area " + a.key + ": the game has no creature called \"" + c.name.trim() + "\". Name one that plays it under “Creatures of your own”."); }));
     m.areas.forEach(a => { if (a.creatures.filter(c => c.name.trim()).length > 4) out.push(at + "area " + a.key + ": at most four kinds of creature."); });
   });
   $("problems").textContent = out.length ? out.join("\n") : "Nothing the game would refuse.";
@@ -419,11 +466,16 @@ function setEdge(e, v) {
 }
 let dragging = false, downAt = null, boxDrag = null;
 function boxOf(b) { return { x0: Math.min(b.ax, b.bx), y0: Math.min(b.ay, b.by), x1: Math.max(b.ax, b.bx), y1: Math.max(b.ay, b.by) }; }
-function areaAt(x, y) { let best = -1; map.areas.forEach((a, i) => { if (x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1 && (best < 0 || (a.x1 - a.x0) * (a.y1 - a.y0) < (map.areas[best].x1 - map.areas[best].x0) * (map.areas[best].y1 - map.areas[best].y0))) best = i; }); return best; }
+function areaAt(x, y) { let best = -1; map.areas.forEach((a, i) => { if (a.x0 >= 0 && x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1 && (best < 0 || (a.x1 - a.x0) * (a.y1 - a.y0) < (map.areas[best].x1 - map.areas[best].x0) * (map.areas[best].y1 - map.areas[best].y0))) best = i; }); return best; }
 function apply(ev, first) {
   const p = pick(ev), m = map, x = Math.max(0, Math.min(m.W - 1, Math.floor(p.fx))), y = Math.max(0, Math.min(m.H - 1, Math.floor(p.fy)));
   const i = y * m.W + x;
-  if (tool === "area") { if (first) boxDrag = { ax: x, ay: y, bx: x, by: y }; else if (boxDrag) { boxDrag.bx = x; boxDrag.by = y; } draw(); return; }
+  if (tool === "area" || tool === "crop") { if (first) boxDrag = { ax: x, ay: y, bx: x, by: y }; else if (boxDrag) { boxDrag.bx = x; boxDrag.by = y; } draw(); return; }
+  if (tool === "place") {                             // a creature group's letter: a click on a square of its area
+    const a = map.areas[sel], c = a && a.creatures[placing];
+    if (first && c) { if (x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1) { remember(); c.x = x; c.y = y; placing = -1; chooseTool("select"); showArea(); } else note("Click a square inside area " + a.key + "."); draw(); }
+    return;
+  }
   if (tool === "select") { if (first) { sel = areaAt(x, y); showArea(); draw(); } return; }
   if (tool === "floor" || tool === "cave") m.cell[i] = tool === "floor" ? FLOOR : CAVE;
   else if (tool === "stone") { m.cell[i] = STONE; m.feat[i] = NONE; if (m.entX === x && m.entY === y) m.entX = m.entY = -1; if (m.exitX === x && m.exitY === y) m.exitX = m.exitY = -1; }
@@ -457,11 +509,31 @@ canvas.addEventListener("pointermove", ev => {
 });
 canvas.addEventListener("pointerup", () => {
   dragging = false; downAt = null;
+  if (boxDrag && tool === "crop") {
+    const b = boxOf(boxDrag); boxDrag = null; chooseTool("floor");
+    const img = traceImg();
+    if (img && b.x1 > b.x0 && b.y1 > b.y0) {
+      const sx = img.naturalWidth / map.W, sy = img.naturalHeight / map.H, cv = document.createElement("canvas");
+      cv.width = Math.round((b.x1 - b.x0 + 1) * sx); cv.height = Math.round((b.y1 - b.y0 + 1) * sy);
+      cv.getContext("2d").drawImage(img, b.x0 * sx, b.y0 * sy, cv.width, cv.height, 0, 0, cv.width, cv.height);
+      const path = map.trace.replace(/(_cut\d*)?\.[A-Za-z]+$/, "") + "_cut" + Date.now() % 1000 + ".png";
+      cv.toBlob(blob => { keep(path, blob); map.trace = path; note("The picture is cut to the map. Now set the squares across and down to the map's own and press Resize."); }, "image/png");
+    }
+    draw(); return;
+  }
   if (boxDrag) {
     const b = boxOf(boxDrag); boxDrag = null;
-    let key = 1; while (map.areas.some(a => a.key === key)) ++key;
-    map.areas.push({ key, name: "", ...b, kind: "", creatures: [], gold: 0, items: "", text: "" });
-    sel = map.areas.length - 1; showArea(); draw();
+    const wait = map.areas[sel];
+    if (wait && wait.x0 < 0) {                          // an area read from the key gets its box; the next one waiting is picked
+      remember(); Object.assign(wait, b);
+      const next = map.areas.map((a, i) => [a, i]).filter(p => p[0].x0 < 0).sort((p, q) => p[0].key - q[0].key)[0];
+      if (next) { sel = next[1]; note("Area " + wait.key + " is on the map. Now drag the box of area " + next[0].key + (next[0].name ? ", " + next[0].name : "") + "."); }
+    } else {
+      let key = 1; while (map.areas.some(a => a.key === key)) ++key;
+      map.areas.push({ key, name: "", ...b, kind: "", look: "", creatures: [], gold: 0, items: "", text: "", notes: "", art: "" });
+      sel = map.areas.length - 1;
+    }
+    showArea(); draw();
   }
   check();
 });
@@ -487,12 +559,16 @@ function goLevel(i) {
   $("lname").value = map.name; $("w").value = map.W; $("h").value = map.H;
   tabs(); showArea(); draw(); check();
 }
-function syncHead() { $("name").value = mega.name; $("theme").value = mega.theme; $("danger").value = mega.danger; $("rest").value = mega.rest; $("story").value = mega.story; showRefs(); goLevel(Math.min(cur, mega.levels.length - 1)); }
+function syncHead() { $("name").value = mega.name; $("theme").value = mega.theme; $("danger").value = mega.danger; $("rest").value = mega.rest; $("story").value = mega.story; $("art").value = mega.art || ""; $("wander").value = (mega.wander || []).join("\n"); $("standIns").value = (mega.standIns || []).join("\n"); showRefs(); goLevel(Math.min(cur, mega.levels.length - 1)); }
 $("name").addEventListener("input", () => { mega.name = $("name").value.trim(); });
 $("theme").addEventListener("change", () => { mega.theme = $("theme").value; });
 $("danger").addEventListener("change", () => { mega.danger = $("danger").value; });
 $("rest").addEventListener("change", () => { mega.rest = $("rest").value; });
 $("story").addEventListener("input", () => { mega.story = $("story").value; });
+$("art").addEventListener("input", () => { mega.art = $("art").value; });
+$("wander").addEventListener("input", () => { mega.wander = $("wander").value.split("\n").filter(l => l.trim()); });
+$("standIns").addEventListener("input", () => { mega.standIns = $("standIns").value.split("\n").filter(l => l.trim()); });
+$("standIns").addEventListener("change", check);
 $("lname").addEventListener("input", () => { map.name = $("lname").value.trim(); tabs(); });
 $("traceA").addEventListener("input", draw);
 $("addLevel").addEventListener("click", () => { mega.levels.push(blankLevel(map.W, map.H, "Level " + (mega.levels.length + 1))); goLevel(mega.levels.length - 1); });
@@ -528,8 +604,98 @@ function keep(path, blob) {
   files.set(path, { blob, url, img });
 }
 $("traceBtn").addEventListener("click", () => $("traceFile").click());
+// ---- a room key in words: "1. Guard Room. Four goblins ..." ----
+const NUMBER_WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, pair: 2, twin: 2 };
+function parseKey(text) {
+  const lines = text.replace(/\r/g, "").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').split("\n");
+  const out = []; let curE = null, expect = 0;
+  for (const raw of lines) {
+    const l = raw.trim();
+    const m = l.match(/^(\d{1,3})[.)]\s+([A-Z][^.]{1,60})\.\s*(.*)$/);
+    // a new entry: a line that opens with the next few numbers and a short title
+    if (m && (out.length === 0 || (Number(m[1]) > expect - 1 && Number(m[1]) <= expect + 3))) { curE = { key: Number(m[1]), name: m[2].trim(), body: m[3] }; out.push(curE); expect = curE.key + 1; continue; }
+    if (curE && l) curE.body += (curE.body && !curE.body.endsWith("-") ? " " : "") + l;
+  }
+  const names = CREATURES.map(n => n.toLowerCase()).sort((a, b) => b.length - a.length);
+  const own = (mega.standIns || []).map(w => w.split("=")[0].trim().toLowerCase()).filter(Boolean);
+  return out.map(e => {
+    const body = e.body.replace(/\s+/g, " ").trim(), low = body.toLowerCase();
+    const creatures = [], taken = [];
+    [...own, ...names].forEach(n => {
+      if (creatures.some(c => c.name === n)) return;
+      const re = new RegExp("\\b" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:s|es)?\\b", "g");
+      for (let hit; (hit = re.exec(low)); ) {
+        if (taken.some(t => hit.index < t[1] && hit.index + hit[0].length > t[0])) continue;
+        const start = Math.max(0, low.lastIndexOf(". ", hit.index) + 1), before = low.slice(start, hit.index);
+        const prev = (before.trim().split(/[\s(]+/).pop() || "");
+        // a creature only spoken of ("any metallic sister", "see the rust monsters in area 6") is not one that waits here
+        if (["any", "no", "the", "their", "its", "of", "at", "by", "see", "other", "each"].includes(prev)) continue;
+        taken.push([hit.index, hit.index + hit[0].length]);
+        // how many: the nearest number before the name in its own sentence (not a DC, a length or a sum of coin)
+        let count = 1;
+        const toks = [...before.matchAll(/\b(\d{1,2}d\d{1,2}|\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|twelve|pair|twin)\b(?!['\u2019,\d]| ?(gp|hp|xp|ft|feet|min|round|hour))/g)].filter(t => !/(dc|area|pg\.?|level|lv) $/.test(before.slice(0, t.index)));
+        if (toks.length) { const t = toks[toks.length - 1][1]; const d = t.match(/^(\d+)d(\d+)$/); count = d ? Math.max(1, Math.round(Number(d[1]) * (Number(d[2]) + 1) / 2)) : NUMBER_WORDS[t] || Number(t) || 1; }
+        // "automatons (as peasants)": the one named in the brackets plays the other, which is dropped
+        if (/\((treat )?as $/.test(before)) for (let k = creatures.length - 1; k >= 0; --k) if (creatures[k].at >= start && creatures[k].at < hit.index) { count = Math.max(count, creatures[k].count); creatures.splice(k, 1); }
+        creatures.push({ count: Math.min(20, count), name: n, x: -1, y: -1, at: hit.index });
+        break;
+      }
+    });
+    creatures.sort((p, q) => p.at - q.at); creatures.splice(4); creatures.forEach(c => { delete c.at; });
+    const gp = [...body.matchAll(/([\d,]+)\s*gp\b/gi)].map(g => Number(g[1].replace(/,/g, ""))).filter(Boolean);
+    const first = body.match(/^(.*?[.!?])(\s|$)/);
+    return { key: e.key, name: e.name, creatures, gold: gp.length ? Math.max(...gp) : 0, text: first ? first[1] : body, notes: body };
+  });
+}
+function applyKey(text) {
+  const entries = parseKey(text); if (!entries.length) { note("No numbered descriptions were found. Each starts a line like “3. The Vault. …”."); return 0; }
+  remember();
+  let filled = 0, fresh = 0;
+  entries.forEach(e => {
+    let a = map.areas.find(x => x.key === e.key);
+    if (!a) { a = { key: e.key, name: "", x0: -1, y0: -1, x1: -1, y1: -1, kind: "", look: "", creatures: [], gold: 0, items: "", text: "", notes: "", art: "" }; map.areas.push(a); ++fresh; } else ++filled;
+    a.name = e.name; a.text = e.text; a.notes = e.notes; a.creatures = e.creatures; a.gold = e.gold;
+  });
+  const next = map.areas.map((a, i) => [a, i]).filter(p => p[0].x0 < 0).sort((p, q) => p[0].key - q[0].key)[0];
+  if (next) { sel = next[1]; chooseTool("area"); }
+  showArea(); draw(); check();
+  note("Read " + entries.length + " descriptions: " + filled + " filled areas on the map, " + fresh + " wait for their box" + (next ? ". Drag the box of area " + next[0].key + " now." : "."));
+  return entries.length;
+}
+$("keyBtn").addEventListener("click", () => { $("keyDlg").showModal(); });
+$("cropBtn").addEventListener("click", () => { if (!traceImg()) { note("Choose a map to trace first."); return; } chooseTool("crop"); note("Drag a box round the map itself on the picture."); });
+$("keyCancel").addEventListener("click", () => $("keyDlg").close());
+$("keyGo").addEventListener("click", () => { $("keyDlg").close(); applyKey($("keyText").value); });
+// A PDF: the page with the map becomes the tracing picture, and its words are put into the room key box.
+async function tracePdf(f) {
+  if (!window.pdfjsLib) throw new Error("the PDF reader (tools/vendor/pdfjs) is missing beside this page");
+  const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+  let pageNo = 1;
+  if (doc.numPages > 1) { const ask = Number(window.prompt("The PDF has " + doc.numPages + " pages. Which page shows the map?", "1")); if (ask >= 1 && ask <= doc.numPages) pageNo = ask | 0; }
+  const page = await doc.getPage(pageNo), vp = page.getViewport({ scale: Math.min(3, 2400 / page.getViewport({ scale: 1 }).width) });
+  const cv = document.createElement("canvas"); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+  await page.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
+  const blob = await new Promise(r => cv.toBlob(r, "image/png"));
+  let words = "";
+  for (let n = 1; n <= doc.numPages; ++n) {
+    const tc = await (await doc.getPage(n)).getTextContent(); let lastY = null;
+    tc.items.forEach(it => { const y = it.transform ? Math.round(it.transform[5]) : lastY; if (lastY !== null && Math.abs(y - lastY) > 2) words += "\n"; else if (words && !/\s$/.test(words)) words += " "; words += it.str; lastY = y; });
+    words += "\n";
+  }
+  return { blob, words, pageNo };
+}
 $("traceFile").addEventListener("change", ev => {
   const f = ev.target.files[0]; if (!f) return;
+  if (/\.pdf$/i.test(f.name) || f.type === "application/pdf") {
+    ev.target.value = "";
+    tracePdf(f).then(r => {
+      const path = "trace/level" + (cur + 1) + "_" + safeName(f.name.replace(/\.pdf$/i, "")) + "_p" + r.pageNo + ".png";
+      keep(path, r.blob); map.trace = path; $("keyText").value = r.words;
+      const found = parseKey(r.words).length;
+      note("Page " + r.pageNo + " lies under the grid: set the squares across and down, Resize, and draw over it." + (found ? " Its words hold " + found + " numbered descriptions: “Paste room key” shows them, ready to read in." : ""));
+    }).catch(e => note("That PDF could not be read: " + e.message));
+    return;
+  }
   const path = "trace/level" + (cur + 1) + "_" + safeName(f.name);
   keep(path, f); map.trace = path;
   note("The picture is stretched over the whole grid: set the squares across and down to the picture's own, then Resize, and draw over it.");
@@ -560,13 +726,14 @@ function showArea() {
   map.areas.map((x, i) => [x, i]).sort((p, q) => p[0].key - q[0].key).forEach(([x, i]) => {
     const b = document.createElement("button");
     const who = x.creatures.filter(c => c.name.trim()).map(c => c.count + " " + c.name).join(", ");
-    b.textContent = x.key + ". " + (x.name || "(no name)") + (who ? " — " + who : x.kind ? " — " + x.kind : "");
+    b.textContent = x.key + ". " + (x.name || "(no name)") + (x.x0 < 0 ? " — not on the map yet" : who ? " — " + who : x.kind ? " — " + x.kind : "");
+    if (x.x0 < 0) b.style.fontStyle = "italic";
     b.setAttribute("aria-pressed", i === sel ? "true" : "false");
-    b.addEventListener("click", () => { sel = i; showArea(); draw(); });
+    b.addEventListener("click", () => { sel = i; if (x.x0 < 0) { chooseTool("area"); note("Drag a box over the room that is area " + x.key + " on your map."); } showArea(); draw(); });
     list.appendChild(b);
   });
   if (!a) return;
-  $("aKey").value = a.key; $("aName").value = a.name; $("aKind").value = a.kind; $("aGold").value = a.gold || ""; $("aItems").value = a.items; $("aText").value = a.text;
+  $("aKey").value = a.key; $("aName").value = a.name; $("aKind").value = a.kind; $("aGold").value = a.gold || ""; $("aItems").value = a.items; $("aText").value = a.text; $("aLook").value = a.look || ""; $("aNotes").value = a.notes || ""; $("aArt").value = a.art || "";
   const box = $("aCreatures"); box.textContent = "";
   a.creatures.forEach((c, i) => {
     const row = document.createElement("div"), n = document.createElement("input"), w = document.createElement("input"), del = document.createElement("button");
@@ -575,17 +742,23 @@ function showArea() {
     w.addEventListener("input", () => { c.name = w.value; });
     w.addEventListener("change", () => { check(); showAreaList(); });
     del.addEventListener("click", () => { a.creatures.splice(i, 1); showArea(); check(); });
-    row.appendChild(n); row.appendChild(w); row.appendChild(del); box.appendChild(row);
+    const at = document.createElement("button");
+    at.textContent = c.x >= 0 ? "Placed" : "On map"; at.title = "Click, then click the square of this area where they stand";
+    at.setAttribute("aria-pressed", placing === i ? "true" : "false");
+    at.addEventListener("click", () => { if (a.x0 < 0) { note("Put the area on the map first."); return; } placing = i; chooseTool("place"); showArea(); draw(); note("Click the square where " + (c.name || "they") + " stand."); });
+    row.appendChild(n); row.appendChild(w); row.appendChild(at); row.appendChild(del); box.appendChild(row);
   });
 }
 function showAreaList() { const keep = document.activeElement; showArea(); if (keep && keep.id) $(keep.id).focus(); }
 const areaField = (id, set) => $(id).addEventListener("input", () => { const a = map.areas[sel]; if (a) { set(a, $(id).value); } });
 areaField("aName", (a, v) => { a.name = v; }); areaField("aGold", (a, v) => { a.gold = Math.max(0, v | 0); });
 areaField("aItems", (a, v) => { a.items = v; }); areaField("aText", (a, v) => { a.text = v; });
+areaField("aNotes", (a, v) => { a.notes = v; }); areaField("aArt", (a, v) => { a.art = v; });
+$("aLook").addEventListener("change", () => { const a = map.areas[sel]; if (a) a.look = $("aLook").value; });
 $("aKind").addEventListener("change", () => { const a = map.areas[sel]; if (a) a.kind = $("aKind").value; showArea(); });
 $("aKey").addEventListener("change", () => { const a = map.areas[sel]; if (a) { a.key = Math.max(1, Math.min(999, $("aKey").value | 0)); showArea(); draw(); check(); } });
 $("aName").addEventListener("change", showAreaList);
-$("aAdd").addEventListener("click", () => { const a = map.areas[sel]; if (a && a.creatures.length < 4) { a.creatures.push({ count: 1, name: "" }); showArea(); } });
+$("aAdd").addEventListener("click", () => { const a = map.areas[sel]; if (a && a.creatures.length < 4) { a.creatures.push({ count: 1, name: "", x: -1, y: -1 }); showArea(); } });
 $("aDel").addEventListener("click", () => { if (sel >= 0) { remember(); map.areas.splice(sel, 1); sel = -1; showArea(); draw(); check(); } });
 
 // ---- opening and saving a package ----
@@ -663,7 +836,7 @@ mega = blankMega();
   const set = (l, x0, y0, x1, y1, v) => { for (let y = y0; y <= y1; ++y) for (let x = x0; x <= x1; ++x) l.cell[y * l.W + x] = v; };
   set(m, 1, 10, 5, 10, FLOOR); set(m, 6, 7, 13, 13, FLOOR); set(m, 14, 10, 22, 10, FLOOR); set(m, 23, 6, 31, 14, FLOOR); set(m, 32, 10, 58, 10, FLOOR);
   m.entX = 1; m.entY = 10; m.exitX = 58; m.exitY = 10; m.ev[10 * (m.W + 1) + 14] = DOOR; m.ev[10 * (m.W + 1) + 23] = DOOR; m.name = "The Upper Halls";
-  m.areas.push({ key: 1, name: "Guard room", x0: 6, y0: 7, x1: 13, y1: 13, kind: "", creatures: [{ count: 4, name: "goblin" }], gold: 0, items: "", text: "" });
+  m.areas.push({ key: 1, name: "Guard room", x0: 6, y0: 7, x1: 13, y1: 13, kind: "", creatures: [{ count: 4, name: "goblin" }], gold: 0, items: "", text: "", look: "", notes: "", art: "" });
   m.areas.push({ key: 2, name: "The pillared hall", x0: 23, y0: 6, x1: 31, y1: 14, kind: "", creatures: [{ count: 2, name: "hobgoblin" }], gold: 60, items: "", text: "Four pillars hold a roof lost in shadow." });
   [[24, 7], [30, 7], [24, 13], [30, 13]].forEach(p => { m.feat[p[1] * m.W + p[0]] = PILLAR; });
   const n = blankLevel(60, 40, "The Vaults"); mega.levels.push(n);
@@ -672,7 +845,7 @@ mega = blankMega();
 })();
 chooseTool("floor"); syncHead();
 note("Draw each level, set its way in and its stair down, box the rooms that matter as encounter areas, then save the package into the game's megadungeons folder.");
-window.megaCreator = { megaText: () => megaText(mega), load, parseMega };      // for tests
+window.megaCreator = { megaText: () => megaText(mega), load, parseMega, parseKey, applyKey, tracePdf, state: () => ({ mega, map, sel }) };      // for tests
 </script>
 </body>
 </html>
