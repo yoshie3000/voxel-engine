@@ -65,6 +65,9 @@ void Sim::choose() {
     left = kSpell[kind].minSec + rnd() * (kSpell[kind].maxSec - kSpell[kind].minSec);
 }
 
+// How fast the gust waves cross grass and trees. Josh, 2026-12-20: the first speed did not look natural, half of it.
+const float kSwayPace = 0.5f;
+
 void Sim::update(float dt) {
     struck = false;
     if (dt <= 0) return;
@@ -82,7 +85,7 @@ void Sim::update(float dt) {
     s.windDir = glm::vec2(std::cos(a), std::sin(a));
     s.cloudDrift += s.windDir * (0.006f + 0.05f * s.wind) * dt;
     s.cloudDrift -= glm::floor(s.cloudDrift / 8.f) * 8.f;          // the cloud noise repeats every 8
-    s.swayPhase = std::fmod(s.swayPhase + dt * (1.1f + 2.6f * s.gust), 6283.1853f);
+    s.swayPhase = std::fmod(s.swayPhase + dt * kSwayPace * (1.1f + 2.6f * s.gust), 6283.1853f);
     if (s.rain > 0.02f) s.wet = std::min(1.f, s.wet + dt * s.rain / 25.f);
     else s.wet = std::max(0.f, s.wet - dt / 150.f);
 

@@ -664,6 +664,7 @@ void knight(Renderer& r, ActorDef& d) {
     d.hipX = 5 * V; d.legLen = 35 * V; d.shoulderX = 14.5f * V; d.shoulderY = 58 * V; d.neckY = 62 * V; d.armLen = 29 * V;
     d.radius = 0.3f; d.height = 1.85f; d.speed = 4.4f; d.maxHp = 100;
     d.meleeRange = 2.2f; d.meleeDamage = 34; d.attackTime = 0.42f; d.attackHit = 0.2f; d.attackCooldown = 0.05f;
+    d.takePace();
     d.name = "KNIGHT";
     collectDebris(torso, d.debrisMats);
 }
@@ -869,6 +870,7 @@ void goblin(Renderer& r, ActorDef& d) {
     d.hipX = 4 * V; d.legLen = 20 * V; d.shoulderX = 10 * V; d.shoulderY = 35 * V; d.neckY = 37 * V; d.armLen = 23 * V;
     d.radius = 0.28f; d.height = 1.3f; d.speed = 3.3f; d.maxHp = 60;
     d.meleeRange = 1.55f; d.meleeDamage = 9; d.attackTime = 0.55f; d.attackHit = 0.3f; d.attackCooldown = 0.9f;
+    d.takePace();
     d.name = "GOBLIN";
     collectDebris(torso, d.debrisMats); collectDebris(head, d.debrisMats);
 }
@@ -968,6 +970,7 @@ void skeleton(Renderer& r, ActorDef& d) {
     d.hipX = 3.5f * V; d.legLen = 36 * V; d.shoulderX = 11 * V; d.shoulderY = 60 * V; d.neckY = 63 * V; d.armLen = 30 * V;
     d.radius = 0.28f; d.height = 1.85f; d.speed = 2.6f; d.maxHp = 45;
     d.meleeRange = 0; d.meleeDamage = 12; d.attackTime = 1.1f; d.attackHit = 0.9f; d.attackCooldown = 1.6f;
+    d.takePace();
     d.ranged = true; d.name = "SKELETON ARCHER";
     collectDebris(torso, d.debrisMats); collectDebris(head, d.debrisMats);
 }
@@ -1102,6 +1105,7 @@ void troll(Renderer& r, ActorDef& d) {
     d.hipX = 10 * V; d.legLen = 43 * V; d.shoulderX = 26 * V; d.shoulderY = 82 * V; d.neckY = 87 * V; d.armLen = 54 * V;
     d.radius = 0.6f; d.height = 2.7f; d.speed = 2.3f; d.maxHp = 320;
     d.meleeRange = 2.9f; d.meleeDamage = 26; d.attackTime = 1.0f; d.attackHit = 0.55f; d.attackCooldown = 1.3f;
+    d.takePace();
     d.name = "CAVE TROLL";
     collectDebris(torso, d.debrisMats);
 }
@@ -1167,6 +1171,7 @@ void bat(Renderer& r, ActorDef& d) {
     d.hipX = d.legLen = d.shoulderX = d.shoulderY = d.neckY = d.armLen = 0;
     d.radius = 0.22f; d.height = 0.3f; d.speed = 5.4f; d.maxHp = 16;
     d.meleeRange = 0.7f; d.meleeDamage = 7; d.attackTime = 0.3f; d.attackHit = 0.1f; d.attackCooldown = 1.3f;
+    d.takePace();
     d.flying = true; d.name = "GIANT BAT";
     collectDebris(body, d.debrisMats);
 }
@@ -1343,6 +1348,7 @@ void wizard(Renderer& r, ActorDef& d) {
     d.hipX = 5.5f * V; d.legLen = 35 * V; d.shoulderX = 14.5f * V; d.shoulderY = 58 * V; d.neckY = 62 * V; d.armLen = 29 * V;
     d.radius = 0.3f; d.height = 1.85f; d.speed = 4.2f; d.maxHp = 80;
     d.meleeRange = 2.0f; d.meleeDamage = 26; d.attackTime = 0.38f; d.attackHit = 0.14f; d.attackCooldown = 0.08f;
+    d.takePace();
     d.name = "WIZARD"; d.hero = 1;
     collectDebris(torso, d.debrisMats);
 }
@@ -1414,6 +1420,7 @@ void thief(Renderer& r, ActorDef& d) {
     d.hipX = 3.5f * V; d.legLen = 34 * V; d.shoulderX = 10.5f * V; d.shoulderY = 55 * V; d.neckY = 59 * V; d.armLen = 28 * V;
     d.radius = 0.27f; d.height = 1.72f; d.speed = 5.3f; d.maxHp = 85;
     d.meleeRange = 1.8f; d.meleeDamage = 17; d.attackTime = 0.24f; d.attackHit = 0.09f; d.attackCooldown = 0.02f;
+    d.takePace();
     d.name = "THIEF"; d.hero = 2;
     collectDebris(torso, d.debrisMats);
 }
@@ -1494,6 +1501,7 @@ void priest(Renderer& r, ActorDef& d) {
     d.hipX = 5 * V; d.legLen = 35 * V; d.shoulderX = 15.5f * V; d.shoulderY = 58 * V; d.neckY = 62 * V; d.armLen = 29 * V;
     d.radius = 0.32f; d.height = 1.88f; d.speed = 3.9f; d.maxHp = 140;
     d.meleeRange = 2.3f; d.meleeDamage = 58; d.attackTime = 0.62f; d.attackHit = 0.33f; d.attackCooldown = 0.12f;
+    d.takePace();
     d.name = "PRIEST"; d.hero = 3;
     collectDebris(torso, d.debrisMats);
 }

@@ -26,7 +26,7 @@ struct GLFWwindow;
 // What the graphics menu (F2) holds. Kept in graphics.cfg beside the game between runs.
 struct GraphicsSettings {
     int w = 2560, h = 1440;       // the size the picture is drawn at
-    bool fullscreen = false, taa = true, torchShadows = true, softSun = true, bounce = true, glow = true, figures = true, limbs = true, shine = true, reflections = true, shapes = true, shafts = false;
+    bool fullscreen = false, taa = true, torchShadows = true, softSun = true, bounce = true, glow = true, figures = true, limbs = true, shine = true, reflections = true, shapes = true, sway = true, shafts = false;
     bool load(const std::string& path);
     bool save(const std::string& path) const;
 };
@@ -36,6 +36,10 @@ struct GraphicsSettings {
 enum ActorKind : int { AK_PLAYER = 0, AK_GOBLIN, AK_SKELETON, AK_TROLL, AK_BAT, AK_COUNT };
 struct SkinPose { float lean = 0, twist = 0, headPitch = 0, legSwing = 0, arm[2] = { 0, 0 }, spread[2] = { 0, 0 }, elbow[2] = { 0, 0 }, knee[2] = { 0, 0 }; bool holds[2] = { false, false }, hideHead = false, plant = false; };   // index 0 left, 1 right
 enum Hero { HERO_KNIGHT = 0, HERO_WIZARD, HERO_THIEF, HERO_PRIEST, HERO_COUNT };
+
+// How fast figures walk and move their limbs, against the first version of the game. Josh, 2026-12-20: a quarter slower.
+constexpr float kFigurePace = 0.75f;
+constexpr float kRollTime = 0.42f / kFigurePace;     // seconds a dodge roll takes (it covers the same ground as before)
 
 struct ActorDef {
     int torso = -1, head = -1, arm = -1, leg = -1, weapon = -1, offhand = -1;   // mesh ids
@@ -54,6 +58,9 @@ struct ActorDef {
     int part[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
     float m[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     float stride = 3.6f;                   // walk cycle speed per meter walked
+    // Called once where a figure's numbers are set: walking and blows take the game's pace (the walk cycle goes by
+    // the meters walked, so it slows with the walking).
+    void takePace() { speed *= kFigurePace; attackTime /= kFigurePace; attackHit /= kFigurePace; }
     bool shield = false, swims = false, built = false;
     // Drawn as one skinned, textured mesh instead of voxel parts (render/SkinnedModel.h): its id, its height in
     // meters and how far its arms hang out from the body (radians).

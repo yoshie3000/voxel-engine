@@ -574,8 +574,8 @@ void Game::updatePlayer(float dt) {
     }
     if (p.rollT >= 0) {
         p.rollT += dt;
-        p.vel.x = p.rollDir.x * 8.5f; p.vel.z = p.rollDir.z * 8.5f;
-        if (p.rollT > 0.42f) p.rollT = -1;
+        p.vel.x = p.rollDir.x * 8.5f * kFigurePace; p.vel.z = p.rollDir.z * 8.5f * kFigurePace;
+        if (p.rollT > kRollTime) p.rollT = -1;
     } else {
         vec3 target = wish * speed;
         float acc = p.onGround ? 14.f : 4.f;
@@ -924,7 +924,7 @@ void Game::updateEnemy(Actor& a, float dt) {
 // swoop at the head to bite, and climb away again. They fly, so only walls stop them.
 void Game::updateBat(Actor& a, float dt) {
     const ActorDef& def = defs[a.kind];
-    a.walkPhase += dt * (a.mode == 2 ? 27.f : 19.f);              // wing beat
+    a.walkPhase += dt * kFigurePace * (a.mode == 2 ? 27.f : 19.f);              // wing beat
     vec3 head = player.pos + vec3(0, 1.5f, 0);
     vec3 to = head - a.pos;
     float dist = length(to);
@@ -1175,7 +1175,7 @@ void Game::updateCamera(float dt) {
     vec3 follow = shoulder - f * camDist;
     if (fpK > 0) {
         float eyeY = defs[player.kind].neckY + 0.1f + std::fabs(std::cos(player.walkPhase)) * 0.035f * std::min(player.moveAmount, 1.2f);
-        if (player.rollT >= 0) eyeY *= 1.f - 0.45f * std::sin(clamp(player.rollT / 0.42f, 0.f, 1.f) * 3.14159f);     // the roll ducks the view
+        if (player.rollT >= 0) eyeY *= 1.f - 0.45f * std::sin(clamp(player.rollT / kRollTime, 0.f, 1.f) * 3.14159f);     // the roll ducks the view
         vec3 eye = vec3(player.pos.x, player.visualY + eyeY, player.pos.z) + yawDir(camYaw) * 0.16f;
         follow = mix(follow, eye, fpK);
     }
@@ -1484,8 +1484,8 @@ FrameParams Game::frameParams(float aspect) {
         const weather::State& w = wx.s;
         p.cloudCover = w.cover; p.cloudDrift = w.cloudDrift; p.cloudShade = 0.92f;
         p.rain = w.rain; p.wet = w.wet; p.flash = w.flash; p.bolt = w.bolt; p.boltDir = w.boltDir; p.boltShape = w.boltShape;
-        p.windDir = w.windDir; p.wind = w.gust; p.windPhase = w.swayPhase;
-        p.windSway = opt.sway ? 0.35f + 2.2f * w.gust : 0.f; p.swayFar = opt.swayRange;
+        p.windDir = w.windDir; p.wind = gfx.sway ? w.gust : -1.f; p.windPhase = w.swayPhase;
+        p.windSway = opt.sway && gfx.sway ? 0.35f + 2.2f * w.gust : 0.f; p.swayFar = opt.swayRange;
         if (!opt.cloudShadows) p.cloudShade = 0;
     }
     // rain and low cloud thicken the air (gothic: a standing mist to begin with)
@@ -1599,7 +1599,7 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
         body = body * rotX(-1.5f * k) * translate(mat4(1), vec3(0, d.radius * 0.6f * k, 0));
     }
     if (a.rollT >= 0) {
-        float k = a.rollT / 0.42f;
+        float k = a.rollT / kRollTime;
         mat4 c = translate(mat4(1), vec3(0, d.height * 0.4f, 0));
         float rel = wrapAngle(std::atan2(a.rollDir.x, a.rollDir.z) - a.yaw);
         body = body * rotY(rel) * c * rotX(6.2832f * k) * scale(mat4(1), vec3(1, 0.8f, 1)) * inverse(c) * rotY(-rel);
