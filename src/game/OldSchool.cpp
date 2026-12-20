@@ -18,6 +18,7 @@ using namespace gameutil;
 namespace {
 const float kOldPitch = -0.93f;           // the view looks down at a little over 50 degrees: three quarters from above
 const float kOldFov = 50.f;
+const float kZoomNear = 6.f, kZoomFar = 44.f;      // how near and how far the view may stand from the hero (meters)
 const float kWinW = 156.f, kTitleH = 12.f, kRowH = 36.f, kPad = 4.f;      // the status window, in units of the HUD's scale
 const char* kHudFile = "hud.cfg";
 const char* kPortrait[HERO_COUNT] = { "knight", "wizard", "thief", "priest" };
@@ -109,8 +110,17 @@ void Game::updateOldSchool(float dt) {
     }
     if (!want) { o.dragging = false; o.overWin = false; o.aimOk = false; return; }
     if (!combat.on) {                            // in a fight the same keys move the fight's view
-        if (actPressed(input::ZOOM_OUT)) o.zoom = std::min(44.f, o.zoom + 4.f);
-        if (actPressed(input::ZOOM_IN)) o.zoom = std::max(10.f, o.zoom - 4.f);
+        if (actPressed(input::ZOOM_OUT)) o.zoom = std::min(kZoomFar, o.zoom + 4.f);
+        if (actPressed(input::ZOOM_IN)) o.zoom = std::max(kZoomNear, o.zoom - 4.f);
+    }
+    {   // the mouse wheel: away from the player goes nearer, a tenth of the distance a notch
+        static const char* test = getenv("VX_OLD_ZOOM");          // VX_OLD_ZOOM=N: a test turns the wheel N notches on frame 30
+        float notches = screenUp() ? 0.f : input::scroll();
+        if (test && o.frame == 30) notches += (float)atof(test);
+        if (notches != 0) {
+            if (combat.on) combat.zoom = clamp(combat.zoom * std::pow(0.9f, notches), 6.f, 20.f);
+            else o.zoom = clamp(o.zoom * std::pow(0.9f, notches), kZoomNear, kZoomFar);
+        }
     }
 
     int fbW = 1, fbH = 1, winW = 1, winH = 1;
@@ -262,7 +272,7 @@ void Game::drawStatusWindow(int fbW, int fbH, float s) {
     }
     // how this view is steered, while the help lines are up
     if (keyHelpOn() && !combat.on) {
-        const char* line = "OLD-SCHOOL VIEW: AIM WITH THE POINTER   , . TURN THE LAND   - = ZOOM   DRAG THE STATUS WINDOW   V OTHER VIEWS";
+        const char* line = "OLD-SCHOOL VIEW: AIM WITH THE POINTER   , . TURN THE LAND   WHEEL OR - = ZOOM   DRAG THE STATUS WINDOW   V OTHER VIEWS";
         r->hudText(fbW * 0.5f - Renderer::textWidth(line, s) / 2, fbH - 90 * s, s, line, vec4(1, 0.9f, 0.55f, 0.95f));
     }
 }

@@ -96,6 +96,7 @@ void Game::initCreatures() {
         d.meleeRange = d.radius + (c.body == rpg::B_PLANT ? 1.3f : (d.height > 1.9f ? 1.25f : 1.0f));
         d.meleeDamage = (c.foe.dice * (c.foe.sides + 1) * 0.5f + c.foe.bonus) * rpg::kHpScale;
         d.attackTime = 0.62f; d.attackHit = 0.3f;
+        d.takePace();
         d.attackCooldown = c.foe.attacks >= 2 ? 0.7f : 1.35f;          // two blows a round come twice as often
         d.hero = -1;
     }
@@ -468,7 +469,7 @@ bool Game::creatureThinks(Actor& a, float dt, bool los, float flat, vec3 to, vec
 void Game::updateSwimmer(Actor& a, float dt) {
     const ActorDef& def = defs[a.kind];
     const Creature& c = rpg::creature(def.creature);
-    a.walkPhase += dt * (3.f + 7.f * std::min(1.f, length(a.vel) / std::max(def.speed, 0.1f)));
+    a.walkPhase += dt * kFigurePace * (3.f + 7.f * std::min(1.f, length(a.vel) / std::max(def.speed, 0.1f)));
     bool playerOk = player.alive && !overrideCam && !flyMode && magic.hiddenT <= 0;
     vec3 chest = player.pos + vec3(0, 0.5f, 0);
     vec3 to = chest - a.pos;

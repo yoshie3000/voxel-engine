@@ -69,6 +69,7 @@ bool gMouseWas[8] = {}, gMouseNow[8] = {};
 
 void ensure() { if (!gBindsSet) { for (int a = 0; a < ACTION_COUNT; ++a) gBinds[a] = kActions[a].def; gBindsSet = true; } }
 
+float gScroll = 0, gScrollAcc = 0;            // the mouse wheel: what this frame has, and what has come in since
 float dead(float v) { const float d = 0.22f; return std::fabs(v) < d ? 0.f : (v - (v > 0 ? d : -d)) / (1.f - d); }
 bool padCode(const GLFWgamepadstate& s, int code) {
     if (code < 0 || code >= kPadCodes) return false;
@@ -104,10 +105,14 @@ void init(GLFWwindow* window) {
     std::memset(&gState, 0, sizeof(gState)); std::memset(&gPrevState, 0, sizeof(gPrevState));
     gState.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = gState.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1.f;
     gPrevState = gState;
+    glfwSetScrollCallback(window, [](GLFWwindow*, double, double dy) { gScrollAcc += (float)dy; });
 }
+
+float scroll() { return gScroll; }
 
 void poll() {
     if (!gWindow) return;
+    gScroll = gScrollAcc; gScrollAcc = 0;
     gPrevState = gState;
     GLFWgamepadstate s;
     std::memset(&s, 0, sizeof(s));

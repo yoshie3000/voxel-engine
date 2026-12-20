@@ -18,7 +18,7 @@ showed it. It works for one hero and for the full party.
 | The mouse | A free pointer. The hero aims at what it points at: a foe under it, or the ground there |
 | Left click, right click, number keys | As in the other views (strike, bow or shield, hot bar), toward the pointer |
 | `,` and `.` or the middle button held | Turn the land |
-| `-` and `=` | Farther and closer (10 to 44 m from the hero; 24 m to begin with) |
+| The mouse wheel, or `-` and `=` | Farther and closer (6 to 44 m from the hero; 24 m to begin with). The wheel goes a tenth of the distance a notch; in a fight in turns it moves the fight's view |
 | Right stick of a gamepad | Turns the land; with a gamepad the hero aims the way it faces |
 
 What stands between the view and the hero is looked through. Under a roof or under the ground everything above the
@@ -48,6 +48,7 @@ Without the files the window shows the first letter of the hero's name.
 ## Test hooks
 
 - `VX_OLD=1` prints the view's state once a second (cut-away, what the pointer is on, the window's place).
+- `VX_OLD_ZOOM=N` turns the mouse wheel N notches on frame 30 (below zero: farther).
 - `VX_OLD_POINTER="fx,fy"` holds the pointer at that fraction of the screen.
 - `VX_OLD_DRAG="x0,y0,x1,y1"` presses on the first point on frame 40 and lets go on the second on frame 70
   (units of the HUD's scale: pixels divided by 2 at 1080p and 1440p). It writes `hud.cfg`: delete it afterwards.

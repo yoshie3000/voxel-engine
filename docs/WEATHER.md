@@ -37,7 +37,8 @@ Over a long time about 10% of the hours are clear, 28% fair, 31% overcast, 22% r
     downwind, by an amount that follows gust waves crossing the land; every 40 cm clump answers a little out of
     step with its neighbours. Leaves move whole; a grass blade moves above its lowest voxel, so it bends from its
     root and the turf stays still. Each brick carries a second 64-bit mask (the cells foliage may be blown into),
-    so bricks without foliage, and all bricks when the air is still, cost nothing extra. `--no-sway` turns it off.
+    so bricks without foliage, and all bricks when the air is still, cost nothing extra. `--no-sway` turns it off, and so does the row SWAYING GRASS AND LEAVES on the menu's graphics page
+    (kept in `graphics.cfg` as `swaying_foliage`). The gust waves cross at half the speed of the first version (`kSwayPace` in `Weather.cpp`).
   * Painted renderer: the leaf and grass cards already swayed; their strength, direction and gusts now come from
     the weather.
 

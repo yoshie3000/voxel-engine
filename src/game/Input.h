@@ -45,6 +45,7 @@ bool down(int action, bool usePad = true);
 bool padDown(int code);
 glm::vec2 moveStick();                          // x right, y forward; dead zone taken out
 glm::vec2 lookStick();                          // x right, y up
+float scroll();                                 // notches the mouse wheel was turned this frame; away from the player is positive
 // A screen's fixed key as the gamepad has it: the cross and the left stick are the arrows, A is enter, B escape,
 // X space, Y backspace, the shoulders page up and page down, the view button T.
 bool padNav(int glfwKey);
