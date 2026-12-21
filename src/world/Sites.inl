@@ -964,6 +964,7 @@ void gridLayout(uint32_t seed, GridSite& gs) {
             for (int y = gr.y0; y < gr.y1; ++y) for (int x = gr.x0; x < gr.x1; ++x) {
                 const bool ok = gs.reached(x, y) && P.h[(size_t)(y * g.W + x)] == gr.h && worldgen::gridStairDir(g.featAt(x, y)) < 0;
                 if (!ok || (x > gr.x0 && g.edge(x, y, 1) != worldgen::GE_OPEN) || (y > gr.y0 && g.edge(x, y, 3) != worldgen::GE_OPEN)) r.rough = true;
+                if (g.at(x, y) == worldgen::GC_CAVE) r.rough = true;        // living rock: no dais, pillars or banners
                 if (ok && g.featAt(x, y) == worldgen::GF_NONE) free.push_back({ x, y });
             }
             if (gr.x1 - gr.x0 < 3 || gr.y1 - gr.y0 < 3) r.rough = true;
@@ -1343,6 +1344,16 @@ void buildGridBody(Kit& k, WorldInfo& info, const GridSite& gs, uint32_t seed) {
             const float hc = cs * 0.5f + 0.3f;
             k.air(c.x - hc, fy - 0.75f, c.y - hc, c.x + hc, fy + 0.02f, c.y + hc);
             k.box(BS_PLAIN, Mat::Water0, c.x - hc, fy - 0.75f, c.y - hc, c.x + hc, fy - 0.2f, c.y + hc);
+        }
+        if (!f && g.at(x, y) == worldgen::GC_CAVE && !isStair(x, y)) {     // the caves' own dressing, by the walls: stalagmites and mushroom clusters (models, walked through)
+            const uint32_t hs = noise::hash3i(x, y, (int)seed + gs.megaLevel * 31 + gs.megaSlot * 977, 0x57A1u);
+            int wd = -1; for (int d = 0; d < 4; ++d) if (!g.floor(x + worldgen::gridDx(d), y + worldgen::gridDy(d))) wd = d;
+            if (wd >= 0 && hs % 6u == 0) {
+                const vec2 q = gs.S((float)x + 0.5f + 0.22f * (float)worldgen::gridDx(wd), (float)y + 0.5f + 0.22f * (float)worldgen::gridDy(wd));
+                const float an = (float)((hs >> 8) & 255u) * 0.0246f, sz = (float)((hs >> 16) & 255u) / 255.f;
+                if ((hs >> 4) % 3u == 0) k.prop(PK_SHROOMS, q.x, fy - 0.05f, q.y, std::cos(an), std::sin(an), 0.55f + 0.4f * sz);
+                else k.prop(PK_STALAG, q.x, fy - 0.08f, q.y, std::cos(an), std::sin(an), 1.0f + 0.8f * sz);
+            }
         }
         if (g.corner[(size_t)(y * (g.W + 1) + x)] && gs.reached(x - 1, y) && gs.reached(x, y - 1) && gs.reached(x - 1, y - 1)) { const vec2 q = gs.S((float)x, (float)y); k.cyl(CS_DPILLAR, 0, q.x, fy, q.y, 0.3f, CH); }
         if (f || isStair(x, y) || noise::hash3i(x, y, (int)seed, 0x70C4u) % 9u != 0) continue;

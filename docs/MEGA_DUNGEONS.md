@@ -203,6 +203,10 @@ semicolons; the creator offers them in a list.
 an event when nothing of the area's treasure is left on the floor. Any other part is shown as the event's own
 words when it happens. Events are read each time the game starts, like creatures and treasure.
 
+**Caves.** Cave squares are hollowed out of living rock and carry the cave rock pictures. Stalagmites and
+mushroom clusters (the cave models) stand by their walls. An encounter area with cave squares in it is never
+furnished as a room.
+
 **Water.** A square drawn as `W` (the creator's Water tool) is cave floor under a pool some 60 cm deep. It is waded
 through; ways are planned round it where they can be.
 
