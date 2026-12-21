@@ -89,7 +89,7 @@ void main() {
         vec3 env = mix(ground, up, smoothstep(-0.15 - 0.6 * rough, 0.15 + 0.6 * rough, rr.y)) * sky;
         env = mix(env, vec3(dot(env, vec3(0.3, 0.5, 0.2))), 0.85 * metal);
         // (and whatever a torch or a lamp lights up around the figure shows in it too: the ground and walls it makes warm)
-        env += block * 0.55 + lampGlow * 0.12;      // (plate is painted pale and steel is grey: fully tinted by a night sky the whole suit turns blue)
+        env += block * 0.55 + lampGlow * 0.2;      // (plate is painted pale and steel is grey: fully tinted by a night sky the whole suit turns blue)
         // (how much of it a surface throws back at this angle: Karis' fit of the split sum)
         vec4 rq = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
         vec2 ab = vec2(-1.04, 1.04) * (min(rq.x * rq.x, exp2(-9.28 * nv)) * rq.x + rq.y) + rq.zw;
