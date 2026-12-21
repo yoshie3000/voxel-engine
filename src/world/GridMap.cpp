@@ -396,8 +396,8 @@ bool isGridText(const std::string& text) {
 std::string writeGridText(const GridMap& g) {
     std::string o;
     o += "; A map on squared paper. One character for every square, with the edges and crossings between them:\n";
-    o += ";   squares   # stone   . floor   ~ cave floor   o pillar   * marked spot   E the way in\n";
-    o += ";             > < v ^  steps leading DOWN toward that side\n";
+    o += ";   squares   # stone   . floor   ~ cave floor   o pillar   * marked spot   L lava   E the way in\n";
+    o += ";             > < v ^  steps leading DOWN toward that side   X the stair down to the next level (mega dungeons)\n";
     o += ";   edges     | or - wall   D door   blank: open\n";
     o += ";   crossings o pillar\n";
     char b[128];
@@ -413,10 +413,10 @@ std::string writeGridText(const GridMap& g) {
             const int x = c / 2; char ch = ' ';
             if ((r & 1) && (c & 1)) {
                 const uint8_t f = g.featAt(x, y);
-                static const char fc[] = { 0, 'o', '>', '<', 'v', '^', '*' };
-                ch = g.at(x, y) == GC_STONE ? '#' : (x == g.entX && y == g.entY) ? 'E' : f ? fc[f] : g.at(x, y) == GC_CAVE ? '~' : '.';
-            } else if ((r & 1) && !(c & 1)) { const uint8_t e = g.ev[(size_t)(y * (g.W + 1) + x)]; ch = e == GE_WALL ? '|' : e == GE_DOOR ? 'D' : ' '; }
-            else if (!(r & 1) && (c & 1)) { const uint8_t e = g.eh[(size_t)(y * g.W + x)]; ch = e == GE_WALL ? '-' : e == GE_DOOR ? 'D' : ' '; }
+                static const char fc[] = { 0, 'o', '>', '<', 'v', '^', '*', 'L' };
+                ch = g.at(x, y) == GC_STONE ? '#' : (x == g.entX && y == g.entY) ? 'E' : (x == g.exitX && y == g.exitY) ? 'X' : f ? fc[f] : g.at(x, y) == GC_CAVE ? '~' : '.';
+            } else if ((r & 1) && !(c & 1)) { const uint8_t e = g.ev[(size_t)(y * (g.W + 1) + x)]; ch = e == GE_WALL ? '|' : e == GE_DOOR ? 'D' : e == GE_SECRET ? 'S' : ' '; }
+            else if (!(r & 1) && (c & 1)) { const uint8_t e = g.eh[(size_t)(y * g.W + x)]; ch = e == GE_WALL ? '-' : e == GE_DOOR ? 'D' : e == GE_SECRET ? 'S' : ' '; }
             else ch = g.corner[(size_t)(y * (g.W + 1) + x)] ? 'o' : ' ';
             line[(size_t)c] = ch;
         }
@@ -467,15 +467,17 @@ bool parseGridText(const std::string& text, GridMap& g, std::string& err) {
                 case '~': g.cell[i] = GC_CAVE; break;
                 case 'o': g.cell[i] = GC_FLOOR; g.feat[i] = GF_PILLAR; break;
                 case '*': g.cell[i] = GC_FLOOR; g.feat[i] = GF_MARK; break;
+                case 'L': g.cell[i] = GC_FLOOR; g.feat[i] = GF_LAVA; break;
                 case '>': g.cell[i] = GC_FLOOR; g.feat[i] = GF_DOWN_E; break;
                 case '<': g.cell[i] = GC_FLOOR; g.feat[i] = GF_DOWN_W; break;
                 case 'v': g.cell[i] = GC_FLOOR; g.feat[i] = GF_DOWN_S; break;
                 case '^': g.cell[i] = GC_FLOOR; g.feat[i] = GF_DOWN_N; break;
                 case 'E': g.cell[i] = GC_FLOOR; g.entX = x; g.entY = y; break;
+                case 'X': g.cell[i] = GC_FLOOR; g.exitX = x; g.exitY = y; break;
                 default: { char b[96]; snprintf(b, sizeof(b), "row %d, square %d: '%c' is not a kind of square", y, x, ch); err = b; return false; }
                 }
-            } else if ((r & 1) && !(c & 1)) g.ev[(size_t)(y * (W + 1) + x)] = ch == '|' ? GE_WALL : ch == 'D' ? GE_DOOR : GE_OPEN;
-            else if (!(r & 1) && (c & 1)) g.eh[(size_t)(y * W + x)] = ch == '-' ? GE_WALL : ch == 'D' ? GE_DOOR : GE_OPEN;
+            } else if ((r & 1) && !(c & 1)) g.ev[(size_t)(y * (W + 1) + x)] = ch == '|' ? GE_WALL : ch == 'D' ? GE_DOOR : ch == 'S' ? GE_SECRET : GE_OPEN;
+            else if (!(r & 1) && (c & 1)) g.eh[(size_t)(y * W + x)] = ch == '-' ? GE_WALL : ch == 'D' ? GE_DOOR : ch == 'S' ? GE_SECRET : GE_OPEN;
             else g.corner[(size_t)(y * (W + 1) + x)] = ch == 'o';
         }
     }
@@ -499,7 +501,7 @@ int sideHeight(const GridMap& g, int x, int y, int h, int dir) {
 }
 }  // namespace
 
-bool planGrid(const GridMap& g, GridPlan& P, std::string& err) {
+bool planGrid(const GridMap& g, GridPlan& P, std::string& err, const std::vector<GridRoom>* keyed, int autoRooms) {
     const int W = g.W, H = g.H;
     P = GridPlan();
     auto open = [&](int x, int y, int d) { const int a = x + gridDx(d), b = y + gridDy(d); return g.floor(x, y) && g.floor(a, b) && g.edge(x, y, d) != GE_WALL; };
@@ -537,7 +539,12 @@ bool planGrid(const GridMap& g, GridPlan& P, std::string& err) {
     std::deque<int> q;
     const int e0 = P.entY * W + P.entX;
     P.h[(size_t)e0] = 0; dist[(size_t)e0] = 0; q.push_back(e0);
-    while (!q.empty()) {
+    // Ways go round pillars and lava: such a square is reached, but nothing is reached through it until every
+    // square that can be reached without it has been.
+    std::deque<int> later;
+    auto inTheWay = [&](int n) { const uint8_t f = g.feat[(size_t)n]; return f == GF_PILLAR || f == GF_LAVA; };
+    while (!q.empty() || !later.empty()) {
+        if (q.empty()) { q.push_back(later.front()); later.pop_front(); }
         const int c = q.front(); q.pop_front();
         const int x = c % W, y = c / W, h = P.h[(size_t)c];
         ++P.reached; P.hMin = std::min(P.hMin, h - (gridStairDir(g.featAt(x, y)) >= 0 ? 1 : 0)); P.hMax = std::max(P.hMax, h);
@@ -550,7 +557,7 @@ bool planGrid(const GridMap& g, GridPlan& P, std::string& err) {
             const int sd = gridStairDir(g.featAt(a, b));
             int nh;
             if (sd < 0) nh = lvl; else if (d == sd) nh = lvl; else if (d == (sd ^ 1)) nh = lvl + 1; else continue;
-            P.h[(size_t)n] = (int16_t)nh; parent[(size_t)n] = c; dist[(size_t)n] = dist[(size_t)c] + 1; q.push_back(n);
+            P.h[(size_t)n] = (int16_t)nh; parent[(size_t)n] = c; dist[(size_t)n] = dist[(size_t)c] + 1; (inTheWay(n) ? later : q).push_back(n);
         }
     }
     // where two floors of different height meet without steps: a wall
@@ -561,16 +568,50 @@ bool planGrid(const GridMap& g, GridPlan& P, std::string& err) {
         const int h0 = sideHeight(g, x, y, P.h[(size_t)(y * W + x)], d), h1 = sideHeight(g, a, b, P.h[(size_t)(b * W + a)], d ^ 1);
         if (h0 == kBlocked || h1 == kBlocked || h0 != h1) P.seams.push_back({ x, y, d });
     }
+    std::vector<uint8_t> seamAt((size_t)(W * H), 0);          // bit 1: the edge east of the square is a seam, bit 2: the edge south
+    for (const glm::ivec3& s : P.seams) seamAt[(size_t)(s.y * W + s.x)] |= s.z == 0 ? 1 : 2;
     auto seam = [&](int x, int y, int d) {
         int a = x, b = y, dd = d;
         if (d == 1 || d == 3) { a = x + gridDx(d); b = y + gridDy(d); dd = d ^ 1; }
-        for (const glm::ivec3& s : P.seams) if (s.x == a && s.y == b && s.z == dd) return true;
-        return false;
+        return g.in(a, b) && (seamAt[(size_t)(b * W + a)] & (dd == 0 ? 1 : 2)) != 0;
     };
+    // the stair down to the next level: it leaves the exit square through stone, by preference straight on from the way to it
+    if (g.exitX >= 0) {
+        if (!reachedAt(g.exitX, g.exitY)) { err = "the stair down to the next level cannot be reached from the way in"; return false; }
+        if (gridStairDir(g.featAt(g.exitX, g.exitY)) >= 0) { err = "the stair down to the next level stands on a flight of steps: put it on level floor"; return false; }
+        int best = -1, bestScore = -1;
+        for (int d = 0; d < 4; ++d) {
+            if (g.floor(g.exitX + gridDx(d), g.exitY + gridDy(d))) continue;
+            const int score = 1 + (open(g.exitX, g.exitY, d ^ 1) ? 2 : 0);
+            if (score > bestScore) { bestScore = score; best = d; }
+        }
+        if (best < 0) { err = "the stair down to the next level needs solid stone on one side of its square: put it at the end of a passage"; return false; }
+        P.exitDir = best;
+    }
     // rooms: the largest clear rectangles of level floor
     std::vector<uint8_t> used((size_t)(W * H), 0);
     auto okCell = [&](int x, int y) { return reachedAt(x, y) && !used[(size_t)(y * W + x)] && gridStairDir(g.featAt(x, y)) < 0; };
-    for (int round = 0; round < 14; ++round) {
+    // a square of a room to walk to: its middle, or the nearest square to it that can be stood on (-1: none)
+    auto mid = [&](const GridRoom& r) {
+        const int bx = (r.x0 + r.x1 - 1) / 2, by = (r.y0 + r.y1 - 1) / 2;
+        int best = -1, bestD = 1 << 30;
+        for (int y = r.y0; y < r.y1; ++y) for (int x = r.x0; x < r.x1; ++x) {
+            if (!reachedAt(x, y) || gridStairDir(g.featAt(x, y)) >= 0 || g.featAt(x, y) == GF_PILLAR || g.featAt(x, y) == GF_LAVA) continue;
+            const int d = (std::abs(x - bx) + std::abs(y - by)) * 4 + (g.featAt(x, y) ? 1 : 0);
+            if (d < bestD) { bestD = d; best = y * W + x; }
+        }
+        return best;
+    };
+    if (keyed) for (const GridRoom& kr : *keyed) {
+        GridRoom r = kr;
+        r.x0 = std::max(r.x0, 0); r.y0 = std::max(r.y0, 0); r.x1 = std::min(r.x1, W); r.y1 = std::min(r.y1, H);
+        const int m = r.x0 < r.x1 && r.y0 < r.y1 ? mid(r) : -1;
+        if (m < 0) { char b[120]; snprintf(b, sizeof(b), "encounter area %d has no floor that can be reached from the way in", kr.key); err = b; return false; }
+        r.h = P.h[(size_t)m]; r.mark = false;
+        for (int y = r.y0; y < r.y1; ++y) for (int x = r.x0; x < r.x1; ++x) { used[(size_t)(y * W + x)] = 1; r.mark = r.mark || g.featAt(x, y) == GF_MARK; }
+        P.rooms.push_back(r);
+    }
+    for (int round = 0; round < autoRooms; ++round) {
         GridRoom best{ 0, 0, 0, 0, 0, false }; int bestArea = 0;
         for (int y0 = 0; y0 < H; ++y0) for (int x0 = 0; x0 < W; ++x0) {
             if (!okCell(x0, y0)) continue;
@@ -594,14 +635,10 @@ bool planGrid(const GridMap& g, GridPlan& P, std::string& err) {
         for (int y = best.y0; y < best.y1; ++y) for (int x = best.x0; x < best.x1; ++x) { used[(size_t)(y * W + x)] = 1; best.mark = best.mark || g.featAt(x, y) == GF_MARK; }
         P.rooms.push_back(best);
     }
-    if (P.rooms.empty()) { err = "the map has no room of at least 3 by 3 squares that can be reached from the way in"; return false; }
+    if (P.rooms.empty() && !keyed) { err = "the map has no room of at least 3 by 3 squares that can be reached from the way in"; return false; }
     // nearest first, and the way to each
-    auto mid = [&](const GridRoom& r) {
-        int bx = (r.x0 + r.x1 - 1) / 2, by = (r.y0 + r.y1 - 1) / 2;
-        if (g.featAt(bx, by) == GF_PILLAR) { for (int y = r.y0; y < r.y1; ++y) for (int x = r.x0; x < r.x1; ++x) if (!g.featAt(x, y) && std::abs(x - bx) + std::abs(y - by) <= 2) return y * W + x; }
-        return by * W + bx;
-    };
     std::sort(P.rooms.begin(), P.rooms.end(), [&](const GridRoom& a, const GridRoom& b) { return dist[(size_t)mid(a)] < dist[(size_t)mid(b)]; });
+    if (g.exitX >= 0) { for (int c = g.exitY * W + g.exitX; c >= 0; c = parent[(size_t)c]) P.exitWay.push_back({ c % W, c / W }); std::reverse(P.exitWay.begin(), P.exitWay.end()); }
     for (const GridRoom& r : P.rooms) {
         std::vector<glm::ivec2> way;
         for (int c = mid(r); c >= 0; c = parent[(size_t)c]) way.push_back({ c % W, c / W });

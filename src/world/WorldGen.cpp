@@ -2,6 +2,7 @@
 #include "world/WorldPlan.h"
 #include "world/SitePlan.h"
 #include "world/SiteMap.h"
+#include "world/MegaDungeon.h"
 #include "world/WorldMap.h"
 #include "world/Materials.h"
 #include "core/Noise.h"
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <thread>
 #include <tuple>
@@ -3612,6 +3614,7 @@ bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int thread
     buildTowers(info, seed);
     for (size_t i = 0; i < gPlan.cities.size(); ++i) { gPlan.useCity((int)i); buildCity(info, seed, (int)i); }
     if (!gPlan.cities.empty()) gPlan.useCity(0);
+    buildMegaLower(info, seed);
     buildTown(info, seed);
     snprintf(info.townName, sizeof(info.townName), "%s", gPlan.townName.empty() ? "THE TOWN" : gPlan.townName.c_str());
     for (size_t i = 0; i < gPlan.settlements.size(); ++i) {
@@ -3798,6 +3801,7 @@ static void liftInfo(WorldInfo& info) {
     for (auto& p : info.siteRoads) if (p.x != WorldInfo::kRoadMark) p.y += L;
     for (auto& e : info.encounters) e.pos.y += L;
     for (size_t d = 0; d + 1 < info.doors.size(); d += 2) info.doors[d].y += L;
+    for (size_t d = 0; d + 1 < info.props.size(); d += 2) info.props[d].y += L;
     for (auto& s : info.sites) s.pos.y += L;
     for (auto& a : info.areas) a.pos.y += L;
     for (auto& r : info.rooms) { r.pos.y += L; r.feature.y += L; r.chest.y += L; }
@@ -3927,7 +3931,7 @@ static AreaNames areaNames(uint32_t seed, const Plan& P) {
     n.mines.push_back(name(4, worldgen::NF_MINES));
     // the further ones are named after the first of every kind, so those keep the names they had
     for (size_t i = 1; i < P.abbeys.size(); ++i) n.dungeons.push_back(name(siteId(1, (int)i), worldgen::NF_DUNGEON));
-    for (size_t i = 0; i < n.dungeons.size(); ++i) if (const worldgen::UserMap* m = worldgen::userMapFor((int)i + 1)) { worldgen::SiteLayout L; std::string e; if (m->isGrid) { const GridSite* gs = gridSite(seed, worldgen::MK_DUNGEON, (int)i); if (gs->ok) n.dungeons[i] = gs->L.name; } else if (!m->name.empty() && worldgen::parseSiteMap(m->text, abbeySpec(), seed, L, e)) n.dungeons[i] = m->name; }     // a hand-drawn dungeon's own name
+    for (size_t i = 0; i < n.dungeons.size(); ++i) if (const GridSite* ms = gridSite(seed, worldgen::MK_DUNGEON, (int)i); ms->ok && ms->mega) n.dungeons[i] = ms->L.name; else if (const worldgen::UserMap* m = worldgen::userMapFor((int)i + 1)) { worldgen::SiteLayout L; std::string e; if (m->isGrid) { const GridSite* gs = gridSite(seed, worldgen::MK_DUNGEON, (int)i); if (gs->ok) n.dungeons[i] = gs->L.name; } else if (!m->name.empty() && worldgen::parseSiteMap(m->text, abbeySpec(), seed, L, e)) n.dungeons[i] = m->name; }     // a hand-drawn dungeon's own name
     for (size_t i = 1; i < P.caves.size(); ++i) n.caves.push_back(name(siteId(2, (int)i), worldgen::NF_CAVES));
     for (size_t i = 1; i < P.cities.size(); ++i) n.mines.push_back(name(siteId(4, (int)i), worldgen::NF_MINES));
     for (size_t i = 0; i < P.towers.size(); ++i)
@@ -3975,6 +3979,7 @@ static void fillAreas(WorldInfo& info, const Plan& P, uint32_t seed) {
     for (size_t i = 0; i < info.sites.size(); ++i) {
         SiteInfo& si = info.sites[i];
         if (si.kind != ES_DUNGEON && si.kind != ES_CAVE && si.kind != ES_TOWER) continue;
+        if (std::find(gMegaLower.begin(), gMegaLower.end(), (int)i) != gMegaLower.end()) continue;     // a lower level of the mega dungeon
         const std::string* nm = &names.dungeons[0]; int kind = AR_DUNGEON; float radius = 45.f;
         if (si.kind == ES_DUNGEON) nm = &names.dungeons[std::min(nDungeon++, names.dungeons.size() - 1)];
         if (si.kind == ES_CAVE) { nm = &names.caves[std::min(nCave++, names.caves.size() - 1)]; kind = AR_CAVES; radius = 60.f; }
@@ -4455,8 +4460,70 @@ static void fillSpawnsCore(const GenView& w, WorldInfo& info, uint32_t seed) {
 // The sites a seed gives, as the dice fell.
 const char* biomeName(int b) { static const char* n[BI_COUNT] = { "WATER", "PLAINS", "FOREST", "MOUNTAINS", "SWAMP" }; return n[b < 0 || b >= BI_COUNT ? 0 : b]; }
 const char* areaKindName(int k) { static const char* n[AR_COUNT] = { "DUNGEON", "CASTLE", "TOWER", "CAVES", "MINES" }; return n[k < 0 || k >= AR_COUNT ? 0 : k]; }
+bool megaPlace(uint32_t seed, glm::vec3& hall, glm::vec2& mid, float& radius, std::string& why) {
+    plan(seed);
+    const MegaSite& M = megaSite(seed);
+    if (!M.ok) { why = M.why; return false; }
+    vec2 lo(1e9f), hi(-1e9f);
+    for (const GridSite& gs : M.lv) {
+        const worldgen::GridMap& g = gs.m->grid;
+        for (int y = 0; y < g.H; ++y) for (int x = 0; x < g.W; ++x) if (gs.reached(x, y)) { const vec2 w = gs.world(gs.S((float)x + 0.5f, (float)y + 0.5f)); lo = min(lo, w); hi = max(hi, w); }
+    }
+    const GridSite& top = M.lv[0];
+    const vec2 h = top.world(top.hallC);
+    lo = min(lo, h); hi = max(hi, h);
+    hall = vec3(h.x, top.base + top.hallY + kLift, h.y);
+    mid = (lo + hi) * 0.5f; radius = length(hi - lo) * 0.5f;
+    return true;
+}
+bool megaAreaAt(uint32_t seed, int level, int key, glm::vec3& stand, glm::vec3& mid) {
+    plan(seed);
+    const MegaSite& M = megaSite(seed);
+    if (!M.ok || level < 1 || level > (int)M.lv.size()) return false;
+    const GridSite& gs = M.lv[(size_t)level - 1];
+    for (const SiteRoom& r : gs.L.rooms) if (r.key == key) {
+        const vec2 ax = r.half.x >= r.half.y ? vec2(1, 0) : vec2(0, 1);
+        const vec2 c = gs.world(r.c), e = gs.world(r.c - ax * (std::max(r.half.x, r.half.y) - 1.0f));
+        const float y = gs.base + gs.hallY + r.y + kLift;
+        mid = vec3(c.x, y, c.y); stand = vec3(e.x, y, e.y);
+        return true;
+    }
+    return false;
+}
+void printMega(uint32_t seed) {
+    plan(seed);
+    const std::vector<worldgen::MegaDungeon>& all = worldgen::megaDungeons();
+    if (all.empty()) { printf("mega dungeons: none saved (see docs/MEGA_DUNGEONS.md)\n"); return; }
+    printf("mega dungeons saved: %zu\n", all.size());
+    const worldgen::MegaDungeon* pick = worldgen::megaFor(seed);
+    for (const worldgen::MegaDungeon& m : all) printf("  %s%s  (%s, under a %s, %zu levels, from %s)\n", &m == pick ? "* " : "  ", m.name.c_str(), m.theme.c_str(), worldgen::mapKindName(m.kind), m.levels.size(), m.file.c_str());
+    if (!pick) { printf("this world holds none of them\n"); return; }
+    const MegaSite& M = megaSite(seed);
+    if (!M.ok) { printf("%s is not built in this world: %s\n", pick->name.c_str(), M.why.c_str()); return; }
+    const GridSite& top = M.lv[0];
+    const vec2 h = top.world(top.hallC);
+    printf("%s lies under %s %d, first hall at (%.0f, %.1f, %.0f); %s\n", pick->name.c_str(), worldgen::mapKindName(M.kind), M.index + 1, h.x, top.base + top.hallY + kLift, h.y, worldgen::dangerName(top.L.danger));
+    for (size_t l = 0; l < M.lv.size(); ++l) {
+        const GridSite& gs = M.lv[l]; const worldgen::MegaLevel& ml = pick->levels[l];
+        printf("  level %zu: %s, %d by %d squares (%.0f by %.0f m), %d squares of floor, %zu encounter areas and %zu rooms found, floor %.0f m below the first hall\n", l + 1, gs.L.name.c_str(), ml.grid.W, ml.grid.H,
+               ml.grid.W * ml.grid.meters(), ml.grid.H * ml.grid.meters(), ml.plan.reached, ml.areas.size(), ml.plan.rooms.size() - ml.areas.size(), top.hallY - gs.y0);
+        for (size_t i = 1; i < gs.L.rooms.size(); ++i) {
+            const worldgen::SiteRoom& r = gs.L.rooms[i];
+            if (r.key <= 0) continue;
+            const worldgen::MegaArea* a = pick->area((int)l + 1, r.key);
+            std::string who;
+            for (const worldgen::MegaGroup& g : a->creatures) who += (who.empty() ? "" : ", ") + std::to_string(g.count) + " " + g.creature;
+            const vec2 wm = gs.world(r.c);
+            printf("    area %d %s: %s%s%s%s%s%s%s", r.key, a->name.c_str(), worldgen::roomTypeName(r.type), who.empty() ? "" : "; ", who.c_str(), a->gold > 0 ? ("; " + std::to_string(a->gold) + " gold").c_str() : "", r.rough ? "" : " (a clear room)",
+                   r.look ? ", furnished as a " : (a->look ? ", NOT furnished as asked: it is no clear room" : ""), r.look ? worldgen::megaLookName(r.look) : "");
+            if (getenv("VX_SITE_DEBUG")) printf(" at (%.1f, %.1f, %.1f), %.1f by %.1f m", wm.x, gs.base + gs.hallY + r.y + kLift, wm.y, r.half.x * 2.f, r.half.y * 2.f);
+            printf("\n");
+        }
+    }
+}
 void printSites(uint32_t seed) {
     const Plan& P = plan(seed);
+    printMega(seed);
     const AreaNames names = areaNames(seed, P);
     {   // the biomes, as shares of the dry land, and the two areas that are not rolled room by room
         WorldInfo bi; fillHexes(bi, P, seed); fillBiomes(bi, P); fillLairs(bi, P, seed);
@@ -4730,7 +4797,7 @@ template <class B, class I> void infoFields(B& b, I& i, bool write) {
     f(i.town); f(i.townHalf); f(i.camp); f(i.hexAcross); f(i.hexCols); f(i.hexRows); fv(i.hexes); f(i.seaY);
     fv(i.sites); fv(i.rooms);
     f(i.biomeCell); f(i.biomeCols); f(i.biomeRows); fv(i.biomes); fv(i.areas);
-    fv(i.doors);
+    fv(i.doors); fv(i.props);
     f(i.townName); fv(i.settlements); fv(i.pois);
 }
 }

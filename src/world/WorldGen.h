@@ -41,6 +41,8 @@ struct SiteInfo {
     int16_t boss, levels;          // the room with the highest roll (index into WorldInfo::rooms); how many levels or floors
 };
 // One room of a site: where it is, what its die showed and where its creatures stand.
+enum PropKind { PK_THRONE = 0, PK_RACK, PK_STILL, PK_TOMB, PK_HOARD, PK_ALTAR, PK_CAGE, PK_FORGE, PK_COUNT };
+constexpr int kMegaSpots = 4;
 struct RoomInfo {
     glm::vec3 pos;                 // the middle of the floor
     glm::vec2 half;                // half size along x and z
@@ -51,6 +53,9 @@ struct RoomInfo {
     int32_t spot, spot2;           // encounter spots: the room's own, and one for minions or a guard (-1: none)
     int16_t tier;                  // how deep or how high: decides how strong its creatures are
     uint8_t site, type, a, b, roll, flags;   // RoomType, the two detail d6, the d10; flags: RF_
+    // A room of a mega dungeon: its level (from 1) and the number of its keyed encounter area (0: none). A keyed
+    // area owns kMegaSpots encounter spots from `spot` on, one for each kind of creature its key may name.
+    int16_t megaLevel, megaKey;
 };
 enum : uint8_t { RF_OBJECTIVE = 1, RF_CAVE = 2, RF_ENTRANCE = 4, RF_FLOOR = 8 /* a tower's floor */ };
 
@@ -108,6 +113,10 @@ struct WorldInfo {
     // kDoorHeight high and fills the doorway, kDoorThick deep.
     std::vector<glm::vec3> doors;
     static constexpr float kDoorHeight = 2.1f, kDoorThick = 0.2f;
+    // Set pieces that the game draws as models over a plain core of voxels (game/Props.cpp). Two entries a piece: the
+    // middle of its foot, then (PropKind, the way it faces as a turn about y in radians, its size in meters: its
+    // height, or for the long pieces its length).
+    std::vector<glm::vec3> props;
     glm::vec3 castle{118, 12.3f, 38};     // centre of the castle yard
     float spawnYaw = 0.6f;                // the hero looks down the path
     glm::vec3 abbeyDoor{29.2f, 14, 114};  // just outside the west door of the first abbey
@@ -172,7 +181,7 @@ enum : uint8_t { HX_POI = 64 };      // the hex holds a point of interest (World
 inline int hexDanger(uint8_t hex) { return (hex >> 4) & 3; }
 
 namespace worldgen {
-constexpr int kVersion = 32;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 33;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 constexpr int kFullRegions = 130;   // regions (25.6 m) along one side of the full grid
@@ -189,6 +198,12 @@ std::vector<uint8_t> serializeInfo(const WorldInfo& info);
 bool deserializeInfo(const std::vector<uint8_t>& data, WorldInfo& info);
 // Prints the sites a seed gives (name, size, danger, every room and what its die showed) without generating voxels.
 void printSites(uint32_t seed);
+// The mega dungeon of this seed's world (world/MegaDungeon.h): where its first hall lies and the middle and reach of
+// all its levels on the land, in world meters. False, with the reason, if the world has none.
+bool megaPlace(uint32_t seed, glm::vec3& hall, glm::vec2& mid, float& radius, std::string& why);
+// Where encounter area `key` of level `level` (from 1) lies: `stand` a place by its short wall, `mid` its middle (floor height, meters).
+bool megaAreaAt(uint32_t seed, int level, int key, glm::vec3& stand, glm::vec3& mid);
+void printMega(uint32_t seed);
 const char* biomeName(int biome);      // "PLAINS", "FOREST", "MOUNTAINS", "SWAMP"
 const char* areaKindName(int kind);    // "DUNGEON", "CASTLE", "TOWER", "CAVES", "MINES"
 // Writes a top-down map of the land a seed gives (24-bit BMP, 5 pixels per meter) without generating voxels.

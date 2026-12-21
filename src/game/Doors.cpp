@@ -47,13 +47,24 @@ void Game::updateDoors(float dt) {
         if (doorStates[i].open) continue;
         const vec3 d = info->doors[2 * i];
         const float flat = glm::length(vec2(p.x - d.x, p.z - d.z));
+        if (info->doors[2 * i + 1].y > 1.5f && flat > 1.25f) continue;       // a secret door is found only from right in front of it
         if (std::fabs(p.y - d.y) < 1.6f && flat < best) { best = flat; near = (int)i; }
     }
     if (near < 0) return;
     DoorState& st = doorStates[(size_t)near];
     st.cool -= dt;
+    if (info->doors[2 * (size_t)near + 1].y > 1.5f) {                    // a secret door: no lock, it only has to be found and pushed
+        const std::string kn = input::name(input::KEYBOARD, input::bind(input::INTERACT).code[input::KEYBOARD]);
+        if (messageT < 0.25f) { message = "THE WALL SOUNDS HOLLOW HERE.  " + kn + ": PUSH"; messageT = 0.25f; }
+        if (actPressed(input::INTERACT) || opt.bot) {
+            st.open = true; carveDoor((size_t)near); message = "A SECRET DOOR SWINGS INWARD"; messageT = 1.8f;
+            if (opt.bot || getenv("VX_DOORS")) printf("[door] %d A SECRET DOOR SWINGS INWARD\n", near);
+        }
+        return;
+    }
     static const bool lockAll = getenv("VX_LOCK_ALL") != nullptr;        // a test: every door is locked
-    const bool locked = (lockAll || info->doors[2 * (size_t)near + 1].y > 0.5f) && !st.unlocked;
+    const int keyDC = megaLockDC(info->doors[2 * (size_t)near]);        // a lock its key puts on the door
+    const bool locked = (lockAll || keyDC > 0 || info->doors[2 * (size_t)near + 1].y > 0.5f) && !st.unlocked;
     const int cls = sheet().cls;
     const rpg::DoorWay way = rpg::doorWay(cls);
     const std::string keyName = input::name(input::KEYBOARD, input::bind(input::INTERACT).code[input::KEYBOARD]);
@@ -61,6 +72,7 @@ void Game::updateDoors(float dt) {
     if (messageT < 0.25f) {
         char b[120];
         if (!locked) snprintf(b, sizeof(b), "%s: OPEN THE DOOR", key);
+        else if (keyDC > 0) snprintf(b, sizeof(b), "A GREAT LOCK HOLDS THE DOOR.  %s: %s (%d)", key, way == rpg::DOOR_PICK ? "PICK IT" : way == rpg::DOOR_KNOCK ? "CAST KNOCK" : "FORCE IT", keyDC);
         else snprintf(b, sizeof(b), "THE DOOR IS LOCKED.  %s: %s", key, way == rpg::DOOR_PICK ? "PICK THE LOCK (DEX 12)" : way == rpg::DOOR_KNOCK ? "CAST KNOCK (INT 12)" : "FORCE IT (STR 13)");
         message = b; messageT = 0.25f;
     }
@@ -73,7 +85,7 @@ void Game::updateDoors(float dt) {
     };
     if (!locked) { open("THE DOOR OPENS"); return; }
     st.cool = 1.2f; ++st.tries;
-    const int ability = rpg::doorAbility(cls), dc = rpg::doorDC(cls);
+    const int ability = rpg::doorAbility(cls), dc = keyDC > 0 ? keyDC : rpg::doorDC(cls);
     int d = dice.die(20);
     if (way == rpg::DOOR_PICK || cls == rpg::FIGHTER) d = std::max(d, dice.die(20));     // the thief's trade, the fighter's grit: the better of two dice
     const int total = d + sheet().mod(ability);

@@ -22,6 +22,7 @@
 #include "game/Game.h"
 #include "render/Renderer.h"
 #include "world/SiteMap.h"
+#include "world/MegaDungeon.h"
 #include "world/WorldMap.h"
 #include "world/Lighting.h"
 #include "world/VoxelWorld.h"
@@ -52,6 +53,30 @@ static std::string findShaderDir(const char* argv0) {
 int main(int argc, char** argv) {
     // --world <file>: lay the land out from this hand-drawn world map (docs/WORLD_MAPS.md). Without it the first
     // world map in the maps folder is used, if there is one. --world none: the seed alone, whatever the folder holds.
+    // --mega <name>: build this saved mega dungeon into the world (docs/MEGA_DUNGEONS.md); --mega none: no mega dungeon.
+    // Without it the seed picks one of those saved in megadungeons/.
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--mega") worldgen::setMegaChoice(argv[i + 1]);
+    // --mega-check <mega.txt>: read a mega dungeon file and say what it holds, or what is wrong with it
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--mega-check") {
+        std::ifstream in(argv[i + 1], std::ios::binary);
+        if (!in) { fprintf(stderr, "%s cannot be opened\n", argv[i + 1]); return 1; }
+        std::stringstream ss; ss << in.rdbuf();
+        worldgen::MegaDungeon md; std::string err;
+        if (!worldgen::parseMega(ss.str(), md, err)) { fprintf(stderr, "%s: %s\n", argv[i + 1], err.c_str()); return 1; }
+        printf("%s: theme %s, built under a %s, %zu levels, %zu reference pictures\n", md.name.c_str(), md.theme.c_str(), worldgen::mapKindName(md.kind), md.levels.size(), md.refs.size());
+        int unknown = 0;
+        for (size_t l = 0; l < md.levels.size(); ++l) {
+            const worldgen::MegaLevel& L = md.levels[l];
+            printf("  level %zu %s: %d by %d squares, %d of %d floor squares reached from the way in, %zu encounter areas, %zu further rooms%s\n", l + 1, L.name.c_str(), L.grid.W, L.grid.H, L.plan.reached, L.grid.floors(),
+                   L.areas.size(), L.plan.rooms.size() - L.areas.size(), L.grid.exitX >= 0 ? ", a stair down" : "");
+            for (const worldgen::MegaArea& a : L.areas) for (const worldgen::MegaGroup& g : a.creatures)
+                if (rpg::creatureByName(md.creatureFor(g.creature).c_str()) < 0) { ++unknown; printf("    area %d: the bestiary has no creature called %s\n", a.key, g.creature.c_str()); }
+        }
+        for (const worldgen::MegaWander& w : md.wander) if (rpg::creatureByName(md.creatureFor(w.creature).c_str()) < 0) { ++unknown; printf("    wandering: the bestiary has no creature called %s\n", w.creature.c_str()); }
+        for (const auto& si : md.standIns) if (rpg::creatureByName(si.second.c_str()) < 0) { ++unknown; printf("    creature %s: the bestiary has no creature called %s to play it\n", si.first.c_str(), si.second.c_str()); }
+        if (unknown) printf("  (a creature the bestiary lacks can be played by one it has: a head line \"creature: its name = goblin\")\n");
+        return unknown ? 1 : 0;
+    }
     for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--world") worldgen::setWorldFile(std::string(argv[i + 1]) == "none" ? "/dev/null/none" : argv[i + 1]);
     // --read-world <picture or world text> [out.txt] [--squares W H]: read a world map and write it as the text the
     // map creator opens, with a count of what it shows
@@ -113,6 +138,24 @@ int main(int argc, char** argv) {
     if (!opt.parse(argc, argv)) return 0;
     setMaterialLook(opt.look);
     if (opt.sites) { worldgen::printSites(opt.seed); return 0; }
+    // --mega-test: a quick land that holds only the ground over the mega dungeon, with the hero in its first hall
+    bool megaTest = false;
+    for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--mega-test") megaTest = true;
+    if (megaTest) {
+        glm::vec3 hall; glm::vec2 mid; float radius; std::string why;
+        if (!worldgen::megaPlace(opt.seed, hall, mid, radius, why)) { fprintf(stderr, "--mega-test: this world has no mega dungeon: %s\n", why.c_str()); return 1; }
+        char b[96];
+        snprintf(b, sizeof(b), "%.0f,%.0f,%.0f", mid.x, mid.y, radius + 24.f); setenv("VX_GEN_ONLY", b, 0);
+        snprintf(b, sizeof(b), "%.1f,%.1f,%.1f", hall.x, hall.y + 1.f, hall.z); setenv("VX_START", b, 0);
+        printf("[mega] test land: the ground within %.0f m of (%.0f, %.0f); the hero starts in the first hall\n", radius + 24.f, mid.x, mid.y);
+        // --mega-area L.K: the hero starts in encounter area K of level L instead
+        for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--mega-area") {
+            int lv = 1, key = 0; glm::vec3 st, md;
+            if (sscanf(argv[i + 1], "%d.%d", &lv, &key) != 2 || !worldgen::megaAreaAt(opt.seed, lv, key, st, md)) { fprintf(stderr, "--mega-area: there is no encounter area %s (write level.number, as in 2.7)\n", argv[i + 1]); return 1; }
+            snprintf(b, sizeof(b), "%.1f,%.1f,%.1f", st.x, st.y + 1.f, st.z); setenv("VX_START", b, 1);
+            printf("[mega] the hero starts in area %d of level %d at (%.1f, %.1f, %.1f); its middle is (%.1f, %.1f, %.1f)\n", key, lv, st.x, st.y, st.z, md.x, md.y, md.z);
+        }
+    }
     if (!opt.map.empty()) {
         bool ok = worldgen::writeMap(opt.seed, opt.map);
         printf(ok ? "wrote %s\n" : "could not write %s\n", opt.map.c_str());
@@ -162,6 +205,7 @@ int main(int argc, char** argv) {
     renderer.swayClasses = opt.sway; renderer.rainDrops = opt.rainDrops;
     VoxelWorld::swayClasses = opt.sway;
     renderer.taaQuality = opt.taaQuality;
+    g_assetDir = findAssetDir(argv[0]);          // the renderer reads its stonework pictures from there
     if (!renderer.init(opt.renderW, opt.renderH, findShaderDir(argv[0]))) { fprintf(stderr, "Renderer init failed\n"); return 1; }
 
     // ---- world: open the cached one or generate it ----
@@ -176,6 +220,11 @@ int main(int argc, char** argv) {
         if (const worldgen::WorldMap* wm = worldgen::userWorld()) printf("[maps] the world is drawn from %s\n", wm->file.c_str());
         for (const auto& m : worldgen::userMaps()) printf("[maps] %s %d from %s\n", worldgen::mapKindName(m.kind), m.dungeon, m.file.c_str());
     }
+    if (const uint32_t gh = worldgen::megaHash(opt.seed)) {     // a mega dungeon: a world of its own
+        char b[16]; snprintf(b, sizeof(b), "_g%08x", gh); cache += b;
+        printf("[mega] this world holds %s (%s)\n", worldgen::megaFor(opt.seed)->name.c_str(), worldgen::megaFor(opt.seed)->file.c_str());
+    }
+    if (megaTest) cache += "_megatest";
     if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);

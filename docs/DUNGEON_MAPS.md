@@ -202,7 +202,8 @@ A forced door bursts open; a picked or knocked one swings open.
   squares are dungeon masonry whatever the area: a mine drawn by hand has no dwarven stonework, bridges or
   lava, and creatures in it are rolled as for a dungeon of its depth.
 - A map is one sheet. Steps change the height of the floor by a meter a flight; one part of a map cannot lie
-  under another.
+  under another. Several sheets, one under the other and joined by stairs, with encounters written room by room,
+  are a mega dungeon: see [MEGA_DUNGEONS.md](MEGA_DUNGEONS.md).
 - Squares cut by a slanted wall are built whole or left as stone, whichever the reader takes them for.
 - Doors do not close again, and which doors are open is not kept in a saved game.
 - Secret doors, traps and other special signs are not read. Parts of a map that only a secret door joins to

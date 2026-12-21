@@ -30,6 +30,7 @@ void Game::init(GLFWwindow* win, VoxelWorld* w, WorldInfo* inf, LightVolume* lv,
     initStats();
     initGear();
     initCamp();
+    initProps();
     initServices();
     setHero(o.hero >= 0 ? o.hero : HERO_KNIGHT);
     initParty();
@@ -183,9 +184,11 @@ void Game::respawnPlayer() {
         player.visualY = player.pos.y; player.yaw = camYaw = std::atan2(d.x, d.z);
     }
     if (getenv("VX_SPOTS")) for (auto& es : info->encounters) printf("[spot] site %d tier %d at %.1f,%.1f,%.1f\n", es.site, es.tier, es.pos.x, es.pos.y, es.pos.z);
-    if (const char* at = getenv("VX_START")) {    // test hook: the hero starts at "x,y,z" (meters), dropped onto the floor below
-        vec3 q(0); float g;
-        if (sscanf(at, "%f,%f,%f", &q.x, &q.y, &q.z) == 3) {
+    if (const char* at = getenv("VX_START")) {    // test hook: the hero starts at "x,y,z" or "x,y,z,yaw" (meters, degrees), dropped onto the floor below
+        vec3 q(0); float g, yawDeg = 0;
+        const int got = sscanf(at, "%f,%f,%f,%f", &q.x, &q.y, &q.z, &yawDeg);       // a fourth number: the way the hero looks, in degrees
+        if (got >= 3) {
+            if (got == 4) player.yaw = camYaw = glm::radians(yawDeg);
             jumpTo(q);
             if (groundHeight(*world, q, 0.2f, 1.f, 12.f, g)) q.y = g;
             player.pos = q; player.visualY = q.y;
@@ -1261,6 +1264,8 @@ void Game::playFrame(float dt) {
     if (keyPressed(GLFW_KEY_F9)) { spawnAll(); message = "ENEMIES RESPAWNED"; messageT = 2; trollSlain = false; }
     updateSky(dt);
     messageT -= dt;
+    storyT = std::max(0.f, storyT - dt);
+    if (storyShotT > 0 && (storyShotT -= dt) <= 0) ++shotRequest;
     if (opt.bot) {
         botLogT -= dt;
         if (botLogT <= 0) {
@@ -1819,6 +1824,7 @@ void Game::drawEntities() {
     if (!choosing) { if (swingTest >= 0 && opt.gallery) { player.attackT = swingTest * heroDefs[hero].attackTime; player.attackSide = 1; }
         if (opt.gallery && std::getenv("VX_WALK")) { player.walkPhase = (float)std::atof(std::getenv("VX_WALK")); player.moveAmount = 1.f; }
         drawActor(player); if (partyOn) drawParty(); drawGear(); drawCamp(); drawImages(); }
+    drawProps();
     streamSkins();
     { double t0 = glfwGetTime(); int nv = 0; std::vector<Actor*> vis; for (auto& e : enemies) if (!e.removed && !(variant & 1024) && inView(e)) vis.push_back(&e);
       static double acc = 0, worst = 0; static int fr = 0; double dtv = (glfwGetTime() - t0) * 1000; acc += dtv; worst = std::max(worst, dtv); (void)nv;
@@ -1941,6 +1947,7 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
     r->hudText(fbW - Renderer::textWidth(buf, s) - 10 * s, fbH - 16 * s, s, buf, vec4(1, 1, 1, 0.9f));
 
     drawTitle(fbW, fbH, s);
+    drawStory(fbW, fbH, s);
     if (oldWindowUp()) drawStatusWindow(fbW, fbH, s);      // over the names that fade in and out
     if (messageT > 0 && !message.empty()) {
         float ms = s * 3;

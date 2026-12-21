@@ -9,6 +9,8 @@
 #include <sstream>
 #include <glm/gtc/type_ptr.hpp>
 #include <GLFW/glfw3.h>
+#define STBI_NO_STDIO
+#include "stb_image.h"
 
 using namespace glm;
 
@@ -152,6 +154,41 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 256, 2, 0, GL_RGBA, GL_FLOAT, mt.data());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    // Pictures of stonework for dungeon walls, floors and vaults (assets/textures/dungeon_*.jpg, made with 3D AI
+    // Studio). Any missing, or VX_SURF=0: the masonry keeps its plain colours.
+    {
+        static const char* names[3] = {"dungeon_wall.jpg", "dungeon_floor.jpg", "dungeon_ceiling.jpg"};
+        static const int plain[3] = {Mat::DungeonStone, Mat::DungeonFloor, Mat::DungeonStone};
+        const int S = 1024;
+        std::vector<unsigned char> px((size_t)S * S * 3 * 3);
+        bool ok = !(getenv("VX_SURF") && atoi(getenv("VX_SURF")) == 0);
+        for (int l = 0; l < 3 && ok; ++l) {
+            int w = 0, h = 0, c = 0;
+            std::ifstream f((g_assetDir.empty() ? shaderDir + "/../assets" : g_assetDir) + "/textures/" + names[l], std::ios::binary);
+            std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            unsigned char* d = bytes.empty() ? nullptr : stbi_load_from_memory((const unsigned char*)bytes.data(), (int)bytes.size(), &w, &h, &c, 3);
+            if (!d || w != S || h != S) ok = false;
+            else {
+                memcpy(&px[(size_t)l * S * S * 3], d, (size_t)S * S * 3);
+                double sum = 0;
+                for (size_t i = 0; i < (size_t)S * S * 3; ++i) { double v = d[i] / 255.0; sum += v * v; }
+                glm::vec3 a = mats[(int)plain[l]].albedo;
+                surfGain[l] = (float)((a.r + a.g + a.b) / 3.0 / std::max(sum / ((double)S * S * 3), 1e-4));
+            }
+            if (d) stbi_image_free(d);
+        }
+        glGenTextures(1, &surfTex);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, surfTex);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGB8, ok ? S : 1, ok ? S : 1, 3, 0, GL_RGB, GL_UNSIGNED_BYTE, ok ? px.data() : nullptr);
+        glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        surfOn = ok;
+        if (ok) printf("[surfaces] stonework pictures on dungeon masonry\n");
+    }
 
     // unit cube for particles
     static const float cube[] = {
@@ -570,6 +607,7 @@ void Renderer::bindWorldTextures() {
     glActiveTexture(GL_TEXTURE11); glBindTexture(GL_TEXTURE_2D, sunTex[(cur.sunWhich & 1) ^ (cur.sunFade > 0 ? 1 : 0)]);
     glActiveTexture(GL_TEXTURE10); glBindTexture(GL_TEXTURE_BUFFER, fineTex);
     glActiveTexture(GL_TEXTURE12); glBindTexture(GL_TEXTURE_2D, cloudTex);
+    glActiveTexture(GL_TEXTURE13); glBindTexture(GL_TEXTURE_2D_ARRAY, surfTex);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -581,6 +619,9 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uBricks2"), 4); glUniform1i(U(prog, "uBricks3"), 5);
     glUniform1i(U(prog, "uLight"), 6);
     glUniform1i(U(prog, "uBounce"), 14);
+    glUniform1i(U(prog, "uSurf"), 13);
+    glUniform2i(U(prog, "uSurfMat"), surfOn ? (int)Mat::DungeonStone : -1, (int)Mat::DungeonFloorDark);
+    glUniform3fv(U(prog, "uSurfGain"), 1, surfGain);
     glUniform1f(U(prog, "uBounceGain"), bounceLight ? 1.f : 0.f);
     glUniform1i(U(prog, "uMaterials"), 7);
     glUniform1i(U(prog, "uMasks"), 8);
