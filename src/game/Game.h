@@ -82,6 +82,7 @@ struct Actor {
     float walkPhase = 0, moveAmount = 0;
     float attackT = -1; bool attackHitDone = false; int attackSide = 1;
     float cooldown = 0, hurtT = 0, deathT = 0, draw = 0, rollT = -1, block = 0;
+    float lastHitT = -1e9f;                // when its last blow landed (the bear's crush)
     glm::vec3 rollDir{0};
     // AI
     bool aware = false; float aiTimer = 0, strafeT = 0, strafeDir = 1, stuckT = 0, wanderYaw = 0;
@@ -415,7 +416,7 @@ private:
     struct SpotState { int creature = -1, count = 0, alive = 0; bool live = false, cleared = false; float restT = 0; };
     std::vector<SpotState> spots;
     float encounterT = 0; int heroTier = 0, shownTier = -1; float tierT = 0;
-    struct Ailments { float poisonT = 0, poisonTick = 0, poisonDmg = 0, stunT = 0, stunGuardT = 0, slowT = 0, weakT = 0, darkT = 0, pullT = 0; glm::vec3 pullTo{0}; } ail;
+    struct Ailments { float poisonT = 0, poisonTick = 0, poisonDmg = 0, stunT = 0, stunGuardT = 0, slowT = 0, weakT = 0, darkT = 0, pullT = 0, corrodeT = 0; glm::vec3 pullTo{0}; } ail;
     int webMesh = -1, spitMesh = -1, warmNext = 0;
     float fireCooldownMax = 2.5f;
     Actor player;

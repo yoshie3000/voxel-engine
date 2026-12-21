@@ -259,6 +259,9 @@ holds it (the creator's "In every world" box). It takes the first dungeon of the
 levels and twenty keyed locations, written by `tools/make_crypt_mega.py`, which also says how the book's five
 parts became four sheets. Not being fixed, it is one of those the seed picks among; while it is the only
 one, every world holds it, under the second dungeon of the land. `--mega name` builds one package alone.
+Its eight creatures that the rulebook's first three levels do not hold (flying skull, skull cloud, crystal
+ooze, guardian statue, shadow gibberer, spider, bear, headless skeleton) are in the bestiary under their own
+names, with the numbers of its key and models of their own: see [CREATURES.md](CREATURES.md).
 
 A land with fewer dungeons than mega dungeons builds those it has room for and says which it left out
 (`--sites`).
@@ -298,8 +301,9 @@ A world with a mega dungeon is kept in a folder of its own (`world_<seed>_v<n>_g
   theme hangs the levels under the castle or tower that stands there.
 - The theme chooses between dungeon masonry and dwarven stone. Other stonework, set dressing and creatures
   made after the reference pictures are work done by hand for each mega dungeon.
-- The bestiary holds the rulebook's creatures of levels 1 to 3. A creature of a key with its own numbers
-  (armour, hit points, attacks) is played by one the game has (`creature:`); its own numbers are not read.
+- The bestiary holds the rulebook's creatures of levels 1 to 3 and those added for a mega dungeon (the Crypt
+  of Death's eight). Stat blocks are not read from a package: any other creature of a key with its own
+  numbers is played by one the game has (`creature:`) until it is added to `src/game/Bestiary.cpp` by hand.
 - A trap is a `trap` event of its area: it is not a thing on a square, cannot be found or disarmed, and is
   sprung a round after the hero comes in. Doors are locked one in four by the seed, as on any map.
 - A level cannot lie above the one before it, and pits, chasms and chimneys are not built: the Crypt of

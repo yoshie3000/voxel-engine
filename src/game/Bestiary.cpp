@@ -103,6 +103,16 @@ const Creature kCreatures[] = {
     { "WERERAT",        { 3, 14, 13,   2, 1, 6,    0, 0, 0,   {  1,  2,  1, -1,  1, -1 }, false, 0, 50, 2, 0, 0 }, B_BIPED,   T_NONE,     0, K_NONE,       0, 2, TR_CLIMB | TR_HALF_MUNDANE,     D | Y | T | C, 2, -1 },
     { "WIGHT",          { 3, 15, 14,   3, 1, 10,   0, 0, 0,   {  3,  1,  2,  1,  0,  3 }, true,  0, 80, 1, 0, 0 }, B_BIPED,   T_DRAIN,    0, K_NONE,       0, 2, TR_HALF_MUNDANE,                D | T | Y,     1, -1 },
     { "WORG",           { 3, 14, 11,   3, 1, 6,    0, 0, 0,   {  2,  1,  1, -2,  1, -2 }, false, 0, 20, 1, 0, 0 }, B_QUAD,    T_NONE,     0, K_NONE,       0, 4, TR_PACK,                        W | C | D,     2, -1 },
+    // ---- the Crypt of Death's own (megadungeons/crypt-of-death): numbers from its key. They live nowhere else
+    //      (no habitat), so only a map that names them places them. New kinds go at the end: ids stay as they were.
+    { "FLYING SKULL",   { 1,  3, 12,   1, 0, 0,    0, 0, 0,   {  1,  2,  0, -2,  0, -1 }, true,  0,  0, 1, 1, 0 }, B_WINGED,  T_NONE,     0, K_NONE,       0, 2, TR_FLY | TR_SMALL,              0,             3, -1 },
+    { "SKULL CLOUD",    { 2, 10, 12,   2, 1, 6,    0, 0, 0,   {  2,  2,  0, -2,  0, -1 }, true,  0, 20, 1, 0, 0 }, B_SWARM,   T_NONE,     0, K_NONE,       0, 2, TR_FLY,                         0,             1, -1 },
+    { "CRYSTAL OOZE",   { 2,  9, 11,   2, 1, 6,    0, 0, 0,   {  4,  2,  2, -1,  1, -1 }, false, 0, 30, 1, 0, 0 }, B_BLOB,    T_CORRODE,  0, K_NONE,       0, 2, TR_SWIM | TR_FIREPROOF,         0,             1, -1 },
+    { "GUARDIAN STATUE",{ 2, 11, 15,   3, 1, 6,    0, 0, 0,   {  3, -1,  2, -1,  1,  0 }, false, 0,  0, 1, 0, 0 }, B_BIPED,   T_NONE,     0, K_NONE,       0, 2, TR_STATUE,                      0,             2, -1 },
+    { "SHADOW GIBBERER",{ 3, 11, 12,   2, 1, 4,    0, 0, 0,   { -2,  2,  1, -3,  0, -4 }, true,  0, 30, 1, 0, 0 }, B_BLOB,    T_WEAKEN,   0, K_SCREAM,    12, 2, TR_FLY,                         0,             1, -1 },
+    { "SPIDER",         { 0,  1, 11,   1, 0, 0,    0, 0, 0,   { -4,  1,  0, -4,  0, -4 }, false, 0,  0, 2, 1, 0 }, B_CRAWLER, T_VENOM,    9, K_NONE,       0, 2, TR_CLIMB | TR_SMALL,            0,             4, -1 },
+    { "BEAR",           { 5, 25, 13,   4, 1, 8,    0, 0, 0,   {  4,  1,  3, -2,  1, -2 }, false, 0, 20, 2, 0, 0 }, B_QUAD,    T_NONE,     0, K_NONE,       0, 2, TR_CLIMB | TR_CRUSH,            0,             1, -1 },
+    { "HEADLESS SKELETON", { 2, 11, 13, 1, 1, 6,   0, 0, 0,   {  1,  0,  2, -2,  0, -1 }, true,  0, 20, 1, 0, 0 }, B_BIPED,   T_NONE,     0, K_NONE,       0, 2, 0,                              0,             2, -1 },
 };
 const int kCount = (int)(sizeof(kCreatures) / sizeof(kCreatures[0]));
 

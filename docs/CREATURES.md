@@ -33,7 +33,7 @@ handful of measures, materials and features given to one of them. All models are
 the distance and 1.25 cm voxels for close up, on worker threads at start-up (about half a second).
 `Creatures.cpp` draws and animates each plan.
 
-`--gallery` lines them all up behind the heroes, one row per level. `VX_GALLERY=NAME` shows one alone,
+`--gallery` lines them all up behind the heroes, one row per level. `VX_GALLERY=NAME` shows one alone (`VX_GALLERY_AT=x,z` stands the row on the open ground there),
 `VX_CREATURES=1` prints triangle counts and every encounter as it is placed.
 
 ## What follows the rules and what was bent
@@ -56,5 +56,24 @@ Bent to suit a real-time game where one hero fights alone:
 - **Swallowing, shape changing, spell lists and speech** are left out. Spell casters throw a bolt.
 - Two attacks a round became a shorter pause between blows.
 - Creatures of the water never leave it and only go for a hero who wades in.
+
+## Creatures a mega dungeon brought
+
+After the rulebook's 86 the table holds creatures made for a mega dungeon, with the numbers of its key. They
+have no habitat, so they are met only where a map or its wandering table names them.
+
+| Creature | LV | HP | AC | Attack | What is special, and how the game plays it |
+| --- | --- | --- | --- | --- | --- |
+| Flying skull | 1 | 3 | 12 | bite +1 (1) | undead, flies |
+| Skull cloud | 2 | 10 | 12 | batter and bite +2 (1d6) | undead, flies; a swarm of skulls that thins as it is hurt. It never lies in wait |
+| Crystal ooze | 2 | 9 | 11 | tentacle +2 (1d6) | swims, fire does nothing. Corrosive: three times in six a blow pits the hero's armour, 1 worse armor class for a minute (the key dissolves plain metal for good) |
+| Guardian statue | 2 | 11 | 15 | morningstar +3 (1d6) | stands like a statue until the hero is close |
+| Shadow gibberer | 3 | 11 | 12 | death bite +2 (1d4) | undead, flies. Life drain: the bite halves the hero's damage for a while (the key lowers Strength, death at 0). Gibbering: WIS 12 or frozen for a moment (the key's table of random actions is not played) |
+| Spider | 0 | 1 | 11 | 2 bites +1 (1) | climbs; poison, CON 9 or 1d4 more over a few seconds |
+| Bear | 5 | 25 | 13 | 2 claws +4 (1d8) | climbs. Crush: a second claw landing right after the first deals one more die |
+| Headless skeleton | 2 | 11 | 13 | club +1 (1d6) | undead; the key gives it no block of its own, so it has the skeleton's numbers without the bow |
+
+Being immune to morale checks changes nothing: the game has no morale checks. Their models were made with 3D
+AI Studio like the others (`tools/characters/creatures/` holds the joints and parts files they were rigged with).
 
 The numbers are in `src/game/Bestiary.cpp`, checked by `voxel_stats_test`.

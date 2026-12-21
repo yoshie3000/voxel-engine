@@ -1,5 +1,5 @@
 #pragma once
-// The creatures of the first three levels of the rules: what each is in numbers, how it fights and where it
+// The creatures of the first three levels of the rules, and after them those a mega dungeon brought with it: what each is in numbers, how it fights and where it
 // lives. Like Stats.h this knows nothing about rendering or the world. Game gives every creature here an
 // ActorKind of its own (see actorKind) and asks pickEncounter what to put at a place of a given depth.
 #include "game/Stats.h"
@@ -36,6 +36,7 @@ enum Touch : uint8_t {
     T_PETRIFY,     // stiffening to stone: a long paralysis
     T_IGNITE,      // sets what burns alight
     T_BARB,        // spines stay in the wound
+    T_CORRODE,     // eats metal: three times in six the hero's armour is pitted and turns blows worse for a while
 };
 
 // What it does instead of a blow now and then, usually from a distance.
@@ -73,6 +74,7 @@ enum Trait : uint32_t {
     TR_PHALANX = 4096,      // better armed and armoured beside its own kind
     TR_DODGE = 8192,        // slips the first blow that would land
     TR_SMALL = 16384,       // knee high or less
+    TR_CRUSH = 32768,       // a second blow landing right after the first crushes: one more damage die
 };
 
 enum Habitat : uint8_t { H_WILD = 1, H_CAVE = 2, H_DUNGEON = 4, H_TOWER = 8, H_CITY = 16, H_WATER = 32 };

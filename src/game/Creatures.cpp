@@ -82,7 +82,8 @@ void Game::initCreatures() {
                     { "GIANT DUNG BEETLE", 1.25f }, { "ANKHEG", 2.6f }, { "GIANT SCORPION", 2.3f }, { "GIANT SPIDER", 2.2f },
                     { "COBRA", 1.3f }, { "GIANT CENTIPEDE", 1.4f }, { "GIANT LEECH", 0.8f }, { "GRAY OOZE", 1.35f },
                     { "ROT FLOWER", 1.6f }, { "VIOLET FUNGUS", 1.3f }, { "SPIDER SWARM", 0.2f }, { "PIRANHA SWARM", 0.24f },
-                    { "SCARAB SWARM", 0.18f }, { "SHARK", 2.3f }, { "MERFOLK", 2.0f } };
+                    { "SCARAB SWARM", 0.18f }, { "SHARK", 2.3f }, { "MERFOLK", 2.0f },
+                    { "FLYING SKULL", 0.3f }, { "SKULL CLOUD", 0.26f }, { "CRYSTAL OOZE", 1.2f }, { "SHADOW GIBBERER", 1.0f }, { "SPIDER", 0.42f } };
                 for (auto& e : kSize) if (std::strcmp(c.name, e.name) == 0) d.skinScale = e.size;
             }
         }
@@ -267,7 +268,7 @@ bool Game::heroSaves(int ability, int dc, bool edge) {
 
 void Game::updateAilments(float dt) {
     ail.stunT = std::max(0.f, ail.stunT - dt); ail.stunGuardT = std::max(0.f, ail.stunGuardT - dt);
-    ail.slowT = std::max(0.f, ail.slowT - dt); ail.weakT = std::max(0.f, ail.weakT - dt);
+    ail.slowT = std::max(0.f, ail.slowT - dt); ail.weakT = std::max(0.f, ail.weakT - dt); ail.corrodeT = std::max(0.f, ail.corrodeT - dt);
     ail.darkT = std::max(0.f, ail.darkT - dt); ail.pullT = std::max(0.f, ail.pullT - dt);
     if (!player.alive) { ail = Ailments(); return; }
     if (ail.poisonT > 0) {
@@ -292,7 +293,20 @@ void Game::creatureTouch(Actor& a, float hpBefore) {
     if (!c) return;
     auto say = [&](const char* m) { message = m; messageT = 1.6f; };
     auto poison = [&](float seconds, int sheetHp) { ail.poisonT = seconds; ail.poisonDmg = sheetHp * rpg::kHpScale / seconds; ail.poisonTick = 1.f; };
+    // The bear's crush: the rules give one more damage die when both claws land in a round. Two blows that land
+    // within a round's length of each other count as that.
+    if (c->traits & rpg::TR_CRUSH) {
+        if (time - a.lastHitT < 2.2f) {
+            a.lastHitT = -1e9f;
+            const float extra = dice.dice(c->foe.dice, c->foe.sides) * rpg::kHpScale;
+            damageActor(player, extra, a.pos, 1.5f);
+            say("CRUSHED!");
+        } else a.lastHitT = time;
+    }
     switch (c->touch) {
+    case rpg::T_CORRODE:    // the rules dissolve plain metal for good, three times in six; here the armour is pitted for a minute
+        if (dice.die(6) <= 3) { ail.corrodeT = 60.f; say("THE OOZE EATS INTO YOUR ARMOUR"); }
+        break;
     case rpg::T_VENOM:      // the rules' venom kills outright; here it eats at the hero for a while
         if (!heroSaves(rpg::CON, c->touchDC)) { poison(6.f, dice.dice(c->touchDC >= 15 ? 2 : 1, 4)); say("POISONED!"); }
         break;

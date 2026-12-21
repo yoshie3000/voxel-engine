@@ -1036,7 +1036,24 @@ void buildPlant(MeshSink& r, ActorDef& d, bool fungus) {
     }
 }
 
-// One member of a swarm. kind 0 spider, 1 fish, 2 scarab.
+// One member of a swarm. kind 0 spider, 1 fish, 2 scarab, 3 skull.
+// A bare skull looking along +z, about 22 cm across at size 1 (the flying skull, and each one of a skull cloud).
+VoxelModel skullVox(float size) {
+    const float k = size;
+    VoxelModel m((int)(19 * k) + 2, (int)(19 * k) + 2, (int)(21 * k) + 2, vec3(9.5f * k + 1, 9.f * k + 1, 10.f * k + 1));
+    const vec3 c(9.5f * k + 1, 11.f * k + 1, 9.f * k + 1);
+    m.ellipsoid(c, vec3(8.f * k, 7.5f * k, 9.f * k), Bone);                                     // the dome
+    m.ellipsoid(c + vec3(0, -6.f * k, 4.f * k), vec3(5.f * k, 4.5f * k, 4.5f * k), BoneDark);    // jaw
+    for (int sx = -1; sx <= 1; sx += 2) m.ellipsoid(c + vec3(sx * 3.4f * k, -1.f * k, 7.8f * k), vec3(2.2f * k, 2.2f * k, 2.f * k), ArcaneGlow);   // sockets
+    m.ellipsoid(c + vec3(0, -4.f * k, 8.6f * k), vec3(1.f * k, 1.4f * k, 1.f * k), Black);       // nose
+    return m;
+}
+
+void buildSkull(MeshSink& r, ActorDef& d) {
+    d.torso = part(r, [&]() { return skullVox(1.3f); }, &d.debrisMats);
+    d.m[5] = 19.f; d.radius = 0.2f; d.height = 0.3f;
+}
+
 void buildSwarm(MeshSink& r, ActorDef& d, int kind) {
     d.part[0] = part(r, [&]() {
         if (kind == 1) {
@@ -1047,6 +1064,7 @@ void buildSwarm(MeshSink& r, ActorDef& d, int kind) {
             m.set(1, 5, 13, Black); m.set(3, 5, 13, Black); m.set(2, 3, 14, White); m.set(2, 4, 15, White); m.box(2, 8, 7, 2, 8, 10, SteelDark);
             return m;
         }
+        if (kind == 3) return skullVox(1.f);
         VoxelModel m(13, 7, 13, vec3(6.5f, 0, 6.5f));
         if (kind == 0) {
             m.ellipsoid(vec3(6.5f, 3.2f, 4.5f), vec3(2.8f, 2.6f, 3.2f), Chitin); m.ellipsoid(vec3(6.5f, 2.6f, 8.5f), vec3(1.8f, 1.6f, 1.8f), ChitinDark);
@@ -1058,7 +1076,7 @@ void buildSwarm(MeshSink& r, ActorDef& d, int kind) {
             for (int s = -1; s <= 1; s += 2) { for (int z = 3; z <= 9; ++z) m.set(6 + s * 5 + (s < 0 ? 1 : 0), 4, z, Linen); m.set(6 + s * 2, 2, 12, Black); }
         }
         return m; }, &d.debrisMats);
-    d.m[0] = kind == 0 ? 14.f : (kind == 1 ? 12.f : 16.f); d.m[1] = kind == 0 ? 0.55f : 0.7f; d.m[2] = kind == 0 ? 0.f : 0.5f; d.m[3] = (float)kind;
+    d.m[0] = kind == 0 ? 14.f : (kind == 1 ? 12.f : (kind == 3 ? 9.f : 16.f)); d.m[1] = kind == 0 ? 0.55f : 0.7f; d.m[2] = kind == 0 ? 0.f : (kind == 3 ? 0.9f : 0.5f); d.m[3] = (float)kind;
     d.radius = 0.5f; d.height = kind == 0 ? 0.35f : 1.0f;
 }
 
@@ -1210,6 +1228,15 @@ void buildByName(MeshSink& r, ActorDef& d, const char* n, uint32_t seed) {
         d.radius = keepR; d.m[0] = m0; d.m[1] = m1; d.m[2] = m2; d.height = 0.9f;
         return; }
     else if (is("WILL-O'-WISP")) { buildOrb(r, d); return; }
+    // ---- the Crypt of Death's own ----
+    else if (is("FLYING SKULL")) { buildSkull(r, d); return; }
+    else if (is("SKULL CLOUD")) { buildSwarm(r, d, 3); return; }
+    else if (is("CRYSTAL OOZE")) { buildBlob(r, d, 0.55f, CrystalBlue, CrystalCore); return; }
+    else if (is("SHADOW GIBBERER")) { buildBlob(r, d, 0.45f, ShadowStuff, Black); d.height = 0.8f; return; }
+    else if (is("GUARDIAN STATUE")) { b.skin = Stone; b.skinDark = StoneDark; b.cloth = StoneLight; b.clothDark = StoneDark; b.robe = true; b.head = HS_CORPSE; b.hair = 0; b.boots = false; b.weapon = W_MACE; b.eye = EyeRed; b.build = 1.1f; b.h = 1.95f; }
+    else if (is("HEADLESS SKELETON")) { b.skin = Bone; b.skinDark = BoneDark; b.head = HS_CORPSE; b.boots = false; b.build = 0.8f; b.h = 1.55f; b.weapon = W_CLUB; b.extra = X_RAGS; }
+    else if (is("SPIDER")) { c.kind = CK_SPIDER; c.len = 0.34f; c.width = 0.1f; c.high = 0.14f; c.pairs = 4; c.reach = 0.26f; c.shell = FurGrey; c.shellDark = FurGreyDark; c.mark = Bone; }
+    else if (is("BEAR")) { q.len = 2.0f; q.tall = 1.25f; q.girth = 0.42f; q.fur = FurBrown; q.furDark = FurBrownDark; q.belly = FurBrown; q.head = QH_BADGER; q.headSize = 0.22f; q.neck = 0.22f; q.neckUp = 0.2f; q.tail = QT_STUB; q.legThick = 0.11f; }
 
     const rpg::Creature* cr = nullptr;
     for (int i = 0; i < rpg::creatureCount(); ++i) if (std::strcmp(rpg::creature(i).name, n) == 0) cr = &rpg::creature(i);
@@ -1228,6 +1255,7 @@ void buildByName(MeshSink& r, ActorDef& d, const char* n, uint32_t seed) {
     else if (body == rpg::B_CRAWLER) buildCrawler(r, d, c);
     else if (body == rpg::B_SERPENT) buildSerpent(r, d, s);
     else buildBiped(r, d, b);
+    if (is("HEADLESS SKELETON")) d.head = -1;         // what the name says
 }
 }  // namespace
 

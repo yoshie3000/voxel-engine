@@ -14,15 +14,7 @@ wandering: 1 flying skull
 wandering: 1 skeleton
 wandering: 1 headless skeleton
 wandering: 1 spider; it drops from above
-creature: flying skull = stingbat
-creature: headless skeleton = skeleton
-creature: crystal ooze = gray ooze
-creature: guardian statue = animated armor
-creature: skull cloud = giant bat
-creature: shadow gibberer = shadow
-creature: spider = spider swarm
 creature: the mother = giant spider
-creature: bear = smilodon
 creature: ahti osma = peasant
 
 level: The Crypt

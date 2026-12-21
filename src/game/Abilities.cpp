@@ -47,6 +47,7 @@ int Game::heroArmor() {
     int ac = sheet().armorClass();
     if (magic.armorT > 0) ac = std::max(ac, magic.armorAC + sheet().armorBonus);
     if (magic.shieldT > 0) ac += magic.shieldBonus;
+    if (ail.corrodeT > 0) ac -= 1;                      // armour pitted by a crystal ooze
     return ac;
 }
 
