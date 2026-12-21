@@ -631,9 +631,25 @@ void buildSiteRooms(Kit& k, WorldInfo& info, BuiltSite& bs, int tier0, int spotS
             for (int j = 0; j < 3; ++j) for (int sg = -1; sg <= 1; sg += 2) { float a = -hf * 0.5f + j * hf * 0.5f, b = sg * (hs - 0.9f); if (!d.taken(a, b, 0.9f)) d.coffin(a, b, true, j == 1 && sg > 0 ? (uint8_t)Mat::Gold : (uint8_t)0); }
         }
         // a room its key names (the throne room, the vault ...) is furnished as that; only a trap or a hazard keeps its own things besides
-        const bool looked = r.look != 0;
+        // A rolled room of a dungeon is furnished the same way, by what the dice made it: the boss holds court in a throne
+        // room, treasure lies in a vault, captives sit in cells, a lone monster haunts a crypt, a laboratory or a torture
+        // chamber, and some empty rooms are stores or chapels.
+        int look = r.look;
+        if (!look && r.key == 0 && !bs.cave && info.sites[(size_t)bs.site].kind == ES_DUNGEON && hf >= 2.2f && hs >= 2.2f) {
+            const uint32_t lh = noise::hash3i(i, bs.inst, (int)seed, 0x100Cu);
+            switch (r.type) {
+            case RT_BOSS: look = worldgen::RL_THRONE; break;
+            case RT_TREASURE: look = worldgen::RL_VAULT; break;
+            case RT_NPC: if (da == 1) look = worldgen::RL_CELLS; break;
+            case RT_SOLO: { const int pool[3] = { worldgen::RL_CRYPT, worldgen::RL_LAB, worldgen::RL_TORTURE }; look = pool[lh % 3u]; break; }
+            case RT_MOB: if (hf >= 4.5f && hs >= 3.5f && (lh & 1u)) look = worldgen::RL_HALL; break;
+            case RT_EMPTY: if (lh % 3u == 0) look = worldgen::RL_STORE; else if (lh % 3u == 1) look = worldgen::RL_ALTAR; break;
+            default: break;
+            }
+        }
+        const bool looked = look != 0;
         bool lookChest = false;
-        if (looked) lookChest = dressLook(d, out, r.look, hf, hs, H, H > 3.5f && lookTall(r.look), rng);
+        if (looked) lookChest = dressLook(d, out, look, hf, hs, H, H > 3.5f && lookTall(look), rng);
         float wa = 0, wb = 0;
         switch (looked && r.type != RT_TRAP && r.type != RT_MINOR && r.type != RT_MAJOR ? (int)worldgen::RT_COUNT : (int)r.type) {
         case RT_EMPTY: {

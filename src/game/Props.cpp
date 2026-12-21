@@ -19,7 +19,8 @@ namespace {
 struct PropDef { const char* file; bool byLength; int turn; float sink; };
 const PropDef kProps[PK_COUNT] = {
     { "throne.glb", false, 0, 0.f }, { "rack.glb", true, 0, 0.f }, { "still.glb", false, 0, 0.f }, { "tomb.glb", true, 0, 0.f },
-    { "hoard.glb", true, 0, 0.02f }, { "altar.glb", false, 0, 0.f }, { "cage.glb", false, 0, 0.f }, { "forge.glb", false, 0, 0.f } };
+    { "hoard.glb", true, 0, 0.02f }, { "altar.glb", false, 0, 0.f }, { "cage.glb", false, 0, 0.f }, { "forge.glb", false, 0, 0.f },
+    { "shrooms.glb", false, 0, 0.05f }, { "stalagmites.glb", false, 0, 0.06f }, { "statue.glb", false, 0, 0.f }, { "anvil.glb", false, 0, 0.f }, { "cart.glb", true, 0, 0.f } };
 }
 
 void Game::initProps() {

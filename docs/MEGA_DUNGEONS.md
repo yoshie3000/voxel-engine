@@ -140,6 +140,7 @@ level: The Crypts of the Nameless
 | `under:` | built under another kind of area than the theme's: `dungeon`, `cave`, `tower`, `castle`, `mine` |
 | `danger:` | `unsafe`, `risky` or `deadly` (wandering monsters, traps). Left out: rolled, risky or deadly |
 | `table:` | whose encounter table wanderers come from: `ruins`, `tomb`, `tunnels`, `cave`. Left out: by theme |
+| `fixed:` | `yes`: this package is built into every world |
 | `rest:` | `rolled`: rooms outside your areas are found and filled by the dice (up to 14 a level); `empty`: only your areas hold anything |
 | `pen:`, `cave pen:` | the creator's pens for the drawn map (`stipple`, `hatch`, `blocks`, `timber`, `solid`; `jagged`, `plain`); the game does not use them |
 | `at:` | the area's first and last square, across and down, counted from 0 |
@@ -229,16 +230,20 @@ gets light and, where it holds treasure, a chest, and nothing that needs a plain
 
 ## The examples
 
+`megadungeons/forge-of-the-metallic-sisters/` is the one saved package the game ships with, and it is **fixed**:
+its head says `fixed: yes`, so every new world holds it, whatever the seed would pick (the creator's "In every
+world" box). A world holds one package: while one is fixed, others wait their turn (`--mega name` still chooses).
+
 `megadungeons/examples/` is not read by the game unless `VX_MEGA` points at it.
 
-- `hollow-deeps/`: a stand-in of three large levels, written by `tools/make_example_mega.py`.
+- `examples/hollow-deeps/`: a stand-in of three large levels, written by `tools/make_example_mega.py`.
 - `forge-of-the-metallic-sisters/`: the one-page adventure by K. Dionne (2026, for Shadowdark RPG), the first
   dungeon built from a real map and key. The map was traced by hand in `tools/make_forge_mega.py`; its rooms
   carry the key's creatures on their letters, treasure, a text of the room and the key's rulings as notes.
   Its own creatures are played by bestiary ones (`creature:` lines).
 
 ```
-VX_MEGA=megadungeons/examples ./voxelgame --seed 1337 --mega forge --mega-test
+./voxelgame --seed 1337 --mega-test
 ```
 
 ## Trying it

@@ -48,6 +48,7 @@ struct MegaLevel {
     std::vector<MegaArea> areas;
 };
 struct MegaDungeon {
+    bool fixed = false;                   // `fixed: yes`: this one is in every world, whatever the seed would pick
     std::string pen, cavePen;             // the pens the creator draws its maps with (docs/MEGA_DUNGEONS.md); the game ignores them
     std::string file, name, theme = "ruin", story;
     int kind = MK_DUNGEON;                // the kind of area it is built under

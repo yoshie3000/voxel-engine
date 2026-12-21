@@ -3327,6 +3327,17 @@ void decorateCaves(const GenView& w, WorldInfo& info, uint32_t seed) {
             mk(P_SPIKE, base, base + vec3(0, up ? -len : len, 0), r, 0.6f, Mat::Limestone);
             ++stal;
         }
+        // a stand of stalagmites on the floor of the larger hollows: a spike of limestone to bump into, the model (PK_STALAG) over it
+        for (int k = 0; k < (e.type == 1 ? 3 : 1); ++k) {
+            vec3 o = c + vec3(rng.range(-0.75f, 0.75f) * ext.x, 0, rng.range(-0.75f, 0.75f) * ext.z);
+            if (length(vec2(o.x - c.x, o.z - c.z)) < 1.6f * VPM) continue;                 // not in the middle, where the way through runs
+            RayHit h = w.raycast(o / VPM, vec3(0, -1, 0), 8.f);
+            if (!h.hit || h.normal.y != 1 || !isCaveMat(h.mat)) continue;
+            const vec3 hp = vec3(h.voxel) + vec3(0.5f, 1.f, 0.5f);
+            const float size = rng.range(1.3f, 2.3f);
+            mk(P_SPIKE, hp - vec3(0, 3, 0), hp + vec3(0, size * 0.8f * VPM, 0), size * 0.2f * VPM, 0.6f, Mat::Limestone);
+            info.props.push_back(hp / VPM); info.props.push_back(vec3((float)PK_STALAG, rng.range(0.f, 6.28f), size));
+        }
         if (grotto || lair || e.type == 1) {
             int clusters = grotto ? 9 : (lair ? 4 : 2);
             for (int k = 0; k < clusters; ++k) {
@@ -3356,6 +3367,8 @@ void decorateCaves(const GenView& w, WorldInfo& info, uint32_t seed) {
                 for (int j = 0; j < 5; ++j)
                     mk(P_GLOWSHROOM, hp + vec3(rng.range(-12, 12), 0, rng.range(-12, 12)), vec3(0), rng.range(2.f, 4.f), rng.range(2.f, 5.f), Mat::GlowShroom);
                 info.lights.push_back({ (hp + vec3(0, 10, 0)) / VPM, vec3(0.2f, 0.9f, 0.7f) });
+                // a great cluster among them, drawn as a model (PK_SHROOMS); it is soft, the hero walks through it
+                if (k < (grotto ? 3 : 1)) { info.props.push_back(hp / VPM); info.props.push_back(vec3((float)PK_SHROOMS, rng.range(0.f, 6.28f), grotto ? rng.range(0.8f, 1.5f) : rng.range(0.6f, 0.95f))); }
             }
             // old bones on the floor: a heap in the troll's lair, a few elsewhere
             for (int k = 0; k < (lair ? 9 : 2); ++k) {

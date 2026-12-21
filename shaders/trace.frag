@@ -15,9 +15,9 @@ uniform float uShine;        // 0: every surface is matt. 1: rain-wet ground and
 uniform float uShafts;       // 0: the air is lit evenly. Else: how strongly sunlit air shows against shaded air
 uniform int uDebug;
 uniform int uSeaMat;
-uniform sampler2DArray uSurf;   // pictures of worked stone laid on dungeon masonry: 0 wall, 1 floor, 2 ceiling
-uniform ivec2 uSurfMat;      // first and last material that takes them (x < 0: none)
-uniform vec3 uSurfGain;      // per picture: brings its mean brightness to that of the plain material
+uniform sampler2DArray uSurf;   // pictures of stone, three to a set (wall, floor, overhead): dungeon masonry, dwarven masonry, cave rock
+uniform ivec2 uSurfMat[3];   // per set: first and last material that takes them (set 0 x < 0: none at all)
+uniform float uSurfGain[9];  // per picture: brings its mean brightness to that of the plain material
 uniform vec4 uCut;           // voxels: a fight seen from above looks through whatever stands higher than y within w of (x, z); w = 0: off
 uniform float uViewDist;     // voxels: no land is traced beyond this, it has faded into the haze by then
 
@@ -100,7 +100,9 @@ void main() {
         vec3 albedo, emissive;
         materialAt(h.mat, h.voxel, albedo, emissive);
         int mflags = gMatFlags;
-        if (uSurfMat.x >= 0 && int(h.mat) >= uSurfMat.x && int(h.mat) <= uSurfMat.y && dot(h.n, h.n) > 0.5) {
+        int sset = -1;
+        if (uSurfMat[0].x >= 0 && dot(h.n, h.n) > 0.5) { int hm = int(h.mat); for (int si = 0; si < 3; ++si) if (hm >= uSurfMat[si].x && hm <= uSurfMat[si].y) sset = si; }
+        if (sset >= 0) {
             // dungeon masonry: a picture of the stonework by the way the face looks. A wall course is 3 m of picture,
             // floor flags likewise, the small vault stones 2 m.
             vec3 pm = p / 40.0;
@@ -108,9 +110,9 @@ void main() {
             vec2 uv = layer > 0.5 ? pm.xz / (layer > 1.5 ? 2.0 : 3.0) : vec2(abs(h.n.x) > 0.5 ? pm.z : pm.x, -pm.y) / 3.0;
             float span = h.t * length(fwidth(rd)) / max(dot(-rd, h.n), 0.2);      // voxels under one pixel
             float lod = log2(max(span * (1024.0 / (40.0 * (layer > 1.5 ? 2.0 : 3.0))), 1.0));
-            vec3 tx = textureLod(uSurf, vec3(uv, layer), lod).rgb;
+            vec3 tx = textureLod(uSurf, vec3(uv, layer + float(sset * 3)), lod).rgb;
             float keep = dot(albedo, vec3(0.3333)) / max(dot(texelFetch(uMaterials, ivec2(int(h.mat), 0), 0).rgb, vec3(0.3333)), 1e-3);
-            albedo = tx * tx * uSurfGain[int(layer)] * mix(1.0, keep, 0.5);
+            albedo = tx * tx * uSurfGain[int(layer) + sset * 3] * mix(1.0, keep, 0.5);
         }
         float ao = 1.0;
         if ((mflags & 8) == 0 && (uFlags & 2) != 0 && h.t < 640.0 && dot(h.n, h.n) > 0.5) ao = mix(gFineHit ? fineAO(gFineVoxel, n, p * 2.0) : voxelAO(h.voxel, n, p - vec3(gSwayOff)), 1.0, smoothstep(480.0, 640.0, h.t));

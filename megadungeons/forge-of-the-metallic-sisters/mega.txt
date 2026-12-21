@@ -1,6 +1,7 @@
 ; Forge of the Metallic Sisters, a one-page adventure by K. Dionne (2026) for Shadowdark RPG, as Josh gave it:
 ; the map traced by hand onto 5 ft squares, the eight rooms of its key. Written by tools/make_forge_mega.py.
 megadungeon: Forge of the Metallic Sisters
+fixed: yes
 theme: ruin
 danger: risky
 rest: empty

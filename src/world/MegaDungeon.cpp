@@ -201,6 +201,7 @@ bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
         else if (key == "under") { const int k = mapKindOf(val); if (k < 0) return fail("under: is one of dungeon, cave, tower, castle, mine"); md.kind = k; underSet = true; }
         else if (key == "danger") { md.danger = vl == "unsafe" ? SD_UNSAFE : vl == "risky" ? SD_RISKY : vl == "deadly" ? SD_DEADLY : -1; if (md.danger < 0) return fail("danger: is unsafe, risky or deadly"); }
         else if (key == "table") { md.table = vl == "cave" ? ST_CAVE : vl == "tomb" ? ST_TOMB : vl == "tunnels" ? ST_TUNNELS : vl == "ruins" ? ST_RUINS : -2; if (md.table == -2) return fail("table: is cave, tomb, tunnels or ruins"); }
+        else if (key == "fixed") { if (vl != "yes" && vl != "no") return fail("fixed: is yes or no"); md.fixed = vl == "yes"; }
         else if (key == "rest") { if (vl != "rolled" && vl != "empty") return fail("rest: is rolled or empty"); md.restRolled = vl == "rolled"; }
         else if (key == "story") { if (!md.story.empty()) md.story += ' '; md.story += val; }
         else if (key == "reference") md.refs.push_back(val);
@@ -221,7 +222,7 @@ bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
             md.standIns.push_back({ trim(val.substr(0, eq)), trim(val.substr(eq + 1)) });
         }
         else if (key == "pen" || key == "cave pen") { (key == "pen" ? md.pen : md.cavePen) = val; }       // how the creator draws the map; nothing the game builds
-        else return fail("the head has no line \"" + key + "\" (known: megadungeon, theme, under, danger, table, rest, story, art, pen, cave pen, wandering, creature, reference, level)");
+        else return fail("the head has no line \"" + key + "\" (known: megadungeon, theme, under, danger, table, fixed, rest, story, art, pen, cave pen, wandering, creature, reference, level)");
     }
     if (md.name.empty()) { err = "the file has no \"megadungeon: name\" line"; return false; }
     if (md.levels.empty()) { err = "the mega dungeon has no levels"; return false; }
@@ -300,6 +301,7 @@ const MegaDungeon* megaFor(uint32_t seed) {
         static bool told = false;
         if (!told) { told = true; printf("[mega] no saved mega dungeon is called \"%s\": the seed picks one\n", want.c_str()); }
     }
+    for (const MegaDungeon& m : all) if (m.fixed) return &m;            // a fixed one is in every world
     return &all[mixu(seed ^ 0x4D47u) % all.size()];
 }
 

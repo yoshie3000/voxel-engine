@@ -158,12 +158,13 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     // Pictures of stonework for dungeon walls, floors and vaults (assets/textures/dungeon_*.jpg, made with 3D AI
     // Studio). Any missing, or VX_SURF=0: the masonry keeps its plain colours.
     {
-        static const char* names[3] = {"dungeon_wall.jpg", "dungeon_floor.jpg", "dungeon_ceiling.jpg"};
-        static const int plain[3] = {Mat::DungeonStone, Mat::DungeonFloor, Mat::DungeonStone};
-        const int S = 1024;
-        std::vector<unsigned char> px((size_t)S * S * 3 * 3);
+        // Three sets of three (wall, floor, what is overhead): dungeon masonry, dwarven masonry, the natural rock of caves.
+        static const char* names[9] = {"dungeon_wall.jpg", "dungeon_floor.jpg", "dungeon_ceiling.jpg", "dwarf_wall.jpg", "dwarf_floor.jpg", "dwarf_wall.jpg", "cave_wall.jpg", "cave_floor.jpg", "cave_wall.jpg"};
+        static const int plain[9] = {Mat::DungeonStone, Mat::DungeonFloor, Mat::DungeonStone, Mat::DwarfStone, Mat::DwarfStone, Mat::DwarfStone, Mat::CaveRock, Mat::CaveRock, Mat::CaveRock};
+        const int S = 1024, NL = 9;
+        std::vector<unsigned char> px((size_t)S * S * 3 * NL);
         bool ok = !(getenv("VX_SURF") && atoi(getenv("VX_SURF")) == 0);
-        for (int l = 0; l < 3 && ok; ++l) {
+        for (int l = 0; l < NL && ok; ++l) {
             int w = 0, h = 0, c = 0;
             std::ifstream f((g_assetDir.empty() ? shaderDir + "/../assets" : g_assetDir) + "/textures/" + names[l], std::ios::binary);
             std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -180,14 +181,14 @@ bool Renderer::init(int w, int h, const std::string& dir) {
         }
         glGenTextures(1, &surfTex);
         glBindTexture(GL_TEXTURE_2D_ARRAY, surfTex);
-        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGB8, ok ? S : 1, ok ? S : 1, 3, 0, GL_RGB, GL_UNSIGNED_BYTE, ok ? px.data() : nullptr);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGB8, ok ? S : 1, ok ? S : 1, NL, 0, GL_RGB, GL_UNSIGNED_BYTE, ok ? px.data() : nullptr);
         glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
         surfOn = ok;
-        if (ok) printf("[surfaces] stonework pictures on dungeon masonry\n");
+        if (ok) printf("[surfaces] stonework pictures on dungeon masonry, dwarven masonry and cave rock\n");
     }
 
     // unit cube for particles
@@ -620,8 +621,9 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uLight"), 6);
     glUniform1i(U(prog, "uBounce"), 14);
     glUniform1i(U(prog, "uSurf"), 13);
-    glUniform2i(U(prog, "uSurfMat"), surfOn ? (int)Mat::DungeonStone : -1, (int)Mat::DungeonFloorDark);
-    glUniform3fv(U(prog, "uSurfGain"), 1, surfGain);
+    { const int sm[6] = { surfOn ? (int)Mat::DungeonStone : -1, (int)Mat::DungeonFloorDark, (int)Mat::DwarfStone, (int)Mat::DwarfJoint, (int)Mat::CaveRock, (int)Mat::LimestoneDark };
+      glUniform2iv(U(prog, "uSurfMat"), 3, sm); }
+    glUniform1fv(U(prog, "uSurfGain"), 9, surfGain);
     glUniform1f(U(prog, "uBounceGain"), bounceLight ? 1.f : 0.f);
     glUniform1i(U(prog, "uMaterials"), 7);
     glUniform1i(U(prog, "uMasks"), 8);

@@ -18,6 +18,11 @@ struct Kit {
         vec3 p = W(u0, ya, v0), q = W(u1, yb, v1);
         a = min(p, q); b = max(p, q);
     }
+    // a set piece the game draws as a model (PropKind) standing at (u, y, v), its front toward (fu, fv); size: its height, or its length for the long ones
+    void prop(int kind, float u, float y, float v, float fu, float fv, float size) {
+        const vec3 p0 = M(u, y, v), p1 = M(u + fu, y, v + fv);
+        info.props.push_back(p0); info.props.push_back(vec3((float)kind, std::atan2(p1.x - p0.x, p1.z - p0.z), size));
+    }
     static int dirCode(vec2 d) { return d.x > 0.5f ? 0 : d.x < -0.5f ? 1 : d.y > 0.5f ? 2 : 3; }
 
     void box(int style, uint8_t mat, float u0, float ya, float v0, float u1, float yb, float v1, float ra = 0) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes megadungeons/examples/forge-of-the-metallic-sisters/mega.txt: the map of the one-page adventure
+"""Writes megadungeons/forge-of-the-metallic-sisters/mega.txt: the map of the one-page adventure
 "Forge of the Metallic Sisters" (K. Dionne, 2026, for Shadowdark RPG) traced by hand onto 5 ft squares, with
 its eight keyed rooms. Squares are given as on the printed map (column, row from its top corridor) and
 shifted by OX, OY onto the sheet."""
@@ -121,6 +121,7 @@ EVENTS = {
 HEAD = """; Forge of the Metallic Sisters, a one-page adventure by K. Dionne (2026) for Shadowdark RPG, as Josh gave it:
 ; the map traced by hand onto 5 ft squares, the eight rooms of its key. Written by tools/make_forge_mega.py.
 megadungeon: Forge of the Metallic Sisters
+fixed: yes
 theme: ruin
 danger: risky
 rest: empty
@@ -158,7 +159,7 @@ def main():
         out += "  text: %s\n" % text
         for ev in events: out += "  event: %s\n" % ev
         out += "  notes: %s\n  art: %s\n" % (notes, art)
-    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "megadungeons", "examples", "forge-of-the-metallic-sisters")
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "megadungeons", "forge-of-the-metallic-sisters")
     os.makedirs(d, exist_ok=True)
     open(os.path.join(d, "mega.txt"), "w").write(out)
     print("wrote", os.path.normpath(os.path.join(d, "mega.txt")))
