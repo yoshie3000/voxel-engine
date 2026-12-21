@@ -61,7 +61,7 @@ void main() {
         }
         // a rim of sky light on faces seen at a slant
         float rim = pow(1.0 - facing, 2.0);
-        col += (albedo * 0.7 + 0.06) * mix(uHorizonColor, uSkyColor, 0.5) * (gSky * rim * 1.3);
+        col += (albedo * 0.7 + 0.06) * mix(uHorizonColor, uSkyColor, 0.5) * (gSky * rim * 0.5);     // (faint: a bright edge all round cuts a figure out of the picture)
     }
     col = mix(col, uTint.rgb, uTint.a);
     float fog = 1.0 - exp(-length(p - uCamPos) * uFogDensity);
