@@ -62,6 +62,10 @@ target_include_directories(voxel_stats_test PRIVATE src external/stb)
 target_compile_definitions(voxel_stats_test PRIVATE VX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(voxel_stats_test PRIVATE glm::glm)
 # The weather has none either.
+add_executable(voxel_sketch_test tests/sketch_test.cpp src/world/Sketch.cpp src/world/Materials.cpp)
+target_include_directories(voxel_sketch_test PRIVATE src)
+target_link_libraries(voxel_sketch_test PRIVATE glm::glm)
+
 add_executable(voxel_weather_test tests/weather_test.cpp src/game/Weather.cpp)
 target_include_directories(voxel_weather_test PRIVATE src)
 target_link_libraries(voxel_weather_test PRIVATE glm::glm)

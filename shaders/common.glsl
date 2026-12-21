@@ -291,6 +291,22 @@ bool shapePass(uint m, ivec3 box, ivec3 id, uint bv, ivec3 bmin, vec3 ro, vec3 r
     return k < 0 || shapeHit(k, box, id, bv, bmin, ro, rd, tIn, tOut);
 }
 
+// Which way the land faces around a cell of a coarse cell's sketch, from the 27 cells about it (the window is moved
+// to lie inside the sketch). Far slopes are stairs of 40 cm cells: lit by their faces alone they show as stripes.
+vec3 gSketchN = vec3(0.0);       // set by a primary ray that ends on such a sketch (zero: it ended elsewhere, or the cells say nothing)
+vec3 sketchSlope(int si, ivec3 cell) {
+    uvec4 s = texelFetch(uMasks, si);
+    ivec3 w0 = clamp(cell - 1, ivec3(0), ivec3(1));
+    vec3 g = vec3(0.0);
+    for (int z = 0; z < 3; ++z) for (int y = 0; y < 3; ++y) {
+        int row = w0.x + (w0.y + y) * 4 + (w0.z + z) * 16;
+        uint bits = (row < 32 ? (s.x >> uint(row)) : (s.y >> uint(row - 32))) & 7u;
+        float n1 = float(bits & 1u), n2 = float((bits >> 1) & 1u), n3 = float(bits >> 2);
+        g -= vec3(n3 - n1, float(y - 1) * (n1 + n2 + n3), float(z - 1) * (n1 + n2 + n3));
+    }
+    return g;
+}
+
 // A ray inside the box of a sketch (it begins at bmin, its cells are cs voxels wide), from t on, having come in
 // through the face n. True: it meets a cell, at t and n, of material mat. False: t is where it leaves the box.
 bool sketchHit(int si, ivec3 bmin, int cs, vec3 ro, vec3 rd, vec3 inv, vec3 sgn, vec3 stp, inout float t, inout vec3 n, out uint mat, out ivec3 at) {
@@ -327,7 +343,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
     float coarseFrom = anyHit ? ((uVariant & 8) != 0 ? 2.0 : 6.0) : ((uVariant & 16) != 0 ? 1e9 : uFarCells);
     if (gCoarseFrom >= 0.0) coarseFrom = gCoarseFrom;
     h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
-    if (!anyHit) { gShapeN = vec3(0.0); gBlade = false; }
+    if (!anyHit) { gShapeN = vec3(0.0); gBlade = false; gSketchN = vec3(0.0); }
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
     vec3 sgn = sign(rd);
@@ -358,7 +374,11 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         int si = cellSketch(cv, c);
         if (si != 0) {
             // land whose pages are not in memory: its sketch, in 40 cm cells
-            if (sketchHit(si, c << 6, 16, ro, rd, inv, sgn, stp, t, n, h.mat, h.voxel)) { h.t = t; h.n = n; return true; }
+            if (sketchHit(si, c << 6, 16, ro, rd, inv, sgn, stp, t, n, h.mat, h.voxel)) {
+                h.t = t; h.n = n;
+                if (!anyHit) gSketchN = sketchSlope(si, (h.voxel - (c << 6)) >> 4);
+                return true;
+            }
             continue;
         }
         if (isEmpty(cv)) {

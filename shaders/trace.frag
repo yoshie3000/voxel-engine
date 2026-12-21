@@ -97,6 +97,10 @@ void main() {
         vec3 p = ro + rd * h.t;
         vec3 n = h.n;
         if (dot(n, n) < 0.5) n = -rd;
+        if (dot(gSketchN, gSketchN) > 0.5) {       // far land: lit by the lie of the slope more than by the face of the 40 cm cell
+            vec3 ns = normalize(n * 0.6 + normalize(gSketchN));
+            if (dot(ns, rd) < -0.03) n = ns;
+        }
         vec3 albedo, emissive;
         materialAt(h.mat, h.voxel, albedo, emissive);
         int mflags = gMatFlags;

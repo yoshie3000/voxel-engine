@@ -230,9 +230,10 @@ int main(int argc, char** argv) {
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
     stream.cfg.loadRadius = opt.loadRadius;
     stream.cfg.farRadius = std::max(opt.farRadius, opt.loadRadius + 32.f);
-    stream.cfg.midRadius = (opt.farDetail & 2) ? std::min(opt.midRadius, stream.cfg.farRadius) : 0.f;
+    stream.cfg.sketches = opt.farDetail != 0;
+    stream.cfg.brickSketches = (opt.farDetail & 2) != 0;
     stream.cfg.sketchPool = (size_t)opt.poolSketches * 1000;
-    stream.cfg.waitMid = opt.benchmark || !opt.screenshot.empty();
+    stream.cfg.waitSketches = opt.benchmark || !opt.screenshot.empty();
     renderer.farDetail = opt.farDetail;
     // tuning switches for the paging budgets (see WorldStream::Config): megabytes of bricks, pages switched and far pages
     // brought in per light frame, and the frame times between which the budgets shrink to VX_LEAN of that
