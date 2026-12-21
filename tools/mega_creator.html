@@ -46,6 +46,7 @@
   <label>Mega dungeon <input id="name" type="text" value="My Mega Dungeon" style="width:220px"></label>
   <label>Theme <select id="theme"><option value="ruin">dungeon or ruin</option><option value="mine">dwarven mine</option><option value="castle">castle</option><option value="tower">tower</option><option value="cave">caves</option></select></label>
   <label>Danger <select id="danger"><option value="">rolled</option><option>unsafe</option><option>risky</option><option>deadly</option></select></label>
+  <label>Encounters <select id="table" title="The table its rolled rooms and wanderers come from"><option value="">by theme</option><option>ruins</option><option>tomb</option><option>cave</option><option>tunnels</option></select></label>
   <label title="Rooms you have not made an encounter area of">Other rooms <select id="rest"><option value="rolled">filled by the dice</option><option value="empty">left empty</option></select></label>
   <button id="openFolder">Open package folder…</button>
   <button id="openFile">Open mega.txt…</button>
@@ -234,6 +235,8 @@ function megaText(g) {
   let o = "; A mega dungeon, saved by tools/mega_creator.html. The format is described in docs/MEGA_DUNGEONS.md.\n";
   o += "megadungeon: " + g.name + "\ntheme: " + g.theme + "\n";
   if (g.danger) o += "danger: " + g.danger + "\n";
+  if (g.table) o += "table: " + g.table + "\n";
+  if (g.under) o += "under: " + g.under + "\n";
   if (g.fixed) o += "fixed: yes\n";
   o += "rest: " + g.rest + "\n";
   if (g.pen) o += "pen: " + g.pen + "\n";
@@ -315,6 +318,8 @@ function parseMega(text) {
     else if (key === "pen") g.pen = val.toLowerCase();
     else if (key === "cave pen") g.cavePen = val.toLowerCase();
     else if (key === "danger") g.danger = val.toLowerCase();
+    else if (key === "table") g.table = val.toLowerCase();
+    else if (key === "under") g.under = val.toLowerCase();
     else if (key === "rest") g.rest = val.toLowerCase();
     else if (key === "story") g.story += (g.story ? " " : "") + val;
     else if (key === "reference") g.refs.push(val);
@@ -695,7 +700,7 @@ function goLevel(i) {
   $("lname").value = map.name; $("w").value = map.W; $("h").value = map.H;
   tabs(); showArea(); draw(); check();
 }
-function syncHead() { $("name").value = mega.name; $("theme").value = mega.theme; $("pen").value = mega.pen || ""; $("fixed").checked = !!mega.fixed; $("cavePen").value = mega.cavePen || ""; $("danger").value = mega.danger; $("rest").value = mega.rest; $("story").value = mega.story; $("art").value = mega.art || ""; $("wander").value = (mega.wander || []).join("\n"); $("standIns").value = (mega.standIns || []).join("\n"); showRefs(); goLevel(Math.min(cur, mega.levels.length - 1)); }
+function syncHead() { $("table").value = mega.table || ""; $("name").value = mega.name; $("theme").value = mega.theme; $("pen").value = mega.pen || ""; $("fixed").checked = !!mega.fixed; $("cavePen").value = mega.cavePen || ""; $("danger").value = mega.danger; $("rest").value = mega.rest; $("story").value = mega.story; $("art").value = mega.art || ""; $("wander").value = (mega.wander || []).join("\n"); $("standIns").value = (mega.standIns || []).join("\n"); showRefs(); goLevel(Math.min(cur, mega.levels.length - 1)); }
 $("name").addEventListener("input", () => { mega.name = $("name").value.trim(); });
 $("theme").addEventListener("change", () => { mega.theme = $("theme").value; draw(); });
 $("fixed").addEventListener("change", () => { mega.fixed = $("fixed").checked; });
@@ -703,6 +708,7 @@ $("pen").addEventListener("change", () => { mega.pen = $("pen").value; draw(); }
 $("cavePen").addEventListener("change", () => { mega.cavePen = $("cavePen").value; draw(); });
 $("savePic").addEventListener("click", () => { const a = document.createElement("a"); a.href = mapPicture().toDataURL("image/png"); a.download = (mega.name + " - " + map.name).replace(/[^\w .-]+/g, "") + ".png"; a.click(); });
 $("danger").addEventListener("change", () => { mega.danger = $("danger").value; });
+$("table").addEventListener("change", () => { mega.table = $("table").value; });
 $("rest").addEventListener("change", () => { mega.rest = $("rest").value; });
 $("story").addEventListener("input", () => { mega.story = $("story").value; });
 $("art").addEventListener("input", () => { mega.art = $("art").value; });
