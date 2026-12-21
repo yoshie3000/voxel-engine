@@ -174,6 +174,9 @@ bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
                     g.creature = trim(part.substr(i));
                     { const std::string lc = lower(g.creature); const size_t at = lc.rfind(" at ");      // "3 rust monster at 40 22": the square it stands on
                       int px, py; if (at != std::string::npos && sscanf(lc.c_str() + at + 4, "%d %d", &px, &py) == 2) { g.x = px; g.y = py; g.creature = trim(g.creature.substr(0, at)); } }
+                    { const std::string lc = lower(g.creature);                                       // "2 friendly automaton", "1 wary bandit": how they take to the hero
+                      if (lc.rfind("friendly ", 0) == 0) { g.mood = 1; g.creature = trim(g.creature.substr(9)); }
+                      else if (lc.rfind("wary ", 0) == 0) { g.mood = 2; g.creature = trim(g.creature.substr(5)); } }
                     for (char& ch : g.creature) ch = (char)std::toupper((unsigned char)ch);
                     if (g.creature.empty()) return fail("creatures: reads like \"4 goblin, 1 ogre\"");
                     if ((int)ar->creatures.size() >= kMegaGroups) return fail("an encounter area holds at most 4 kinds of creature");

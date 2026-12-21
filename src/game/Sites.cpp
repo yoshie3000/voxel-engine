@@ -186,6 +186,10 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
 void Game::dressRoomActor(Actor& a, int spot, int k) {
     if (spot < 0 || spot >= (int)spotRoom.size() || spotRoom[(size_t)spot] < 0) return;
     const RoomInfo& rm = info->rooms[(size_t)spotRoom[(size_t)spot]];
+    if (const worldgen::MegaArea* key = megaArea(rm)) {            // a keyed area: its key says how each group takes to the hero, the dice have no say
+        const int g = spot - rm.spot;
+        if (g >= 0 && g < (int)key->creatures.size()) if (const int mood = key->creatures[(size_t)g].mood) { a.friendly = true; a.provoked = false; a.wary = mood == 2; a.noTreasure = mood == 1; }
+    }
     const int da = roomDetail(rm, 0), db = roomDetail(rm, 1);
     const uint32_t h = noise::hash3i(spot, (int)opt.seed, 77, 4409u);
     if (megaArea(rm)) { if (rm.type == RT_BOSS && spot == rm.spot && k == 0) { a.hp *= 2.f; a.size = 1.25f; a.notice = 1.4f; } return; }     // a keyed area: its creatures are as the key names them

@@ -1260,14 +1260,18 @@ void buildGridBody(Kit& k, WorldInfo& info, const GridSite& gs, uint32_t seed) {
         const float lo_y = std::min(f0, f1), hi_y = std::max(gs.floorY(x, y), gs.floorY(a, b)) + CH;
         vec2 lo, hi;
         if (e == worldgen::GE_WALL || seam(x, y, d)) { edgeBox(x, y, d, cs * 0.5f + 0.12f, 0.12f, lo, hi); k.box(gs.wall, 0, lo.x, lo_y, lo.y, hi.x, hi_y, hi.y); continue; }
-        if (e == worldgen::GE_DOOR) {
+        if (e == worldgen::GE_DOOR || e == worldgen::GE_SECRET) {
+            const bool secret = e == worldgen::GE_SECRET;
             edgeBox(x, y, d, cs * 0.5f + 0.12f, 0.15f, lo, hi); k.box(gs.wall, 0, lo.x, lo_y, lo.y, hi.x, hi_y, hi.y);
             const float fy = std::max(f0, f1), DH = WorldInfo::kDoorHeight, DT = WorldInfo::kDoorThick * 0.5f;
             edgeBox(x, y, d, 0.5f, 0.2f, lo, hi); k.air(lo.x, fy, lo.y, hi.x, fy + DH, hi.y);
             // the door itself: planks that fill the doorway, an iron plate where the lock is
-            const bool locked = worldgen::gridDoorLocked(seed ^ (uint32_t)(index * 7919), doorCount++);
+            const bool locked = !secret && worldgen::gridDoorLocked(seed ^ (uint32_t)(index * 7919), doorCount++);
             const bool spansV = gs.sheetDir(d) < 2;              // the passage runs along u, so the leaf spans v
-            edgeBox(x, y, d, 0.5f, 0.05f, lo, hi); k.box(BS_DOOR, 0, lo.x, fy, lo.y, hi.x, fy + DH, hi.y);
+            edgeBox(x, y, d, 0.5f, 0.05f, lo, hi);
+            if (secret) k.box(gs.wall, 0, lo.x, fy, lo.y, hi.x, fy + DH, hi.y);        // a secret door: a leaf of the wall's own stone, no plate, no planks
+            else k.box(BS_DOOR, 0, lo.x, fy, lo.y, hi.x, fy + DH, hi.y);
+            if (secret) { const vec2 c = (lo + hi) * 0.5f; info.doors.push_back(k.M(c.x, fy, c.y)); info.doors.push_back(vec3(spansV ? 1.f : 0.f, 2.f, 0.5f)); continue; }
             { const vec2 c = (lo + hi) * 0.5f; const vec2 off = spansV ? vec2(0, 0.32f) : vec2(0.32f, 0), th = spansV ? vec2(DT - 0.02f, 0.07f) : vec2(0.07f, DT - 0.02f);
               k.box(BS_PLAIN, locked ? Mat::Iron : Mat::Plank, c.x + off.x - th.x, fy + 0.95f, c.y + off.y - th.y, c.x + off.x + th.x, fy + (locked ? 1.2f : 1.05f), c.y + off.y + th.y);
               info.doors.push_back(k.M(c.x, fy, c.y)); info.doors.push_back(vec3(spansV ? 1.f : 0.f, locked ? 1.f : 0.f, 0.5f)); }

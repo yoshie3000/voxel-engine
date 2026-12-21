@@ -37,7 +37,8 @@ for r, (c0, c1) in LAVA_ROWS.items():
         if not (2 <= r <= 4 and 10 <= c <= 15): feat[(c, r)] = "L"
 ENTRY = (32, 18)
 
-DOORS = [((16, 0), (17, 0)), ((3, 10), (3, 11)), ((3, 15), (3, 16)), ((4, 19), (5, 19)), ((16, 19), (17, 19)),
+SECRET = [((3, 10), (3, 11))]         # behind the library's bookshelf, the way round to the vault
+DOORS = [((16, 0), (17, 0)), ((3, 15), (3, 16)), ((4, 19), (5, 19)), ((16, 19), (17, 19)),
          ((26, 19), (27, 19)), ((25, 11), (26, 11)), ((29, 14), (29, 15)), ((12, 12), (12, 13)), ((13, 12), (13, 13))]
 OPEN = [((13, 1), (13, 2))]
 
@@ -45,6 +46,7 @@ OPEN = [((13, 1), (13, 2))]
 def edge(a, b):
     """'D', a wall or open between two neighbouring squares."""
     if a not in cell or b not in cell: return " "
+    if (a, b) in SECRET or (b, a) in SECRET: return "S"
     if (a, b) in DOORS or (b, a) in DOORS: return "D"
     if (a, b) in OPEN or (b, a) in OPEN or region[a] == region[b]: return " "
     return None
@@ -76,7 +78,7 @@ AREAS = [
      "A grand archway carved with suns and moons opens into a high, narrow room. A stone figure stands before the far door.",
      "Gravity flips every other round once the party is inside (DC 15 DEX or 3d6 falling damage, the golem is immune). The golem does not leave the room. The room is 30 ft high.",
      "Tall and narrow, suns and moons carved round the arch."),
-    (2, "Schematics Room", at(0, 11, 6, 15), "npc", "storeroom", "1 bronze scholar at %s, 1 bronze scholar at %s" % (sq(0, 12), sq(6, 14)), 0, "scroll of the Kytherian Mechanism",
+    (2, "Schematics Room", at(0, 11, 6, 15), "npc", "storeroom", "1 friendly bronze scholar at %s, 1 friendly bronze scholar at %s" % (sq(0, 12), sq(6, 14)), 0, "scroll of the Kytherian Mechanism",
      "Ivory shelves burst with books and scrolls. Two thin bronze men in scholar's robes shriek and drop their armloads of schematics.",
      "Argot and Hestus, twin automatons, witty and talkative, younger brothers of the sisters. They warn that the sisters allow the forge only for a just cause. A scroll here shows where the Kytherian Mechanism lies. A secret door behind a bookshelf leads north to area 8.",
      "Ivory shelves, books and scrolls, schematics on the floor."),
@@ -85,7 +87,7 @@ AREAS = [
      "15 ingots, 100 gp each. Each time someone takes one: DC 15 CHA or lose 1d6 XP (a level can be lost). A worn thing forged of 3 or more ingots makes its wearer immune to one kind of dragon breath.",
      "Blue silk over the altar, gold stamped with a dragon."),
     (4, "Automaton Menders", at(21, 16, 24, 22), "npc", "wizard's lab",
-     "1 automaton at %s, 1 automaton at %s, 1 automaton at %s, 1 automaton at %s" % (sq(23, 16), sq(21, 17), sq(24, 20), sq(22, 21)), 0, "wand of warding, potion of healing",
+     "1 wary automaton at %s, 1 wary automaton at %s, 1 wary automaton at %s, 1 wary automaton at %s" % (sq(23, 16), sq(21, 17), sq(24, 20), sq(22, 21)), 0, "wand of warding, potion of healing",
      "Willowy figures of scrap wood, glass and metal tinker at workshop tables under stained glass lamps.",
      "Four automatons, as peasants. Halting Common, fearful of outsiders, cowering at the first sign of trouble. One has a Wand of Warding set in its leg, another a Potion of Healing in its driftwood ribcage.",
      "Workshop tables, stained glass lamps, scrap wood, glass and metal."),

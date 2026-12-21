@@ -415,8 +415,8 @@ std::string writeGridText(const GridMap& g) {
                 const uint8_t f = g.featAt(x, y);
                 static const char fc[] = { 0, 'o', '>', '<', 'v', '^', '*', 'L' };
                 ch = g.at(x, y) == GC_STONE ? '#' : (x == g.entX && y == g.entY) ? 'E' : (x == g.exitX && y == g.exitY) ? 'X' : f ? fc[f] : g.at(x, y) == GC_CAVE ? '~' : '.';
-            } else if ((r & 1) && !(c & 1)) { const uint8_t e = g.ev[(size_t)(y * (g.W + 1) + x)]; ch = e == GE_WALL ? '|' : e == GE_DOOR ? 'D' : ' '; }
-            else if (!(r & 1) && (c & 1)) { const uint8_t e = g.eh[(size_t)(y * g.W + x)]; ch = e == GE_WALL ? '-' : e == GE_DOOR ? 'D' : ' '; }
+            } else if ((r & 1) && !(c & 1)) { const uint8_t e = g.ev[(size_t)(y * (g.W + 1) + x)]; ch = e == GE_WALL ? '|' : e == GE_DOOR ? 'D' : e == GE_SECRET ? 'S' : ' '; }
+            else if (!(r & 1) && (c & 1)) { const uint8_t e = g.eh[(size_t)(y * g.W + x)]; ch = e == GE_WALL ? '-' : e == GE_DOOR ? 'D' : e == GE_SECRET ? 'S' : ' '; }
             else ch = g.corner[(size_t)(y * (g.W + 1) + x)] ? 'o' : ' ';
             line[(size_t)c] = ch;
         }
@@ -476,8 +476,8 @@ bool parseGridText(const std::string& text, GridMap& g, std::string& err) {
                 case 'X': g.cell[i] = GC_FLOOR; g.exitX = x; g.exitY = y; break;
                 default: { char b[96]; snprintf(b, sizeof(b), "row %d, square %d: '%c' is not a kind of square", y, x, ch); err = b; return false; }
                 }
-            } else if ((r & 1) && !(c & 1)) g.ev[(size_t)(y * (W + 1) + x)] = ch == '|' ? GE_WALL : ch == 'D' ? GE_DOOR : GE_OPEN;
-            else if (!(r & 1) && (c & 1)) g.eh[(size_t)(y * W + x)] = ch == '-' ? GE_WALL : ch == 'D' ? GE_DOOR : GE_OPEN;
+            } else if ((r & 1) && !(c & 1)) g.ev[(size_t)(y * (W + 1) + x)] = ch == '|' ? GE_WALL : ch == 'D' ? GE_DOOR : ch == 'S' ? GE_SECRET : GE_OPEN;
+            else if (!(r & 1) && (c & 1)) g.eh[(size_t)(y * W + x)] = ch == '-' ? GE_WALL : ch == 'D' ? GE_DOOR : ch == 'S' ? GE_SECRET : GE_OPEN;
             else g.corner[(size_t)(y * (W + 1) + x)] = ch == 'o';
         }
     }

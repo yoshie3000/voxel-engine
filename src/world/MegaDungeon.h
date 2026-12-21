@@ -11,7 +11,7 @@
 
 namespace worldgen {
 
-struct MegaGroup { std::string creature; int count = 1; int x = -1, y = -1; };     // x, y: the square it stands on (its letter on the map), -1: placed by the game
+struct MegaGroup { std::string creature; int count = 1; int x = -1, y = -1; int mood = 0; };  // mood: 0 hostile, 1 friendly, 2 wary ("2 automaton, friendly" is written "2 friendly automaton");     // x, y: the square it stands on (its letter on the map), -1: placed by the game
 struct MegaWander { std::string creature; int dice = 0, sides = 0, add = 1; std::string note; };      // one line of the wandering table: dice d sides + add of a creature
 // Something that happens in an encounter area while the hero is in it (docs/MEGA_DUNGEONS.md, "Room events").
 // One `event:` line each: "gravity; every 2 rounds; DEX 15 or 3d6".

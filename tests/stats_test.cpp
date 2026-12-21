@@ -758,6 +758,14 @@ int main() {
                 // the way to the forge's island comes from the north, not across the lava
                 for (size_t i = 0; i < L.plan.rooms.size(); ++i) if (L.plan.rooms[i].key == 7) for (const glm::ivec2& c : L.plan.ways[i]) CHECK(L.grid.featAt(c.x, c.y) != GF_LAVA);
                 CHECK(megaLookName(RL_FORGE) == std::string("forge"));
+                {   // its secret door behind the library, and who is friendly
+                    int secret = 0; for (uint8_t ed : L.grid.ev) secret += ed == GE_SECRET; for (uint8_t ed : L.grid.eh) secret += ed == GE_SECRET;
+                    CHECK(secret == 1);
+                    const MegaArea* a2 = e.area(1, 2); const MegaArea* a4 = e.area(1, 4); const MegaArea* a6 = e.area(1, 6);
+                    CHECK(a2 && a2->creatures.size() == 2 && a2->creatures[0].mood == 1 && a2->creatures[0].creature == "BRONZE SCHOLAR");
+                    CHECK(a4 && a4->creatures.size() == 4 && a4->creatures[3].mood == 2 && a4->creatures[3].x >= 0);
+                    CHECK(a6 && !a6->creatures.empty() && a6->creatures[0].mood == 0);
+                }
                 {   // its room events
                     const MegaArea* a1 = e.area(1, 1); const MegaArea* a3 = e.area(1, 3); const MegaArea* a5 = e.area(1, 5); const MegaArea* a7 = e.area(1, 7); const MegaArea* a8 = e.area(1, 8);
                     CHECK(a1 && a1->events.size() == 1 && a1->events[0].kind == ME_GRAVITY && a1->events[0].every == 2 && a1->events[0].stat == 1 && a1->events[0].dc == 15 && a1->events[0].dice == 3 && a1->events[0].sides == 6 && !a1->events[0].xp);

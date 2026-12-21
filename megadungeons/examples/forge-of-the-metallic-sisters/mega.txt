@@ -49,7 +49,7 @@ map
  # # # # . # # # # L L L L L L L L L L # # . . o . . # # # # # # # # #
 
  # # # # . # # # # # L L L L L L L L # # . o . . . o . # # # # # # # #
-         D
+         S
  # . . . . . . . # # # L L L L L L # # # . . . . . . .D. . . . # # # #
 
  # . . . . . . . # # # # L L L L # # # # . o . . . o . # # # . # # # #
@@ -88,7 +88,7 @@ area 2: Schematics Room
   at: 1 13 7 17
   kind: npc
   look: storeroom
-  creatures: 1 bronze scholar at 1 14, 1 bronze scholar at 7 16
+  creatures: 1 friendly bronze scholar at 1 14, 1 friendly bronze scholar at 7 16
   items: scroll of the Kytherian Mechanism
   text: Ivory shelves burst with books and scrolls. Two thin bronze men in scholar's robes shriek and drop their armloads of schematics.
   notes: Argot and Hestus, twin automatons, witty and talkative, younger brothers of the sisters. They warn that the sisters allow the forge only for a just cause. A scroll here shows where the Kytherian Mechanism lies. A secret door behind a bookshelf leads north to area 8.
@@ -106,7 +106,7 @@ area 4: Automaton Menders
   at: 22 18 25 24
   kind: npc
   look: wizard's lab
-  creatures: 1 automaton at 24 18, 1 automaton at 22 19, 1 automaton at 25 22, 1 automaton at 23 23
+  creatures: 1 wary automaton at 24 18, 1 wary automaton at 22 19, 1 wary automaton at 25 22, 1 wary automaton at 23 23
   items: wand of warding, potion of healing
   text: Willowy figures of scrap wood, glass and metal tinker at workshop tables under stained glass lamps.
   notes: Four automatons, as peasants. Halting Common, fearful of outsiders, cowering at the first sign of trouble. One has a Wand of Warding set in its leg, another a Potion of Healing in its driftwood ribcage.

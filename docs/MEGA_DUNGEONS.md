@@ -148,6 +148,7 @@ level: The Crypts of the Nameless
 | `gold:` `items:` | what lies there. A thing may end in its worth in gold |
 | `look:` | what the room is furnished as, see below. Left out: by its kind |
 | `creatures:` ... `at x y` | `3 ghoul at 41 22`: the square that group stands on |
+| `creatures:` ... `friendly`, `wary` | `2 friendly scholar`, `4 wary automaton at 23 18`: the group leaves the hero alone unless it is struck; the wary ones shrink back when the hero comes close. Without the word a group is hostile |
 | `text:` | shown in a panel when the area is first entered, under its number and name |
 | `event:` | something that happens in the room, see Room events |
 | `notes:` | rulings of the room that the game does not play. Kept with it, not shown in the game |
@@ -175,6 +176,12 @@ level: The Crypts of the Nameless
 
 A look needs a clear rectangle of floor of at least 3 by 3 squares; the raised vault (5 m in place of 3) needs
 the rectangle to be all masonry. A room with a trap or a hazard keeps that besides its furniture.
+
+### Secret doors
+
+On the map a secret door is an `S` where a door's `D` would stand (the creator's **Secret door** tool,
+key T). In the game its leaf is of the wall's own stone, with no planks and no plate. It is never locked.
+Standing right in front of it the hero is told the wall sounds hollow, and the interact key pushes it in.
 
 ### Room events
 
@@ -259,7 +266,6 @@ A world with a mega dungeon is kept in a folder of its own (`world_<seed>_v<n>_g
   made after the reference pictures are work done by hand for each mega dungeon.
 - The bestiary holds the rulebook's creatures of levels 1 to 3. A creature of a key with its own numbers
   (armour, hit points, attacks) is played by one the game has (`creature:`); its own numbers are not read.
-- Events of a room (a floor that tilts, lightning between poles, lava) are kept as notes and are not played.
-- Secret doors, and traps other than the kinds the dice know, are not on the map. Doors are locked one in
-  four by the seed, as on any map.
+- Traps other than the kinds the dice know are not on the map. Doors are locked one in four by the seed,
+  as on any map.
 - Which areas were cleared is not kept in a saved game.

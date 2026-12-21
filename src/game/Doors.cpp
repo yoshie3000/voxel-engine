@@ -47,11 +47,21 @@ void Game::updateDoors(float dt) {
         if (doorStates[i].open) continue;
         const vec3 d = info->doors[2 * i];
         const float flat = glm::length(vec2(p.x - d.x, p.z - d.z));
+        if (info->doors[2 * i + 1].y > 1.5f && flat > 1.25f) continue;       // a secret door is found only from right in front of it
         if (std::fabs(p.y - d.y) < 1.6f && flat < best) { best = flat; near = (int)i; }
     }
     if (near < 0) return;
     DoorState& st = doorStates[(size_t)near];
     st.cool -= dt;
+    if (info->doors[2 * (size_t)near + 1].y > 1.5f) {                    // a secret door: no lock, it only has to be found and pushed
+        const std::string kn = input::name(input::KEYBOARD, input::bind(input::INTERACT).code[input::KEYBOARD]);
+        if (messageT < 0.25f) { message = "THE WALL SOUNDS HOLLOW HERE.  " + kn + ": PUSH"; messageT = 0.25f; }
+        if (actPressed(input::INTERACT) || opt.bot) {
+            st.open = true; carveDoor((size_t)near); message = "A SECRET DOOR SWINGS INWARD"; messageT = 1.8f;
+            if (opt.bot || getenv("VX_DOORS")) printf("[door] %d A SECRET DOOR SWINGS INWARD\n", near);
+        }
+        return;
+    }
     static const bool lockAll = getenv("VX_LOCK_ALL") != nullptr;        // a test: every door is locked
     const int keyDC = megaLockDC(info->doors[2 * (size_t)near]);        // a lock its key puts on the door
     const bool locked = (lockAll || keyDC > 0 || info->doors[2 * (size_t)near + 1].y > 0.5f) && !st.unlocked;
