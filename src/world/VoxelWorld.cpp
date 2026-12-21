@@ -73,6 +73,13 @@ void VoxelWorld::init(glm::ivec3 d, size_t brickCapacity, size_t fineCap, size_t
     clearDirty();
 }
 
+void VoxelWorld::initSketches(uint32_t colsX, uint32_t cols, uint32_t nStatic, uint32_t pool) {
+    skColsX = colsX; skCols = cols; skTable = cols + (uint32_t)pageCap; skStatic = nStatic; skCap = nStatic + pool;
+    sk.alloc((size_t)(skTable + skCap) * 4);
+    skFree.reset(nStatic, pool);
+    skUploads.clear();
+}
+
 bool VoxelWorld::solid(int x, int y, int z) const { return matSolid(get(x, y, z)); }
 
 uint32_t VoxelWorld::addPage(const uint32_t* entries, uint32_t cell) {

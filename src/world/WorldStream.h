@@ -8,6 +8,10 @@
 //   far       only its pages: each brick is one uniform 20 cm block or nothing (within the far radius)
 //   distant   not even pages: each coarse cell that had one is a uniform 1.6 m block or nothing
 //
+// Two things keep far land from looking like blocks (Sketch.h): a far region within the middle radius also
+// holds a sketch of every brick (5 cm cells), and every coarse cell of the land that has a page on disk has a
+// sketch of its own (40 cm cells) that is drawn whenever the page is not in memory. Only the ray tracer sees them.
+//
 // Rays, collision and lighting read all three forms through the same arrays, so nothing else in the engine
 // needs to know which form a region is in.
 //
@@ -48,11 +52,17 @@ public:
         // the GPU, so after a frame slower than `easyMs` they shrink, down to `leanShare` of the full amount
         // after one of `heavyMs` or more: land still arrives, a little later, where the view is expensive.
         float easyMs = 8.f, heavyMs = 12.f, leanShare = 0.2f;
+        // Sketches. midRadius 0: no brick sketches. sketchPool: brick sketches held at once (16 bytes each).
+        bool sketches = true;
+        float midRadius = 130.f, midMargin = 24.f;
+        size_t sketchPool = 12000000;
+        bool waitMid = false;            // a jump or the start also waits for the middle tier (pictures, benchmarks)
     } cfg;
     float lastFrameMs = 0;               // the game's previous frame time, for the budgets above
 
     // Distant: no pages. FarLoading / FarPlacing: its pages are being read / put in place. Unloaded: far form.
-    enum State : uint8_t { Distant, FarLoading, FarPlacing, Unloaded, Loading, Uploading, Flipping, Loaded, Leaving, Unflipping };
+    // MidLoading / MidPlacing: in far form, its brick sketches are being worked out from its bricks on disk / put in place.
+    enum State : uint8_t { Distant, FarLoading, FarPlacing, Unloaded, Loading, Uploading, Flipping, Loaded, Leaving, Unflipping, MidLoading, MidPlacing };
     static bool resting(State s) { return s == Distant || s == Unloaded || s == Loaded; }
     bool settled(glm::vec3 cam) const;   // nothing in flight and nothing near the camera left to load (or no room for it)
     struct Region {
@@ -72,6 +82,12 @@ public:
         std::vector<uint32_t> farCell, farData;                   // pages on their way in: coarse cell, 512 entries each
         size_t farAt = 0;
         float farDist = 0;
+        // brick sketches: held (sketched), or on their way in with the flip lists above
+        bool sketched = false, noSketch = false, skOr = false;
+        std::vector<std::pair<uint32_t, uint32_t>> skRuns;        // runs taken from the sketch pool
+        std::vector<uint16_t> skCount;                            // per flipPage: how many sketches its entries name
+        std::vector<uint32_t> skData;                             // 4 words each, in the order the entries number them
+        size_t skAt = 0;
     };
     std::vector<Region> regions;
     glm::ivec3 rdim{0};
@@ -113,6 +129,7 @@ public:
     static uint32_t farEntry(const uint8_t* brick);   // the far form of a brick
     static uint32_t distantEntry(const uint32_t* page);   // the distant form of a page in far form
     float farDistanceTo(const Region& r, glm::vec3 camMeters) const;
+    size_t sketchCount() const { return world->skCap - world->skStatic - world->skFree.freeCount; }   // brick sketches in use
     size_t pagesFree() const { return world->pageCap - world->pagesUsed + world->pageHoles.size(); }
 
 private:
@@ -123,6 +140,16 @@ private:
     void prepareLeave(int r);            // worker: far-form entries (+ overlay when edited)
     bool writeRegion(int r, FILE* f, uint64_t& bytes, int threads, int level);
     void applyFlips(Region& R, int budget);
+    bool readRaw(int r, uint32_t hdr[4], std::vector<uint8_t>& raw) const;   // the unpacked record of a region's bricks
+    bool readMid(int r);                 // worker: file -> brick sketches in the flip lists
+    void sketchNow(int r);               // the same and put in place, at once
+    void unsketch(int r);                // give the brick sketches up
+    void releaseSketches(Region& R);
+    void clearFlips(Region& R);
+    bool buildSketchFile(int threads);   // sketch.bin from far.bin and regions.bin (once per world)
+    bool loadSketchFile();
+    uint32_t cellSketchBits(int coarseIndex) const;
+    std::vector<uint32_t> colStart, colCells;   // per column of regions: the coarse cells that have a sketch, in rising order
     void finishLoad(int r);
     void finishLeave(int r);
     void post(int r);

@@ -139,6 +139,7 @@ public:
     bool bendLimbs = true;
     bool shapes = true;                // grass and leaves near the camera are drawn as blades and plates, not whole cubes
     float shapeRange = 5.f;            // meters
+    int farDetail = 3;                 // sketches of far land: bit 0 coarse cells in 40 cm cells, bit 1 bricks in 5 cm cells
     bool reflections = true;           // water mirrors the land, trees and walls beside it
     bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
     void drawParticles(const std::vector<ParticleInst>& parts);
@@ -182,6 +183,7 @@ private:
     GLuint surfTex = 0; bool surfOn = false; float surfGain[3] = {1, 1, 1};
     GLuint bounceTex = 0, lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     GLuint fineBuf = 0, fineTex = 0;
+    uint32_t skColsX = 0, skCols = 0, skTable = 0;   // sketches of far land (world/Sketch.h): in maskBuf, behind the masks
     uint32_t fineStart = 0, fineCount = 0;
     bool oneBrickBuffer = false;
     int brickShift = 20;

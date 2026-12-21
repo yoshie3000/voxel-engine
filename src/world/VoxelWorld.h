@@ -114,6 +114,19 @@ public:
     void compactRegion(glm::ivec3 mn, glm::ivec3 mx);
     PoolBuf<uint32_t> brickOwner;       // page entry index of every brick in use
 
+    // Sketches (see Sketch.h), laid out as the GPU reads them, four words to a texel. First a table of skTable
+    // texels whose first word is the index of the first sketch of each column of regions (skCols of them), then
+    // of each page (pageCap). After the table the sketches: skStatic for coarse cells, which never change, then
+    // a pool for bricks, handed out in runs as regions enter and leave the middle tier.
+    PoolBuf<uint32_t> sk;
+    uint32_t skCols = 0, skColsX = 0, skTable = 0, skStatic = 0, skCap = 0;
+    RangeAlloc skFree;                  // main thread only
+    std::vector<std::pair<uint32_t, uint32_t>> skUploads;   // runs of texels to send to the GPU
+    void initSketches(uint32_t colsX, uint32_t cols, uint32_t nStatic, uint32_t pool);
+    uint32_t* sketchAt(uint32_t i) { return &sk[(size_t)(skTable + i) * 4]; }
+    uint32_t& colSketchBase(uint32_t col) { return sk[(size_t)col * 4]; }
+    uint32_t& pageSketchBase(uint32_t page) { return sk[(size_t)(skCols + page) * 4]; }
+
     int coarseIndex(int cx, int cy, int cz) const { return cx + cdim.x * (cy + cdim.y * cz); }
     static int localIndex(int x, int y, int z) { return x + y * 8 + z * 64; }
     bool inBounds(int x, int y, int z) const {
@@ -163,7 +176,7 @@ public:
     glm::ivec3 editMin{1 << 30}, editMax{-(1 << 30)};   // voxels changed since resetEditBox (for relighting)
     glm::ivec3 paintMin{1 << 30}, paintMax{-(1 << 30)}; // the same box, kept for the painted renderer (it resets its own)
     void resetEditBox() { editMin = glm::ivec3(1 << 30); editMax = glm::ivec3(-(1 << 30)); }
-    void clearDirty() { dirtyFine.clear(); dirtyBricks.clear(); dirtyPages.clear(); uploadRuns.clear(); dirtyCoarse.clear(); coarseDirty = false; structureGrew = false; }
+    void clearDirty() { dirtyFine.clear(); dirtyBricks.clear(); dirtyPages.clear(); uploadRuns.clear(); dirtyCoarse.clear(); skUploads.clear(); coarseDirty = false; structureGrew = false; }
 
     size_t pageCount() const { return pagesUsed - 1 - pageHoles.size(); }   // pages in use
     size_t brickCount() const { return brickCap - 1 - brickFree.freeCount - fineFree.freeCount; }   // bricks in use

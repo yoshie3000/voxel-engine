@@ -47,6 +47,7 @@ struct Options {
     float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze
     float farRadius = 170.f;                   // meters around the camera drawn in 20 cm blocks; beyond, in 1.6 m blocks
     int poolPages = 420;                       // thousands of pages held in memory (and on the GPU)
+    int farDetail = 3; float midRadius = 130.f; int poolSketches = 12000;   // --far-detail, --mid, --sketches: see WorldStream.h
     int look = 1;                              // --look gothic (default) or classic: the colours and the mood, not the buildings
     std::string weather;                       // --weather: empty = the default for the kind of run
     int sway = 3; float swayRange = 14.f;      // --sway: what the wind moves in the ray tracer (bit 0 grass, bit 1 leaves), --sway-range
@@ -107,6 +108,9 @@ struct Options {
             else if (a == "--far") farRadius = (float)atof(next());
             else if (a == "--view") viewDist = std::max(100.f, (float)atof(next()));
             else if (a == "--pages") poolPages = atoi(next());
+            else if (a == "--far-detail") { std::string v = next(); farDetail = v == "off" ? 0 : (v == "land" ? 1 : (v == "bricks" ? 2 : 3)); }
+            else if (a == "--mid") midRadius = (float)atof(next());
+            else if (a == "--sketches") poolSketches = atoi(next());
             else if (a == "--spawn") { hasSpawn = true; sscanf(next(), "%f,%f,%f", &spawnX, &spawnZ, &spawnYaw); }
             else if (a == "--quit-after") { quitAfter = (float)atof(next()); }
             else if (a == "--paint-bench") { paintBench = (float)atof(next()); }
