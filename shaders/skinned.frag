@@ -76,7 +76,7 @@ void main() {
         vec3 rr = reflect(-v, n);
         // (the sky at the strength it lights the land with, not as bright as it is drawn: mirrored at full strength, plate
         // in a shaded street shines out of the picture)
-        vec3 up = mix(uHorizonColor, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0))) * 0.85;
+        vec3 up = mix(uHorizonColor, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0))) * 0.7;
         vec3 env = mix(ground, up, smoothstep(-0.15 - 0.6 * rough, 0.15 + 0.6 * rough, rr.y)) * sky;
         env = mix(env, vec3(dot(env, vec3(0.3, 0.5, 0.2))), 0.85 * metal);
         // (and whatever a torch or a lamp lights up around the figure shows in it too: the ground and walls it makes warm)

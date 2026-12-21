@@ -196,7 +196,7 @@ void main() {
                 // Each little cube is turned a touch its own way, so the highlight is broken up as on real stone.
                 float fade = 1.0 - smoothstep(1800.0, 2400.0, h.t);
                 float hs = hash31(h.voxel);
-                vec3 nj = normalize(n + (vec3(hs, fract(hs * 37.31), fract(hs * 91.73)) - 0.5) * 0.16);
+                vec3 nj = normalize(n + (vec3(hs, fract(hs * 37.31), fract(hs * 91.73)) - 0.5) * (0.16 * (1.0 - mgloss)));      // (glass and crystal are not turned: on a dark pane the lot showed as speckle)
                 vec3 v = -rd;
                 float rgh = mix(0.78, 0.3, mgloss), a = rgh * rgh;
                 float nv = max(dot(nj, v), 0.0), f5 = pow(1.0 - nv, 5.0);

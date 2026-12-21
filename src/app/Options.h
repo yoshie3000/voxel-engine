@@ -40,7 +40,7 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
-    bool sheen = true;               // dry stone, slate, wood and leaves throw back sun, sky and lamps at a slant
+    bool sheen = false;              // dry stone, slate, wood and leaves throw back sun, sky and lamps at a slant
     bool figureMap = true, figureContact = true;     // figures throw the shadow of their own shape; they darken the land beside them out of the sun too
     bool bendLimbs = true; bool shine = true; bool reflections = true; bool shapes = true; bool meshFigures = true; float shapeRange = 5.f; bool fineFigures = true, bounce = true, figureShading = true; int figureShadows = 8; float bloom = 0.6f; float shafts = 0.f; bool softSun = true; int lightShadows = 2;      // --light-shadows N
     bool taa = true; int taaQuality = 1; float scale = 0.f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
@@ -181,7 +181,7 @@ struct Options {
                        "  --figure-shading on|off  heroes and creatures lit as part of the land: steel that mirrors sky, ground and lamps, darker creases and undersides (default on)\n"
                        "  --bounce on|off    sunlight thrown back by ground, walls and leaves, in their colour (default on)\n"
                        "  --figure-shadows N how many figures at most throw a shadow (default 8, at most 16, 0 = none)\n"
-                       "  --sheen on|off           dry stone, slate, wood and leaves shine at a slant and toward the sun and lamps, by material (default on; off with --shine off)\n"
+                       "  --sheen on|off           dry stone, slate, wood and leaves shine at a slant and toward the sun and lamps, by material (default off: on the Mac it showed only on sunlit roofs; needs --shine on)\n"
                        "  --figure-map on|off      figures near the hero throw the shadow of their true shape, on the land and on themselves (default on)\n"
                        "  --figure-contact on|off  the land under and beside a figure is darker, also out of the sun (default on)\n"
                        "  --bloom F          glow around lit windows, flames and other things brighter than white (default 0.6, 0 = none)\n"
