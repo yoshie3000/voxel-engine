@@ -1,5 +1,6 @@
 // Mega dungeons: reading megadungeons/<name>/mega.txt (docs/MEGA_DUNGEONS.md).
 #include "world/MegaDungeon.h"
+#include <map>
 #include "world/SitePlan.h"
 
 #include <algorithm>
@@ -48,7 +49,7 @@ bool gLoaded = false;
 }  // namespace
 
 const char* megaEventName(int kind) {
-    static const char* n[ME_COUNT] = { "gravity", "lightning", "curse", "dim", "lock" };
+    static const char* n[ME_COUNT] = { "gravity", "lightning", "curse", "dim", "lock", "trap" };
     return kind >= 0 && kind < ME_COUNT ? n[kind] : "";
 }
 bool parseMegaEvent(const std::string& line, MegaEvent& ev, std::string& err) {
@@ -59,16 +60,16 @@ bool parseMegaEvent(const std::string& line, MegaEvent& ev, std::string& err) {
     const std::string kind = lower(trim(parts[0]));
     ev.kind = -1;
     for (int k = 0; k < ME_COUNT; ++k) if (kind.compare(0, strlen(megaEventName(k)), megaEventName(k)) == 0) ev.kind = k;
-    if (ev.kind < 0) { err = "event: begins with gravity, lightning, curse, dim or lock, as in \"event: gravity; every 2 rounds; DEX 15 or 3d6\""; return false; }
+    if (ev.kind < 0) { err = "event: begins with gravity, lightning, curse, dim, lock or trap, as in \"event: gravity; every 2 rounds; DEX 15 or 3d6\""; return false; }
     static const char* stats[6] = { "str", "dex", "con", "int", "wis", "cha" };
     for (size_t i = 1; i < parts.size(); ++i) {
         const std::string raw = trim(parts[i]), p = lower(raw);
         if (p.empty()) continue;
         bool known = false;
         int n = 0, a = 0, b = 0;
-        if (p.find("every other round") != std::string::npos) { ev.every = 2; known = true; }
-        else if (sscanf(p.c_str(), "every %d round", &n) == 1) { ev.every = std::max(1, std::min(n, 100)); known = true; }
-        else if (p.find("every round") != std::string::npos) { ev.every = 1; known = true; }
+        if (p.find("every other round") != std::string::npos) { ev.every = 2; ev.repeats = true; known = true; }
+        else if (sscanf(p.c_str(), "every %d round", &n) == 1) { ev.every = std::max(1, std::min(n, 100)); ev.repeats = true; known = true; }
+        else if (p.find("every round") != std::string::npos) { ev.every = 1; ev.repeats = true; known = true; }
         if (p.find("treasure is taken") != std::string::npos) { ev.untilLoot = true; known = true; }
         if (sscanf(p.c_str(), "light burns %d times", &n) == 1) { ev.factor = (float)std::max(1, std::min(n, 60)); known = true; }
         for (int s = 0; s < 6; ++s) {
@@ -285,26 +286,38 @@ const std::vector<MegaDungeon>& megaDungeons() {
 
 void setMegaChoice(const std::string& name) { gChoice = name; }
 
-const MegaDungeon* megaFor(uint32_t seed) {
+const std::vector<const MegaDungeon*>& megasFor(uint32_t seed) {
+    static std::map<std::pair<uint32_t, std::string>, std::vector<const MegaDungeon*>> cache;
     const std::vector<MegaDungeon>& all = megaDungeons();
     std::string want = gChoice;
     if (want.empty()) if (const char* e = std::getenv("VX_MEGA_PICK")) want = e;
-    if (lower(want) == "none" || all.empty()) return nullptr;
+    const auto key = std::make_pair(seed, want);
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    std::vector<const MegaDungeon*>& out = cache[key];
+    if (lower(want) == "none" || all.empty()) return out;
     if (!want.empty()) {
         const std::string w = lower(want);
-        for (const MegaDungeon& m : all) if (lower(m.name) == w) return &m;
+        for (const MegaDungeon& m : all) if (lower(m.name) == w) { out.push_back(&m); return out; }
         for (const MegaDungeon& m : all) {
             const std::filesystem::path p(m.file);
             const std::string folder = lower(p.filename() == "mega.txt" ? p.parent_path().filename().string() : p.stem().string());
-            if (folder == w || lower(m.name).rfind(w, 0) == 0) return &m;
+            if (folder == w || lower(m.name).rfind(w, 0) == 0) { out.push_back(&m); return out; }
         }
         static bool told = false;
-        if (!told) { told = true; printf("[mega] no saved mega dungeon is called \"%s\": the seed picks one\n", want.c_str()); }
+        if (!told) { told = true; printf("[mega] no saved mega dungeon is called \"%s\": the seed picks\n", want.c_str()); }
     }
-    for (const MegaDungeon& m : all) if (m.fixed) return &m;            // a fixed one is in every world
-    return &all[mixu(seed ^ 0x4D47u) % all.size()];
+    std::vector<const MegaDungeon*> rest;
+    for (const MegaDungeon& m : all) (m.fixed ? out : rest).push_back(&m);          // the fixed ones are in every world
+    if (!rest.empty()) out.push_back(rest[mixu(seed ^ 0x4D47u) % rest.size()]);       // and one of the others, by the seed
+    return out;
 }
+const MegaDungeon* megaFor(uint32_t seed) { const auto& v = megasFor(seed); return v.empty() ? nullptr : v[0]; }
 
-uint32_t megaHash(uint32_t seed) { const MegaDungeon* m = megaFor(seed); return m ? m->shape : 0u; }
+uint32_t megaHash(uint32_t seed) {
+    uint32_t h = 0;
+    for (const MegaDungeon* m : megasFor(seed)) h = h ? mixu(h ^ m->shape) : m->shape;
+    return h;
+}
 
 }  // namespace worldgen

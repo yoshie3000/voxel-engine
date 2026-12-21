@@ -222,7 +222,7 @@ int main(int argc, char** argv) {
     }
     if (const uint32_t gh = worldgen::megaHash(opt.seed)) {     // a mega dungeon: a world of its own
         char b[16]; snprintf(b, sizeof(b), "_g%08x", gh); cache += b;
-        printf("[mega] this world holds %s (%s)\n", worldgen::megaFor(opt.seed)->name.c_str(), worldgen::megaFor(opt.seed)->file.c_str());
+        for (const worldgen::MegaDungeon* m : worldgen::megasFor(opt.seed)) printf("[mega] this world holds %s (%s)\n", m->name.c_str(), m->file.c_str());
     }
     if (megaTest) cache += "_megatest";
     if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());

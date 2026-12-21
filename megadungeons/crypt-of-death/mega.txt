@@ -1,0 +1,398 @@
+; Crypt of Death, a Shadowdark gauntlet by Creighton Broadhurst (Raging Swan Press, 2026), as Josh gave it:
+; its four maps traced by hand onto 5 ft squares, its twenty locations in words of our own.
+; Written by tools/make_crypt_mega.py, which also says how the book's parts became four levels.
+megadungeon: Crypt of Death
+theme: ruin
+danger: deadly
+table: tomb
+rest: rolled
+story: Vilho Antero, high priest of Braal the Hated, lies in a tomb-vault in the hills east of Woodridge. A band of cut-throats called the Five has found it, and drives its prisoners in ahead to spring the traps.
+art: Smooth worked stone, dust, upright coffins in wall niches, skulls carved on every door. Bones on the walls of the Undercrypt. Raw rock, webs and still black water in the caves.
+wandering: 2 skeleton; patrolling mindlessly
+wandering: 2 flying skull; they gnaw whoever they kill
+wandering: 1 flying skull
+wandering: 1 skeleton
+wandering: 1 headless skeleton
+wandering: 1 spider; it drops from above
+creature: flying skull = stingbat
+creature: headless skeleton = skeleton
+creature: crystal ooze = gray ooze
+creature: guardian statue = animated armor
+creature: skull cloud = giant bat
+creature: shadow gibberer = shadow
+creature: spider = spider swarm
+creature: the mother = giant spider
+creature: bear = smilodon
+creature: ahti osma = peasant
+
+level: The Crypt
+squares: 39 41
+feet: 5
+map
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # . . # # # # # # # # # # ~ ~ ~ # # # # # # # #
+
+ # # # # # # # # # # # ~ ~ ~ ~ ~ . . ~ ~ ~ ~ ~ # # # # ~ ~ # ~ ~ ~ ~ ~ ~ # # #
+
+ # # # # # # # # # # ~ ~ ~ ~ ~ ~ . . ~ ~ ~ ~ ~ ~ # # ~ ~ # # ~ ~ ~ ~ ~ ~ ~ # #
+
+ # # # # # # # # # # ~ W W W W W W W W W W W W W ~ ~ ~ # # # # ~ ~ ~ ~ ~ ~ # #
+
+ # # # # # # # # # # ~ W W W W W W W W W W W W W W ~ # # # # # # ~ ~ ~ ~ # # #
+
+ # # # # # # # # # # ~ W W W W W W W W W W W W W W ~ # # # # # # # ~ ~ # # # #
+
+ # # # # # # # # # # # ~ W W W W W W W W W W W W ~ ~ # # # # # # # # # # # # #
+
+ # # # . . # # # # # # ~ ~ ~ ~ ~ . . ~ ~ ~ ~ ~ ~ ~ ~ # # # # # # # # # # # # #
+
+ # # # . . # # # # # # # # ~ ~ ~ . . ~ ~ # # # # # # # # # # # # # # # # # # #
+
+ # # # . . # # # # # # # # # # . . . . # # # # # # # # # # # # # # # # # # # #
+
+ # # # . . # # # # # # # # # # # . . # # # # # # # # # # # # # # # # # # # # #
+
+ # # # . . . . . . # # . . . # # . . # # # # # # # # # # # # # # # # # # # # #
+
+ # # # . . # # . . # # . . .S. .S. . # # # # # # # # # # # # # # # # # # # # #
+                               - D D
+ # # # . . # # . . . . . . . # . . . . # # # # # # # . # # # # # # # # # # # #
+
+ # # # . . # # # # . # . # # # . . . . # . . . # . . . . # # # # # # # # # # #
+
+ # # # . . # # . . . . . # # # . . . . # . . . # . # . # # # # # # # # # # # #
+                                 D D
+ # # # . . # # . . . # # . . # # . . # # . . . . . . . . . X # # # # # # # # #
+
+ # # # . . # # # # . # # . . # # . . # # . . . # . # . # # # # # # # # # # # #
+
+ # # # . . . . . . . . . . . .D. . . .D. . . . # . . . . # # # # # # # # # # #
+                                                   S
+ # # # # # # # # # # # # . . # # . . # # # # . # # . # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # . . # # ^ ^ # # # # # # # . # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # . . # # # # # # # . # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # . . # # # # # # # . # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # . . . . # # # . . . . # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # . . . . . . # # . # # # # # # # # # # # # # # # #
+                                             S
+ # # # # # # # # # # # . . . . . . . . . . . . # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # . # . o . . . . o . # . # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # . # . . . . . . . . # . # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # . # . o . . . . o . # . # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # . # . . . . . . . . # . # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # . # . o . . . . o . # . # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # . # . . . . . . . . # . # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # . . . . . . . . . . . . # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # . . . . . . . . . . . . # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # . . . . # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # . . # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # . . # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # E . # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+area 1: Entry Passageway
+  at: 16 37 17 39
+  kind: empty
+  text: Great carven skulls flank the way in. A passage strewn with rubble slopes down into the dark.
+  notes: The Five wait outside with the rest of their prisoners. Start no wandering encounters before the temple is passed.
+area 2: Entrance Temple
+  at: 13 27 20 34
+  kind: treasure
+  look: altar chamber
+  items: talisman of the dead 50
+  text: Two lines of stone pillars march up a great hall to a black altar. Behind it a cowled figure of black stone stands fifteen feet high. Your light does not reach the far walls.
+  event: trap; DEX 12 or 1d4; bone darts spray from the carved skulls
+  notes: Bone darts from the carved skulls (in the book on the stair cut into the floor: 3 in 6 each round, +1 to hit, 1d2; the switch is in the folds of the statue's cloak). Three dead peasants. The altar hides the Talisman of the Dead behind an old gas trap (DC 12 DEX disarms, the gas is inert). A secret door in the north east, opened by a raised stone, leads by a passage with a hidden pit to the labyrinth.
+  art: Unworked ceiling 20 ft up. Black stone altar 8 ft long, rust-red stains, shards of skulls. Statue of Braal in a cowl, no face.
+area 3: Trapped Corridor
+  at: 16 18 17 21
+  kind: trap
+  text: Dust lies thick here. Three sets of footprints lead on; one of them ends at the lip of an open pit.
+  event: trap; DEX 15 or 1d6; the floor drops away onto bone stakes
+  notes: An open pit ten feet deep with a dead peasant on its bone stakes, and a hidden one beyond it (1d6, and DC 15 DEX or 1d4 more from the spikes). Iron-banded double doors carved with a grinning skull open north into area 5.
+area 4: Antechamber to the Undercrypts
+  at: 20 16 22 19
+  kind: monster
+  creatures: 1 flying skull at 21 17, 1 flying skull at 22 18
+  items: frayed rope 1
+  text: Two skulls float above a peasant's body in a welter of blood, chewing. A passage runs east, toward a stair down.
+  notes: The flying skulls attack if they see the party; left alone for a few minutes they drift off. Tracks of one runner lead down the stair (Ahti Osma, Undercrypt 8a).
+area 5: Inner Antechamber
+  at: 15 15 18 17
+  kind: empty
+  look: crypt
+  gold: 7
+  text: Open coffins stand upright in niches, a yellowed skeleton with a cloven skull in each, to either side of iron-banded double doors.
+  notes: The doors screech when forced: check for wanderers at once. Coffins hold grave goods (the book's table: a belt, boots, iron spikes, a gold tooth 2 gp, an onyx 5 gp, a morningstar).
+  art: Ceiling 15 ft. Skull engravings on the doors' iron bands.
+area 6: The Chasm
+  at: 16 9 17 14
+  kind: monster
+  creatures: 1 crystal ooze at 14 7, 1 guardian statue at 16 3, 1 guardian statue at 17 3
+  text: A stone bridge once crossed the chasm ahead. Its middle arch is gone. Far below, water runs in the dark.
+  notes: In the book the gap is 20 ft and cannot be crossed, the pool lies 30 ft down and breaks a fall. Here the chasm is a cold pool to wade: the crystal ooze lives in it, and on the far side two statues of skeletons with morningstars come alive. Beyond them are bronze doors green with verdigris that play no part yet. A cave passage leaves the pool's east end for areas 19 and 20.
+  art: Natural rock, 40 ft of dark above the bridge. Still black water.
+area 19: Twisting Passage
+  at: 26 4 28 5
+  kind: empty
+  text: A narrow natural passage, its floor all fallen rock and broken stalagmites, twists upward.
+  notes: No wanderers here: the bear keeps them away.
+area 20: Den of the Shaggy One
+  at: 31 4 35 6
+  kind: boss
+  creatures: 1 bear at 33 5
+  text: Rubble and gnawed bones cover the floor of a long cave. Something very large is snoring.
+  notes: The bear sleeps. In the book it can be crept past (three DC 12 checks before four fail) or calmed once awake (DC 12 WIS or DC 15 CHA, three times), and daylight shows at a cave mouth beyond: a way out.
+  art: Animal bones, rubble, a draught of fresh air.
+area 21: Labyrinth Niches
+  at: 24 16 26 20
+  kind: monster
+  creatures: 2 flying skull, 2 headless skeleton
+  text: Four niches each hold a skeleton upright in an open coffin. Two of them have no heads.
+  notes: Unnumbered in the book (the Labyrinth Corridors). A sleeping flying skull sits on each whole skeleton: 3 in 6 to wake it when the coffin is searched. The two missing heads are the skulls of area 4. A secret door in the south wall leads to the temple.
+
+level: The Undercrypt
+squares: 30 21
+feet: 5
+map
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # . # # # #
+
+ # # # # # # # # X ~ ~ . # . # # . . . # . . . # . . . # # #
+
+ # # # # # # # # # # . . . . . .D. . . . . . . .D. . . . # #
+
+ # # # # # # # # # # . # # # . # . . . # . . . # . . . # # #
+
+ # # # # # # # # # . . . # . . # # . # # # . # # # . # # # #
+
+ # # # # # # # # . . . . . # . # . . . # # . . .D. . # # # #
+
+ # # # # # # # # # . . . # . . # # . # # # # # # # . # # # #
+
+ # # # # # # # # . . . . . # . # # . # # # # # # . . . # # #
+
+ # # # # # # # # # . . . # . . # . . . # # # # # . . . # # #
+
+ # # # # # # # # # v v v # # . . . . . . . .D. . . . . # # #
+
+ # # # # # # # # # . . . # # # # # . # # # # # # . . . # # #
+
+ # # # # # # # # # . . . # # # # # . # # # # # # . . . # # #
+
+ # # # # # # # # # . o . # # E . . . # # # # # # # . # # # #
+                                                   D
+ # # # # # # # # # # # # # # # # # # # # # # # # . . . # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # . . . # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # . . . # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # . . . # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # . . . # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # . # # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+area 7: Entrance Chamber
+  at: 16 9 18 10
+  kind: treasure
+  items: obsidian sacrificial knife 15
+  text: At the foot of the stair a white mosaic of a huge skull gapes across the dusty floor. You step into its mouth. Words are carved in its forehead.
+  notes: The mosaic is of bone. Speaking "Praise his Shadowy Glory" once gives 1d4 HP for good; a second time, DC 18 CON or die. Pushing in the eye sockets opens a niche with a glassy obsidian sacrificial knife (1d4). A faint breeze and confused tracks lead north.
+area 8: Collapsed Chamber
+  at: 16 2 18 4
+  kind: empty
+  text: A jagged hole gapes in the north wall. Beyond is a far larger dark, the sound of water, and a breath of cold air.
+  notes: The hole opens on the chasm of the Crypt, 20 ft above its pool. Torchlight flickers from 8a.
+area 80: Lone Survivor
+  at: 20 2 22 4
+  kind: npc
+  creatures: 1 friendly ahti osma at 22 2
+  items: torch 1
+  text: A thin man in peasant clothes cowers in a corner, clutching the stub of a torch.
+  notes: Location 8a. Ahti Osma, a baker taken by the Five on the road to Woodridge: terrified, one scare from hysteria. He has seen areas 1, 2, 3, 4, 7 and 8.
+area 9: Chamber of Skulls
+  at: 9 5 11 9
+  kind: monster
+  creatures: 1 skull cloud at 10 8
+  gold: 60
+  text: A short flight of steps cuts this chamber in two. Below them stands a thick tower of skulls, as high as three men.
+  notes: A skull cloud sleeps on the pillar of skulls until loud noise wakes it, then hunts through the whole Undercrypt. The pillar is bound by magic and can be climbed (DC 12). Shards of onyx and bloodstone sit in the skulls' mouths: 5 gp a round, 60 gp in all. A natural chimney in the north west corner climbs away.
+  art: Walls faced with patterns of bones. The pillar of skulls is 5 ft thick and 15 ft high.
+area 10: Tomb of the Faithless One
+  at: 24 14 26 18
+  kind: boss
+  look: crypt
+  creatures: 1 ghoul at 25 16
+  items: obsidian dagger of vinras 100, silver spike 5, silver spike 5, silver spike 5, silver spike 5
+  text: Tapestries stiff with dust hang round a tomb. On a low stone bier a wasted figure in filthy black vestments lies spread-eagled, nailed there with silver.
+  notes: Urko Toiva, who betrayed Vilho Antero, now a ghoul. Each round after he sees the living, a growing 1 in 6 chance to wrench free; at half hit points he breaks free at once. He kills one, drags the body off and eats. The Obsidian Dagger of Vinras is in his belt; four silver spikes (5 gp each) pin him. The tapestries fall on the careless (DC 12 DEX).
+
+level: The Chapel of Horrors
+squares: 30 20
+feet: 5
+map
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # E # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # ~ # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # ~ ~ X # # # # # # # # # # # # # # # #
+
+ # # # # # # # . . . ~ ~ # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # . . . # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # . . # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # . . # # # # # # # # # . . . . . # # # # # #
+
+ # # # # . . . # . . . . . # # # # # . . . . . . . # # # # #
+
+ # # # # . . .D. . . . . . . # # # . . o . o . . . . # # # #
+
+ # # # # . . . # . . . . . . . . . o . . . . . . . . . # # #
+
+ # # # # . . . # . . . . . . . .D. . . . . . . . . . . # # #
+
+ # # # # . . . # # # # # . . . .D. . . . . . . . . . . # # #
+
+ # # # # . . . # # # # # # . . . . o . . . . . . . . . # # #
+                           D
+ # # # # . . . # . . . # # . # # # . . o . o . . . . # # # #
+
+ # # # # . . .D. . . . # . . . # # # . . . . . . . # # # # #
+                                     -
+ # # # # . . . # . . . . . . .S. . . .S. . . . . # # # # # #
+
+ # # # # # # # # . . . # . . . # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+area 11: The Chimney
+  at: 10 3 12 4
+  kind: empty
+  text: A narrow chimney of raw rock leads on into darkness. A cool draught comes down it, carrying a smell of carrion.
+  notes: In the book the chimney climbs 40 ft from here to the spider lair, drops 20 ft to the Undercrypt, and a fissure opens on the chasm. Easy to climb when not pressed (DC 9 in a fight).
+area 12: The Processional
+  at: 8 8 12 11
+  kind: trap
+  text: Carvings of murder and betrayal cover the walls of a hall. An iron gate bars a passage west. To the east, runes glow a soft purple on double doors.
+  event: trap; DEX 12 or 2d6; the glyph on the doors bursts
+  notes: Over the doors: "Praise the Shadow". Opening them sets off the glyph (2d6, DC 12 DEX halves) in the two squares before them, once; opened from a distance it bursts harmlessly, and whoever chants Braal's name with his symbol in hand passes freely. DC 15 DEX or INT wipes the glyph away.
+area 13: Vestry
+  at: 12 15 14 17
+  kind: treasure
+  look: storeroom
+  items: morningstar 8, unholy symbol of Braal 5, azurite 10, azurite 10, torch 1, torch 1
+  text: Crumbling chests and shelves line the south wall. A dozen black and grey cloaks hang from pegs, two of them furred with white mould.
+  notes: Among the rubbish: a morningstar, an iron unholy symbol of Braal (the key to the two gates), two azurites (10 gp each), wood and cloaks enough for six poor torches. Behind the mouldy cloaks a secret door opens on a passage to the chapel.
+area 14: Empty Chamber
+  at: 8 14 10 17
+  kind: treasure
+  items: snowflake obsidian 10, snowflake obsidian 10, snowflake obsidian 10, snowflake obsidian 10, snowflake obsidian 10, snowflake obsidian 10
+  text: Shapeless shadow-things swallow men, elves and dwarves in the carvings on these walls. An iron gate closes an arch to the west.
+  notes: Six of the carved shadows have eyes of snowflake obsidian (10 gp each; DC 9 DEX to prise one out, a bad failure shatters it). The gate: DC 18 to force or pick, or Braal's symbol turned in the hollow beside it.
+area 15: Haunted Oubliettes
+  at: 4 8 6 16
+  kind: npc
+  look: cells
+  text: Six holes, two feet square, pierce the floor of a long room. From the nearest one a voice begins to plead.
+  event: lock; DEX 18
+  notes: Bottle-shaped pits 10 ft deep (DC 18 to climb out). In each lingers a haunt that begs to be carried out of the crypt in a living body, and blesses whoever does it: A Ilja Auvo, urchin (thievery for five checks); B Konrad Ilma, ranger (+1 to ranged attacks); C Mateli Otra, minstrel (sleep); D Anrra Gimsten, dwarf scholar (light); E Allyshe Natiyrr, elf apprentice (magic missile); F Jegor Tornia, half-orc acolyte (cure wounds). The haunts are not played by the game yet.
+area 16: Chapel of Shadows
+  at: 17 10 26 13
+  kind: boss
+  look: altar chamber
+  creatures: 1 shadow gibberer at 20 11
+  items: skull crusher 150
+  text: Two rows of pillars carved like waves flank a pit heaped with bones. Beyond it steps climb into the dark, to an altar hung with rusted manacles.
+  notes: The shadow gibberer lies in the bone pit and strikes when the bones are stirred: its bite drains 1d4 Strength, and its gibbering sends those near it wandering (DC 12 WIS). On the altar lies the great morningstar Skull Crusher. A secret door in the south west leads back to the vestry.
+  art: Ceiling 20 ft. Altar 4 ft high and 10 ft long, skulls on its sides, old blood. A bone pit 15 ft deep, nearly full.
+
+level: The Spider Lair
+squares: 30 16
+feet: 5
+map
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # ~ ~ ~ # # # # ~ # # ~ ~ # # # # # # # # # # # #
+
+ # # # # # ~ ~ # # ~ # ~ ~ ~ ~ ~ ~ ~ ~ # # # ~ # # # # # # #
+
+ # # # # # ~ ~ # # ~ # ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ # # ~ ~ # # #
+
+ # # # # # # ~ ~ ~ ~ # ~ ~ # # # ~ ~ ~ ~ ~ ~ ~ ~ # ~ ~ # # #
+
+ # # # # ~ ~ ~ ~ ~ ~ ~ ~ ~ # # # ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ # #
+
+ # # # # ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ # # ~ # ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ # #
+
+ # # # # # # # ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ # ~ ~ ~ ~ ~ ~ ~ ~ # # # #
+
+ # # # # # # # ~ ~ ~ # # ~ ~ ~ # # # ~ ~ ~ ~ ~ ~ ~ ~ # # # #
+
+ # # # # # # # ~ ~ # # # # ~ ~ # # # # ~ ~ ~ ~ ~ ~ ~ ~ # # #
+
+ # # # # # # ~ ~ # ~ ~ ~ ~ ~ ~ # # # # ~ ~ ~ ~ ~ ~ ~ # # # #
+
+ # # # # # # E # # # ~ ~ ~ ~ ~ ~ # # # # ~ ~ ~ ~ ~ # # # # #
+
+ # # # # # # # # # # # # # # ~ # # # # # # # # # ~ ~ ~ # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # ~ ~ ~ # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+area 17: Spiders' Haunt
+  at: 7 6 10 8
+  kind: mob
+  creatures: 2 spider at 8 7, 1 spider swarm at 13 4, 2 spider at 12 11
+  gold: 12
+  items: spear 5, lantern 5
+  text: Thick, dusty webs sheet the walls and hang from the roof of a cavern. Shapes are bound up in them. The air reeks of rot.
+  notes: Spiders past counting. Every fight here has a 1 in 6 chance of waking the Mother in area 18. Disturbing a web to reach a body draws spiders. The book's victims carry a staff, a spear, a shield with a rearing stag, a lantern, a greataxe and a few coins.
+  art: Grey webs wall to wall, bones and rusted gear underfoot.
+area 18: Den of the Mother
+  at: 19 6 24 11
+  kind: boss
+  creatures: 1 the mother at 22 8, 2 spider at 20 10
+  gold: 23
+  items: gold earring 15, greataxe 10, steel shield 10
+  text: Webs fill this cave from floor to roof. In the middle of them sleeps a black spider the size of a horse. Bones litter the floor.
+  notes: The Mother. In the book daylight shows at a cave mouth beyond her, and she will not follow into the sun; she can be crept past (three DC 12 checks before four fail) and the webs burn (1d4 a round to whatever is in them).
+  art: Dense webs, bones mixed with rubble.

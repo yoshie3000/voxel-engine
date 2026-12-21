@@ -746,6 +746,31 @@ int main() {
             CHECK(areas == 60 && e.refs.size() == 3 && e.wander.size() == 4 && !e.art.empty());
             { int looks = 0; for (const MegaLevel& L : e.levels) for (const MegaArea& ar : L.areas) if (ar.look) ++looks; CHECK(looks >= 10); }
         }
+        {   // the Crypt of Death: four levels, a pool to wade, traps, secret doors, creatures of its own
+            std::ifstream in(std::string(VX_SOURCE_DIR) + "/megadungeons/crypt-of-death/mega.txt", std::ios::binary); std::stringstream ss; ss << in.rdbuf();
+            MegaDungeon e; err.clear(); const bool read = parseMega(ss.str(), e, err); CHECK(read && e.levels.size() == 4 && !e.fixed); if (!read) printf("%s\n", err.c_str());
+            if (read && e.levels.size() == 4) {
+                int areas = 0, water = 0, secret = 0;
+                for (const MegaLevel& L : e.levels) {
+                    CHECK(L.plan.reached == L.grid.floors());
+                    areas += (int)L.areas.size();
+                    for (uint8_t ed : L.grid.ev) secret += ed == GE_SECRET; for (uint8_t ed : L.grid.eh) secret += ed == GE_SECRET;
+                    for (const MegaArea& ar : L.areas) for (const MegaGroup& mg : ar.creatures) CHECK(rpg::creatureByName(e.creatureFor(mg.creature).c_str()) >= 0);
+                }
+                for (const MegaWander& w : e.wander) CHECK(rpg::creatureByName(e.creatureFor(w.creature).c_str()) >= 0);
+                const GridMap& g = e.levels[0].grid;
+                for (size_t i = 0; i < g.feat.size(); ++i) if (g.feat[i] == GF_WATER) { ++water; CHECK(g.cell[i] == GC_CAVE); }
+                CHECK(areas == 22 && water == 53 && secret == 6);
+                for (int l = 0; l < 3; ++l) CHECK(e.levels[(size_t)l].grid.exitX >= 0);
+                const MegaArea* a3 = e.area(1, 3); const MegaArea* a12 = e.area(3, 12); const MegaArea* a15 = e.area(3, 15); const MegaArea* a80 = e.area(2, 80);
+                CHECK(a3 && a3->events.size() == 1 && a3->events[0].kind == ME_TRAP && !a3->events[0].repeats && a3->events[0].stat == 1 && a3->events[0].dc == 15 && a3->events[0].dice == 1 && a3->events[0].sides == 6);
+                CHECK(a12 && a12->events.size() == 1 && a12->events[0].kind == ME_TRAP && a12->events[0].dice == 2);
+                CHECK(a15 && a15->events.size() == 1 && a15->events[0].kind == ME_LOCK && a15->events[0].dc == 18);
+                CHECK(a80 && a80->creatures.size() == 1 && a80->creatures[0].mood == 1);
+                MegaEvent ev; std::string why;
+                CHECK(parseMegaEvent("trap; every 3 rounds; CON 12 or 1d4; gas hisses from the walls", ev, why) && ev.kind == ME_TRAP && ev.repeats && ev.every == 3 && ev.stat == 2);
+            }
+        }
         {   // the Forge of the Metallic Sisters: one level, lava, eight keyed rooms, creatures of its own
             std::ifstream in(std::string(VX_SOURCE_DIR) + "/megadungeons/forge-of-the-metallic-sisters/mega.txt", std::ios::binary); std::stringstream ss; ss << in.rdbuf();
             MegaDungeon e; err.clear(); const bool read = parseMega(ss.str(), e, err); CHECK(read && e.levels.size() == 1); if (!read) printf("%s\n", err.c_str());

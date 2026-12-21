@@ -4508,11 +4508,13 @@ void printMega(uint32_t seed) {
     const std::vector<worldgen::MegaDungeon>& all = worldgen::megaDungeons();
     if (all.empty()) { printf("mega dungeons: none saved (see docs/MEGA_DUNGEONS.md)\n"); return; }
     printf("mega dungeons saved: %zu\n", all.size());
-    const worldgen::MegaDungeon* pick = worldgen::megaFor(seed);
-    for (const worldgen::MegaDungeon& m : all) printf("  %s%s  (%s, under a %s, %zu levels, from %s)\n", &m == pick ? "* " : "  ", m.name.c_str(), m.theme.c_str(), worldgen::mapKindName(m.kind), m.levels.size(), m.file.c_str());
-    if (!pick) { printf("this world holds none of them\n"); return; }
-    const MegaSite& M = megaSite(seed);
-    if (!M.ok) { printf("%s is not built in this world: %s\n", pick->name.c_str(), M.why.c_str()); return; }
+    const auto& picks = worldgen::megasFor(seed);
+    for (const worldgen::MegaDungeon& m : all) printf("  %s%s%s  (%s, under a %s, %zu levels, from %s)\n", std::find(picks.begin(), picks.end(), &m) != picks.end() ? "* " : "  ", m.name.c_str(), m.fixed ? ", in every world" : "", m.theme.c_str(), worldgen::mapKindName(m.kind), m.levels.size(), m.file.c_str());
+    if (picks.empty()) { printf("this world holds none of them\n"); return; }
+    for (int slot = 0; slot < (int)picks.size(); ++slot) {
+    const worldgen::MegaDungeon* pick = picks[(size_t)slot];
+    const MegaSite& M = megaSite(seed, slot);
+    if (!M.ok) { printf("%s is not built in this world: %s\n", pick->name.c_str(), M.why.c_str()); continue; }
     const GridSite& top = M.lv[0];
     const vec2 h = top.world(top.hallC);
     printf("%s lies under %s %d, first hall at (%.0f, %.1f, %.0f); %s\n", pick->name.c_str(), worldgen::mapKindName(M.kind), M.index + 1, h.x, top.base + top.hallY + kLift, h.y, worldgen::dangerName(top.L.danger));
@@ -4532,6 +4534,7 @@ void printMega(uint32_t seed) {
             if (getenv("VX_SITE_DEBUG")) printf(" at (%.1f, %.1f, %.1f), %.1f by %.1f m", wm.x, gs.base + gs.hallY + r.y + kLift, wm.y, r.half.x * 2.f, r.half.y * 2.f);
             printf("\n");
         }
+    }
     }
 }
 void printSites(uint32_t seed) {

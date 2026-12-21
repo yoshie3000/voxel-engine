@@ -216,7 +216,7 @@ void dressMineHall(Kit& h, noise::Rng& rng, int kind, float L, float hw, float H
             h.table(L * 0.5f, 0, s * 3.2f, 1.6f, 0.7f);
             addPrim(P_ROCK, h.W(L - 9.5f, 0.3f, s * hw * 0.66f), vec3(34, 20, 30), 0, 0, Mat::Ore, 0, rng.next());      // heaps of ore and coal
             addPrim(P_ROCK, h.W(2.5f, 0.3f, s * hw * 0.72f), vec3(30, 18, 30), 0, 0, Mat::Charcoal, 0, rng.next());
-            mineCart(h, L - 12.5f, 0, s * hw * 0.66f, 1, 0);                                           // a cart of ore drawn up beside the heap
+            mineCart(h, L - 8.2f, 0, s * 1.7f, 1, 0);                                           // a cart of ore drawn up beside the heap
         }
         h.spot(L * 0.46f, 0, 0, tier, ES_CITY, ES_HIGH | ES_LARGE | ES_FIRE);
         h.spot(L * 0.65f, 0, -hw * 0.5f, tier, ES_CITY, ES_HIGH | ES_FIRE);
@@ -294,7 +294,7 @@ void buildGridMine(WorldInfo& info, uint32_t seed, int index, const GridSite& gs
     k.brazier(-5, G, -4.6f, 0.75f, 1.5f, 1.6f); k.brazier(-5, G, 4.6f, 0.75f, 1.5f, 1.6f);
     for (int i = 0; i < 4; ++i) for (int s = -1; s <= 1; s += 2) k.cyl(CS_DCOL, 0, 14 + i * 5.33f, G, s * 5.2f, 1.0f, 10);
     for (int i = 0; i < 2; ++i) for (int s = -1; s <= 1; s += 2) k.brazier(16.7f + i * 10.6f, G, s * 7.6f, 0.55f, 1.2f, 1.4f);
-    for (int i = 0; i < 3; ++i) for (int s = -1; s <= 1; s += 2) dwarfStatue(k, 16.7f + i * 5.33f, G, s * 7.7f, 0, (float)-s, 4.6f);      // the grand entrance hall: a guard of stone warriors between the columns
+    for (int i = 0; i < 3; ++i) for (int s = -1; s <= 1; s += 2) dwarfStatue(k, 11.6f + i * 10.4f, G, s * 7.7f, 0, (float)-s, 4.6f);      // the grand entrance hall: a guard of stone warriors between the columns
     // the test walk: in at the gate, down the hall, on by the map's route
     std::vector<vec3> walk = { k.M(-14, G, 0), k.M(-2, G, 0), k.M(8, G, 0), k.M(22, G, 0) };
     if (index == 0) { for (const vec3& q : walk) info.botCityRoute.push_back(q); for (const vec3& q : gs.route) info.botCityRoute.push_back(q); info.benchCity.push_back(k.M(-24, G + 3.5f, 3)); for (const vec3& q : walk) info.benchCity.push_back(q + vec3(0, 2.8f, 0)); }
@@ -451,7 +451,7 @@ void buildCity(WorldInfo& info, uint32_t seed, int index) {
             const float u = mid + s * off;                  // the way to the bridge passes between two pairs of columns
             k.cyl(CS_DCOL, 0, u, A, v, 2.45f, H - 1.4f);
             k.brazier(u - s * 2.6f, A, v, 0.6f, 1.3f, 1.5f);
-            if (!(i & 1)) dwarfStatue(k, u + s * 4.2f, A, v, (float)-s, 0, 5.5f);                   // kings of old, facing in between the columns
+            if (!(i & 1) && std::fabs(v) > 6.5f) dwarfStatue(k, s < 0 ? U0 + 1.5f : U1 - 1.5f, A, v, (float)-s, 0, 5.5f);      // kings of old against the long walls, clear of the ways in
             if ((i & 1) && H > 12.5f) {                     // a lantern of blue crystal high on every second column
                 k.box(BS_PLAIN, Mat::Brass, u - s * 1.75f, A + 9.6f, v - 0.2f, u - s * 1.45f, A + 9.7f, v + 0.2f);
                 k.box(BS_PLAIN, Mat::CrystalBlue, u - s * 1.75f, A + 9.7f, v - 0.15f, u - s * 1.5f, A + 10.3f, v + 0.15f);

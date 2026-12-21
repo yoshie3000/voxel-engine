@@ -15,10 +15,11 @@ struct MegaGroup { std::string creature; int count = 1; int x = -1, y = -1; int 
 struct MegaWander { std::string creature; int dice = 0, sides = 0, add = 1; std::string note; };      // one line of the wandering table: dice d sides + add of a creature
 // Something that happens in an encounter area while the hero is in it (docs/MEGA_DUNGEONS.md, "Room events").
 // One `event:` line each: "gravity; every 2 rounds; DEX 15 or 3d6".
-enum MegaEventKind : uint8_t { ME_GRAVITY = 0, ME_LIGHTNING, ME_CURSE, ME_DIM, ME_LOCK, ME_COUNT };
+enum MegaEventKind : uint8_t { ME_GRAVITY = 0, ME_LIGHTNING, ME_CURSE, ME_DIM, ME_LOCK, ME_TRAP, ME_COUNT };
 struct MegaEvent {
     int kind = ME_GRAVITY;
     int every = 1;                        // rounds of the rules (6 s) between two happenings
+    bool repeats = false;                 // ME_TRAP: `every ...` was written, so it goes off again; without it a trap is sprung once
     int stat = -1, dc = 0;                // the save that wards it off (rpg::Ability; -1: none)
     int dice = 0, sides = 0;              // what it costs: damage, or experience when `xp`
     bool xp = false;
@@ -26,7 +27,7 @@ struct MegaEvent {
     float factor = 4.f;                   // ME_DIM: how many times as fast light burns
     std::string text;                     // shown when it happens, in place of the event's own words
 };
-const char* megaEventName(int kind);      // "gravity", "lightning", "curse", "dim", "lock"
+const char* megaEventName(int kind);      // "gravity", "lightning", "curse", "dim", "lock", "trap"
 // One event line; false with err when it names no known event.
 bool parseMegaEvent(const std::string& line, MegaEvent& out, std::string& err);
 struct MegaArea {
@@ -75,7 +76,13 @@ bool parseMega(const std::string& text, MegaDungeon& out, std::string& err);
 const std::vector<MegaDungeon>& megaDungeons();
 // "none": no mega dungeon; a name (or the start of one, or a folder's name): that one; "": the seed picks.
 void setMegaChoice(const std::string& name);
-const MegaDungeon* megaFor(uint32_t seed);
+// The mega dungeons of a world: every fixed one, then the one the seed picks among the others. A chosen one stands alone.
+const std::vector<const MegaDungeon*>& megasFor(uint32_t seed);
+const MegaDungeon* megaFor(uint32_t seed);              // the first of them
+// A room's megaLevel holds which of the world's mega dungeons it belongs to and its level there.
+constexpr int kMegaSlotMul = 100;
+inline int megaSlotOf(int megaLevel) { return megaLevel / kMegaSlotMul; }
+inline int megaLevelOf(int megaLevel) { return megaLevel % kMegaSlotMul; }
 uint32_t megaHash(uint32_t seed);                       // 0: this world has none
 
 }  // namespace worldgen
