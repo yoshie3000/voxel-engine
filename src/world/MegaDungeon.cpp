@@ -38,7 +38,7 @@ const struct { const char* word; int look; } kLooks[] = {
     { "torture chamber", RL_TORTURE }, { "torture", RL_TORTURE }, { "wizard's lab", RL_LAB }, { "wizards lab", RL_LAB }, { "lab", RL_LAB }, { "laboratory", RL_LAB },
     { "cells", RL_CELLS }, { "cell room", RL_CELLS }, { "prison", RL_CELLS }, { "crypt", RL_CRYPT }, { "altar chamber", RL_ALTAR }, { "altar", RL_ALTAR }, { "temple", RL_ALTAR },
     { "storeroom", RL_STORE }, { "store", RL_STORE }, { "pillared hall", RL_HALL }, { "hall", RL_HALL }, { "battle room", RL_ARENA }, { "arena", RL_ARENA }, { "round room", RL_ARENA },
-    { "none", RL_NONE }, { "plain", RL_NONE } };
+    { "forge", RL_FORGE }, { "smithy", RL_FORGE }, { "none", RL_NONE }, { "plain", RL_NONE } };
 
 std::string gChoice;
 std::vector<MegaDungeon> gMegas;
@@ -47,7 +47,7 @@ bool gLoaded = false;
 }  // namespace
 
 const char* megaLookName(int look) {
-    static const char* n[RL_COUNT] = { "", "throne room", "vault", "torture chamber", "wizard's lab", "cells", "crypt", "altar chamber", "storeroom", "pillared hall", "battle room" };
+    static const char* n[RL_COUNT] = { "", "throne room", "vault", "torture chamber", "wizard's lab", "cells", "crypt", "altar chamber", "storeroom", "pillared hall", "battle room", "forge" };
     return look > 0 && look < RL_COUNT ? n[look] : "";
 }
 int megaThemeKind(const std::string& theme) {

@@ -96,6 +96,21 @@ RoomPlan planRoom(const SiteLayout& L, int idx) {
     const SiteRoom& r = L.rooms[(size_t)idx];
     RoomPlan rp;
     for (const SiteLink& l : L.links) {
+        if (l.line.size() >= 2 && l.a != idx && l.b != idx) {
+            // a way that only passes through the room (a drawn map's ways run from the first hall through every
+            // room before their own): the stretch inside is kept clear too
+            for (size_t j = 0; j + 1 < l.line.size(); ++j) {
+                const vec2 p0 = l.line[j] - r.c, p1 = l.line[j + 1] - r.c;
+                const int n = std::max(1, (int)(length(p1 - p0) / 0.4f));
+                bool in = false; vec2 first(0), last(0);
+                for (int t = 0; t <= n; ++t) {
+                    const vec2 q = mix(p0, p1, (float)t / (float)n), o = abs(q) - r.half;
+                    if (std::max(o.x, o.y) <= 0.3f) { if (!in) { first = q; in = true; } last = q; }
+                }
+                if (in) rp.lanes.push_back({ first, last });
+            }
+            continue;
+        }
         if (l.line.size() < 2 || (l.a != idx && l.b != idx)) continue;
         if (L.rooms[(size_t)l.a].floor || L.rooms[(size_t)l.b].floor) continue;        // the stair from a tower comes down inside the room
         vec2 door = doorOf(r, l.line, l.a == idx);
@@ -121,6 +136,10 @@ RoomPlan planRoom(const SiteLayout& L, int idx) {
             if (along > 0.7f) score -= 100.f;                    // a door in this wall
             if (d == 0) score -= along * 10.f;                   // opposite the first door is best
         }
+        // a way that leaves the room through this wall (a way passing through has no door of the room's own)
+        { const float hw = sides[s].x != 0 ? r.half.x : r.half.y; bool through = false;
+          for (const auto& l : rp.lanes) if (dot(l.first, sides[s]) > hw - 0.8f || dot(l.second, sides[s]) > hw - 0.8f) through = true;
+          if (through) score -= 100.f; }
         score += (sides[s].x != 0 ? r.half.x : r.half.y) * 0.5f; // the long way of the room
         if (score > bestScore) { bestScore = score; best = s; }
     }
@@ -401,6 +420,15 @@ bool dressLook(Dress& d, RoomInfo& out, int look, float hf, float hs, float H, b
         if (hs > 3.4f) for (float a = -hf + 2.2f; a < hf - 1.6f; a += 3.4f) if (!d.taken(a, 0, 1.2f)) { d.box(BS_PLAIN, Mat::DungeonStone, a - 0.95f, 0, -0.36f, a + 0.95f, 0.7f, 0.36f); prop(PK_TOMB, a, 0, 0, 0, 1, 2.3f); }
         for (int j = 0; j < 6; ++j) d.web(rng.range(-hf + 0.5f, hf - 0.5f), H - rng.range(0.3f, 1.2f), (j & 1 ? 1.f : -1.f) * (hs - 0.4f), vec2(rng.range(-1.f, 1.f), rng.range(-1.f, 1.f)));
         for (int j = 0; j < 8; ++j) { const float a = rng.range(-hf + 0.5f, hf - 0.5f), b = rng.range(-hs + 0.5f, hs - 0.5f); if (!d.taken(a, b, 0.2f)) { if (j & 1) d.bone(a, b); else d.rubble(a, b, rng.range(0.08f, 0.2f), Mat::DungeonStone); } }
+        break;
+    }
+    case RL_FORGE: {
+        // a great forge in the middle of the room on a low step, its glow, ingots and tools about it
+        d.box(BS_DFLOOR, 0, -1.6f, 0, -1.6f, 1.6f, 0.16f, 1.6f);
+        d.box(BS_PLAIN, Mat::Bone, -0.42f, 0.16f, -0.55f, 0.42f, 1.0f, 0.55f);                 // the core of the forge
+        prop(PK_FORGE, 0, 0.16f, 0, -1, 0, std::min(H - 0.5f, 3.2f));
+        d.light(-1.2f, 1.2f, 0, vec3(0.7f, 1.0f, 2.2f) * 0.9f); d.light(1.0f, 1.6f, 0, vec3(0.7f, 1.0f, 2.2f) * 0.5f);
+        for (int j = 0; j < 6; ++j) { const float a = rng.range(-hf + 0.4f, hf - 0.4f), b = rng.range(-hs + 0.4f, hs - 0.4f); if (std::fabs(a) > 1.8f || std::fabs(b) > 1.8f) d.box(BS_PLAIN, Mat::Gold, a - 0.12f, 0, b - 0.06f, a + 0.12f, 0.07f, b + 0.06f); }
         break;
     }
     case RL_ALTAR: {
@@ -1276,6 +1304,12 @@ void buildGridBody(Kit& k, WorldInfo& info, const GridSite& gs, uint32_t seed) {
         const uint8_t f = g.featAt(x, y);
         if (f == worldgen::GF_PILLAR) k.cyl(CS_DPILLAR, 0, c.x, fy, c.y, 0.3f, CH);
         if (f == worldgen::GF_MARK) k.brazier(c.x, fy, c.y, 0.35f, 0.9f, 1.1f);
+        if (f == worldgen::GF_LAVA) {                                     // a pool a step below the floor; whoever stands in it burns
+            const float hc = cs * 0.5f;
+            k.air(c.x - hc, fy - 0.3f, c.y - hc, c.x + hc, fy + 0.02f, c.y + hc);
+            k.box(BS_LAVA, 0, c.x - hc, fy - 1.2f, c.y - hc, c.x + hc, fy - 0.3f, c.y + hc);
+            if ((x + 2 * y) % 5 == 0) info.lights.push_back({ k.M(c.x, fy + 0.5f, c.y), vec3(2.2f, 0.8f, 0.25f) * 0.6f });
+        }
         if (g.corner[(size_t)(y * (g.W + 1) + x)] && gs.reached(x - 1, y) && gs.reached(x, y - 1) && gs.reached(x - 1, y - 1)) { const vec2 q = gs.S((float)x, (float)y); k.cyl(CS_DPILLAR, 0, q.x, fy, q.y, 0.3f, CH); }
         if (f || isStair(x, y) || noise::hash3i(x, y, (int)seed, 0x70C4u) % 9u != 0) continue;
         for (int d = 0; d < 4; ++d) {

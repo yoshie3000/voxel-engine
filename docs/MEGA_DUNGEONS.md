@@ -150,10 +150,14 @@ level: The Crypts of the Nameless
 | `altar chamber` | raised vault, a stepped dais, a dark altar with candles, a carving behind it, braziers, banners |
 | `storeroom` | shelves, casks, crates, a table |
 | `pillared hall` | raised vault, a forest of great pillars with torches |
+| `forge` | a great forge on a low step in the middle of the room, its glow, ingots about it |
 | `battle room` | raised vault, the corners filled to make it round, a ring of pillars, old weapons and bones |
 
 A look needs a clear rectangle of floor of at least 3 by 3 squares; the raised vault (5 m in place of 3) needs
 the rectangle to be all masonry. A room with a trap or a hazard keeps that besides its furniture.
+
+**Lava.** A square drawn as `L` (the creator's Lava tool) is a pool of lava a step below the floor. Whoever
+stands in it burns. Ways through the level are planned round lava and round pillars.
 
 **Broken walls.** Where a masonry square meets a cave square with no wall drawn between them, the game
 builds a wall broken through: a ragged hole with its stones fallen to both sides. Draw cave floor against a
@@ -178,6 +182,20 @@ world.
 An area that is a clear rectangle of level floor is furnished like any room of its kind (a guard room's
 table, a chest, a trap's plate). An area of any other shape (part cave, an L, with walls or steps inside)
 gets light and, where it holds treasure, a chest, and nothing that needs a plain room.
+
+## The examples
+
+`megadungeons/examples/` is not read by the game unless `VX_MEGA` points at it.
+
+- `hollow-deeps/`: a stand-in of three large levels, written by `tools/make_example_mega.py`.
+- `forge-of-the-metallic-sisters/`: the one-page adventure by K. Dionne (2026, for Shadowdark RPG), the first
+  dungeon built from a real map and key. The map was traced by hand in `tools/make_forge_mega.py`; its rooms
+  carry the key's creatures on their letters, treasure, a text of the room and the key's rulings as notes.
+  Its own creatures are played by bestiary ones (`creature:` lines).
+
+```
+VX_MEGA=megadungeons/examples ./voxelgame --seed 1337 --mega forge --mega-test
+```
 
 ## Trying it
 

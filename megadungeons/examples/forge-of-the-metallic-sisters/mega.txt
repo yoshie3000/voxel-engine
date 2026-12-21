@@ -1,0 +1,142 @@
+; Forge of the Metallic Sisters, a one-page adventure by K. Dionne (2026) for Shadowdark RPG, as Josh gave it:
+; the map traced by hand onto 5 ft squares, the eight rooms of its key. Written by tools/make_forge_mega.py.
+megadungeon: Forge of the Metallic Sisters
+theme: ruin
+danger: risky
+rest: empty
+story: The Bronze Maiden, the Silver Mother and the Leaden Crone guard the Cosmic Forge, where anything can be made real.
+art: Worked stone, brass and ivory. Steam in the passages, slag and rust by the way in, a sea of black lava under the forge.
+wandering: 1d4 rust monster; starving
+wandering: 2 steam wyrd; patrolling, cloaked in steam, see the bellows in area 6
+wandering: 1d4 primordial slime
+wandering: 1 electrum ghost; the ghost of the slain electrum sister
+creature: stone golem = animated armor
+creature: bronze scholar = peasant
+creature: automaton = peasant
+creature: rust monster = ankheg
+creature: metallic sister = seraph
+creature: steam wyrd = shadow
+creature: primordial slime = gray ooze
+creature: electrum ghost = wight
+
+level: The Forge
+squares: 35 26
+feet: 5
+map
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # # # . . . . # # # # # # # # # # # # #
+
+ # # # # . . . . . . . . . . . . . .D. . . . . # # # # # # # # # # # #
+
+ # # # # . # # # # # # # # # . # # # . . . . # # # # # # # # # # # # #
+
+ # # # # . # # # # # # . . . . . . # # # # # # # # # # # # # # # # # #
+
+ # # # # . # # # # # L . . . . . . L # # # # # # # # # # # # # # # # #
+
+ # # # # . # # # # L L . . . . . . L L # # # # # # # # # # # # # # # #
+
+ # # # # . # # # # L L L L L L L L L L # # # # # # # # # # # # # # # #
+
+ # # # # . # # # # L L L L L L L L L L # # # # # # # # # # # # # # # #
+
+ # # # # . # # # # L L L L L L L L L L # # # # # # # # # # # # # # # #
+
+ # # # # . # # # # L L L L L L L L L L # # # . . . # # # # # # # # # #
+
+ # # # # . # # # # L L L L L L L L L L # # . . o . . # # # # # # # # #
+
+ # # # # . # # # # # L L L L L L L L # # . o . . . o . # # # # # # # #
+         D
+ # . . . . . . . # # # L L L L L L # # # . . . . . . .D. . . . # # # #
+
+ # . . . . . . . # # # # L L L L # # # # . o . . . o . # # # . # # # #
+                           D D
+ # . . . . . . . # # # # # . . # # # # # . . . o . . . # # # . # # # #
+
+ # . . . . . . . # # # # # . . . . . . . . . . . . . . # # # . # # # #
+                                                             D
+ # . . . . . . . # # # # # . . # # # # # # # # # # # # # # # . . # # #
+       - D -
+ # # # . . . # # # # # # # . . # # # # # # # . . . . # # # . . . . # #
+
+ # # # . . . # # # # # # # . . . . . # # # # . . . . . .|. . . . . # #
+
+ # # # . . . # # # # # # . . . . . . # # # # . . . . . .|. . . . . E #
+
+ # # # . . .D. . . . . . . . . . . .D. . . . . . . . . .D. . . . . # #
+
+ # # # . . . # # # # # # . . . . . . # # # # . . . . . .|. . . . . # #
+
+ # # # . . . # # # # # # # . . . . . # # # # . . . . . . # # # # # # #
+
+ # # # . . . # # # # # # # # # # # # # # # # . . . . # # # # # # # # #
+
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+area 1: Guardian Golem
+  at: 3 18 5 24
+  kind: monster
+  creatures: 1 stone golem at 4 19
+  text: A grand archway carved with suns and moons opens into a high, narrow room. A stone figure stands before the far door.
+  notes: Gravity flips every other round once the party is inside (DC 15 DEX or 3d6 falling damage, the golem is immune). The golem does not leave the room. The room is 30 ft high.
+  art: Tall and narrow, suns and moons carved round the arch.
+area 2: Schematics Room
+  at: 1 13 7 17
+  kind: npc
+  look: storeroom
+  creatures: 1 bronze scholar at 1 14, 1 bronze scholar at 7 16
+  items: scroll of the Kytherian Mechanism
+  text: Ivory shelves burst with books and scrolls. Two thin bronze men in scholar's robes shriek and drop their armloads of schematics.
+  notes: Argot and Hestus, twin automatons, witty and talkative, younger brothers of the sisters. They warn that the sisters allow the forge only for a just cause. A scroll here shows where the Kytherian Mechanism lies. A secret door behind a bookshelf leads north to area 8.
+  art: Ivory shelves, books and scrolls, schematics on the floor.
+area 3: The Rheingold
+  at: 13 19 17 23
+  kind: treasure
+  look: altar chamber
+  gold: 1500
+  text: A stack of gold ingots sits on an altar draped with blue silk. Each is stamped with a long-necked dragon.
+  notes: 15 ingots, 100 gp each. Each time someone takes one: DC 15 CHA or lose 1d6 XP (a level can be lost). A worn thing forged of 3 or more ingots makes its wearer immune to one kind of dragon breath.
+  art: Blue silk over the altar, gold stamped with a dragon.
+area 4: Automaton Menders
+  at: 22 18 25 24
+  kind: npc
+  look: wizard's lab
+  creatures: 1 automaton at 24 18, 1 automaton at 22 19, 1 automaton at 25 22, 1 automaton at 23 23
+  items: wand of warding, potion of healing
+  text: Willowy figures of scrap wood, glass and metal tinker at workshop tables under stained glass lamps.
+  notes: Four automatons, as peasants. Halting Common, fearful of outsiders, cowering at the first sign of trouble. One has a Wand of Warding set in its leg, another a Potion of Healing in its driftwood ribcage.
+  art: Workshop tables, stained glass lamps, scrap wood, glass and metal.
+area 5: Magic Lightning Rods
+  at: 20 10 26 16
+  kind: trap
+  items: wand of lightning bolts
+  text: Six metal poles jut from the floor in a circle. Blue lightning leaps from one to another.
+  notes: Each round an arc joins two random poles (DC 12 DEX or 3d6 damage in its path). A weapon held in the arc is +2 and magical for an hour. A socket under a floor tile holds a Wand of Lightning Bolts; taking it stops the poles.
+  art: Six bare metal poles, blue arcs.
+area 6: Dross Room
+  at: 28 19 32 22
+  kind: mob
+  creatures: 1 rust monster at 29 18, 1 rust monster at 31 22, 1 rust monster at 28 22
+  items: bellows carved with a tornado
+  text: Rust-coloured beasts pick through piles of slag. The way out is the stair behind you.
+  notes: Three rust monsters. Among the slag lies a bellows carved with a tornado: puffed at steam wyrds it frees them. A barred chute in the floor leads outside (DC 20 STR to open).
+  art: Slag heaps, rust, a barred chute in the floor.
+area 7: The Cosmic Forge
+  at: 11 4 16 6
+  kind: boss
+  look: forge
+  creatures: 1 metallic sister at 13 4, 1 metallic sister at 12 6, 1 metallic sister at 16 6
+  text: Beyond a sea of black lava dotted with pale points of light, three winged women of filigreed metal stand about a grand, ivory-white forge.
+  notes: The Leaden Crone (no hostile spell within near of her), the Bronze Maiden (casts fireball in place of attacks), the Silver Mother (heals 3d6 in place of attacks). The lava cuts light timers to 15 minutes and deals 5d10 a round. Once every 100 years the forge turns a pile of ingots into a magical thing of the same size.
+  art: Ivory-white forge, black lava with pale points of light, metal wings.
+area 8: Ingot Vault
+  at: 18 1 21 3
+  kind: treasure
+  look: vault
+  gold: 3000
+  text: Behind a massive door with a great spinning wheel, a neat pyramid of gold ingots sits on the floor.
+  notes: 30 ingots, 100 gp each. The door: DC 21 DEX to pick, or any sister opens it with a touch.
+  art: A wheel-locked door, a pyramid of ingots.

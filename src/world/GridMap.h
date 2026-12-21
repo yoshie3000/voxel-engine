@@ -16,7 +16,7 @@ int mapKindOf(const std::string& word);           // also plurals and "caves", "
 
 enum GridCell : uint8_t { GC_STONE = 0, GC_FLOOR, GC_CAVE };
 // What stands on a floor square. Steps are named for the side they lead DOWN to.
-enum GridFeat : uint8_t { GF_NONE = 0, GF_PILLAR, GF_DOWN_E, GF_DOWN_W, GF_DOWN_S, GF_DOWN_N, GF_MARK };
+enum GridFeat : uint8_t { GF_NONE = 0, GF_PILLAR, GF_DOWN_E, GF_DOWN_W, GF_DOWN_S, GF_DOWN_N, GF_MARK, GF_LAVA };       // GF_LAVA: the square is a pool of lava, sunk below the floor
 enum GridEdge : uint8_t { GE_OPEN = 0, GE_WALL, GE_DOOR };
 
 struct GridMap {

@@ -41,7 +41,7 @@ struct SiteInfo {
     int16_t boss, levels;          // the room with the highest roll (index into WorldInfo::rooms); how many levels or floors
 };
 // One room of a site: where it is, what its die showed and where its creatures stand.
-enum PropKind { PK_THRONE = 0, PK_RACK, PK_STILL, PK_TOMB, PK_HOARD, PK_ALTAR, PK_CAGE, PK_COUNT };
+enum PropKind { PK_THRONE = 0, PK_RACK, PK_STILL, PK_TOMB, PK_HOARD, PK_ALTAR, PK_CAGE, PK_FORGE, PK_COUNT };
 constexpr int kMegaSpots = 4;
 struct RoomInfo {
     glm::vec3 pos;                 // the middle of the floor

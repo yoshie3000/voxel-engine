@@ -746,6 +746,20 @@ int main() {
             CHECK(areas == 60 && e.refs.size() == 3 && e.wander.size() == 4 && !e.art.empty());
             { int looks = 0; for (const MegaLevel& L : e.levels) for (const MegaArea& ar : L.areas) if (ar.look) ++looks; CHECK(looks >= 10); }
         }
+        {   // the Forge of the Metallic Sisters: one level, lava, eight keyed rooms, creatures of its own
+            std::ifstream in(std::string(VX_SOURCE_DIR) + "/megadungeons/examples/forge-of-the-metallic-sisters/mega.txt", std::ios::binary); std::stringstream ss; ss << in.rdbuf();
+            MegaDungeon e; err.clear(); const bool read = parseMega(ss.str(), e, err); CHECK(read && e.levels.size() == 1); if (!read) printf("%s\n", err.c_str());
+            if (read && e.levels.size() == 1) {
+                const MegaLevel& L = e.levels[0];
+                CHECK(L.areas.size() == 8 && L.plan.reached == L.grid.floors() && e.wander.size() == 4);
+                int lava = 0; for (uint8_t f : L.grid.feat) if (f == GF_LAVA) ++lava;
+                CHECK(lava == 74);
+                for (const MegaArea& ar : L.areas) for (const MegaGroup& mg : ar.creatures) CHECK(rpg::creatureByName(e.creatureFor(mg.creature).c_str()) != nullptr);
+                // the way to the forge's island comes from the north, not across the lava
+                for (size_t i = 0; i < L.plan.rooms.size(); ++i) if (L.plan.rooms[i].key == 7) for (const glm::ivec2& c : L.plan.ways[i]) CHECK(L.grid.featAt(c.x, c.y) != GF_LAVA);
+                CHECK(megaLookName(RL_FORGE) == std::string("forge"));
+            }
+        }
         printf(fails ? "%d checks FAILED\n" : "mega dungeon checks passed\n", fails);
     }
     // ---- the hand-drawn world map (WorldMap.h) ----

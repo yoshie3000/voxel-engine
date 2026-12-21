@@ -85,6 +85,7 @@
     <button data-tool="pillar">Pillar <kbd>P</kbd></button>
     <button data-tool="steps">Steps down (drag the way down) <kbd>S</kbd></button>
     <button data-tool="mark">Brazier <kbd>M</kbd></button>
+    <button data-tool="lava">Lava <kbd>L</kbd></button>
     <button data-tool="clear">Clear what stands there <kbd>R</kbd></button>
     <h2>Between levels</h2>
     <button data-tool="entry">The way in <kbd>E</kbd></button>
@@ -103,7 +104,7 @@
       <div class="row"><span>Number</span><input id="aKey" type="number" min="1" max="999"><button id="aDel" style="margin-left:auto">Delete area</button></div>
       <div class="row"><span>Name</span><input id="aName" type="text"></div>
       <div class="row"><span>Kind</span><select id="aKind"><option value="">by what it holds</option><option>empty</option><option>monster</option><option>mob</option><option>boss</option><option>treasure</option><option>trap</option><option>hazard</option><option>danger</option><option>npc</option></select></div>
-      <div class="row"><span>Furnished as</span><select id="aLook"><option value="">by its kind</option><option>throne room</option><option>vault</option><option>torture chamber</option><option>wizard's lab</option><option>cells</option><option>crypt</option><option>altar chamber</option><option>storeroom</option><option>pillared hall</option><option>battle room</option></select></div>
+      <div class="row"><span>Furnished as</span><select id="aLook"><option value="">by its kind</option><option>throne room</option><option>vault</option><option>torture chamber</option><option>wizard's lab</option><option>cells</option><option>crypt</option><option>altar chamber</option><option>storeroom</option><option>pillared hall</option><option>battle room</option><option>forge</option></select></div>
       <div class="row"><span>Creatures</span><button id="aAdd">+ Add a kind</button></div>
       <div class="hint">“On map” then a click on a square of the area puts that group's letter there, as on an annotated map.</div>
       <div id="aCreatures"></div>
@@ -151,7 +152,7 @@
 // A mega dungeon is saved as a folder: mega.txt (all the game reads: docs/MEGA_DUNGEONS.md), reference/ (pictures for
 // its look) and trace/ (the pictures its levels were drawn over). Put the folder into the game's megadungeons folder.
 const STONE = 0, FLOOR = 1, CAVE = 2;
-const NONE = 0, PILLAR = 1, DOWN_E = 2, DOWN_W = 3, DOWN_S = 4, DOWN_N = 5, MARK = 6;
+const NONE = 0, PILLAR = 1, DOWN_E = 2, DOWN_W = 3, DOWN_S = 4, DOWN_N = 5, MARK = 6, LAVA = 7;
 const OPEN = 0, WALL = 1, DOOR = 2;
 const S = 26;                       // pixels per square on screen
 const CREATURES = "ACOLYTE|ANIMATED ARMOR|ANKHEG|APE|APPRENTICE|AZER|BADGER|BANDIT|BARBED DEVIL|BEASTMAN|BERSERKER|BOAR|BUGBEAR|CAMEL|CENTAUR|COBRA|COCKATRICE|CULTIST|DARKMANTLE|DEEP GNOME|DEEP ONE|DIRE RAT|DRETCH|DROW|DUERGAR|ELF|ETTERCAP|FAIRY|GHOUL|GIANT BAT|GIANT CENTIPEDE|GIANT DUNG BEETLE|GIANT FROG|GIANT LEECH|GIANT RAT|GIANT SCORPION|GIANT SPIDER|GIANT WASP|GLADIATOR|GNOLL|GOBLIN|GRAY OOZE|GUARD|HARPY|HIPPOGRIFF|HOBGOBLIN|HORSE|IMP|KNIGHT|KOBOLD SORCERER|LION|LIZARDFOLK|MASTIFF|MERFOLK|MUSHROOMFOLK|ORC|PANTHER|PEASANT|PEGASUS|PIRANHA SWARM|PIRATE|ROT FLOWER|SAHUAGIN|SCARAB SWARM|SCARECROW|SERAPH|SHADOW|SHARK|SKELETON|SMILODON|SOLDIER|SPIDER SWARM|STINGBAT|STRANGLER|THIEF|THUG|VELOCIRAPTOR|VIOLET FUNGUS|VIPERIAN|VULTURE|WERERAT|WIGHT|WOLF|WORG|ZOMBIE".split("|");
@@ -176,7 +177,7 @@ function note(t) { $("note").textContent = t; }
 
 // ---- the text of the file ----
 function drawingText(m) {
-  const fc = ["", "o", ">", "<", "v", "^", "*"];
+  const fc = ["", "o", ">", "<", "v", "^", "*", "L"];
   let o = "";
   for (let r = 0; r <= 2 * m.H; ++r) {
     let line = ""; const y = r >> 1;
@@ -202,7 +203,7 @@ function readDrawing(m, lines, i) {
         const k = y * W + x;
         if (ch === "#" || ch === " ") continue;
         m.cell[k] = ch === "~" ? CAVE : FLOOR;
-        const f = { o: PILLAR, "*": MARK, ">": DOWN_E, "<": DOWN_W, v: DOWN_S, "^": DOWN_N }[ch];
+        const f = { o: PILLAR, "*": MARK, L: LAVA, ">": DOWN_E, "<": DOWN_W, v: DOWN_S, "^": DOWN_N }[ch];
         if (f) m.feat[k] = f; else if (ch === "E") { m.entX = x; m.entY = y; } else if (ch === "X") { m.exitX = x; m.exitY = y; }
         else if (ch !== "." && ch !== "~") throw new Error("Row " + y + ", square " + x + ": '" + ch + "' is not a kind of square");
       } else if ((r & 1) && !(c & 1)) { if (y < H) m.ev[y * (W + 1) + x] = ch === "|" ? WALL : ch === "D" ? DOOR : OPEN; }
@@ -383,7 +384,8 @@ function draw() {
   const circle = (cx, cy) => { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(cx, cy, s * 0.21, 0, 7); ctx.fill(); ctx.fillStyle = "#000"; ctx.lineWidth = Math.max(2, s * 0.08); ctx.beginPath(); ctx.arc(cx, cy, s * 0.21, 0, 7); ctx.stroke(); };
   for (let y = 0; y < m.H; ++y) for (let x = 0; x < m.W; ++x) {
     const f = m.feat[y * m.W + x], cx = (x + 0.5) * s, cy = (y + 0.5) * s;
-    if (f === PILLAR) circle(cx, cy);
+    if (f === LAVA) { ctx.save(); ctx.fillStyle = "rgba(40,20,10,0.82)"; ctx.fillRect(x * s + 1, y * s + 1, s - 2, s - 2); ctx.fillStyle = "#ff8a2a"; ctx.fillRect(cx - s * 0.08, cy - s * 0.08, s * 0.16, s * 0.16); ctx.restore(); }
+    else if (f === PILLAR) circle(cx, cy);
     else if (f === MARK) { ctx.beginPath(); for (let k = 0; k < 10; ++k) { const a = -Math.PI / 2 + k * Math.PI / 5, r = (k & 1 ? 0.14 : 0.34) * s; ctx.lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a)); } ctx.closePath(); ctx.fill(); }
     else if (f >= DOWN_E && f <= DOWN_N) {
       const d = f - DOWN_E, dx = d === 0 ? 1 : d === 1 ? -1 : 0, dy = d === 2 ? 1 : d === 3 ? -1 : 0;
@@ -488,6 +490,7 @@ function apply(ev, first) {
     if (Math.hypot(p.fx - cx, p.fy - cy) < 0.28) { const k = cy * (m.W + 1) + cx; m.corner[k] = m.corner[k] ? 0 : 1; }
     else if (m.cell[i] !== STONE) m.feat[i] = m.feat[i] === PILLAR ? NONE : PILLAR;
   }
+  else if (tool === "lava") { if (m.cell[i] === STONE) m.cell[i] = FLOOR; m.feat[i] = LAVA; }
   else if (tool === "mark") { if (first && m.cell[i] !== STONE) m.feat[i] = m.feat[i] === MARK ? NONE : MARK; }
   else if (tool === "entry") { if (first) { if (m.cell[i] === STONE) m.cell[i] = FLOOR; m.feat[i] = NONE; m.entX = x; m.entY = y; if (m.exitX === x && m.exitY === y) m.exitX = m.exitY = -1; } }
   else if (tool === "exit") { if (first) { if (m.cell[i] === STONE) m.cell[i] = FLOOR; m.feat[i] = NONE; m.exitX = x; m.exitY = y; if (m.entX === x && m.entY === y) m.entX = m.entY = -1; } }
@@ -540,7 +543,7 @@ canvas.addEventListener("pointerup", () => {
 
 function chooseTool(t) { tool = t; document.querySelectorAll("#tools button[data-tool]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === t ? "true" : "false")); }
 document.querySelectorAll("#tools button[data-tool]").forEach(b => b.addEventListener("click", () => chooseTool(b.dataset.tool)));
-const keys = { f: "floor", c: "cave", x: "stone", w: "wall", d: "door", o: "open", p: "pillar", s: "steps", m: "mark", e: "entry", n: "exit", r: "clear", a: "area", q: "select" };
+const keys = { f: "floor", c: "cave", x: "stone", w: "wall", d: "door", o: "open", p: "pillar", s: "steps", m: "mark", l: "lava", e: "entry", n: "exit", r: "clear", a: "area", q: "select" };
 function undo() { const u = undoStack.pop(); if (!u || u.cur >= mega.levels.length) return; mega.levels[u.cur] = u.level; goLevel(u.cur); }
 document.addEventListener("keydown", ev => {
   if (["INPUT", "TEXTAREA", "SELECT"].includes(ev.target.tagName)) return;
