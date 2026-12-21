@@ -167,7 +167,7 @@ int main(int argc, char** argv) {
     const std::string gfxPath = "graphics.cfg";
     bool gfxFromFile = opt.screenshot.empty() && !opt.benchmark && opt.paintBench <= 0;
     for (int i = 1; i < argc; ++i)
-        for (const char* k : { "--res", "--window", "--fullscreen", "--taa", "--scale", "--light-shadows", "--sun-edges", "--bounce", "--figure-shading", "--figure-map", "--figure-contact", "--limbs", "--shine", "--reflections", "--shapes", "--bloom", "--shafts" })
+        for (const char* k : { "--res", "--window", "--fullscreen", "--taa", "--scale", "--light-shadows", "--sun-edges", "--bounce", "--figure-shading", "--figure-map", "--figure-contact", "--sheen", "--limbs", "--shine", "--reflections", "--shapes", "--bloom", "--shafts" })
             if (std::string(argv[i]) == k) gfxFromFile = false;
     bool gfxSway = true;
     {
@@ -301,6 +301,7 @@ int main(int argc, char** argv) {
     }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.skipWorldUploads = opt.painted;
+    renderer.surfaceSheen = opt.sheen;
     renderer.figureMap = opt.figureMap; renderer.figureContact = opt.figureContact;
     renderer.taa = opt.taa && !opt.painted; renderer.sharpen = opt.sharpen; renderer.lightShadows = opt.lightShadows; renderer.softSun = opt.softSun; renderer.bloom = opt.bloom; renderer.shafts = opt.shafts; renderer.figureShadows = opt.figureShadows; renderer.bounceLight = opt.bounce; renderer.figureShading = opt.figureShading; renderer.bendLimbs = opt.bendLimbs; renderer.shine = opt.shine; renderer.reflections = opt.reflections; renderer.shapes = opt.shapes; renderer.shapeRange = opt.shapeRange;
     renderer.setOutputSize(opt.renderW, opt.renderH);

@@ -150,6 +150,7 @@ public:
     float shapeRange = 5.f;            // meters
     bool reflections = true;           // water mirrors the land, trees and walls beside it
     bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
+    bool surfaceSheen = true;          // dry land: worn stone, slate, leaves throw back sun, sky and lamps at a slant, each by its own smoothness
     void drawParticles(const std::vector<ParticleInst>& parts);
     void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
     void endFrame(int fbW, int fbH);                               // post + start HUD

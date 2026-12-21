@@ -30,7 +30,8 @@ uniform int uShadowLights;       // the first so many of them cast shadows (a ra
 uniform vec4 uLightCol[8];       // rgb, w = 1 / (the square of the distance, in voxels, at which it has thinned to half)
 uniform int uNumOccluders;
 uniform vec4 uOccluders[16];     // xyz voxels, w radius
-uniform vec3 uOccluderTops[16];  // the other end of the capsule (the same point: a sphere)
+uniform vec3 uOccluderTops[16];
+uniform vec4 uOccluderMid[16];   // the capsule's middle, and (w) the square of the distance from it within which it darkens the land beside it  // the other end of the capsule (the same point: a sphere)
 uniform int uNumSunOccluders;    // the first so many are asked about the sun; the rest stand in the figures' shadow map
 // The figures' own shadow map: every figure near the hero, as the sun sees it (Renderer::drawFigureMap).
 uniform sampler2DShadow uFigMap;
@@ -88,6 +89,7 @@ int gShadowPath = 0;
 vec3 gSunDir = vec3(0.0, 1.0, 0.0);   // the light direction this pixel is lit from, see pickSun
 bool gSunB = false;
 float gSky = 1.0, gVis = 1.0;    // sky visibility and sun visibility of the last shaded point
+float gMatGloss = 0.0;           // and how smooth it is when dry, 0 matt .. 1 polished
 int gMatFlags = 0;               // flags of the material last read by materialAt (8 = water, bits 4-6 flow direction)             // debug: 1 lit from map, 2 shadowed from map, 3 traced
 
 const uint SOLID_BIT = 0x80000000u;
@@ -481,6 +483,7 @@ void materialAt(uint m, ivec3 voxel, out vec3 albedo, out vec3 emissive) {
     albedo = a.rgb * (1.0 + a.w * (r * 2.0 - 1.0)) * vec3(1.0 + a.w * 0.5 * (r2 - 0.5), 1.0, 1.0 - a.w * 0.5 * (r2 - 0.5));
     emissive = e.rgb * (0.75 + 0.5 * r);
     gMatFlags = int(e.w);
+    gMatGloss = fract(e.w) * 2.0;
 }
 
 vec3 gBounce = vec3(0.0);        // set by sampleLightVolume
@@ -520,8 +523,9 @@ float occluderShadowToward(vec3 pVox, vec3 dir, float reach, int count) {
 }
 float occluderShadow(vec3 pVox) { return occluderShadowToward(pVox, gSunDir, 1e9, uNumSunOccluders); }
 
-// The shadow of the figures' true shapes: on the land, on one another and on themselves. Four looks at the map, turned
-// by lot from pixel to pixel and frame to frame, so the edge is soft once the temporal pass has evened it out.
+// The shadow of the figures' true shapes: on the land, on one another and on themselves. One look at the map (the
+// sampler compares and blends four texels), set off by lot from pixel to pixel and frame to frame, so the edge is
+// soft once the temporal pass has evened it out. (Four looks cost the Mac 0.3 ms.)
 float figureShadow(vec3 pVox, vec3 n) {
     if (uFigOn <= 0.0) return 1.0;
 #ifdef NO_WORLD
@@ -534,10 +538,8 @@ float figureShadow(vec3 pVox, vec3 n) {
     float edge = max(e.x, e.y);
     if (edge >= 0.5 || q.z >= 1.0 || q.z <= 0.0) return 1.0;
     float a = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uTime * 7.31);
-    vec2 r = vec2(cos(a), sin(a)) * uFigOn * 1.4;
-    float s = texture(uFigMap, vec3(q.xy + r, q.z)) + texture(uFigMap, vec3(q.xy - r, q.z))
-            + texture(uFigMap, vec3(q.xy + vec2(-r.y, r.x) * 0.55, q.z)) + texture(uFigMap, vec3(q.xy - vec2(-r.y, r.x) * 0.55, q.z));
-    return mix(s * 0.25, 1.0, smoothstep(0.42, 0.5, edge));
+    float s = texture(uFigMap, vec3(q.xy + vec2(cos(a), sin(a)) * (uFigOn * 0.9), q.z));
+    return mix(s, 1.0, smoothstep(0.42, 0.5, edge));
 }
 
 // Out of the sun a figure still darkens the land it stands on and the wall it leans against: its capsule shuts out
@@ -545,6 +547,8 @@ float figureShadow(vec3 pVox, vec3 n) {
 float figureContact(vec3 pVox, vec3 n) {
     float a = 1.0;
     for (int i = 0; i < uNumOccluders; ++i) {
+        vec3 m = pVox - uOccluderMid[i].xyz;
+        if (dot(m, m) > uOccluderMid[i].w) continue;        // nearly every pixel is far from every figure
         vec3 A = uOccluders[i].xyz, ab = uOccluderTops[i] - A;
         float r = uOccluders[i].w;
         float u = clamp(dot(pVox - A, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
@@ -645,6 +649,18 @@ float cloudShade(vec3 pVox) {
     return 1.0 - uCloud.w * cloudAt(q * 0.0055 + uCloud.xy);
 }
 
+// The highlight of one light on a surface of roughness sqrt(a) (GGX, with Schlick's fresnel), times how the light strikes it.
+vec3 highlight(vec3 n, vec3 v, vec3 l, vec3 F0, float a) {
+    float nl = dot(n, l);
+    if (nl <= 0.0) return vec3(0.0);
+    vec3 h = normalize(l + v);
+    float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-3), vh = max(dot(v, h), 0.0);
+    float a2 = a * a, dd = nh * nh * (a2 - 1.0) + 1.0;
+    float D = a2 / (3.14159265 * dd * dd);
+    float k = a * 0.5;
+    float G = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+    return (F0 + (1.0 - F0) * pow(1.0 - vh, 5.0)) * (D * G * nl);
+}
 vec3 gBlock = vec3(0.0), gGround = vec3(0.0);     // at the last shaded point: the lamps' baked light, and the sunlight the land around throws back
 vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     float sky;

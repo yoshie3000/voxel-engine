@@ -27,24 +27,13 @@ vec3 lampWrap(vec3 p, vec3 n) {
     }
     return sum;
 }
-// The highlight of one light on a surface of roughness sqrt(a) (GGX, with Schlick's fresnel), times how the light strikes it.
-vec3 highlight(vec3 n, vec3 v, vec3 l, vec3 F0, float a) {
-    float nl = dot(n, l);
-    if (nl <= 0.0) return vec3(0.0);
-    vec3 h = normalize(l + v);
-    float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-3), vh = max(dot(v, h), 0.0);
-    float a2 = a * a, dd = nh * nh * (a2 - 1.0) + 1.0;
-    float D = a2 / (3.14159265 * dd * dd);
-    float k = a * 0.5;
-    float G = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
-    return (F0 + (1.0 - F0) * pow(1.0 - vh, 5.0)) * (D * G * nl);
-}
 void main() {
     vec3 albedo = texture(uSkinTex, vUV).rgb;
     albedo = pow(albedo, vec3(2.2));
     vec4 mr = uHasMR > 0.0 ? texture(uSkinMR, vUV) : vec4(0.0, 0.8, 0.0, 0.0);
-    // generated maps are timid: plate comes out about a third metal and nearly matt, so both are stretched
-    float metal = smoothstep(0.14, 0.34, mr.b), rough = clamp(mr.g - 0.5 * metal, 0.32, 1.0);
+    // generated maps are timid: plate comes out about a third metal and nearly matt, so both are stretched. (Not to
+    // the full: steel that only mirrors is black wherever what it mirrors is dark, a sword blade most of all.)
+    float metal = 0.9 * smoothstep(0.14, 0.34, mr.b), rough = clamp(mr.g - 0.5 * metal, 0.32, 1.0);
     vec3 p = vWorld * 40.0;
     vec3 n = normalize(vNormal);
     if (!gl_FrontFacing) n = -n;
@@ -61,7 +50,7 @@ void main() {
         float ao = vAO * vAO;
         vec3 light = shadeSurface(p, n, vec3(1.0), vec3(0.0), ao);        // all the light that falls here, before any paint
         float sky = gSky, vis = gVis;
-        vec3 ground = gGround * 1.4 + uHorizonColor * (0.35 * sky), block = gBlock;
+        vec3 ground = gGround * 1.4 + uHorizonColor * (0.5 * sky), block = gBlock;
         float down = max(-n.y, 0.0);
         light = max(light + (ground * 0.5 - uHorizonColor * sky) * (ao * down), vec3(0.0));
         light += lampWrap(p, n) * ao;
@@ -85,7 +74,9 @@ void main() {
         // ... and everything else around it: sky above, the lit ground below, lamp light where there is no sky. The
         // rougher, the more the two halves run together.
         vec3 rr = reflect(-v, n);
-        vec3 up = mix(uHorizonColor * 1.45, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0)));      // the sky as it is drawn (skyColor), without clouds
+        // (the sky at the strength it lights the land with, not as bright as it is drawn: mirrored at full strength, plate
+        // in a shaded street shines out of the picture)
+        vec3 up = mix(uHorizonColor, uSkyColor * vec3(0.75, 0.9, 1.15), sqrt(clamp(rr.y, 0.0, 1.0))) * 0.85;
         vec3 env = mix(ground, up, smoothstep(-0.15 - 0.6 * rough, 0.15 + 0.6 * rough, rr.y)) * sky;
         env = mix(env, vec3(dot(env, vec3(0.3, 0.5, 0.2))), 0.85 * metal);
         // (and whatever a torch or a lamp lights up around the figure shows in it too: the ground and walls it makes warm)

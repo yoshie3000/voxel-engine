@@ -160,7 +160,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     for (int i = 0; i < 256; ++i) {
         mt[i * 4 + 0] = mats[i].albedo.r; mt[i * 4 + 1] = mats[i].albedo.g; mt[i * 4 + 2] = mats[i].albedo.b; mt[i * 4 + 3] = mats[i].variation;
         int j = 256 + i;
-        mt[j * 4 + 0] = mats[i].emissive.r; mt[j * 4 + 1] = mats[i].emissive.g; mt[j * 4 + 2] = mats[i].emissive.b; mt[j * 4 + 3] = (float)mats[i].flags;
+        mt[j * 4 + 0] = mats[i].emissive.r; mt[j * 4 + 1] = mats[i].emissive.g; mt[j * 4 + 2] = mats[i].emissive.b; mt[j * 4 + 3] = (float)mats[i].flags + glm::clamp(mats[i].gloss, 0.f, 0.98f) * 0.5f;     // the whole part: flags; twice the rest: gloss
     }
     glGenTextures(1, &matTex);
     glBindTexture(GL_TEXTURE_2D, matTex);
@@ -720,6 +720,9 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
         ot[k] = (i < (int)p.occluderTops.size() ? p.occluderTops[i] : vec3(p.occluders[i])) * VOXELS_PER_METER;
         ++k; if (pass == 0) nSun = k;
     }
+    vec4 om[16];
+    for (int i = 0; i < no; ++i) { const float reach = 0.5f * length(ot[i] - vec3(oc[i])) + 3.5f * oc[i].w; om[i] = vec4(0.5f * (ot[i] + vec3(oc[i])), reach * reach); }
+    if (no) glUniform4fv(U(prog, "uOccluderMid"), no, value_ptr(om[0]));
     glUniform1i(U(prog, "uNumSunOccluders"), nSun);
     glUniform1i(U(prog, "uFigMap"), 16);
     glUniform1f(U(prog, "uFigOn"), figOn ? 1.f / (float)figSize : 0.f);
@@ -742,6 +745,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1f(U(prog, "uMood"), p.mood);
     glUniform1f(U(prog, "uFogDensity"), p.fogDensity / VOXELS_PER_METER);
     glUniform1f(U(prog, "uShine"), shine ? 1.f : 0.f);
+    glUniform1f(U(prog, "uSheen"), shine && surfaceSheen ? 1.f : 0.f);
     glUniform1f(U(prog, "uReflect"), reflections ? 1.f : 0.f);
     glUniform1f(U(prog, "uShafts"), taaActive ? shafts : 0.f);     // the looks are scattered by lot, which only the temporal pass evens out
     glUniformMatrix4fv(U(prog, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
