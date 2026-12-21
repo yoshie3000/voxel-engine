@@ -84,7 +84,7 @@ void Game::roomEvents(const worldgen::MegaArea& key, int room, float dt, bool ro
                 else if (ev.xp) {
                     const int lost = std::min(sheet().xp, ev.dice > 0 ? dice.dice(ev.dice, ev.sides) : 1);
                     sheet().xp -= lost;
-                    snprintf(b, sizeof(b), "%s: YOU LOSE %d XP", what, lost);
+                    if (lost > 0) snprintf(b, sizeof(b), "%s: YOU LOSE %d XP", what, lost); else snprintf(b, sizeof(b), "%s: YOU HAVE NO XP LEFT TO LOSE", what);
                 } else {
                     if (ev.dice > 0) damageActor(player, (float)dice.dice(ev.dice, ev.sides) * sheetHp, player.pos, 0.f, kNoRoll);
                     snprintf(b, sizeof(b), "%s: IT BURNS YOU (%dD%d)", what, ev.dice, ev.sides);
