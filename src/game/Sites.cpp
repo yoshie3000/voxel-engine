@@ -296,6 +296,8 @@ void Game::updateSites(float dt) {
         st.roundT -= dt;
         const bool round = st.roundT <= 0;                                 // things that act once a round of the rules (6 s)
         if (round) st.roundT = 6.f;
+        lightDrain = 1.f;
+        if (const worldgen::MegaArea* evKey = megaArea(r)) if (!evKey->events.empty()) roomEvents(*evKey, in, dt, round);
         // -- traps --
         if (r.type == RT_TRAP && !st.sprung && zone && std::fabs(p.y - r.feature.y) < 0.8f) {
             st.sprung = true;
@@ -355,7 +357,7 @@ void Game::updateSites(float dt) {
             if (!st.looted) {
                 st.looted = true;
                 int n = 0;
-                auto put = [&](const rpg::Treasure& t) { loot.push_back({ r.chest + vec3(0.28f * (float)((n + 1) / 2) * (n & 1 ? 1.f : -1.f), 0, 0.2f * (float)(n & 1)), t, time }); ++n; };
+                auto put = [&](const rpg::Treasure& t) { loot.push_back({ r.chest + vec3(0.28f * (float)((n + 1) / 2) * (n & 1 ? 1.f : -1.f), 0, 0.2f * (float)(n & 1)), t, time }); loot.back().room = in; ++n; };
                 if (key->gold > 0) put({ "COINS", key->gold, key->gold >= 500 ? 3 : key->gold >= 100 ? 1 : 0 });
                 for (const std::string& it : key->items) {                  // "silver chalice 50": a thing and what it is worth
                     std::string name = it; int gp = 0;
@@ -364,7 +366,7 @@ void Game::updateSites(float dt) {
                     for (char& c : name) c = (char)std::toupper((unsigned char)c);
                     put({ name, gp, gp >= 500 ? 3 : gp >= 100 ? 1 : 0 });
                 }
-                if (n && log) printf("[mega] treasure of area %d, level %d: %d gold, %zu things\n", key->key, r.megaLevel, key->gold, key->items.size());
+                if (n && log) printf("[mega] treasure of area %d, level %d: %d gold, %zu things at (%.1f %.1f %.1f)\n", key->key, r.megaLevel, key->gold, key->items.size(), r.chest.x, r.chest.y, r.chest.z);
             }
         } else
         if ((r.type == RT_TREASURE || hoard) && !st.looted) {

@@ -80,7 +80,7 @@ AREAS = [
      "Ivory shelves burst with books and scrolls. Two thin bronze men in scholar's robes shriek and drop their armloads of schematics.",
      "Argot and Hestus, twin automatons, witty and talkative, younger brothers of the sisters. They warn that the sisters allow the forge only for a just cause. A scroll here shows where the Kytherian Mechanism lies. A secret door behind a bookshelf leads north to area 8.",
      "Ivory shelves, books and scrolls, schematics on the floor."),
-    (3, "The Rheingold", at(12, 17, 16, 21), "treasure", "altar chamber", "", 1500, "",
+    (3, "The Rheingold", at(12, 17, 16, 21), "treasure", "altar chamber", "", 0, ", ".join(["gold ingot 100"] * 15),
      "A stack of gold ingots sits on an altar draped with blue silk. Each is stamped with a long-necked dragon.",
      "15 ingots, 100 gp each. Each time someone takes one: DC 15 CHA or lose 1d6 XP (a level can be lost). A worn thing forged of 3 or more ingots makes its wearer immune to one kind of dragon breath.",
      "Blue silk over the altar, gold stamped with a dragon."),
@@ -106,6 +106,15 @@ AREAS = [
      "30 ingots, 100 gp each. The door: DC 21 DEX to pick, or any sister opens it with a touch.",
      "A wheel-locked door, a pyramid of ingots."),
 ]
+
+# what happens in the rooms, as the game plays it (docs/MEGA_DUNGEONS.md, "Room events")
+EVENTS = {
+    1: ("gravity; every other round; DEX 15 or 3d6",),
+    3: ("curse; CHA 15 or lose 1d6 xp",),
+    5: ("lightning; every round; DEX 12 or 3d6; until the treasure is taken",),
+    7: ("dim; light burns 4 times as fast",),
+    8: ("lock; DEX 21",),
+}
 
 HEAD = """; Forge of the Metallic Sisters, a one-page adventure by K. Dionne (2026) for Shadowdark RPG, as Josh gave it:
 ; the map traced by hand onto 5 ft squares, the eight rooms of its key. Written by tools/make_forge_mega.py.
@@ -138,12 +147,15 @@ map
 def main():
     out = HEAD + drawing() + "\n"
     for n, name, box, kind, look, creatures, gold, items, text, notes, art in AREAS:
+        events = EVENTS.get(n, ())
         out += "area %d: %s\n  at: %s\n  kind: %s\n" % (n, name, box, kind)
         if look: out += "  look: %s\n" % look
         if creatures: out += "  creatures: %s\n" % creatures
         if gold: out += "  gold: %d\n" % gold
         if items: out += "  items: %s\n" % items
-        out += "  text: %s\n  notes: %s\n  art: %s\n" % (text, notes, art)
+        out += "  text: %s\n" % text
+        for ev in events: out += "  event: %s\n" % ev
+        out += "  notes: %s\n  art: %s\n" % (notes, art)
     d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "megadungeons", "examples", "forge-of-the-metallic-sisters")
     os.makedirs(d, exist_ok=True)
     open(os.path.join(d, "mega.txt"), "w").write(out)

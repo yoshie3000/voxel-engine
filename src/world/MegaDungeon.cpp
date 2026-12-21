@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -46,6 +47,41 @@ bool gLoaded = false;
 
 }  // namespace
 
+const char* megaEventName(int kind) {
+    static const char* n[ME_COUNT] = { "gravity", "lightning", "curse", "dim", "lock" };
+    return kind >= 0 && kind < ME_COUNT ? n[kind] : "";
+}
+bool parseMegaEvent(const std::string& line, MegaEvent& ev, std::string& err) {
+    ev = MegaEvent();
+    std::vector<std::string> parts;
+    { std::string cur; for (char c : line) { if (c == ';') { parts.push_back(cur); cur.clear(); } else cur += c; } parts.push_back(cur); }
+    auto trim = [](std::string s) { while (!s.empty() && std::isspace((unsigned char)s.back())) s.pop_back(); size_t i = 0; while (i < s.size() && std::isspace((unsigned char)s[i])) ++i; return s.substr(i); };
+    const std::string kind = lower(trim(parts[0]));
+    ev.kind = -1;
+    for (int k = 0; k < ME_COUNT; ++k) if (kind.compare(0, strlen(megaEventName(k)), megaEventName(k)) == 0) ev.kind = k;
+    if (ev.kind < 0) { err = "event: begins with gravity, lightning, curse, dim or lock, as in \"event: gravity; every 2 rounds; DEX 15 or 3d6\""; return false; }
+    static const char* stats[6] = { "str", "dex", "con", "int", "wis", "cha" };
+    for (size_t i = 1; i < parts.size(); ++i) {
+        const std::string raw = trim(parts[i]), p = lower(raw);
+        if (p.empty()) continue;
+        bool known = false;
+        int n = 0, a = 0, b = 0;
+        if (p.find("every other round") != std::string::npos) { ev.every = 2; known = true; }
+        else if (sscanf(p.c_str(), "every %d round", &n) == 1) { ev.every = std::max(1, std::min(n, 100)); known = true; }
+        else if (p.find("every round") != std::string::npos) { ev.every = 1; known = true; }
+        if (p.find("treasure is taken") != std::string::npos) { ev.untilLoot = true; known = true; }
+        if (sscanf(p.c_str(), "light burns %d times", &n) == 1) { ev.factor = (float)std::max(1, std::min(n, 60)); known = true; }
+        for (int s = 0; s < 6; ++s) {
+            const size_t at = p.find(stats[s]);
+            if (at == std::string::npos || (at > 0 && std::isalpha((unsigned char)p[at - 1]))) continue;
+            if (sscanf(p.c_str() + at + 3, " %d", &n) == 1) { ev.stat = s; ev.dc = n; known = true; }
+        }
+        { const size_t at = p.find("or "); const char* q = at != std::string::npos ? p.c_str() + at + 3 : p.c_str();
+          if (sscanf(q, "lose %dd%d", &a, &b) == 2 || sscanf(q, "%dd%d", &a, &b) == 2) { ev.dice = a; ev.sides = b; ev.xp = p.find("xp") != std::string::npos; known = true; } }
+        if (!known) { ev.text = raw; }
+    }
+    return true;
+}
 const char* megaLookName(int look) {
     static const char* n[RL_COUNT] = { "", "throne room", "vault", "torture chamber", "wizard's lab", "cells", "crypt", "altar chamber", "storeroom", "pillared hall", "battle room", "forge" };
     return look > 0 && look < RL_COUNT ? n[look] : "";
@@ -147,6 +183,7 @@ bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
             else if (key == "items") { for (const std::string& s : split(val, ',')) ar->items.push_back(s); }
             else if (key == "text") { if (!ar->text.empty()) ar->text += ' '; ar->text += val; }
             else if (key == "notes") { if (!ar->notes.empty()) ar->notes += ' '; ar->notes += val; }
+            else if (key == "event") { MegaEvent ev; std::string why; if (!parseMegaEvent(val, ev, why)) return fail(why.c_str()); ar->events.push_back(ev); }
             else if (key == "art") { if (!ar->art.empty()) ar->art += ' '; ar->art += val; }
             else return fail("an encounter area has no line \"" + key + "\" (known: at, kind, look, creatures, gold, items, text, notes, art)");
             continue;
@@ -180,7 +217,8 @@ bool parseMega(const std::string& text, MegaDungeon& md, std::string& err) {
             if (eq == std::string::npos) return fail("creature: reads like \"metallic sister = animated armor\"");
             md.standIns.push_back({ trim(val.substr(0, eq)), trim(val.substr(eq + 1)) });
         }
-        else return fail("the head has no line \"" + key + "\" (known: megadungeon, theme, under, danger, table, rest, story, art, wandering, creature, reference, level)");
+        else if (key == "pen" || key == "cave pen") { (key == "pen" ? md.pen : md.cavePen) = val; }       // how the creator draws the map; nothing the game builds
+        else return fail("the head has no line \"" + key + "\" (known: megadungeon, theme, under, danger, table, rest, story, art, pen, cave pen, wandering, creature, reference, level)");
     }
     if (md.name.empty()) { err = "the file has no \"megadungeon: name\" line"; return false; }
     if (md.levels.empty()) { err = "the mega dungeon has no levels"; return false; }

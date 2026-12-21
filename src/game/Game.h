@@ -325,7 +325,7 @@ private:
     } magic;
     // What lies on the ground: a creature's treasure, or gear the hero put down (item >= 0; dropped: it waits to be
     // taken back through the backpack screen and is not picked up by walking over it).
-    struct Loot { glm::vec3 pos; rpg::Treasure what; float born; int item = -1, count = 0; bool dropped = false; };
+    struct Loot { glm::vec3 pos; rpg::Treasure what; float born; int item = -1, count = 0; bool dropped = false; int room = -1; /* a keyed area's treasure: its room */ };
     std::vector<Loot> loot;
     int lootMesh = -1;
     void dropTreasure(const Actor& a);           // a slain creature may leave its treasure behind
@@ -360,7 +360,11 @@ private:
     int hudTerrain = 0, hudDanger = 0; bool hudAbroad = false, hudTown = false, wasInTown = false;
     bool heroSafe = false;                 // the hero is inside the town walls: nothing notices or attacks them
     // Adventuring sites (Sites.cpp): what the rolled rooms of the dungeon, the caves and the towers hold.
-    struct RoomState { bool entered = false, sprung = false, looted = false, fell = false; float roundT = 0; };
+    struct RoomState { bool entered = false, sprung = false, looted = false, fell = false; float roundT = 0;
+                       int rounds = 0, lootLeft = -1; bool lootGone = false, dimTold = false; };     // a keyed area's events (RoomEvents.cpp)
+    void roomEvents(const worldgen::MegaArea& key, int room, float dt, bool round);
+    int megaLockDC(glm::vec3 door);
+    float lightDrain = 1.f;                      // how many times as fast light burns where the hero stands
     // The mega dungeon this world holds (world/MegaDungeon.h): its key is read when the game starts, so who waits in an
     // encounter area, its treasure and its text can change without building the world again.
     const worldgen::MegaDungeon* megaKeyFile = nullptr; bool megaKeyRead = false;

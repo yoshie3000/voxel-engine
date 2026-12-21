@@ -232,7 +232,7 @@ void Game::updateGear(float dt) {
 
     // what burns, burns down
     const bool was = lights.any();
-    const rpg::LightEvent ev = rpg::burnLights(c.pack, lights, dt);
+    const rpg::LightEvent ev = rpg::burnLights(c.pack, lights, dt * (roomNow >= 0 ? lightDrain : 1.f));
     if (ev == rpg::LE_TORCH_SPENT) { message = "YOUR TORCH HAS BURNED OUT"; messageT = 3.f; }
     if (ev == rpg::LE_OIL_SPENT) { message = "THE LANTERN IS OUT OF OIL"; messageT = 3.f; }
     if (ev == rpg::LE_REFILLED) { message = "A FRESH FLASK OF OIL GOES INTO THE LANTERN"; messageT = 2.5f; }

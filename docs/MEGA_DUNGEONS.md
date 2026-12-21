@@ -53,6 +53,24 @@ Open `tools/mega_creator.html` in a browser. It is the map creator grown to hold
 - **Open package folder** reads a saved package back with its pictures.
 - **Check** on the right lists what the game would refuse, as you draw.
 
+### The drawn map and its pens
+
+The creator draws the level as an inked map on squared paper, and you choose the pens:
+
+- **Wall pen**: how the rock round the rooms is drawn. `stippled ink` (dots), `cross-hatched` (sheaves of
+  strokes), `masonry blocks` (courses of dressed stone), `timbered mine` (props of timber along the worked
+  walls) or `solid rock`. Left at *by dungeon type* it follows the theme: a dungeon or ruin is stippled,
+  a castle and a tower are of blocks, a mine is timbered, caves are hatched.
+- **Cave pen (draw freely)**: drag it over the rock like a brush, in the **pen width** you pick, and the
+  squares it covers become cave floor. Cave walls are not ruled along the squares: the creator follows
+  the edge of the cave round as one line, rounds it and strokes it with a brush that swells and thins.
+  The **Cave pen** choice in the top row picks that line: `soft brush`, `jagged rock`, or `straight lines`.
+- **Save map picture** saves the level as a clean picture (PNG) with its title, the key numbers in rings,
+  the creatures' letters and a north arrow: a map to print or hand round.
+
+The pens are kept in `mega.txt` as `pen:` and `cave pen:`. They change the drawing only: the game builds
+worked rooms as masonry and cave floor as caves whatever the pen.
+
 ## How levels join
 
 Each level is entered at one square, its **way in**. On level 1 that is where the long stair from the
@@ -123,6 +141,7 @@ level: The Crypts of the Nameless
 | `danger:` | `unsafe`, `risky` or `deadly` (wandering monsters, traps). Left out: rolled, risky or deadly |
 | `table:` | whose encounter table wanderers come from: `ruins`, `tomb`, `tunnels`, `cave`. Left out: by theme |
 | `rest:` | `rolled`: rooms outside your areas are found and filled by the dice (up to 14 a level); `empty`: only your areas hold anything |
+| `pen:`, `cave pen:` | the creator's pens for the drawn map (`stipple`, `hatch`, `blocks`, `timber`, `solid`; `jagged`, `plain`); the game does not use them |
 | `at:` | the area's first and last square, across and down, counted from 0 |
 | `kind:` | `empty`, `monster`, `mob`, `boss`, `treasure`, `trap`, `hazard`, `danger` (a major hazard), `npc`. Left out: by what the area holds |
 | `creatures:` | numbers and names from the bestiary, at most four kinds |
@@ -130,7 +149,8 @@ level: The Crypts of the Nameless
 | `look:` | what the room is furnished as, see below. Left out: by its kind |
 | `creatures:` ... `at x y` | `3 ghoul at 41 22`: the square that group stands on |
 | `text:` | shown in a panel when the area is first entered, under its number and name |
-| `notes:` | events, traps and rulings of the room. Kept with it, not shown in the game |
+| `event:` | something that happens in the room, see Room events |
+| `notes:` | rulings of the room that the game does not play. Kept with it, not shown in the game |
 | `art:` | art direction, in the head for the whole place or in an area for one room. Not shown in the game |
 | `wandering:` | in the head, one line each: `1d4 giant rat`, `2 ghoul`. With any such line the place has its own wandering monsters in place of its table's |
 | `creature:` | in the head: `metallic sister = animated armor`. A creature of your key that the game does not have is played by one it has |
@@ -155,6 +175,23 @@ level: The Crypts of the Nameless
 
 A look needs a clear rectangle of floor of at least 3 by 3 squares; the raised vault (5 m in place of 3) needs
 the rectangle to be all masonry. A room with a trap or a hazard keeps that besides its furniture.
+
+### Room events
+
+`event:` lines in an area make things happen while the hero is in it. One line an event, its parts divided by
+semicolons; the creator offers them in a list.
+
+| event | what happens |
+| --- | --- |
+| `gravity; every 2 rounds; DEX 15 or 3d6` | the room turns over: a save, or the hero is thrown at the ceiling and takes the damage |
+| `lightning; every round; DEX 12 or 3d6` | an arc leaps between two points of a ring about the middle of the room; whoever stands in its path saves or burns |
+| `curse; CHA 15 or lose 1d6 xp` | each thing taken from the area's treasure: a save, or the loss. `curse; CON 13 or 2d6` harms instead |
+| `dim; light burns 4 times as fast` | torch and lantern burn down faster here |
+| `lock; DEX 21` | the doors into the area are locked and need this number. Each class opens it its own way (pick, force, knock) |
+
+`every other round` and `every N rounds` set the pace (a round is 6 seconds). `until the treasure is taken` ends
+an event when nothing of the area's treasure is left on the floor. Any other part is shown as the event's own
+words when it happens. Events are read each time the game starts, like creatures and treasure.
 
 **Lava.** A square drawn as `L` (the creator's Lava tool) is a pool of lava a step below the floor. Whoever
 stands in it burns. Ways through the level are planned round lava and round pillars.

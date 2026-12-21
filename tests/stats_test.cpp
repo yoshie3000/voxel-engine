@@ -754,10 +754,23 @@ int main() {
                 CHECK(L.areas.size() == 8 && L.plan.reached == L.grid.floors() && e.wander.size() == 4);
                 int lava = 0; for (uint8_t f : L.grid.feat) if (f == GF_LAVA) ++lava;
                 CHECK(lava == 74);
-                for (const MegaArea& ar : L.areas) for (const MegaGroup& mg : ar.creatures) CHECK(rpg::creatureByName(e.creatureFor(mg.creature).c_str()) != nullptr);
+                for (const MegaArea& ar : L.areas) for (const MegaGroup& mg : ar.creatures) CHECK(rpg::creatureByName(e.creatureFor(mg.creature).c_str()) >= 0);
                 // the way to the forge's island comes from the north, not across the lava
                 for (size_t i = 0; i < L.plan.rooms.size(); ++i) if (L.plan.rooms[i].key == 7) for (const glm::ivec2& c : L.plan.ways[i]) CHECK(L.grid.featAt(c.x, c.y) != GF_LAVA);
                 CHECK(megaLookName(RL_FORGE) == std::string("forge"));
+                {   // its room events
+                    const MegaArea* a1 = e.area(1, 1); const MegaArea* a3 = e.area(1, 3); const MegaArea* a5 = e.area(1, 5); const MegaArea* a7 = e.area(1, 7); const MegaArea* a8 = e.area(1, 8);
+                    CHECK(a1 && a1->events.size() == 1 && a1->events[0].kind == ME_GRAVITY && a1->events[0].every == 2 && a1->events[0].stat == 1 && a1->events[0].dc == 15 && a1->events[0].dice == 3 && a1->events[0].sides == 6 && !a1->events[0].xp);
+                    CHECK(a3 && a3->events.size() == 1 && a3->events[0].kind == ME_CURSE && a3->events[0].stat == 5 && a3->events[0].dc == 15 && a3->events[0].xp && a3->events[0].dice == 1 && a3->items.size() == 15);
+                    CHECK(a5 && a5->events.size() == 1 && a5->events[0].kind == ME_LIGHTNING && a5->events[0].every == 1 && a5->events[0].untilLoot && a5->events[0].dc == 12);
+                    CHECK(a7 && a7->events.size() == 1 && a7->events[0].kind == ME_DIM && a7->events[0].factor == 4.f);
+                    CHECK(a8 && a8->events.size() == 1 && a8->events[0].kind == ME_LOCK && a8->events[0].dc == 21);
+                    MegaEvent ev; std::string why;
+                    CHECK(!parseMegaEvent("earthquake; every round", ev, why) && !why.empty());
+                    MegaDungeon pm;                             // the creator's pens are kept, and nothing else in the head slips by
+                    CHECK(parseMega("megadungeon: Pens\npen: hatch\ncave pen: jagged\nlevel: One\nsquares: 3 3\nmap\n+ + + +\n #.#\n+ + + +\n #E#\n+ + + +\n #.#\n+ + + +\n", pm, why) ? pm.pen == "hatch" && pm.cavePen == "jagged" : why.find("pen") == std::string::npos);
+                    CHECK(parseMegaEvent("gravity; every 3 rounds; STR 9 or 2d4; The floor heaves", ev, why) && ev.every == 3 && ev.stat == 0 && ev.dc == 9 && ev.dice == 2 && ev.sides == 4 && ev.text == "The floor heaves");
+                }
             }
         }
         printf(fails ? "%d checks FAILED\n" : "mega dungeon checks passed\n", fails);

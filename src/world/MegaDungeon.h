@@ -13,6 +13,22 @@ namespace worldgen {
 
 struct MegaGroup { std::string creature; int count = 1; int x = -1, y = -1; };     // x, y: the square it stands on (its letter on the map), -1: placed by the game
 struct MegaWander { std::string creature; int dice = 0, sides = 0, add = 1; std::string note; };      // one line of the wandering table: dice d sides + add of a creature
+// Something that happens in an encounter area while the hero is in it (docs/MEGA_DUNGEONS.md, "Room events").
+// One `event:` line each: "gravity; every 2 rounds; DEX 15 or 3d6".
+enum MegaEventKind : uint8_t { ME_GRAVITY = 0, ME_LIGHTNING, ME_CURSE, ME_DIM, ME_LOCK, ME_COUNT };
+struct MegaEvent {
+    int kind = ME_GRAVITY;
+    int every = 1;                        // rounds of the rules (6 s) between two happenings
+    int stat = -1, dc = 0;                // the save that wards it off (rpg::Ability; -1: none)
+    int dice = 0, sides = 0;              // what it costs: damage, or experience when `xp`
+    bool xp = false;
+    bool untilLoot = false;               // it stops when the area's treasure has been taken
+    float factor = 4.f;                   // ME_DIM: how many times as fast light burns
+    std::string text;                     // shown when it happens, in place of the event's own words
+};
+const char* megaEventName(int kind);      // "gravity", "lightning", "curse", "dim", "lock"
+// One event line; false with err when it names no known event.
+bool parseMegaEvent(const std::string& line, MegaEvent& out, std::string& err);
 struct MegaArea {
     int key = 0;                          // its number on the map
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // squares x0..x1-1, y0..y1-1
@@ -23,6 +39,7 @@ struct MegaArea {
     std::vector<MegaGroup> creatures;     // at most kMegaGroups kinds
     int gold = 0;
     std::vector<std::string> items;
+    std::vector<MegaEvent> events;
 };
 constexpr int kMegaGroups = 4;
 struct MegaLevel {
@@ -31,6 +48,7 @@ struct MegaLevel {
     std::vector<MegaArea> areas;
 };
 struct MegaDungeon {
+    std::string pen, cavePen;             // the pens the creator draws its maps with (docs/MEGA_DUNGEONS.md); the game ignores them
     std::string file, name, theme = "ruin", story;
     int kind = MK_DUNGEON;                // the kind of area it is built under
     int danger = 0;                       // SiteDanger; 0: rolled

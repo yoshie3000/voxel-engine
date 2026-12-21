@@ -49,7 +49,10 @@
   <label title="Rooms you have not made an encounter area of">Other rooms <select id="rest"><option value="rolled">filled by the dice</option><option value="empty">left empty</option></select></label>
   <button id="openFolder">Open package folder…</button>
   <button id="openFile">Open mega.txt…</button>
+  <label title="How the rock round the rooms is drawn">Wall pen <select id="pen"><option value="">by dungeon type</option><option value="stipple">stippled ink</option><option value="hatch">cross-hatched</option><option value="blocks">masonry blocks</option><option value="timber">timbered mine</option><option value="solid">solid rock</option></select></label>
+  <label title="How the walls of cave floor are drawn">Cave pen <select id="cavePen"><option value="">soft brush</option><option value="jagged">jagged rock</option><option value="plain">straight lines</option></select></label>
   <button id="save">Save package</button>
+  <button id="savePic" title="The level as a clean drawn map, as a PNG picture">Save map picture</button>
   <input id="folder" type="file" webkitdirectory multiple hidden>
   <input id="file" type="file" accept=".txt,text/plain" hidden>
   <input id="mapFile" type="file" accept=".txt,text/plain" hidden>
@@ -75,7 +78,8 @@
   <div id="tools">
     <h2>Squares (drag to paint)</h2>
     <button data-tool="floor">Floor <kbd>F</kbd></button>
-    <button data-tool="cave">Cave floor <kbd>C</kbd></button>
+    <button data-tool="cave">Cave pen (draw freely) <kbd>C</kbd></button>
+    <label style="display:block;margin:2px 0 6px">Pen width <select id="brush"><option value="1">1 square</option><option value="2" selected>2 squares</option><option value="3">3 squares</option><option value="5">5 squares</option></select></label>
     <button data-tool="stone">Stone <kbd>X</kbd></button>
     <h2>Lines between squares</h2>
     <button data-tool="wall">Wall <kbd>W</kbd></button>
@@ -112,7 +116,16 @@
       <div class="row"><span>Things</span><input id="aItems" type="text" placeholder="silver chalice 50, iron key"></div>
       <div class="hint">Text shown to the player on first entering:</div>
       <textarea id="aText"></textarea>
-      <div class="hint">Events, traps and rulings (kept with the area, not shown in the game):</div>
+      <div class="hint">Events that happen in the room, one a line. Pick one to add it, then change its numbers:</div>
+      <select id="aEventAdd"><option value="">add an event...</option>
+        <option value="gravity; every 2 rounds; DEX 15 or 3d6">gravity flips: a save or a fall</option>
+        <option value="lightning; every round; DEX 12 or 3d6; until the treasure is taken">lightning leaps across the room</option>
+        <option value="curse; CHA 15 or lose 1d6 xp">cursed treasure: each thing taken costs experience</option>
+        <option value="curse; CON 13 or 2d6">cursed treasure: each thing taken burns</option>
+        <option value="dim; light burns 4 times as fast">light burns faster here</option>
+        <option value="lock; DEX 21">a great lock on its doors</option></select>
+      <textarea id="aEvents"></textarea>
+      <div class="hint">Other rulings and notes (kept with the area, not shown in the game):</div>
       <textarea id="aNotes"></textarea>
       <div class="hint">Art direction for this room:</div>
       <textarea id="aArt" style="min-height:44px"></textarea>
@@ -218,6 +231,8 @@ function megaText(g) {
   o += "megadungeon: " + g.name + "\ntheme: " + g.theme + "\n";
   if (g.danger) o += "danger: " + g.danger + "\n";
   o += "rest: " + g.rest + "\n";
+  if (g.pen) o += "pen: " + g.pen + "\n";
+  if (g.cavePen) o += "cave pen: " + g.cavePen + "\n";
   if (g.story.trim()) o += "story: " + g.story.replace(/\s+/g, " ").trim() + "\n";
   if ((g.art || "").trim()) o += "art: " + g.art.replace(/\s+/g, " ").trim() + "\n";
   (g.wander || []).filter(w => w.trim()).forEach(w => { o += "wandering: " + w.trim() + "\n"; });
@@ -232,11 +247,12 @@ function megaText(g) {
       o += "area " + a.key + ": " + a.name + "\n  at: " + a.x0 + " " + a.y0 + " " + a.x1 + " " + a.y1 + "\n";
       if (a.kind) o += "  kind: " + a.kind + "\n";
       if (a.look) o += "  look: " + a.look + "\n";
-      const who = a.creatures.filter(c => c.name.trim()).map(c => Math.max(1, c.count | 0) + " " + c.name.trim().toLowerCase() + (c.x >= 0 && c.x >= a.x0 && c.x <= a.x1 && c.y >= a.y0 && c.y <= a.y1 ? " at " + c.x + " " + c.y : ""));
+      const who = a.creatures.filter(c => c.name.trim()).map(c => Math.max(1, c.count | 0) + " " + c.name.trim().toLowerCase() + (c.x >= 0 && c.y >= 0 && c.x < map.W && c.y < map.H ? " at " + c.x + " " + c.y : ""));
       if (who.length) o += "  creatures: " + who.join(", ") + "\n";
       if (a.gold > 0) o += "  gold: " + a.gold + "\n";
       if (a.items.trim()) o += "  items: " + a.items.trim() + "\n";
       if (a.text.trim()) o += "  text: " + a.text.replace(/\s+/g, " ").trim() + "\n";
+      for (const ev of (a.events || "").split("\n")) if (ev.trim()) o += "  event: " + ev.trim() + "\n";
       if ((a.notes || "").trim()) o += "  notes: " + a.notes.replace(/\s+/g, " ").trim() + "\n";
       if ((a.art || "").trim()) o += "  art: " + a.art.replace(/\s+/g, " ").trim() + "\n";
     });
@@ -272,6 +288,7 @@ function parseMega(text) {
       else if (key === "kind") ar.kind = val.toLowerCase();
       else if (key === "creatures") val.split(",").forEach(part => { const m = part.trim().match(/^(\d+)?\s*(.+?)(?:\s+at\s+(\d+)\s+(\d+))?$/i); if (m) ar.creatures.push({ count: Number(m[1]) || 1, name: m[2].toLowerCase(), x: m[3] === undefined ? -1 : Number(m[3]), y: m[4] === undefined ? -1 : Number(m[4]) }); });
       else if (key === "look") ar.look = val.toLowerCase();
+      else if (key === "event") ar.events = (ar.events ? ar.events + "\n" : "") + val;
       else if (key === "notes") ar.notes += (ar.notes ? " " : "") + val;
       else if (key === "art") ar.art += (ar.art ? " " : "") + val;
       else if (key === "gold") ar.gold = Number(val) | 0;
@@ -289,6 +306,8 @@ function parseMega(text) {
     }
     if (key === "megadungeon" || key === "name") g.name = val;
     else if (key === "theme") g.theme = val.toLowerCase();
+    else if (key === "pen") g.pen = val.toLowerCase();
+    else if (key === "cave pen") g.cavePen = val.toLowerCase();
     else if (key === "danger") g.danger = val.toLowerCase();
     else if (key === "rest") g.rest = val.toLowerCase();
     else if (key === "story") g.story += (g.story ? " " : "") + val;
@@ -319,11 +338,24 @@ function parseMapText(text) {
 // ---- drawing ----
 function rnd(seed) { let s = seed >>> 0; return () => ((s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9 >>> 0) / 4294967296); }
 function traceImg() { const f = map.trace && files.get(map.trace); return f && f.img && f.img.complete && f.img.naturalWidth ? f.img : null; }
-function draw() {
-  const m = map, s = S;
+const THEME_PEN = { ruin: "stipple", castle: "blocks", tower: "blocks", mine: "timber", cave: "hatch" };
+function draw() { paint(canvas, ctx, map, S, false); }
+function mapPicture() {                  // the level as a clean drawn map with its title, for print or for sharing
+  const s = 40, cv = document.createElement("canvas"), inner = document.createElement("canvas");
+  paint(inner, inner.getContext("2d"), map, s, true);
+  const pad = s, top = 2 * s; cv.width = inner.width + 2 * pad; cv.height = inner.height + top + pad;
+  const c = cv.getContext("2d"); c.fillStyle = "#fff"; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(inner, pad, top);
+  c.fillStyle = "#000"; c.textBaseline = "middle"; c.textAlign = "left"; c.font = "bold " + Math.round(s * 0.8) + "px Georgia, serif"; c.fillText(mega.name, pad, s * 0.8);
+  c.font = "italic " + Math.round(s * 0.45) + "px Georgia, serif"; c.fillText(map.name + "  ·  one square is " + (map.feet || 5) + " ft", pad, s * 1.55);
+  const nx = cv.width - pad - s * 0.5, ny = s * 1.25; c.lineWidth = 2; c.beginPath(); c.moveTo(nx, ny + s * 0.5); c.lineTo(nx, ny - s * 0.45); c.lineTo(nx - s * 0.18, ny - s * 0.1); c.moveTo(nx, ny - s * 0.45); c.lineTo(nx + s * 0.18, ny - s * 0.1); c.stroke();
+  c.textAlign = "center"; c.font = "bold " + Math.round(s * 0.4) + "px Georgia, serif"; c.fillText("N", nx, ny - s * 0.75);
+  return cv;
+}
+function paint(canvas, ctx, m, s, clean) {
+  const pen = mega.pen || THEME_PEN[mega.theme] || "stipple", cpen = mega.cavePen || "brush";
   canvas.width = m.W * s; canvas.height = m.H * s;
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const tr = traceImg(), ta = Number($("traceA").value) / 100;
+  const tr = clean ? null : traceImg(), ta = Number($("traceA").value) / 100;
   if (tr && ta > 0) { ctx.globalAlpha = ta; ctx.drawImage(tr, 0, 0, canvas.width, canvas.height); ctx.globalAlpha = 1; }
   const fl = (x, y) => x >= 0 && y >= 0 && x < m.W && y < m.H && m.cell[y * m.W + x] !== STONE;
   const cave = (x, y) => fl(x, y) && m.cell[y * m.W + x] === CAVE;
@@ -340,9 +372,22 @@ function draw() {
       if (fl(x, y)) continue;
       let near = false; for (let b = -1; b <= 1 && !near; ++b) for (let a = -1; a <= 1 && !near; ++a) near = fl(x + a, y + b);
       if (!near) continue;
-      const r = rnd(x * 7349 + y * 911 + 5);
-      for (let k = 0; k < 22; ++k) ctx.fillRect((x + 0.06 + 0.88 * r()) * s, (y + 0.06 + 0.88 * r()) * s, 1.5, 1.5);
+      const r = rnd(x * 7349 + y * 911 + 5), d = Math.max(1.5, s * 0.055);
+      if (pen === "solid") ctx.fillRect(x * s, y * s, s + 0.5, s + 0.5);
+      else if (pen === "hatch") {                       // little sheaves of strokes, each at its own slant
+        ctx.lineWidth = Math.max(1, s * 0.035); ctx.strokeStyle = "#000";
+        for (let g = 0; g < 4; ++g) {
+          const a = r() * Math.PI, cx = (x + 0.25 + 0.5 * (g & 1) + 0.16 * (r() - 0.5)) * s, cy = (y + 0.25 + 0.5 * (g >> 1) + 0.16 * (r() - 0.5)) * s, ux = Math.cos(a), uy = Math.sin(a), L = (0.17 + 0.07 * r()) * s;
+          ctx.beginPath(); for (let k = -1; k <= 1; ++k) { const ox = -uy * k * s * 0.11, oy = ux * k * s * 0.11; ctx.moveTo(cx + ox - ux * L, cy + oy - uy * L); ctx.lineTo(cx + ox + ux * L, cy + oy + uy * L); } ctx.stroke();
+        }
+      } else if (pen === "blocks") {                    // courses of dressed stone, half a square high
+        ctx.lineWidth = Math.max(1, s * 0.035); ctx.strokeStyle = "rgba(0,0,0,.62)"; ctx.beginPath();
+        for (let k = 0; k < 2; ++k) { const yy = (y + k * 0.5) * s, j = (x + (k ? 0.5 : 0) + 0.08 * (r() - 0.5)) * s; ctx.moveTo(x * s, yy); ctx.lineTo((x + 1) * s, yy); ctx.moveTo(j, yy); ctx.lineTo(j, yy + s * 0.5); }
+        ctx.stroke();
+        for (let k = 0; k < 4; ++k) ctx.fillRect((x + 0.06 + 0.88 * r()) * s, (y + 0.06 + 0.88 * r()) * s, d * 0.8, d * 0.8);
+      } else for (let k = 0, n = pen === "timber" ? 9 : 22; k < n; ++k) ctx.fillRect((x + 0.06 + 0.88 * r()) * s, (y + 0.06 + 0.88 * r()) * s, d, d);
     }
+    ctx.strokeStyle = "#000";
     ctx.strokeStyle = "rgba(0,0,0,.07)"; ctx.lineWidth = 1; ctx.beginPath();     // a faint grid over the empty page
     for (let x = 0; x <= m.W; x += 5) { ctx.moveTo(x * s, 0); ctx.lineTo(x * s, canvas.height); }
     for (let y = 0; y <= m.H; y += 5) { ctx.moveTo(0, y * s); ctx.lineTo(canvas.width, y * s); }
@@ -367,12 +412,21 @@ function draw() {
   for (let y = 0; y < m.H; ++y) for (let x = 0; x <= m.W; ++x) {
     const a = fl(x - 1, y), b = fl(x, y);
     if (a && b) { if (m.ev[y * (m.W + 1) + x] === WALL) bold(x, y, x, y + 1); }
-    else if (a !== b) { const cv = a ? cave(x - 1, y) : cave(x, y), o = cv ? (a ? out : -out) : 0, e = cv ? out : 0; bold(x + o, y - e, x + o, y + 1 + e); }
+    else if (a !== b) { const cv = a ? cave(x - 1, y) : cave(x, y), o = cv ? (a ? out : -out) : 0, e = cv ? out : 0; if (!cv || cpen === "plain") bold(x + o, y - e, x + o, y + 1 + e); }
   }
   for (let y = 0; y <= m.H; ++y) for (let x = 0; x < m.W; ++x) {
     const a = fl(x, y - 1), b = fl(x, y);
     if (a && b) { if (m.eh[y * m.W + x] === WALL) bold(x, y, x + 1, y); }
-    else if (a !== b) { const cv = a ? cave(x, y - 1) : cave(x, y), o = cv ? (a ? out : -out) : 0, e = cv ? out : 0; bold(x - e, y + o, x + 1 + e, y + o); }
+    else if (a !== b) { const cv = a ? cave(x, y - 1) : cave(x, y), o = cv ? (a ? out : -out) : 0, e = cv ? out : 0; if (!cv || cpen === "plain") bold(x - e, y + o, x + 1 + e, y + o); }
+  }
+  if (cpen !== "plain") caveWalls(ctx, m, s, cave, fl, cpen === "jagged");
+  if (pen === "timber") {                               // a mine: a prop of timber at every other corner of the worked walls
+    ctx.fillStyle = "#6b4a2b"; const q = s * 0.15;
+    for (let y = 0; y <= m.H; ++y) for (let x = (y & 1); x <= m.W; x += 2) {
+      let f = 0, st = 0, cv = 0; for (let b = -1; b <= 0; ++b) for (let a = -1; a <= 0; ++a) { if (fl(x + a, y + b)) ++f; else ++st; if (cave(x + a, y + b)) ++cv; }
+      if (f && st && !cv) { ctx.fillRect(x * s - q, y * s - q, 2 * q, 2 * q); ctx.lineWidth = 1; ctx.strokeRect(x * s - q, y * s - q, 2 * q, 2 * q); }
+    }
+    ctx.fillStyle = "#000";
   }
   const doorRect = (cx, cy, vertical) => {
     const hw = (vertical ? 0.16 : 0.43) * s, hh = (vertical ? 0.43 : 0.16) * s;
@@ -408,20 +462,76 @@ function draw() {
   m.areas.forEach((a, i) => {
     if (a.x0 < 0) return;
     const x = a.x0 * s, y = a.y0 * s, w = (a.x1 - a.x0 + 1) * s, h = (a.y1 - a.y0 + 1) * s;
+    if (clean) {                                        // the key number in a ring, the creatures as plain letters
+      const cx = x + s * 0.5, cy = y + s * 0.5;
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(cx, cy, s * 0.36, 0, 7); ctx.fill(); ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, s * 0.36, 0, 7); ctx.stroke();
+      ctx.fillStyle = "#000"; ctx.font = "bold " + Math.round(s * 0.46) + "px Georgia, serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(a.key), cx, cy + s * 0.03);
+      a.creatures.forEach(c => { if (!(c.x >= 0 && c.y >= 0 && c.x < m.W && c.y < m.H)) return; ctx.fillStyle = "#8a1c12"; ctx.font = "bold " + Math.round(s * 0.6) + "px Georgia, serif"; ctx.fillText((c.name.trim()[0] || "?").toUpperCase(), (c.x + 0.5) * s, (c.y + 0.55) * s); });
+      return;
+    }
     ctx.fillStyle = i === sel ? "rgba(224,147,95,.30)" : "rgba(138,59,18,.13)"; ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = "#8a3b12"; ctx.lineWidth = i === sel ? 3 : 1.5; ctx.setLineDash(i === sel ? [] : [5, 4]); ctx.strokeRect(x + 1, y + 1, w - 2, h - 2); ctx.setLineDash([]);
     const label = String(a.key); ctx.font = "bold 13px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
     const tw = ctx.measureText(label).width + 8;
     ctx.fillStyle = "#8a3b12"; ctx.fillRect(x + 1, y + 1, tw, 17); ctx.fillStyle = "#fff"; ctx.fillText(label, x + 5, y + 3);
     a.creatures.forEach((c, ci) => {                    // the letters of the creature groups that have a place
-      if (!(c.x >= a.x0 && c.x <= a.x1 && c.y >= a.y0 && c.y <= a.y1)) return;
+      if (!(c.x >= 0 && c.y >= 0 && c.x < m.W && c.y < m.H)) return;
       ctx.fillStyle = i === sel && placing === ci ? "#b3261e" : "#555"; ctx.fillRect(c.x * s + 3, c.y * s + 3, s - 6, s - 6);
       ctx.fillStyle = "#fff"; ctx.font = "bold " + Math.round(s * 0.5) + "px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText((c.name.trim()[0] || "?").toUpperCase(), (c.x + 0.5) * s, (c.y + 0.55) * s);
     });
   });
   ctx.strokeStyle = "#000"; ctx.fillStyle = "#000";
-  if (boxDrag) { ctx.strokeStyle = "#8a3b12"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]); const b = boxOf(boxDrag); ctx.strokeRect(b.x0 * s, b.y0 * s, (b.x1 - b.x0 + 1) * s, (b.y1 - b.y0 + 1) * s); ctx.setLineDash([]); }
+  if (boxDrag && !clean) { ctx.strokeStyle = "#8a3b12"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]); const b = boxOf(boxDrag); ctx.strokeRect(b.x0 * s, b.y0 * s, (b.x1 - b.x0 + 1) * s, (b.y1 - b.y0 + 1) * s); ctx.setLineDash([]); }
+}
+
+// Cave walls: the edge between cave floor and rock, followed round as one line, rounded off, pushed a little into the rock by a slow wobble
+// and stroked with a brush that swells and thins. Jagged: left angular, with chips of rock beside it.
+function caveWalls(ctx, m, s, cave, fl, jagged) {
+  const key = (x, y) => y * (m.W + 1) + x, from = new Map(), into = new Set(), E = [];
+  const add = (ax, ay, bx, by) => { const e = { ax, ay, bx, by, used: false }; E.push(e); const k = key(ax, ay); if (!from.has(k)) from.set(k, []); from.get(k).push(e); into.add(key(bx, by)); };
+  for (let y = 0; y < m.H; ++y) for (let x = 0; x < m.W; ++x) {
+    if (!cave(x, y)) continue;                         // clockwise round the square, the rock on the left hand
+    if (!fl(x, y - 1)) add(x, y, x + 1, y); if (!fl(x + 1, y)) add(x + 1, y, x + 1, y + 1);
+    if (!fl(x, y + 1)) add(x + 1, y + 1, x, y + 1); if (!fl(x - 1, y)) add(x, y + 1, x, y);
+  }
+  const chain = e0 => { const c = []; for (let e = e0; e && !e.used;) { e.used = true; c.push(e); e = (from.get(key(e.bx, e.by)) || []).find(n => !n.used); } return c; };
+  const chains = [];
+  E.forEach(e => { if (!e.used && !into.has(key(e.ax, e.ay))) chains.push(chain(e)); });
+  E.forEach(e => { if (!e.used) chains.push(chain(e)); });
+  ctx.strokeStyle = "#000"; ctx.fillStyle = "#000"; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  chains.forEach(c => {
+    const a0 = c[0], z = c[c.length - 1], closed = a0.ax === z.bx && a0.ay === z.by && c.length > 2;
+    let pts = c.map(e => [(e.ax + e.bx) / 2, (e.ay + e.by) / 2]);
+    if (!closed) { pts.unshift([a0.ax, a0.ay]); pts.push([z.bx, z.by]); }
+    for (let it = 0; it < (jagged ? 0 : 2); ++it) {       // corners cut twice: a smooth line
+      const q = []; const n = pts.length;
+      for (let i = 0; i < (closed ? n : n - 1); ++i) { const p = pts[i], r = pts[(i + 1) % n]; q.push([p[0] * 0.75 + r[0] * 0.25, p[1] * 0.75 + r[1] * 0.25], [p[0] * 0.25 + r[0] * 0.75, p[1] * 0.25 + r[1] * 0.75]); }
+      if (!closed) { q.unshift(pts[0]); q.push(pts[n - 1]); }
+      pts = q;
+    }
+    const n = pts.length, r = rnd(a0.ax * 977 + a0.ay * 131 + n), step = jagged ? 1 : 5, knots = []; for (let i = 0; i <= n / step + 2; ++i) knots.push([r(), r()]);
+    if (closed) { const k = Math.floor(n / step); knots[k] = knots[0]; knots[k + 1] = knots[1]; }
+    const wob = (i, j) => { const t = i / step, a = Math.floor(t), f = t - a, u = f * f * (3 - 2 * f); return knots[a][j] * (1 - u) + knots[a + 1][j] * u; };
+    const outp = pts.map((p, i) => {
+      const a = pts[closed ? (i - 1 + n) % n : Math.max(0, i - 1)], b = pts[closed ? (i + 1) % n : Math.min(n - 1, i + 1)];
+      let tx = b[0] - a[0], ty = b[1] - a[1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+      const end = closed ? 1 : Math.min(1, i / 4, (n - 1 - i) / 4), o = ((jagged ? 0.04 + 0.34 * wob(i, 0) : 0.10 + 0.26 * wob(i, 0))) * end;
+      return [(p[0] + ty * o) * s, (p[1] - tx * o) * s, ty, -tx];
+    });
+    const base = Math.max(3, s * 0.13);
+    for (let i = 0; i < (closed ? n : n - 1); ++i) {
+      const p = outp[i], q = outp[(i + 1) % n];
+      ctx.lineWidth = base * (jagged ? 0.9 : 0.55 + 0.9 * wob(i, 1)); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+      if (jagged ? r() < 0.55 : i % 3 === 0 && r() < 0.5) {                     // marks in the rock behind the line: chips, or short strokes of the brush
+        const d = (0.16 + 0.2 * r()) * s, cx = p[0] + p[2] * d, cy = p[1] + p[3] * d;
+        ctx.lineWidth = Math.max(1, s * 0.04); ctx.beginPath();
+        if (jagged) { const h = s * (0.05 + 0.05 * r()); ctx.moveTo(cx - h, cy + h * 0.6); ctx.lineTo(cx, cy - h); ctx.lineTo(cx + h, cy + h * 0.6); }
+        else { const h = s * (0.08 + 0.1 * r()); ctx.moveTo(cx + p[3] * h, cy - p[2] * h); ctx.lineTo(cx - p[3] * h, cy + p[2] * h); }
+        ctx.stroke();
+      }
+    }
+  });
 }
 
 // ---- checks: what the game would refuse ----
@@ -479,7 +589,16 @@ function apply(ev, first) {
     return;
   }
   if (tool === "select") { if (first) { sel = areaAt(x, y); showArea(); draw(); } return; }
-  if (tool === "floor" || tool === "cave") m.cell[i] = tool === "floor" ? FLOOR : CAVE;
+  if (tool === "floor") m.cell[i] = FLOOR;
+  else if (tool === "cave") {                         // a round pen, drawn freely: every square it mostly covers becomes cave floor
+    const r = Number($("brush").value) / 2, r2 = Math.max(r, 0.5) ** 2;
+    for (let b = Math.floor(p.fy - r); b <= Math.floor(p.fy + r); ++b) for (let a = Math.floor(p.fx - r); a <= Math.floor(p.fx + r); ++a) {
+      if (a < 0 || b < 0 || a >= m.W || b >= m.H) continue;
+      if (r > 0.5 && (a + 0.5 - p.fx) ** 2 + (b + 0.5 - p.fy) ** 2 > r2) continue;
+      if (m.cell[b * m.W + a] === STONE) m.cell[b * m.W + a] = CAVE;
+    }
+    if (r <= 0.5 || first) m.cell[i] = CAVE;
+  }
   else if (tool === "stone") { m.cell[i] = STONE; m.feat[i] = NONE; if (m.entX === x && m.entY === y) m.entX = m.entY = -1; if (m.exitX === x && m.exitY === y) m.exitX = m.exitY = -1; }
   else if (tool === "wall") setEdge(nearestEdge(p), WALL);
   else if (tool === "door") { if (first) setEdge(nearestEdge(p), DOOR); }
@@ -562,9 +681,12 @@ function goLevel(i) {
   $("lname").value = map.name; $("w").value = map.W; $("h").value = map.H;
   tabs(); showArea(); draw(); check();
 }
-function syncHead() { $("name").value = mega.name; $("theme").value = mega.theme; $("danger").value = mega.danger; $("rest").value = mega.rest; $("story").value = mega.story; $("art").value = mega.art || ""; $("wander").value = (mega.wander || []).join("\n"); $("standIns").value = (mega.standIns || []).join("\n"); showRefs(); goLevel(Math.min(cur, mega.levels.length - 1)); }
+function syncHead() { $("name").value = mega.name; $("theme").value = mega.theme; $("pen").value = mega.pen || ""; $("cavePen").value = mega.cavePen || ""; $("danger").value = mega.danger; $("rest").value = mega.rest; $("story").value = mega.story; $("art").value = mega.art || ""; $("wander").value = (mega.wander || []).join("\n"); $("standIns").value = (mega.standIns || []).join("\n"); showRefs(); goLevel(Math.min(cur, mega.levels.length - 1)); }
 $("name").addEventListener("input", () => { mega.name = $("name").value.trim(); });
-$("theme").addEventListener("change", () => { mega.theme = $("theme").value; });
+$("theme").addEventListener("change", () => { mega.theme = $("theme").value; draw(); });
+$("pen").addEventListener("change", () => { mega.pen = $("pen").value; draw(); });
+$("cavePen").addEventListener("change", () => { mega.cavePen = $("cavePen").value; draw(); });
+$("savePic").addEventListener("click", () => { const a = document.createElement("a"); a.href = mapPicture().toDataURL("image/png"); a.download = (mega.name + " - " + map.name).replace(/[^\w .-]+/g, "") + ".png"; a.click(); });
 $("danger").addEventListener("change", () => { mega.danger = $("danger").value; });
 $("rest").addEventListener("change", () => { mega.rest = $("rest").value; });
 $("story").addEventListener("input", () => { mega.story = $("story").value; });
@@ -736,7 +858,7 @@ function showArea() {
     list.appendChild(b);
   });
   if (!a) return;
-  $("aKey").value = a.key; $("aName").value = a.name; $("aKind").value = a.kind; $("aGold").value = a.gold || ""; $("aItems").value = a.items; $("aText").value = a.text; $("aLook").value = a.look || ""; $("aNotes").value = a.notes || ""; $("aArt").value = a.art || "";
+  $("aKey").value = a.key; $("aName").value = a.name; $("aKind").value = a.kind; $("aGold").value = a.gold || ""; $("aItems").value = a.items; $("aText").value = a.text; $("aLook").value = a.look || ""; $("aNotes").value = a.notes || ""; $("aEvents").value = a.events || ""; $("aArt").value = a.art || "";
   const box = $("aCreatures"); box.textContent = "";
   a.creatures.forEach((c, i) => {
     const row = document.createElement("div"), n = document.createElement("input"), w = document.createElement("input"), del = document.createElement("button");
@@ -756,7 +878,8 @@ function showAreaList() { const keep = document.activeElement; showArea(); if (k
 const areaField = (id, set) => $(id).addEventListener("input", () => { const a = map.areas[sel]; if (a) { set(a, $(id).value); } });
 areaField("aName", (a, v) => { a.name = v; }); areaField("aGold", (a, v) => { a.gold = Math.max(0, v | 0); });
 areaField("aItems", (a, v) => { a.items = v; }); areaField("aText", (a, v) => { a.text = v; });
-areaField("aNotes", (a, v) => { a.notes = v; }); areaField("aArt", (a, v) => { a.art = v; });
+areaField("aNotes", (a, v) => { a.notes = v; }); areaField("aEvents", (a, v) => { a.events = v; });
+$("aEventAdd").addEventListener("change", e => { const v = e.target.value; e.target.value = ""; if (!v) return; const t = $("aEvents"); t.value = (t.value.trim() ? t.value.trim() + "\n" : "") + v; t.dispatchEvent(new Event("input")); t.dispatchEvent(new Event("change")); }); areaField("aArt", (a, v) => { a.art = v; });
 $("aLook").addEventListener("change", () => { const a = map.areas[sel]; if (a) a.look = $("aLook").value; });
 $("aKind").addEventListener("change", () => { const a = map.areas[sel]; if (a) a.kind = $("aKind").value; showArea(); });
 $("aKey").addEventListener("change", () => { const a = map.areas[sel]; if (a) { a.key = Math.max(1, Math.min(999, $("aKey").value | 0)); showArea(); draw(); check(); } });
