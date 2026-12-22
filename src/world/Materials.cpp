@@ -170,6 +170,22 @@ static std::array<Material, 256> build() {
             if (soft && !(m[id].flags & MF_WATER)) m[id].flags |= MF_SOFT;
         }
     }
+    {   // How smooth things are when dry. Worn paving, slate and glazed tiles shine at a slant; waxy leaves glint;
+        // plaster, earth, bark and cloth stay matt.
+        using namespace Mat;
+        auto gl = [&](std::initializer_list<uint8_t> ids, float g) { for (uint8_t id : ids) m[id].gloss = g; };
+        gl({ Stone, StoneDark, StoneLight, Gravel, Pebble, StandingStone, StandingStoneDark, Limestone, LimestoneDark, CaveRock, CaveRockDark }, 0.14f);
+        gl({ CastleStone, CastleStoneDark, CastleStoneLight, DungeonStone, DungeonStoneDark, DungeonStoneLight, MageStone, MageStoneDark }, 0.18f);
+        gl({ Cobble, CobbleDark, DungeonFloor, DungeonFloorDark, Path }, 0.30f);
+        gl({ DwarfStone, DwarfStoneDark, DwarfStoneLight, Basalt, BasaltDark, LavaCrust }, 0.38f);
+        gl({ Slate, SlateDark, SlateLight }, 0.45f);
+        gl({ RoofTile, RoofTileDark }, 0.32f);
+        gl({ Leaf0, Leaf1, Leaf2, Ivy, LilyPad, Fern, FernLight }, 0.34f);
+        gl({ LeafAutumn, Needle0, Needle1, Grass0, Grass1, Grass2, Grass3, MarshGrass, Reed }, 0.20f);
+        gl({ Plank, PlankDark, Wood, Timber, TimberLight, Bone, BoneDark, Snow }, 0.16f);
+        gl({ CaveWet, Mud, Slime, Blood, Ore }, 0.60f);
+        gl({ CrystalBlue, CrystalPurple, Gem, GlassDark, GlassAmber, GlassRed, GlassBlue, WindowGlow }, 0.85f);
+    }
     if (gLook == 1) gothic(m);
     return m;
 }
