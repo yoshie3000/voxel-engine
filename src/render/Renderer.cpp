@@ -663,7 +663,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uMasks"), 8);
     glUniform1i(U(prog, "uFine"), 10);
     glUniform4i(U(prog, "uSk"), (int)brickCapacity, (int)(brickCapacity + skCols), (int)(brickCapacity + skTable), (int)skColsX);
-    { static const int thin = getenv("VX_SK_NOTHIN") ? 4 : 0; glUniform1i(U(prog, "uSkOn"), farDetail ? (farDetail | thin) : 0); }
+    glUniform1i(U(prog, "uSkOn"), farDetail);
     glUniform1ui(U(prog, "uFineStart"), fineStart);
     glUniform1ui(U(prog, "uFineCount"), (p.variant & 4096) ? 0u : fineCount);
     glUniform1i(U(prog, "uSunMap"), 9);
@@ -762,12 +762,6 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uVariant"), p.variant);
     // a cell of two voxels covers one pixel where distance * (2 tan(fov/2) / rows) equals two voxels
     glUniform1f(U(prog, "uFarCells"), 2.0f * (float)renderH * p.proj[1][1] * 0.5f);
-    {
-        // Sketches are walked by octants where an octant is no wider than a pixel. VX_SK_WIDE scales that distance
-        // (for measuring: 0 = octants everywhere, 1000 = cells everywhere).
-        static const float wide = getenv("VX_SK_WIDE") ? (float)atof(getenv("VX_SK_WIDE")) : 1.f;
-        glUniform1f(U(prog, "uSkWide"), wide * (float)renderH * p.proj[1][1]);
-    }
     vec3 camVox = p.camPos * VOXELS_PER_METER;
     glUniform3fv(U(prog, "uCamPos"), 1, value_ptr(camVox));
     glUniform3fv(U(prog, "uFogColor"), 1, value_ptr(p.fogColor));

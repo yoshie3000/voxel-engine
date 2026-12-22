@@ -15,7 +15,6 @@ uniform usamplerBuffer uFine;     // fine bricks: 16x16x16 occupancy bits of hal
 // They live in uMasks, behind the bricks' masks (no sampler of their own: the tracer is at the limit of sixteen), and
 // begin with a table: the first sketch of every column of regions, then of every page.
 uniform ivec4 uSk;                // texel of the table of columns, of the table of pages, of the first sketch; columns of regions along x
-uniform float uSkWide;            // a sketch with cells of cs voxels is walked by octants beyond cs times this many voxels
 uniform int uSkOn;                // what is drawn from sketches: 1 coarse cells, 2 bricks
 #endif
 uniform int uBrickShift;         // brick index >> shift selects the buffer
@@ -153,7 +152,6 @@ int cellSketch(uint cv, ivec3 c) {
 int brickSketch(uint bv, uint page) {
     uint k = (bv >> 13) & 0x3FFu;
     if ((bv & 0xC0000000u) == 0u || k == 0u || (uSkOn & 2) == 0) return 0;
-    if ((uSkOn & 4) != 0 && (bv & 0xC0000000u) == EMPTY_BIT) return 0;       // (for measuring: bricks under an eighth full are left out)
     if (page != gSkPage) { gSkPage = page; gSkPageBase = int(texelFetch(uMasks, uSk.y + int(page)).r); }
     return uSk.z + gSkPageBase + int(k) - 1;
 }
@@ -330,32 +328,6 @@ bool sketchHit(int si, ivec3 bmin, int cs, vec3 ro, vec3 rd, vec3 inv, vec3 sgn,
     mat = 0u; at = bmin;
     ivec3 istep = ivec3(sgn);
     float tv = t;
-    if (t > uSkWide * float(cs)) {
-        // So far away that two cells are no wider than a pixel: the sketch is walked by its eight octants, which
-        // is at most four steps. An octant holds something if any of its cells does.
-        uvec2 o = (s.xy | (s.xy >> 16)) & 0xFFFFu;
-        o = (o | (o >> 1)) & 0x5555u;
-        o = (o | (o >> 4)) & 0x0505u;
-        int ws = cs * 2;
-        float fws = float(ws);
-        ivec3 oc = clamp((ivec3(floor(ro + rd * t - n * 0.01)) - bmin) / ws, ivec3(0), ivec3(1));
-        vec3 tNext = (vec3(bmin + oc * ws) + stp * fws - ro) * inv;
-        vec3 tDelta = abs(inv) * fws;
-        for (int k = 0; k < 4; ++k) {
-            if ((((oc.z == 0 ? o.x : o.y) >> uint(oc.x * 2 + oc.y * 8)) & 1u) != 0u) {
-                mat = sketchMat(s, oc * 2);
-                at = bmin + oc * ws;
-                t = tv;
-                return true;
-            }
-            if (tNext.x < tNext.y && tNext.x < tNext.z) { oc.x += istep.x; tv = tNext.x; tNext.x += tDelta.x; n = vec3(-sgn.x, 0.0, 0.0); }
-            else if (tNext.y < tNext.z) { oc.y += istep.y; tv = tNext.y; tNext.y += tDelta.y; n = vec3(0.0, -sgn.y, 0.0); }
-            else { oc.z += istep.z; tv = tNext.z; tNext.z += tDelta.z; n = vec3(0.0, 0.0, -sgn.z); }
-            if (any(lessThan(oc, ivec3(0))) || any(greaterThan(oc, ivec3(1)))) break;
-        }
-        t = max(tv, t + 1e-3);
-        return false;
-    }
     float fcs = float(cs);
     ivec3 cell = clamp((ivec3(floor(ro + rd * t - n * 0.01)) - bmin) / cs, ivec3(0), ivec3(3));
     vec3 tNext = (vec3(bmin + cell * cs) + stp * fcs - ro) * inv;
