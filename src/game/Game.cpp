@@ -215,7 +215,7 @@ void Game::jumpTo(vec3 pos) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     stream->cfg = keep;
-    stream->changed.clear();
+    stream->changed.clear(); stream->sketchedLate.clear();
     light->recenter(pos, true);
     {
         std::vector<std::pair<ivec3, ivec3>> boxes;
@@ -1372,7 +1372,7 @@ void Game::update(float dt) {
         r->updateLightBox(*light, lp.c0, lp.c1 - lp.c0);
     }
     updateSunMaps(dt);
-    stream->changed.clear();
+    stream->changed.clear(); stream->sketchedLate.clear();
     const double hT5 = glfwGetTime();
     if (worldWritable) {
         for (auto& c : pendingCarves) carve(c);

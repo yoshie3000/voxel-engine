@@ -362,16 +362,23 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
     if (world.pagesUsed > 1) glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pagesUsed * 512 * 4), world.pages.data());
     createBrickBuffers(world, world.brickCap);
-    makeTbo(maskBuf, maskTex, brickCapacity * 16, nullptr, GL_RGBA32UI);
+    // (the sketches of far land share the buffer of the masks: see below)
+    makeTbo(maskBuf, maskTex, (brickCapacity + world.sk.size() / 4) * 16, nullptr, GL_RGBA32UI);
     fineStart = world.fineStart; fineCount = (uint32_t)world.fineCount() - 1;
     makeTbo(fineBuf, fineTex, world.fineBits.size() * 4, nullptr, GL_RGBA32UI);
-    gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * (512 + 8) + world.fineBits.size() * 4;
+    // sketches: the table and the land's own are sent now, the bricks' as regions enter the middle tier
+    skColsX = world.skColsX; skCols = world.skCols; skTable = world.skTable;
+    glBindBuffer(GL_TEXTURE_BUFFER, maskBuf);
+    if (world.sk.size()) glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)(brickCapacity * 16), (GLsizeiptr)((size_t)(world.skTable + world.skStatic) * 16), world.sk.data());
+    { GLint maxTexels = 0; glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
+      if (brickCapacity + world.sk.size() / 4 > (size_t)maxTexels) fprintf(stderr, "WARNING: the sketches of far land (%zu) are more than this GPU can address (%d)\n", world.sk.size() / 4, maxTexels); }
+    gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * (512 + 8) + world.fineBits.size() * 4 + world.sk.size() * 4;
     printf("[renderer] room on the GPU: %.0f MB (%zu bricks, %zu per buffer, %zu pages)\n", gpuWorldBytes / 1048576.0, brickCapacity, bricksPerBuf, pageCapacity);
 }
 
 void Renderer::syncWorldEdits(VoxelWorld& world) {
     if (skipWorldUploads) { world.clearDirty(); return; }
-    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.dirtyCoarse.empty() && world.uploadRuns.empty()) return;
+    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.dirtyCoarse.empty() && world.uploadRuns.empty() && world.skUploads.empty()) return;
     const double tSync = glfwGetTime();
     noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + world.dirtyCoarse.size() * 4 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
@@ -392,6 +399,20 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
             uint32_t f0 = world.fineOf(std::max(b, world.fineStart)), f1 = world.fineOf(b + n - 1);
             upBuf = fineBuf;
             put((GLintptr)((size_t)f0 * VoxelWorld::FINE_WORDS * 4), (GLsizeiptr)((size_t)(f1 - f0 + 1) * VoxelWorld::FINE_WORDS * 4), &world.fineBits[(size_t)f0 * VoxelWorld::FINE_WORDS]);
+        }
+    }
+    if (!world.skUploads.empty()) {
+        // sketches and the table entries of their pages, before the page entries that name them. Runs that lie
+        // close together go up in one call (a call costs the same whatever its size).
+        auto& su = world.skUploads;
+        std::sort(su.begin(), su.end());
+        upBuf = maskBuf;
+        for (size_t i = 0; i < su.size();) {
+            uint32_t a = su[i].first, b = a + su[i].second;
+            size_t j = i + 1;
+            while (j < su.size() && su[j].first <= b + 256u) { b = std::max(b, su[j].first + su[j].second); ++j; }
+            if ((size_t)b * 4 <= world.sk.size()) put((GLintptr)((brickCapacity + (size_t)a) * 16), (GLsizeiptr)((size_t)(b - a) * 16), &world.sk[(size_t)a * 4]);
+            i = j;
         }
     }
     uniq(world.dirtyBricks);
@@ -641,6 +662,8 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uMaterials"), 7);
     glUniform1i(U(prog, "uMasks"), 8);
     glUniform1i(U(prog, "uFine"), 10);
+    glUniform4i(U(prog, "uSk"), (int)brickCapacity, (int)(brickCapacity + skCols), (int)(brickCapacity + skTable), (int)skColsX);
+    glUniform1i(U(prog, "uSkOn"), farDetail);
     glUniform1ui(U(prog, "uFineStart"), fineStart);
     glUniform1ui(U(prog, "uFineCount"), (p.variant & 4096) ? 0u : fineCount);
     glUniform1i(U(prog, "uSunMap"), 9);

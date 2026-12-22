@@ -49,6 +49,7 @@ struct Options {
     float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze
     float farRadius = 170.f;                   // meters around the camera drawn in 20 cm blocks; beyond, in 1.6 m blocks
     int poolPages = 420;                       // thousands of pages held in memory (and on the GPU)
+    int farDetail = 3; int poolSketches = 20000;   // --far-detail off|land|bricks|on, --sketches THOUSANDS: see WorldStream.h
     int look = 1;                              // --look gothic (default) or classic: the colours and the mood, not the buildings
     std::string weather;                       // --weather: empty = the default for the kind of run
     int sway = 3; float swayRange = 14.f;      // --sway: what the wind moves in the ray tracer (bit 0 grass, bit 1 leaves), --sway-range
@@ -109,6 +110,8 @@ struct Options {
             else if (a == "--far") farRadius = (float)atof(next());
             else if (a == "--view") viewDist = std::max(100.f, (float)atof(next()));
             else if (a == "--pages") poolPages = atoi(next());
+            else if (a == "--far-detail") { std::string v = next(); farDetail = v == "off" ? 0 : (v == "land" ? 1 : (v == "bricks" ? 2 : 3)); }
+            else if (a == "--sketches") poolSketches = atoi(next());
             else if (a == "--spawn") { hasSpawn = true; sscanf(next(), "%f,%f,%f", &spawnX, &spawnZ, &spawnYaw); }
             else if (a == "--quit-after") { quitAfter = (float)atof(next()); }
             else if (a == "--paint-bench") { paintBench = (float)atof(next()); }
@@ -164,9 +167,12 @@ struct Options {
                        "  --regen            regenerate the world even if a cached one exists\n"
                        "  --radius M         meters around the camera kept at full detail (default 66); further land is drawn in 20 cm blocks\n"
                        "  --view M           meters a ray travels before the land is lost in the haze (default 640)\n"
-                       "  --far M            meters around the camera drawn in 20 cm blocks (default 170); beyond that the land is drawn\n"
-                       "                     in 1.6 m blocks and costs no memory\n"
+                       "  --far M            meters around the camera whose 20 cm pages are held (default 170; drawn in 5 cm cells, see\n"
+                       "                     --far-detail); beyond that the land costs no memory but its sketch\n"
                        "  --pages N          room for N thousand pages, the 20 cm form of the land (default 420, about 1.7 GB with the GPU's copy)\n"
+                       "  --far-detail MODE  on (default): far land is drawn from sketches, 5 cm cells within --far and 40 cm cells beyond.\n"
+                       "                     off: 20 cm and 1.6 m blocks as before. land / bricks: only the 40 cm / only the 5 cm sketches\n"
+                       "  --sketches N       room for N thousand sketches of far bricks (default 20000, 16 bytes each in memory and on the GPU)\n"
                        "  --pool N           room for N thousand bricks in memory and on the GPU (default 3400, about 1.8 GB each)\n"
                        "  --paint-bench SEC  the camera turns on the spot, then flies a 60 m circle, SEC seconds in all; frame rates are printed\n"
                        "  --spawn X,Z,YAW    test hook: the hero starts on the ground at X,Z (meters) facing YAW degrees\n"

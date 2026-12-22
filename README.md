@@ -154,6 +154,14 @@ The first launch generates the world (a few minutes, depending on core count) an
 the land around the hero is read, and the rest is paged in while walking (`--radius M` sets how far, `--pool N`
 the size of the brick pool in thousands).
 
+**Far land keeps its detail.** Voxels are held in memory within 66 m of the hero. Beyond that the land is drawn
+from small sketches of itself: in 5 cm cells out to 170 m (`--far M`) and in 40 cm cells to the limit of sight,
+so trees, towers, walls and meadows on the horizon keep their shape and colour instead of turning into blocks.
+The far sketches are worked out once per world, on the first launch after it is generated (`sketch.bin`).
+`--far-detail off` shows the land without them, for comparison.
+
+![The horizon without and with far detail](docs/far_detail_before_after.jpg)
+
 ## Checking the 60 fps target
 
 ```sh

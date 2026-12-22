@@ -11,6 +11,11 @@ uniform usamplerBuffer uMasks;    // one RGBA texel per brick: rg = 4x4x4 mask o
 uniform uint uFineStart;          // bricks [uFineStart, uFineStart + uFineCount) have a fine brick, in that order
 uniform uint uFineCount;
 uniform usamplerBuffer uFine;     // fine bricks: 16x16x16 occupancy bits of half-size voxels, 32 texels each
+// Sketches of far land (src/world/Sketch.h): a texel is a 4x4x4 mask (rg) and the materials of its eight octants (ba).
+// They live in uMasks, behind the bricks' masks (no sampler of their own: the tracer is at the limit of sixteen), and
+// begin with a table: the first sketch of every column of regions, then of every page.
+uniform ivec4 uSk;                // texel of the table of columns, of the table of pages, of the first sketch; columns of regions along x
+uniform int uSkOn;                // what is drawn from sketches: 1 coarse cells, 2 bricks
 #endif
 uniform int uBrickShift;         // brick index >> shift selects the buffer
 uniform sampler3D uLight;
@@ -133,14 +138,45 @@ uint coarseAt(ivec3 c) {
     return texelFetch(uCoarse, i >> 2)[i & 3];
 }
 
+// The sketch a coarse cell or a page entry names (0: none), as a texel of uMasks.
+// The table entry read last: rays cross many cells of one column of regions and many bricks of one page.
+int gSkCol = -1, gSkColBase = 0;
+uint gSkPage = 0xFFFFFFFFu; int gSkPageBase = 0;
+int cellSketch(uint cv, ivec3 c) {
+    uint k = (cv >> 13) & 0x7FFFu;
+    if ((cv & 0xC0000000u) == 0u || k == 0u || (uSkOn & 1) == 0) return 0;
+    int col = (c.x >> 4) + uSk.w * (c.z >> 4);
+    if (col != gSkCol) { gSkCol = col; gSkColBase = int(texelFetch(uMasks, uSk.x + col).r); }
+    return uSk.z + gSkColBase + int(k) - 1;
+}
+int brickSketch(uint bv, uint page) {
+    uint k = (bv >> 13) & 0x3FFu;
+    if ((bv & 0xC0000000u) == 0u || k == 0u || (uSkOn & 2) == 0) return 0;
+    if (page != gSkPage) { gSkPage = page; gSkPageBase = int(texelFetch(uMasks, uSk.y + int(page)).r); }
+    return uSk.z + gSkPageBase + int(k) - 1;
+}
+uint sketchMat(uvec4 s, ivec3 cell) {
+    int o = (cell.x >> 1) + (cell.y >> 1) * 2;
+    return (((cell.z >> 1) == 0 ? s.z : s.w) >> uint(o * 8)) & 255u;
+}
+uint sketchVoxel(int si, ivec3 cell) {
+    uvec4 s = texelFetch(uMasks, si);
+    int bit = cell.x + cell.y * 4 + cell.z * 16;
+    return (((bit < 32 ? (s.x >> uint(bit)) : (s.y >> uint(bit - 32))) & 1u) != 0u) ? sketchMat(s, cell) : 0u;
+}
+
 uint voxelAt(ivec3 v) {
     if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, ivec3(uWorldDim)))) return 0u;
     ivec3 c = v >> 6;
     uint cv = coarseAt(c);
+    int si = cellSketch(cv, c);
+    if (si != 0) return sketchVoxel(si, (v >> 4) & 3);
     if (isEmpty(cv)) return 0u;
     if ((cv & SOLID_BIT) != 0u) return cv & 255u;
     ivec3 bl = (v >> 3) & 7;
     uint bv = texelFetch(uPages, int(cv) * 512 + bl.x + bl.y * 8 + bl.z * 64).r;
+    si = brickSketch(bv, cv);
+    if (si != 0) return sketchVoxel(si, (v >> 1) & 3);
     if (isEmpty(bv)) return 0u;
     if ((bv & SOLID_BIT) != 0u) return bv & 255u;
     ivec3 l = v & 7;
@@ -269,6 +305,50 @@ bool shapePass(uint m, ivec3 box, ivec3 id, uint bv, ivec3 bmin, vec3 ro, vec3 r
     return k < 0 || shapeHit(k, box, id, bv, bmin, ro, rd, tIn, tOut);
 }
 
+// Which way the land faces around a cell of a coarse cell's sketch, from the 27 cells about it (the window is moved
+// to lie inside the sketch). Far slopes are stairs of 40 cm cells: lit by their faces alone they show as stripes.
+vec3 gSketchN = vec3(0.0);       // set by a primary ray that ends on such a sketch (zero: it ended elsewhere, or the cells say nothing)
+vec3 sketchSlope(int si, ivec3 cell) {
+    uvec4 s = texelFetch(uMasks, si);
+    ivec3 w0 = clamp(cell - 1, ivec3(0), ivec3(1));
+    vec3 g = vec3(0.0);
+    for (int z = 0; z < 3; ++z) for (int y = 0; y < 3; ++y) {
+        int row = w0.x + (w0.y + y) * 4 + (w0.z + z) * 16;
+        uint bits = (row < 32 ? (s.x >> uint(row)) : (s.y >> uint(row - 32))) & 7u;
+        float n1 = float(bits & 1u), n2 = float((bits >> 1) & 1u), n3 = float(bits >> 2);
+        g -= vec3(n3 - n1, float(y - 1) * (n1 + n2 + n3), float(z - 1) * (n1 + n2 + n3));
+    }
+    return g;
+}
+
+// A ray inside the box of a sketch (it begins at bmin, its cells are cs voxels wide), from t on, having come in
+// through the face n. True: it meets a cell, at t and n, of material mat. False: t is where it leaves the box.
+bool sketchHit(int si, ivec3 bmin, int cs, vec3 ro, vec3 rd, vec3 inv, vec3 sgn, vec3 stp, inout float t, inout vec3 n, out uint mat, out ivec3 at) {
+    uvec4 s = texelFetch(uMasks, si);
+    mat = 0u; at = bmin;
+    ivec3 istep = ivec3(sgn);
+    float tv = t;
+    float fcs = float(cs);
+    ivec3 cell = clamp((ivec3(floor(ro + rd * t - n * 0.01)) - bmin) / cs, ivec3(0), ivec3(3));
+    vec3 tNext = (vec3(bmin + cell * cs) + stp * fcs - ro) * inv;
+    vec3 tDelta = abs(inv) * fcs;
+    for (int k = 0; k < 10; ++k) {
+        int bit = cell.x + cell.y * 4 + cell.z * 16;
+        if ((((bit < 32) ? (s.x >> uint(bit)) : (s.y >> uint(bit - 32))) & 1u) != 0u) {
+            mat = sketchMat(s, cell);
+            at = bmin + cell * cs;
+            t = tv;
+            return true;
+        }
+        if (tNext.x < tNext.y && tNext.x < tNext.z) { cell.x += istep.x; tv = tNext.x; tNext.x += tDelta.x; n = vec3(-sgn.x, 0.0, 0.0); }
+        else if (tNext.y < tNext.z) { cell.y += istep.y; tv = tNext.y; tNext.y += tDelta.y; n = vec3(0.0, -sgn.y, 0.0); }
+        else { cell.z += istep.z; tv = tNext.z; tNext.z += tDelta.z; n = vec3(0.0, 0.0, -sgn.z); }
+        if (any(lessThan(cell, ivec3(0))) || any(greaterThan(cell, ivec3(3)))) break;
+    }
+    t = max(tv, t + 1e-3);
+    return false;
+}
+
 // One ray through the three-level grid: coarse cells (64 voxels), bricks (8), voxels.
 // ro in voxel units. Returns true on hit.
 float gCoarseFrom = -1.0;         // set by a caller that wants a rough ray: 2-voxel cells count as hit beyond this distance, and nothing sways
@@ -277,7 +357,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
     float coarseFrom = anyHit ? ((uVariant & 8) != 0 ? 2.0 : 6.0) : ((uVariant & 16) != 0 ? 1e9 : uFarCells);
     if (gCoarseFrom >= 0.0) coarseFrom = gCoarseFrom;
     h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
-    if (!anyHit) { gShapeN = vec3(0.0); gBlade = false; }
+    if (!anyHit) { gShapeN = vec3(0.0); gBlade = false; gSketchN = vec3(0.0); }
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
     vec3 sgn = sign(rd);
@@ -305,6 +385,16 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         ivec3 c = v >> 6;
         uint cv = coarseAt(c);
         float te;
+        int si = cellSketch(cv, c);
+        if (si != 0) {
+            // land whose pages are not in memory: its sketch, in 40 cm cells
+            if (sketchHit(si, c << 6, 16, ro, rd, inv, sgn, stp, t, n, h.mat, h.voxel)) {
+                h.t = t; h.n = n;
+                if (!anyHit) gSketchN = sketchSlope(si, (h.voxel - (c << 6)) >> 4);
+                return true;
+            }
+            continue;
+        }
         if (isEmpty(cv)) {
             // leap over the cube of coarse cells known to be empty
             int d = max(int(cv & 15u), 1) - 1;
@@ -324,6 +414,12 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         ivec3 b = v >> 3;
         ivec3 bl = b & 7;
         uint bv = texelFetch(uPages, int(cv) * 512 + bl.x + bl.y * 8 + bl.z * 64).r;
+        si = brickSketch(bv, cv);
+        if (si != 0) {
+            // a brick of the middle tier: its sketch, in the 5 cm cells a ray stops at out there anyway
+            if (sketchHit(si, b << 3, 2, ro, rd, inv, sgn, stp, t, n, h.mat, h.voxel)) { h.t = t; h.n = n; return true; }
+            continue;
+        }
         if (isEmpty(bv)) {
             int d = max(int(bv & 15u), 1) - 1;
             vec3 tm = (vec3((b - d) << 3) + stp * float((2 * d + 1) * 8) - ro) * inv;
