@@ -663,7 +663,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uMasks"), 8);
     glUniform1i(U(prog, "uFine"), 10);
     glUniform4i(U(prog, "uSk"), (int)brickCapacity, (int)(brickCapacity + skCols), (int)(brickCapacity + skTable), (int)skColsX);
-    glUniform1i(U(prog, "uSkOn"), farDetail);
+    { static const int thin = getenv("VX_SK_NOTHIN") ? 4 : 0; glUniform1i(U(prog, "uSkOn"), farDetail ? (farDetail | thin) : 0); }
     glUniform1ui(U(prog, "uFineStart"), fineStart);
     glUniform1ui(U(prog, "uFineCount"), (p.variant & 4096) ? 0u : fineCount);
     glUniform1i(U(prog, "uSunMap"), 9);

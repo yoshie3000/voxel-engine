@@ -153,6 +153,7 @@ int cellSketch(uint cv, ivec3 c) {
 int brickSketch(uint bv, uint page) {
     uint k = (bv >> 13) & 0x3FFu;
     if ((bv & 0xC0000000u) == 0u || k == 0u || (uSkOn & 2) == 0) return 0;
+    if ((uSkOn & 4) != 0 && (bv & 0xC0000000u) == EMPTY_BIT) return 0;       // (for measuring: bricks under an eighth full are left out)
     if (page != gSkPage) { gSkPage = page; gSkPageBase = int(texelFetch(uMasks, uSk.y + int(page)).r); }
     return uSk.z + gSkPageBase + int(k) - 1;
 }
