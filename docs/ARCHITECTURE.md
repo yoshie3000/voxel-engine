@@ -32,6 +32,7 @@ Foliage is the largest share of the stored bricks.
 
 The land is far larger than what fits in memory at full detail, so only the surroundings of the camera are
 held in full, in three tiers: full detail near the camera, 20 cm blocks further out, 1.6 m cells beyond.
+That is what collision, lighting and the map see. What is *drawn* out there is finer, from **sketches** (below).
 
 * The land is cut into **regions**: columns of 16 x 16 coarse cells (25.6 m), each in two layers (what lies deep
   under the land, and the rest). A region's bricks are stored together in `regions.bin`.
@@ -43,6 +44,21 @@ held in full, in three tiers: full detail near the camera, 20 cm blocks further 
   empty (with a flag that tells the ray marcher not to leap over its neighbours), so far land is drawn in
   1.6 m steps behind the fog. This form is part of `index.bin` and is all that is in memory for most of the
   island.
+* **Sketches** (`src/world/Sketch.h`) keep far land from looking like blocks. A sketch is 16 bytes: a 4 x 4 x 4
+  mask and one material for each of its eight octants. Every brick of a region in far form has one (5 cm cells,
+  the size a ray stops at beyond 60 m anyway), so grass, leaves, branches and wall tops keep their shape out to
+  the far radius; they are worked out on the paging thread from the region's bricks on disk and arrive together
+  with its pages. And every coarse cell of the land that has a page on disk has one (40 cm cells) that is drawn
+  whenever the page is not in memory: beyond the far radius trees stand as trees, towers have roofs and meadows
+  are green, where there used to be 1.6 m blocks of bare earth. Those are built once per world from `far.bin` and
+  `regions.bin` into `sketch.bin` (on first open, a few threads, seconds to minutes) and are all in memory.
+  A cell of 40 cm is drawn when it is a third full or holds a little that hides what is behind it (a crown, a
+  paling); its colour is what shows on top, with grass and leaves counted four times. Far slopes are lit by the
+  lie of the cells around the hit, so they do not show as stripes of lit tops and dark sides. A grid entry
+  names its sketch in spare bits (13 and up), so the CPU reads it as before; only the tracer follows it, into
+  the buffer of the brick masks (`uMasks`), which the sketches share. `--far-detail off|land|bricks|on`
+  turns them off for comparison; `--sketches N` sizes the pool of brick sketches (thousands). A region stays
+  distant when that pool is full, since its 40 cm sketch looks finer than 20 cm blocks would.
 * All world files are written in zstd-compressed chunks (bricks pack about 5.6 to 1). Page records name their
   coarse cell, not a page slot, because slots are handed out as regions come and go.
 * The generator builds the land in strips and keeps only a few rows of regions at full detail at a time, so

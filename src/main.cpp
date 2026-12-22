@@ -167,15 +167,15 @@ int main(int argc, char** argv) {
     const std::string gfxPath = "graphics.cfg";
     bool gfxFromFile = opt.screenshot.empty() && !opt.benchmark && opt.paintBench <= 0;
     for (int i = 1; i < argc; ++i)
-        for (const char* k : { "--res", "--window", "--fullscreen", "--taa", "--scale", "--light-shadows", "--sun-edges", "--bounce", "--figure-shading", "--limbs", "--shine", "--reflections", "--shapes", "--bloom", "--shafts" })
+        for (const char* k : { "--res", "--window", "--fullscreen", "--taa", "--scale", "--light-shadows", "--sun-edges", "--bounce", "--figure-shading", "--figure-map", "--figure-contact", "--sheen", "--limbs", "--shine", "--reflections", "--shapes", "--bloom", "--shafts" })
             if (std::string(argv[i]) == k) gfxFromFile = false;
-    bool gfxSway = true;
+    bool gfxSway = true, gfxFar = true;
     {
         GraphicsSettings g;
         g.w = opt.renderW; g.h = opt.renderH; g.fullscreen = opt.fullscreen; g.taa = opt.taa; g.torchShadows = opt.lightShadows > 0;
-        g.softSun = opt.softSun; g.figures = opt.figureShading; g.limbs = opt.bendLimbs; g.shine = opt.shine; g.reflections = opt.reflections; g.shapes = opt.shapes; g.bounce = opt.bounce; g.glow = opt.bloom > 0; g.shafts = opt.shafts > 0;
+        g.softSun = opt.softSun; g.figures = opt.figureShading; g.figShadows = opt.figureMap; g.limbs = opt.bendLimbs; g.shine = opt.shine; g.reflections = opt.reflections; g.shapes = opt.shapes; g.bounce = opt.bounce; g.glow = opt.bloom > 0; g.shafts = opt.shafts > 0; g.farDetail = opt.farDetail != 0;
         if (gfxFromFile && g.load(gfxPath)) {
-            opt.renderW = g.w; opt.renderH = g.h; opt.fullscreen = g.fullscreen; opt.taa = g.taa; opt.softSun = g.softSun; opt.bounce = g.bounce; opt.figureShading = g.figures; opt.bendLimbs = g.limbs; opt.shine = g.shine; opt.reflections = g.reflections; opt.shapes = g.shapes; gfxSway = g.sway;
+            opt.renderW = g.w; opt.renderH = g.h; opt.fullscreen = g.fullscreen; opt.taa = g.taa; opt.softSun = g.softSun; opt.bounce = g.bounce; opt.figureShading = g.figures; opt.figureMap = opt.figureContact = g.figShadows; opt.bendLimbs = g.limbs; opt.shine = g.shine; opt.reflections = g.reflections; opt.shapes = g.shapes; gfxSway = g.sway; gfxFar = g.farDetail;
             if (g.torchShadows != (opt.lightShadows > 0)) opt.lightShadows = g.torchShadows ? 2 : 0;
             if (g.glow != (opt.bloom > 0)) opt.bloom = g.glow ? 0.6f : 0.f;
             if (g.shafts != (opt.shafts > 0)) opt.shafts = g.shafts ? 0.5f : 0.f;
@@ -230,6 +230,11 @@ int main(int argc, char** argv) {
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
     stream.cfg.loadRadius = opt.loadRadius;
     stream.cfg.farRadius = std::max(opt.farRadius, opt.loadRadius + 32.f);
+    stream.cfg.sketches = opt.farDetail != 0;
+    stream.cfg.brickSketches = (opt.farDetail & 2) != 0;
+    stream.cfg.sketchPool = (size_t)opt.poolSketches * 1000;
+    stream.cfg.waitSketches = opt.benchmark || !opt.screenshot.empty();
+    renderer.farDetail = opt.farDetail;
     // tuning switches for the paging budgets (see WorldStream::Config): megabytes of bricks, pages switched and far pages
     // brought in per light frame, and the frame times between which the budgets shrink to VX_LEAN of that
     if (const char* e = getenv("VX_UPLOAD_MB")) stream.cfg.uploadBytes = (size_t)(atof(e) * 1048576.0);
@@ -301,6 +306,8 @@ int main(int argc, char** argv) {
     }
     vec3 start = opt.hasCam ? opt.cam.pos : info.spawn;
     renderer.skipWorldUploads = opt.painted;
+    renderer.surfaceSheen = opt.sheen;
+    renderer.figureMap = opt.figureMap; renderer.figureContact = opt.figureContact;
     renderer.taa = opt.taa && !opt.painted; renderer.sharpen = opt.sharpen; renderer.lightShadows = opt.lightShadows; renderer.softSun = opt.softSun; renderer.bloom = opt.bloom; renderer.shafts = opt.shafts; renderer.figureShadows = opt.figureShadows; renderer.bounceLight = opt.bounce; renderer.figureShading = opt.figureShading; renderer.bendLimbs = opt.bendLimbs; renderer.shine = opt.shine; renderer.reflections = opt.reflections; renderer.shapes = opt.shapes; renderer.shapeRange = opt.shapeRange;
     renderer.setOutputSize(opt.renderW, opt.renderH);
     renderer.uploadWorld(world);
@@ -335,7 +342,7 @@ int main(int argc, char** argv) {
     // 66 fps 1% low against 96 and 50 for one ray per pixel without it). Without it every pixel gets its ray.
     game.renderScale = opt.scale > 0 ? opt.scale : (opt.taa && !opt.painted ? 0.75f : 1.f);
     game.gfx.w = opt.renderW; game.gfx.h = opt.renderH; game.gfx.fullscreen = opt.fullscreen; game.gfx.taa = opt.taa; game.gfx.torchShadows = opt.lightShadows > 0;
-    game.gfx.bounce = opt.bounce; game.gfx.figures = opt.figureShading; game.gfx.limbs = opt.bendLimbs; game.gfx.shine = opt.shine; game.gfx.reflections = opt.reflections; game.gfx.shapes = opt.shapes; game.gfx.sway = gfxSway; game.gfx.softSun = opt.softSun; game.gfx.glow = opt.bloom > 0; game.gfx.shafts = opt.shafts > 0;
+    game.gfx.bounce = opt.bounce; game.gfx.figures = opt.figureShading; game.gfx.figShadows = opt.figureMap; game.gfx.limbs = opt.bendLimbs; game.gfx.shine = opt.shine; game.gfx.reflections = opt.reflections; game.gfx.shapes = opt.shapes; game.gfx.sway = gfxSway; game.gfx.farDetail = gfxFar && opt.farDetail != 0; renderer.farDetail = game.gfx.farDetail ? opt.farDetail : 0; game.gfx.softSun = opt.softSun; game.gfx.glow = opt.bloom > 0; game.gfx.shafts = opt.shafts > 0;
     g_assetDir = findAssetDir(argv[0]);
     VoxelModel::meshFigures = opt.meshFigures && !opt.painted;
     if (opt.fineFigures && !opt.painted) { VoxelModel::sculpted = true; VoxelModel::organic = true; }       // must be set before the models are built
@@ -425,7 +432,8 @@ int main(int argc, char** argv) {
             const GraphicsSettings& g = game.gfx;
             if (g.taa != opt.taa) { opt.taa = g.taa; renderer.taa = g.taa && !opt.painted; game.renderScale = renderer.taa ? 0.75f : 1.f; renderer.resetHistory(); }
             if (g.torchShadows != (renderer.lightShadows > 0)) renderer.lightShadows = g.torchShadows ? std::max(opt.lightShadows, 2) : 0;
-            renderer.softSun = g.softSun; renderer.bounceLight = g.bounce; renderer.figureShading = g.figures; renderer.bendLimbs = g.limbs; renderer.shine = g.shine; renderer.reflections = g.reflections; renderer.shapes = g.shapes;
+            renderer.softSun = g.softSun; renderer.bounceLight = g.bounce; renderer.figureShading = g.figures; renderer.figureMap = renderer.figureContact = g.figShadows; renderer.bendLimbs = g.limbs; renderer.shine = g.shine; renderer.reflections = g.reflections; renderer.shapes = g.shapes;
+            renderer.farDetail = g.farDetail ? opt.farDetail : 0;       // the sketches stay in memory: the switch only stops the tracer from following them
             if (g.glow != (renderer.bloom > 0)) renderer.bloom = g.glow ? (opt.bloom > 0 ? opt.bloom : 0.6f) : 0.f;
             if (g.shafts != (renderer.shafts > 0)) renderer.shafts = g.shafts ? (opt.shafts > 0 ? opt.shafts : 0.5f) : 0.f;
             const bool sized = g.w != opt.renderW || g.h != opt.renderH;

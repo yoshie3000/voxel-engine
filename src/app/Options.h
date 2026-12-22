@@ -40,6 +40,8 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
+    bool sheen = false;              // dry stone, slate, wood and leaves throw back sun, sky and lamps at a slant
+    bool figureMap = true, figureContact = true;     // figures throw the shadow of their own shape; they darken the land beside them out of the sun too
     bool bendLimbs = true; bool shine = true; bool reflections = true; bool shapes = true; bool meshFigures = true; float shapeRange = 5.f; bool fineFigures = true, bounce = true, figureShading = true; int figureShadows = 8; float bloom = 0.6f; float shafts = 0.f; bool softSun = true; int lightShadows = 2;      // --light-shadows N
     bool taa = true; int taaQuality = 1; float scale = 0.f, sharpen = 0.25f;     // --taa on|off, --scale F, --sharpen F (see Renderer.h)
     bool painted = false; float paintNear = 48.f, paintFar = 150.f; bool hasSun = false; float sunAz = 0, sunEl = 0;   // --renderer painted
@@ -47,6 +49,7 @@ struct Options {
     float viewDist = 640.f;                    // meters a ray travels before the land is lost in the haze
     float farRadius = 170.f;                   // meters around the camera drawn in 20 cm blocks; beyond, in 1.6 m blocks
     int poolPages = 420;                       // thousands of pages held in memory (and on the GPU)
+    int farDetail = 3; int poolSketches = 20000;   // --far-detail off|land|bricks|on, --sketches THOUSANDS: see WorldStream.h
     int look = 1;                              // --look gothic (default) or classic: the colours and the mood, not the buildings
     std::string weather;                       // --weather: empty = the default for the kind of run
     int sway = 3; float swayRange = 14.f;      // --sway: what the wind moves in the ray tracer (bit 0 grass, bit 1 leaves), --sway-range
@@ -107,6 +110,8 @@ struct Options {
             else if (a == "--far") farRadius = (float)atof(next());
             else if (a == "--view") viewDist = std::max(100.f, (float)atof(next()));
             else if (a == "--pages") poolPages = atoi(next());
+            else if (a == "--far-detail") { std::string v = next(); farDetail = v == "off" ? 0 : (v == "land" ? 1 : (v == "bricks" ? 2 : 3)); }
+            else if (a == "--sketches") poolSketches = atoi(next());
             else if (a == "--spawn") { hasSpawn = true; sscanf(next(), "%f,%f,%f", &spawnX, &spawnZ, &spawnYaw); }
             else if (a == "--quit-after") { quitAfter = (float)atof(next()); }
             else if (a == "--paint-bench") { paintBench = (float)atof(next()); }
@@ -116,11 +121,14 @@ struct Options {
             else if (a == "--figure-shading") figureShading = std::string(next()) != "off";
             else if (a == "--limbs") bendLimbs = std::string(next()) != "stiff";
             else if (a == "--shine") shine = std::string(next()) != "off";
+            else if (a == "--sheen") sheen = std::string(next()) != "off";
             else if (a == "--reflections") reflections = std::string(next()) != "off";
             else if (a == "--shapes") shapes = std::string(next()) != "off";
             else if (a == "--shape-range") shapeRange = (float)atof(next());
             else if (a == "--bounce") bounce = std::string(next()) != "off";
             else if (a == "--figure-shadows") figureShadows = atoi(next());
+            else if (a == "--figure-map") figureMap = std::string(next()) != "off";
+            else if (a == "--figure-contact") figureContact = std::string(next()) != "off";
             else if (a == "--bloom") bloom = (float)atof(next());
             else if (a == "--sun-edges") { std::string m = next(); softSun = m != "hard"; }
             else if (a == "--light-shadows") lightShadows = atoi(next());
@@ -159,9 +167,12 @@ struct Options {
                        "  --regen            regenerate the world even if a cached one exists\n"
                        "  --radius M         meters around the camera kept at full detail (default 66); further land is drawn in 20 cm blocks\n"
                        "  --view M           meters a ray travels before the land is lost in the haze (default 640)\n"
-                       "  --far M            meters around the camera drawn in 20 cm blocks (default 170); beyond that the land is drawn\n"
-                       "                     in 1.6 m blocks and costs no memory\n"
+                       "  --far M            meters around the camera whose 20 cm pages are held (default 170; drawn in 5 cm cells, see\n"
+                       "                     --far-detail); beyond that the land costs no memory but its sketch\n"
                        "  --pages N          room for N thousand pages, the 20 cm form of the land (default 420, about 1.7 GB with the GPU's copy)\n"
+                       "  --far-detail MODE  on (default): far land is drawn from sketches, 5 cm cells within --far and 40 cm cells beyond.\n"
+                       "                     off: 20 cm and 1.6 m blocks as before. land / bricks: only the 40 cm / only the 5 cm sketches\n"
+                       "  --sketches N       room for N thousand sketches of far bricks (default 20000, 16 bytes each in memory and on the GPU)\n"
                        "  --pool N           room for N thousand bricks in memory and on the GPU (default 3400, about 1.8 GB each)\n"
                        "  --paint-bench SEC  the camera turns on the spot, then flies a 60 m circle, SEC seconds in all; frame rates are printed\n"
                        "  --spawn X,Z,YAW    test hook: the hero starts on the ground at X,Z (meters) facing YAW degrees\n"
@@ -173,9 +184,12 @@ struct Options {
                        "  --shape-range M          how far from the camera they are shaped (default 5; 8 costs about 5 fps in the worst moments of forest and swamp)\n"
                        "  --shine on|off           rain-wet ground and worked metal mirror the sky and glint (default on)\n"
                        "  --limbs bend|stiff       knees and elbows bend as figures walk and fight (default bend)\n"
-                       "  --figure-shading on|off  heroes and creatures: glinting metal, softer skin and cloth, a rim of sky light (default on)\n"
+                       "  --figure-shading on|off  heroes and creatures lit as part of the land: steel that mirrors sky, ground and lamps, darker creases and undersides (default on)\n"
                        "  --bounce on|off    sunlight thrown back by ground, walls and leaves, in their colour (default on)\n"
                        "  --figure-shadows N how many figures at most throw a shadow (default 8, at most 16, 0 = none)\n"
+                       "  --sheen on|off           dry stone, slate, wood and leaves shine at a slant and toward the sun and lamps, by material (default off: on the Mac it showed only on sunlit roofs; needs --shine on)\n"
+                       "  --figure-map on|off      figures near the hero throw the shadow of their true shape, on the land and on themselves (default on)\n"
+                       "  --figure-contact on|off  the land under and beside a figure is darker, also out of the sun (default on)\n"
                        "  --bloom F          glow around lit windows, flames and other things brighter than white (default 0.6, 0 = none)\n"
                        "  --sun-edges M      soft (default: sun shadows widen with the distance from what casts them) or hard\n"
                        "  --light-shadows N  how many of the nearest carried lights and fires cast shadows (default 2, 0 = none)\n"

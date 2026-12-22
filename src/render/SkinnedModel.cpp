@@ -1,4 +1,5 @@
 #include "render/SkinnedModel.h"
+#include <cmath>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -46,6 +47,61 @@ static bool image(const cgltf_texture* t, std::vector<uint8_t>& out, int& w, int
     out.assign(px, px + (size_t)w * h * 4);
     stbi_image_free(px);
     return true;
+}
+
+// How much of the sky each vertex sees past the model itself, in the pose it was made in: under the arms, between the
+// legs, below a helmet's rim, in the folds of a cloak. The model is marked into a grid of cells and from a little
+// above every vertex a fan of short lines is walked through it; the more of them end in the model, the darker.
+// It is found once, here, and costs nothing when the model is drawn.
+static void bakeOcclusion(SkinnedData& d) {
+    for (SkinVertex& v : d.verts) v.ao[0] = v.ao[1] = v.ao[2] = v.ao[3] = 255;
+    const glm::vec3 ext = d.hi - d.lo;
+    const float big = std::max(ext.x, std::max(ext.y, ext.z));
+    if (d.verts.empty() || d.indices.size() < 3 || big <= 1e-6f) return;
+    const int N = 144;
+    const float cell = big / float(N - 12);
+    const glm::vec3 org = d.lo - glm::vec3(cell * 6.f);
+    std::vector<uint8_t> grid((size_t)N * N * N, 0);
+    auto mark = [&](const glm::vec3& q) {
+        const glm::ivec3 c = glm::ivec3((q - org) / cell);
+        if (c.x < 0 || c.y < 0 || c.z < 0 || c.x >= N || c.y >= N || c.z >= N) return;
+        grid[(size_t)c.x + (size_t)N * ((size_t)c.y + (size_t)N * (size_t)c.z)] = 1;
+    };
+    auto P = [&](uint32_t i) { const SkinVertex& v = d.verts[i]; return glm::vec3(v.pos[0], v.pos[1], v.pos[2]); };
+    for (size_t t = 0; t + 2 < d.indices.size(); t += 3) {
+        if (d.indices[t] >= d.verts.size() || d.indices[t + 1] >= d.verts.size() || d.indices[t + 2] >= d.verts.size()) continue;
+        const glm::vec3 a = P(d.indices[t]), b = P(d.indices[t + 1]), c = P(d.indices[t + 2]);
+        const float longest = std::max(glm::length(b - a), std::max(glm::length(c - a), glm::length(c - b)));
+        const int n = std::min(64, (int)std::ceil(longest / (cell * 0.5f)) + 1);
+        for (int i = 0; i <= n; ++i) for (int j = 0; i + j <= n; ++j) mark(a + (b - a) * (float(i) / n) + (c - a) * (float(j) / n));
+    }
+    // a fan of lines within 65 degrees of the normal, the same for every vertex
+    const int K = 20, STEPS = 16;
+    glm::vec3 fan[K];
+    for (int k = 0; k < K; ++k) {
+        const float u = (k + 0.5f) / K, ct = 1.f - u * (1.f - 0.42f), st = std::sqrt(1.f - ct * ct), ph = 2.39996f * k;
+        fan[k] = glm::vec3(st * std::cos(ph), st * std::sin(ph), ct);
+    }
+    for (SkinVertex& v : d.verts) {
+        glm::vec3 n(v.normal[0], v.normal[1], v.normal[2]);
+        const float nl = glm::length(n);
+        if (nl < 1e-5f) continue;
+        n /= nl;
+        const glm::vec3 t1 = glm::normalize(glm::cross(std::fabs(n.y) < 0.9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0), n)), t2 = glm::cross(n, t1);
+        const glm::vec3 from = glm::vec3(v.pos[0], v.pos[1], v.pos[2]) + n * (cell * 1.8f) - org;
+        float shut = 0, all = 0;
+        for (int k = 0; k < K; ++k) {
+            const glm::vec3 dir = t1 * fan[k].x + t2 * fan[k].y + n * fan[k].z;
+            all += fan[k].z;
+            for (int sIdx = 1; sIdx <= STEPS; ++sIdx) {
+                const glm::ivec3 c = glm::ivec3((from + dir * (cell * 0.85f * sIdx)) / cell);
+                if (c.x < 0 || c.y < 0 || c.z < 0 || c.x >= N || c.y >= N || c.z >= N) break;
+                if (grid[(size_t)c.x + (size_t)N * ((size_t)c.y + (size_t)N * (size_t)c.z)]) { shut += fan[k].z * (1.f - 0.6f * float(sIdx) / STEPS); break; }
+            }
+        }
+        const float open = 1.f - shut / all;
+        v.ao[0] = (uint8_t)std::lround(255.f * glm::clamp(open, 0.f, 1.f));
+    }
 }
 
 bool loadSkinned(const std::string& path, SkinnedData& out) {
@@ -149,6 +205,7 @@ bool loadSkinned(const std::string& path, SkinnedData& out) {
             image(pr.material->pbr_metallic_roughness.base_color_texture.texture, out.tex, out.texW, out.texH);
             image(pr.material->pbr_metallic_roughness.metallic_roughness_texture.texture, out.mr, out.mrW, out.mrH);
         }
+        bakeOcclusion(out);
         ok = !out.tex.empty();
     } while (false);
     cgltf_free(g);

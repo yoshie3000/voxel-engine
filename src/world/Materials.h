@@ -61,6 +61,7 @@ struct Material {
     float variation;      // per-voxel brightness jitter
     glm::vec3 emissive;   // linear, HDR
     uint8_t flags;
+    float gloss = 0;      // 0 matt .. 1 polished: how sharply the dry surface throws back sun, sky and lamps (the ray tracer's sheen)
 };
 
 const std::array<Material, 256>& materials();

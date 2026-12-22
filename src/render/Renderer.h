@@ -60,6 +60,9 @@ struct FrameParams {
     // A fight seen from above: within `cut.w` meters of (cut.x, cut.z) nothing above the height cut.y is drawn,
     // so the camera looks through roofs, cave ceilings and tree tops (w = 0: off).
     glm::vec4 cut{0};
+    // What the picture is about (the hero): the map of the figures' own shadows is laid around it. w = 0: not said,
+    // the renderer takes a point a few meters ahead of the camera.
+    glm::vec4 focus{0};
     int debugMode = 0;
     int variant = 0;
     std::vector<DynLight> lights;
@@ -107,6 +110,12 @@ public:
     float shafts = 0.f;                // sunlit air against shaded air (0: off, the default: it costs the Mac 0.5 ms; needs taa)
     bool figureShading = true;         // heroes and creatures: metal that mirrors and glints, wrapped light on skin and cloth, a rim of sky light
     bool bounceLight = true;           // sunlight thrown back by the land, in its colour (off: the even tint of before)
+    // Figures throw the shadow of their own shape, on the land, on each other and on themselves: each frame they are
+    // drawn once more, from the sun, into a depth map laid `figureMapReach` meters around FrameParams::focus. Figures
+    // beyond it keep the capsule shadows below. (Not with the painted renderer.)
+    bool figureMap = true;
+    float figureMapReach = 14.f;
+    bool figureContact = true;         // the land under and beside a figure is darker, also out of the sun (capsules shut out part of the sky)
     int figureShadows = 8;             // how many figures at most throw a shadow (in the order the game lists them, the hero first; each costs every lit pixel a little)
     float bloom = 0.6f;                // glow around what is brighter than white (0: off)
     bool softSun = true;               // sun shadows from the map get edges that widen with the distance from what casts them
@@ -139,8 +148,10 @@ public:
     bool bendLimbs = true;
     bool shapes = true;                // grass and leaves near the camera are drawn as blades and plates, not whole cubes
     float shapeRange = 5.f;            // meters
+    int farDetail = 3;                 // sketches of far land: bit 0 coarse cells in 40 cm cells, bit 1 bricks in 5 cm cells
     bool reflections = true;           // water mirrors the land, trees and walls beside it
     bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
+    bool surfaceSheen = false;         // dry land: worn stone, slate, leaves throw back sun, sky and lamps at a slant, each by its own smoothness
     void drawParticles(const std::vector<ParticleInst>& parts);
     void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
     void endFrame(int fbW, int fbH);                               // post + start HUD
@@ -166,6 +177,16 @@ public:
     std::string gpuName;
 
 private:
+    // Everything drawn after beginFrame is kept in a list and drawn by endFrame: the land is traced there, after the
+    // figures' shadow map, which needs to know every figure of the frame first.
+    struct DrawCmd { int kind; int id; glm::mat4 model; glm::vec4 tint; glm::vec2 bend, flare; bool coarse; size_t first, count; };
+    std::vector<DrawCmd> cmds; std::vector<glm::mat4> cmdBones; std::vector<ParticleInst> cmdParts;
+    bool replaying = false;
+    void drawScene();                  // the shadow map of the figures, the world pass, then the list
+    bool drawFigureMap();
+    GLuint figFbo = 0, figTex = 0, progSkinDepth = 0; int figSize = 2048;
+    glm::mat4 figMat{1};               // voxels to the map's uv and depth
+    bool figOn = false;
     GLuint compile(const std::string& vs, const std::string& fs, bool withCommon, bool noWorld = false);
     void setCommonUniforms(GLuint prog, const FrameParams& p);
     void bindWorldTextures();
@@ -182,6 +203,7 @@ private:
     GLuint surfTex = 0; bool surfOn = false; float surfGain[9] = {1, 1, 1, 1, 1, 1, 1, 1, 1};
     GLuint bounceTex = 0, lightTex = 0, matTex = 0, maskBuf = 0, maskTex = 0;
     GLuint fineBuf = 0, fineTex = 0;
+    uint32_t skColsX = 0, skCols = 0, skTable = 0;   // sketches of far land (world/Sketch.h): in maskBuf, behind the masks
     uint32_t fineStart = 0, fineCount = 0;
     bool oneBrickBuffer = false;
     int brickShift = 20;

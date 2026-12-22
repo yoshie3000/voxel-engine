@@ -11,6 +11,11 @@ uniform usamplerBuffer uMasks;    // one RGBA texel per brick: rg = 4x4x4 mask o
 uniform uint uFineStart;          // bricks [uFineStart, uFineStart + uFineCount) have a fine brick, in that order
 uniform uint uFineCount;
 uniform usamplerBuffer uFine;     // fine bricks: 16x16x16 occupancy bits of half-size voxels, 32 texels each
+// Sketches of far land (src/world/Sketch.h): a texel is a 4x4x4 mask (rg) and the materials of its eight octants (ba).
+// They live in uMasks, behind the bricks' masks (no sampler of their own: the tracer is at the limit of sixteen), and
+// begin with a table: the first sketch of every column of regions, then of every page.
+uniform ivec4 uSk;                // texel of the table of columns, of the table of pages, of the first sketch; columns of regions along x
+uniform int uSkOn;                // what is drawn from sketches: 1 coarse cells, 2 bricks
 #endif
 uniform int uBrickShift;         // brick index >> shift selects the buffer
 uniform sampler3D uLight;
@@ -30,7 +35,14 @@ uniform int uShadowLights;       // the first so many of them cast shadows (a ra
 uniform vec4 uLightCol[8];       // rgb, w = 1 / (the square of the distance, in voxels, at which it has thinned to half)
 uniform int uNumOccluders;
 uniform vec4 uOccluders[16];     // xyz voxels, w radius
-uniform vec3 uOccluderTops[16];  // the other end of the capsule (the same point: a sphere)
+uniform vec3 uOccluderTops[16];
+uniform vec4 uOccluderMid[16];   // the capsule's middle, and (w) the square of the distance from it within which it darkens the land beside it  // the other end of the capsule (the same point: a sphere)
+uniform int uNumSunOccluders;    // the first so many are asked about the sun; the rest stand in the figures' shadow map
+// The figures' own shadow map: every figure near the hero, as the sun sees it (Renderer::drawFigureMap).
+uniform sampler2DShadow uFigMap;
+uniform mat4 uFigMat;            // voxels to the map's uv and depth
+uniform float uFigOn;            // 0: no map this frame. Else: the size of one of its texels (uv)
+uniform float uFigContact;       // 1: figures shut out part of the sky from the land beside them
 uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 sun shadow map, 8 trace rays at shadow edges, 16 AO with corners, 32 soft sun shadow edges
 uniform float uFarCells;         // distance in voxels beyond which primary rays stop at 2-voxel cells
 uniform int uVariant;            // experimental cost switches, see --variant
@@ -82,6 +94,7 @@ int gShadowPath = 0;
 vec3 gSunDir = vec3(0.0, 1.0, 0.0);   // the light direction this pixel is lit from, see pickSun
 bool gSunB = false;
 float gSky = 1.0, gVis = 1.0;    // sky visibility and sun visibility of the last shaded point
+float gMatGloss = 0.0;           // and how smooth it is when dry, 0 matt .. 1 polished
 int gMatFlags = 0;               // flags of the material last read by materialAt (8 = water, bits 4-6 flow direction)             // debug: 1 lit from map, 2 shadowed from map, 3 traced
 
 const uint SOLID_BIT = 0x80000000u;
@@ -125,14 +138,45 @@ uint coarseAt(ivec3 c) {
     return texelFetch(uCoarse, i >> 2)[i & 3];
 }
 
+// The sketch a coarse cell or a page entry names (0: none), as a texel of uMasks.
+// The table entry read last: rays cross many cells of one column of regions and many bricks of one page.
+int gSkCol = -1, gSkColBase = 0;
+uint gSkPage = 0xFFFFFFFFu; int gSkPageBase = 0;
+int cellSketch(uint cv, ivec3 c) {
+    uint k = (cv >> 13) & 0x7FFFu;
+    if ((cv & 0xC0000000u) == 0u || k == 0u || (uSkOn & 1) == 0) return 0;
+    int col = (c.x >> 4) + uSk.w * (c.z >> 4);
+    if (col != gSkCol) { gSkCol = col; gSkColBase = int(texelFetch(uMasks, uSk.x + col).r); }
+    return uSk.z + gSkColBase + int(k) - 1;
+}
+int brickSketch(uint bv, uint page) {
+    uint k = (bv >> 13) & 0x3FFu;
+    if ((bv & 0xC0000000u) == 0u || k == 0u || (uSkOn & 2) == 0) return 0;
+    if (page != gSkPage) { gSkPage = page; gSkPageBase = int(texelFetch(uMasks, uSk.y + int(page)).r); }
+    return uSk.z + gSkPageBase + int(k) - 1;
+}
+uint sketchMat(uvec4 s, ivec3 cell) {
+    int o = (cell.x >> 1) + (cell.y >> 1) * 2;
+    return (((cell.z >> 1) == 0 ? s.z : s.w) >> uint(o * 8)) & 255u;
+}
+uint sketchVoxel(int si, ivec3 cell) {
+    uvec4 s = texelFetch(uMasks, si);
+    int bit = cell.x + cell.y * 4 + cell.z * 16;
+    return (((bit < 32 ? (s.x >> uint(bit)) : (s.y >> uint(bit - 32))) & 1u) != 0u) ? sketchMat(s, cell) : 0u;
+}
+
 uint voxelAt(ivec3 v) {
     if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, ivec3(uWorldDim)))) return 0u;
     ivec3 c = v >> 6;
     uint cv = coarseAt(c);
+    int si = cellSketch(cv, c);
+    if (si != 0) return sketchVoxel(si, (v >> 4) & 3);
     if (isEmpty(cv)) return 0u;
     if ((cv & SOLID_BIT) != 0u) return cv & 255u;
     ivec3 bl = (v >> 3) & 7;
     uint bv = texelFetch(uPages, int(cv) * 512 + bl.x + bl.y * 8 + bl.z * 64).r;
+    si = brickSketch(bv, cv);
+    if (si != 0) return sketchVoxel(si, (v >> 1) & 3);
     if (isEmpty(bv)) return 0u;
     if ((bv & SOLID_BIT) != 0u) return bv & 255u;
     ivec3 l = v & 7;
@@ -261,6 +305,50 @@ bool shapePass(uint m, ivec3 box, ivec3 id, uint bv, ivec3 bmin, vec3 ro, vec3 r
     return k < 0 || shapeHit(k, box, id, bv, bmin, ro, rd, tIn, tOut);
 }
 
+// Which way the land faces around a cell of a coarse cell's sketch, from the 27 cells about it (the window is moved
+// to lie inside the sketch). Far slopes are stairs of 40 cm cells: lit by their faces alone they show as stripes.
+vec3 gSketchN = vec3(0.0);       // set by a primary ray that ends on such a sketch (zero: it ended elsewhere, or the cells say nothing)
+vec3 sketchSlope(int si, ivec3 cell) {
+    uvec4 s = texelFetch(uMasks, si);
+    ivec3 w0 = clamp(cell - 1, ivec3(0), ivec3(1));
+    vec3 g = vec3(0.0);
+    for (int z = 0; z < 3; ++z) for (int y = 0; y < 3; ++y) {
+        int row = w0.x + (w0.y + y) * 4 + (w0.z + z) * 16;
+        uint bits = (row < 32 ? (s.x >> uint(row)) : (s.y >> uint(row - 32))) & 7u;
+        float n1 = float(bits & 1u), n2 = float((bits >> 1) & 1u), n3 = float(bits >> 2);
+        g -= vec3(n3 - n1, float(y - 1) * (n1 + n2 + n3), float(z - 1) * (n1 + n2 + n3));
+    }
+    return g;
+}
+
+// A ray inside the box of a sketch (it begins at bmin, its cells are cs voxels wide), from t on, having come in
+// through the face n. True: it meets a cell, at t and n, of material mat. False: t is where it leaves the box.
+bool sketchHit(int si, ivec3 bmin, int cs, vec3 ro, vec3 rd, vec3 inv, vec3 sgn, vec3 stp, inout float t, inout vec3 n, out uint mat, out ivec3 at) {
+    uvec4 s = texelFetch(uMasks, si);
+    mat = 0u; at = bmin;
+    ivec3 istep = ivec3(sgn);
+    float tv = t;
+    float fcs = float(cs);
+    ivec3 cell = clamp((ivec3(floor(ro + rd * t - n * 0.01)) - bmin) / cs, ivec3(0), ivec3(3));
+    vec3 tNext = (vec3(bmin + cell * cs) + stp * fcs - ro) * inv;
+    vec3 tDelta = abs(inv) * fcs;
+    for (int k = 0; k < 10; ++k) {
+        int bit = cell.x + cell.y * 4 + cell.z * 16;
+        if ((((bit < 32) ? (s.x >> uint(bit)) : (s.y >> uint(bit - 32))) & 1u) != 0u) {
+            mat = sketchMat(s, cell);
+            at = bmin + cell * cs;
+            t = tv;
+            return true;
+        }
+        if (tNext.x < tNext.y && tNext.x < tNext.z) { cell.x += istep.x; tv = tNext.x; tNext.x += tDelta.x; n = vec3(-sgn.x, 0.0, 0.0); }
+        else if (tNext.y < tNext.z) { cell.y += istep.y; tv = tNext.y; tNext.y += tDelta.y; n = vec3(0.0, -sgn.y, 0.0); }
+        else { cell.z += istep.z; tv = tNext.z; tNext.z += tDelta.z; n = vec3(0.0, 0.0, -sgn.z); }
+        if (any(lessThan(cell, ivec3(0))) || any(greaterThan(cell, ivec3(3)))) break;
+    }
+    t = max(tv, t + 1e-3);
+    return false;
+}
+
 // One ray through the three-level grid: coarse cells (64 voxels), bricks (8), voxels.
 // ro in voxel units. Returns true on hit.
 float gCoarseFrom = -1.0;         // set by a caller that wants a rough ray: 2-voxel cells count as hit beyond this distance, and nothing sways
@@ -269,7 +357,7 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
     float coarseFrom = anyHit ? ((uVariant & 8) != 0 ? 2.0 : 6.0) : ((uVariant & 16) != 0 ? 1e9 : uFarCells);
     if (gCoarseFrom >= 0.0) coarseFrom = gCoarseFrom;
     h.t = tMaxIn; h.n = vec3(0.0); h.mat = 0u; h.voxel = ivec3(0); h.steps = 0;
-    if (!anyHit) { gShapeN = vec3(0.0); gBlade = false; }
+    if (!anyHit) { gShapeN = vec3(0.0); gBlade = false; gSketchN = vec3(0.0); }
     rd += vec3(lessThan(abs(rd), vec3(1e-6))) * 2e-6;
     vec3 inv = 1.0 / rd;
     vec3 sgn = sign(rd);
@@ -297,6 +385,16 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         ivec3 c = v >> 6;
         uint cv = coarseAt(c);
         float te;
+        int si = cellSketch(cv, c);
+        if (si != 0) {
+            // land whose pages are not in memory: its sketch, in 40 cm cells
+            if (sketchHit(si, c << 6, 16, ro, rd, inv, sgn, stp, t, n, h.mat, h.voxel)) {
+                h.t = t; h.n = n;
+                if (!anyHit) gSketchN = sketchSlope(si, (h.voxel - (c << 6)) >> 4);
+                return true;
+            }
+            continue;
+        }
         if (isEmpty(cv)) {
             // leap over the cube of coarse cells known to be empty
             int d = max(int(cv & 15u), 1) - 1;
@@ -316,6 +414,12 @@ bool traceRay(vec3 ro, vec3 rd, float tMaxIn, int maxIter, bool anyHit, out Hit 
         ivec3 b = v >> 3;
         ivec3 bl = b & 7;
         uint bv = texelFetch(uPages, int(cv) * 512 + bl.x + bl.y * 8 + bl.z * 64).r;
+        si = brickSketch(bv, cv);
+        if (si != 0) {
+            // a brick of the middle tier: its sketch, in the 5 cm cells a ray stops at out there anyway
+            if (sketchHit(si, b << 3, 2, ro, rd, inv, sgn, stp, t, n, h.mat, h.voxel)) { h.t = t; h.n = n; return true; }
+            continue;
+        }
         if (isEmpty(bv)) {
             int d = max(int(bv & 15u), 1) - 1;
             vec3 tm = (vec3((b - d) << 3) + stp * float((2 * d + 1) * 8) - ro) * inv;
@@ -475,6 +579,7 @@ void materialAt(uint m, ivec3 voxel, out vec3 albedo, out vec3 emissive) {
     albedo = a.rgb * (1.0 + a.w * (r * 2.0 - 1.0)) * vec3(1.0 + a.w * 0.5 * (r2 - 0.5), 1.0, 1.0 - a.w * 0.5 * (r2 - 0.5));
     emissive = e.rgb * (0.75 + 0.5 * r);
     gMatFlags = int(e.w);
+    gMatGloss = fract(e.w) * 2.0;
 }
 
 vec3 gBounce = vec3(0.0);        // set by sampleLightVolume
@@ -495,9 +600,9 @@ vec3 sampleLightVolume(vec3 pVox, out float sky) {
 // Soft shadows from characters: analytic sphere occlusion along the sun direction.
 // Figures are not in the sun map: each throws its shadow as a capsule (shin to head), soft and fading with distance.
 // dir: toward the light. reach: how far away the light is (voxels).
-float occluderShadowToward(vec3 pVox, vec3 dir, float reach) {
+float occluderShadowToward(vec3 pVox, vec3 dir, float reach, int count) {
     float s = 1.0;
-    for (int i = 0; i < uNumOccluders; ++i) {
+    for (int i = 0; i < count; ++i) {
         vec3 a = uOccluders[i].xyz, ab = uOccluderTops[i] - a, ap = pVox - a;
         float e = dot(ab, ab), f = dot(ab, ap), c = dot(dir, ap), bb = dot(dir, ab);
         float den = e - bb * bb;
@@ -512,7 +617,45 @@ float occluderShadowToward(vec3 pVox, vec3 dir, float reach) {
     }
     return s;
 }
-float occluderShadow(vec3 pVox) { return occluderShadowToward(pVox, gSunDir, 1e9); }
+float occluderShadow(vec3 pVox) { return occluderShadowToward(pVox, gSunDir, 1e9, uNumSunOccluders); }
+
+// The shadow of the figures' true shapes: on the land, on one another and on themselves. One look at the map (the
+// sampler compares and blends four texels), set off by lot from pixel to pixel and frame to frame, so the edge is
+// soft once the temporal pass has evened it out. (Four looks cost the Mac 0.3 ms.)
+float figureShadow(vec3 pVox, vec3 n) {
+    if (uFigOn <= 0.0) return 1.0;
+#ifdef NO_WORLD
+    const float lift = 0.9;        // a figure also shades itself: the point is asked a little off its own skin
+#else
+    const float lift = 0.35;
+#endif
+    vec3 q = (uFigMat * vec4(pVox + n * lift + gSunDir * (lift * 0.6), 1.0)).xyz;
+    vec2 e = abs(q.xy - 0.5);
+    float edge = max(e.x, e.y);
+    if (edge >= 0.5 || q.z >= 1.0 || q.z <= 0.0) return 1.0;
+    float a = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uTime * 7.31);
+    float s = texture(uFigMap, vec3(q.xy + vec2(cos(a), sin(a)) * (uFigOn * 0.9), q.z));
+    return mix(s, 1.0, smoothstep(0.42, 0.5, edge));
+}
+
+// Out of the sun a figure still darkens the land it stands on and the wall it leans against: its capsule shuts out
+// a part of the sky, most of it straight under and beside the figure.
+float figureContact(vec3 pVox, vec3 n) {
+    float a = 1.0;
+    for (int i = 0; i < uNumOccluders; ++i) {
+        vec3 m = pVox - uOccluderMid[i].xyz;
+        if (dot(m, m) > uOccluderMid[i].w) continue;        // nearly every pixel is far from every figure
+        vec3 A = uOccluders[i].xyz, ab = uOccluderTops[i] - A;
+        float r = uOccluders[i].w;
+        float u = clamp(dot(pVox - A, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+        vec3 d = A + ab * u - pVox;
+        float d2 = dot(d, d);
+        if (d2 > r * r * 12.0) continue;
+        float c = max(dot(n, d) * inversesqrt(max(d2, 1e-4)), 0.0);
+        a *= 1.0 - 0.85 * min(r * r / max(d2, 1e-4), 1.0) * c * (1.0 - d2 / (r * r * 12.0));
+    }
+    return a;
+}
 
 void pickSun() {
     gSunDir = uSunDir; gSunB = false;
@@ -521,7 +664,7 @@ void pickSun() {
 
 float sunVisibility(vec3 pVox, vec3 n, float sky) {
     if (dot(n, gSunDir) <= 0.0 || sky < 0.003) return 0.0;
-    float vis = occluderShadow(pVox);
+    float vis = occluderShadow(pVox) * figureShadow(pVox, n);
     float proxy = smoothstep(0.15, 0.6, sky);
     if ((uFlags & 1) == 0) return vis * proxy;
     // variant 2: only trace shadows near the camera, blend to the sky-visibility proxy beyond
@@ -602,6 +745,19 @@ float cloudShade(vec3 pVox) {
     return 1.0 - uCloud.w * cloudAt(q * 0.0055 + uCloud.xy);
 }
 
+// The highlight of one light on a surface of roughness sqrt(a) (GGX, with Schlick's fresnel), times how the light strikes it.
+vec3 highlight(vec3 n, vec3 v, vec3 l, vec3 F0, float a) {
+    float nl = dot(n, l);
+    if (nl <= 0.0) return vec3(0.0);
+    vec3 h = normalize(l + v);
+    float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-3), vh = max(dot(v, h), 0.0);
+    float a2 = a * a, dd = nh * nh * (a2 - 1.0) + 1.0;
+    float D = a2 / (3.14159265 * dd * dd);
+    float k = a * 0.5;
+    float G = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+    return (F0 + (1.0 - F0) * pow(1.0 - vh, 5.0)) * (D * G * nl);
+}
+vec3 gBlock = vec3(0.0), gGround = vec3(0.0);     // at the last shaded point: the lamps' baked light, and the sunlight the land around throws back
 vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     float sky;
     pickSun();
@@ -622,8 +778,13 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     vec3 bounce = uBounceGain > 0.0
         ? uSunColor * gBounce * (2.2 * (0.25 + 0.75 * max(gSunDir.y, 0.0)) * (1.0 - 0.7 * uCloud.w) * (0.65 - 0.35 * n.y))
         : uSunColor * vec3(0.05, 0.06, 0.03) * sky * (0.6 - 0.4 * n.y);
-    vec3 light = uSunColor * ndl * vis + (amb + bounce + block) * ao;
-    gSky = sky; gVis = vis;
+    float open = ao;
+#ifndef NO_WORLD
+    if (uFigContact > 0.0 && uNumOccluders > 0) open *= figureContact(pVox, n);
+#endif
+    vec3 light = uSunColor * ndl * vis + (amb + bounce + block) * open;
+    gSky = sky; gVis = vis; gBlock = block;
+    gGround = uBounceGain > 0.0 ? uSunColor * gBounce * (2.2 * (0.25 + 0.75 * max(gSunDir.y, 0.0)) * (1.0 - 0.7 * uCloud.w)) : uSunColor * vec3(0.05, 0.06, 0.03) * sky;
     for (int i = 0; i < uNumLights; ++i) {
         vec3 d = uLightPos[i].xyz - pVox;
         float dist = length(d);
@@ -641,7 +802,7 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
             if (traceRay(pVox + n * 0.06, d / dist, dist - 10.0, 40, true, sh)) nl *= 0.06;      // a little is left: light scattered by the room
             gFineHit = fineHit; gOpenSea = openSea; gSwayOff = swayOff; gFineVoxel = fineVoxel;
         }
-        if (i < uShadowLights && dist > 14.0) nl *= 0.1 + 0.9 * occluderShadowToward(pVox, d / dist, dist - 10.0);       // and so do figures standing in its light
+        if (i < uShadowLights && dist > 14.0) nl *= 0.1 + 0.9 * occluderShadowToward(pVox, d / dist, dist - 10.0, uNumOccluders);       // and so do figures standing in its light
 #endif
         light += uLightCol[i].rgb * att * nl * ao;
     }

@@ -94,6 +94,19 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     progEntity = compile("entity.vert", "entity.frag", true, true);
     progDepth = compile("entity.vert", "depth.frag", false);
     progSkinned = compile("skinned.vert", "skinned.frag", true, true);
+    progSkinDepth = compile("skinned.vert", "depth.frag", false);
+    {   // the figures' own shadow map: depth only, compared and blended between texels by the sampler
+        glGenTextures(1, &figTex); glBindTexture(GL_TEXTURE_2D, figTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, figSize, figSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+        glGenFramebuffers(1, &figFbo); glBindFramebuffer(GL_FRAMEBUFFER, figFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, figTex, 0);
+        glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { fprintf(stderr, "the figures' shadow map could not be made; they keep their capsule shadows\n"); glDeleteFramebuffers(1, &figFbo); figFbo = 0; }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
     progParticle = compile("particle.vert", "particle.frag", true, true);
     progPost = compile("fullscreen.vert", "post.frag", false);
     taaSharp = taaQuality != 0;
@@ -147,7 +160,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     for (int i = 0; i < 256; ++i) {
         mt[i * 4 + 0] = mats[i].albedo.r; mt[i * 4 + 1] = mats[i].albedo.g; mt[i * 4 + 2] = mats[i].albedo.b; mt[i * 4 + 3] = mats[i].variation;
         int j = 256 + i;
-        mt[j * 4 + 0] = mats[i].emissive.r; mt[j * 4 + 1] = mats[i].emissive.g; mt[j * 4 + 2] = mats[i].emissive.b; mt[j * 4 + 3] = (float)mats[i].flags;
+        mt[j * 4 + 0] = mats[i].emissive.r; mt[j * 4 + 1] = mats[i].emissive.g; mt[j * 4 + 2] = mats[i].emissive.b; mt[j * 4 + 3] = (float)mats[i].flags + glm::clamp(mats[i].gloss, 0.f, 0.98f) * 0.5f;     // the whole part: flags; twice the rest: gloss
     }
     glGenTextures(1, &matTex);
     glBindTexture(GL_TEXTURE_2D, matTex);
@@ -350,16 +363,23 @@ void Renderer::uploadWorld(const VoxelWorld& world) {
     makeTbo(pageBuf, pageTex, pageCapacity * 512 * 4, nullptr);
     if (world.pagesUsed > 1) glBufferSubData(GL_TEXTURE_BUFFER, 0, (GLsizeiptr)(world.pagesUsed * 512 * 4), world.pages.data());
     createBrickBuffers(world, world.brickCap);
-    makeTbo(maskBuf, maskTex, brickCapacity * 16, nullptr, GL_RGBA32UI);
+    // (the sketches of far land share the buffer of the masks: see below)
+    makeTbo(maskBuf, maskTex, (brickCapacity + world.sk.size() / 4) * 16, nullptr, GL_RGBA32UI);
     fineStart = world.fineStart; fineCount = (uint32_t)world.fineCount() - 1;
     makeTbo(fineBuf, fineTex, world.fineBits.size() * 4, nullptr, GL_RGBA32UI);
-    gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * (512 + 8) + world.fineBits.size() * 4;
+    // sketches: the table and the land's own are sent now, the bricks' as regions enter the middle tier
+    skColsX = world.skColsX; skCols = world.skCols; skTable = world.skTable;
+    glBindBuffer(GL_TEXTURE_BUFFER, maskBuf);
+    if (world.sk.size()) glBufferSubData(GL_TEXTURE_BUFFER, (GLintptr)(brickCapacity * 16), (GLsizeiptr)((size_t)(world.skTable + world.skStatic) * 16), world.sk.data());
+    { GLint maxTexels = 0; glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
+      if (brickCapacity + world.sk.size() / 4 > (size_t)maxTexels) fprintf(stderr, "WARNING: the sketches of far land (%zu) are more than this GPU can address (%d)\n", world.sk.size() / 4, maxTexels); }
+    gpuWorldBytes = world.coarse.size() * 4 + pageCapacity * 2048 + brickCapacity * (512 + 8) + world.fineBits.size() * 4 + world.sk.size() * 4;
     printf("[renderer] room on the GPU: %.0f MB (%zu bricks, %zu per buffer, %zu pages)\n", gpuWorldBytes / 1048576.0, brickCapacity, bricksPerBuf, pageCapacity);
 }
 
 void Renderer::syncWorldEdits(VoxelWorld& world) {
     if (skipWorldUploads) { world.clearDirty(); return; }
-    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.dirtyCoarse.empty() && world.uploadRuns.empty()) return;
+    if (world.dirtyBricks.empty() && world.dirtyPages.empty() && !world.coarseDirty && world.dirtyCoarse.empty() && world.uploadRuns.empty() && world.skUploads.empty()) return;
     const double tSync = glfwGetTime();
     noteUpload("edits", world.dirtyBricks.size() * 512 + world.dirtyPages.size() * 2048 + world.dirtyCoarse.size() * 4 + (world.coarseDirty ? world.coarse.size() * 4 : 0));
     auto uniq = [](std::vector<uint32_t>& v) { std::sort(v.begin(), v.end()); v.erase(std::unique(v.begin(), v.end()), v.end()); };
@@ -380,6 +400,20 @@ void Renderer::syncWorldEdits(VoxelWorld& world) {
             uint32_t f0 = world.fineOf(std::max(b, world.fineStart)), f1 = world.fineOf(b + n - 1);
             upBuf = fineBuf;
             put((GLintptr)((size_t)f0 * VoxelWorld::FINE_WORDS * 4), (GLsizeiptr)((size_t)(f1 - f0 + 1) * VoxelWorld::FINE_WORDS * 4), &world.fineBits[(size_t)f0 * VoxelWorld::FINE_WORDS]);
+        }
+    }
+    if (!world.skUploads.empty()) {
+        // sketches and the table entries of their pages, before the page entries that name them. Runs that lie
+        // close together go up in one call (a call costs the same whatever its size).
+        auto& su = world.skUploads;
+        std::sort(su.begin(), su.end());
+        upBuf = maskBuf;
+        for (size_t i = 0; i < su.size();) {
+            uint32_t a = su[i].first, b = a + su[i].second;
+            size_t j = i + 1;
+            while (j < su.size() && su[j].first <= b + 256u) { b = std::max(b, su[j].first + su[j].second); ++j; }
+            if ((size_t)b * 4 <= world.sk.size()) put((GLintptr)((brickCapacity + (size_t)a) * 16), (GLsizeiptr)((size_t)(b - a) * 16), &world.sk[(size_t)a * 4]);
+            i = j;
         }
     }
     uniq(world.dirtyBricks);
@@ -582,6 +616,7 @@ int Renderer::addPaintedBody(const PaintedBodyData& d) {
 }
 
 void Renderer::freeMesh(int id) {
+    for (DrawCmd& c : cmds) if (c.id == id && (c.kind == 0 || c.kind == 2 || c.kind == 5)) c.id = -1;      // listed for this frame and gone before it is drawn
     if (id >= 0 && id < (int)meshes.size() && meshes[id].paintedBody >= 0) {
         if (painted) painted->freeBody(meshes[id].paintedBody);
         meshes[id] = Mesh{};
@@ -609,6 +644,7 @@ void Renderer::bindWorldTextures() {
     glActiveTexture(GL_TEXTURE10); glBindTexture(GL_TEXTURE_BUFFER, fineTex);
     glActiveTexture(GL_TEXTURE12); glBindTexture(GL_TEXTURE_2D, cloudTex);
     glActiveTexture(GL_TEXTURE13); glBindTexture(GL_TEXTURE_2D_ARRAY, surfTex);
+    glActiveTexture(GL_TEXTURE16); glBindTexture(GL_TEXTURE_2D, figTex);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -628,6 +664,8 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uMaterials"), 7);
     glUniform1i(U(prog, "uMasks"), 8);
     glUniform1i(U(prog, "uFine"), 10);
+    glUniform4i(U(prog, "uSk"), (int)brickCapacity, (int)(brickCapacity + skCols), (int)(brickCapacity + skTable), (int)skColsX);
+    glUniform1i(U(prog, "uSkOn"), farDetail);
     glUniform1ui(U(prog, "uFineStart"), fineStart);
     glUniform1ui(U(prog, "uFineCount"), (p.variant & 4096) ? 0u : fineCount);
     glUniform1i(U(prog, "uSunMap"), 9);
@@ -696,10 +734,25 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     vec4 oc[16];
     int no = std::min((int)p.occluders.size(), std::min(figureShadows, 16));
     vec3 ot[16];
-    for (int i = 0; i < no; ++i) {
-        oc[i] = p.occluders[i] * VOXELS_PER_METER;
-        ot[i] = (i < (int)p.occluderTops.size() ? p.occluderTops[i] : vec3(p.occluders[i])) * VOXELS_PER_METER;
+    // Figures inside the shadow map throw their sun shadow there; the capsules of the others come first in the list,
+    // and only those are asked about the sun. (Lamps and the darkening of the ground ask all of them.)
+    int nSun = 0;
+    for (int pass = 0, k = 0; pass < 2; ++pass) for (int i = 0; i < no; ++i) {
+        bool inMap = false;
+        if (figOn) { vec4 q = figMat * vec4(vec3(p.occluders[i]) * VOXELS_PER_METER, 1.f); inMap = std::max(std::fabs(q.x - 0.5f), std::fabs(q.y - 0.5f)) < 0.40f; }
+        if (inMap != (pass == 1)) continue;
+        oc[k] = p.occluders[i] * VOXELS_PER_METER;
+        ot[k] = (i < (int)p.occluderTops.size() ? p.occluderTops[i] : vec3(p.occluders[i])) * VOXELS_PER_METER;
+        ++k; if (pass == 0) nSun = k;
     }
+    vec4 om[16];
+    for (int i = 0; i < no; ++i) { const float reach = 0.5f * length(ot[i] - vec3(oc[i])) + 3.5f * oc[i].w; om[i] = vec4(0.5f * (ot[i] + vec3(oc[i])), reach * reach); }
+    if (no) glUniform4fv(U(prog, "uOccluderMid"), no, value_ptr(om[0]));
+    glUniform1i(U(prog, "uNumSunOccluders"), nSun);
+    glUniform1i(U(prog, "uFigMap"), 16);
+    glUniform1f(U(prog, "uFigOn"), figOn ? 1.f / (float)figSize : 0.f);
+    glUniformMatrix4fv(U(prog, "uFigMat"), 1, GL_FALSE, value_ptr(figMat));
+    glUniform1f(U(prog, "uFigContact"), figureContact ? 1.f : 0.f);
     glUniform1i(U(prog, "uNumOccluders"), no);
     if (no) { glUniform4fv(U(prog, "uOccluders"), no, value_ptr(oc[0])); glUniform3fv(U(prog, "uOccluderTops"), no, value_ptr(ot[0])); }
     glUniform1i(U(prog, "uFlags"), (p.shadowMode ? 1 : 0) | (p.aoMode ? 2 : 0) | (p.aoMode == 2 ? 16 : 0) | ((p.shadowMode == 1 || p.shadowMode == 2) ? 4 : 0) | (p.shadowMode == 2 ? 8 : 0) | (softSun && p.shadowMode == 1 ? 32 : 0));
@@ -717,6 +770,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1f(U(prog, "uMood"), p.mood);
     glUniform1f(U(prog, "uFogDensity"), p.fogDensity / VOXELS_PER_METER);
     glUniform1f(U(prog, "uShine"), shine ? 1.f : 0.f);
+    glUniform1f(U(prog, "uSheen"), shine && surfaceSheen ? 1.f : 0.f);
     glUniform1f(U(prog, "uReflect"), reflections ? 1.f : 0.f);
     glUniform1f(U(prog, "uShafts"), taaActive ? shafts : 0.f);     // the looks are scattered by lot, which only the temporal pass evens out
     glUniformMatrix4fv(U(prog, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
@@ -744,6 +798,83 @@ void Renderer::beginFrame(const FrameParams& p) {
     skinPrev.swap(skinCur); for (auto& v : skinCur) v.clear();
     prevBends.swap(curBends); for (auto& v : curBends) v.clear();
     for (auto& v : curModels) v.clear();
+    cmds.clear(); cmdBones.clear(); cmdParts.clear();
+}
+
+// A figure as the sun sees it: the same vertices, into the depth map. Returns false when there is nothing to draw
+// or no use for it (no sun shadows, the painted renderer).
+bool Renderer::drawFigureMap() {
+    if (!figureMap || !figFbo || painted || !cur.shadowMode || !progDepth) return false;
+    const vec3 s = normalize(cur.sunDir);
+    vec3 focus = cur.focus.w > 0 ? vec3(cur.focus) : cur.camPos + normalize(vec3(inverse(cur.view) * vec4(0, 0, -1, 0))) * 6.f;
+    const float R = figureMapReach, D = 40.f;
+    const vec3 right = normalize(cross(std::fabs(s.y) > 0.95f ? vec3(1, 0, 0) : vec3(0, 1, 0), s)), up = cross(s, right);
+    // the middle moves in whole texels, or the shadows' edges crawl as the hero walks
+    const float texel = 2.f * R / (float)figSize;
+    focus = right * (std::floor(dot(focus, right) / texel) * texel) + up * (std::floor(dot(focus, up) / texel) * texel) + s * dot(focus, s);
+    const mat4 lightVP = glm::ortho(-R, R, -R, R, 0.f, 2.f * D) * glm::lookAt(focus + s * D, focus, up);
+    bool any = false;
+    auto begin = [&]() {
+        if (any) return;
+        any = true;
+        glBindFramebuffer(GL_FRAMEBUFFER, figFbo);
+        glViewport(0, 0, figSize, figSize);
+        glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
+        glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.5f, 3.f);
+        glUseProgram(progDepth); glUniformMatrix4fv(U(progDepth, "uViewProj"), 1, GL_FALSE, value_ptr(lightVP));
+        if (progSkinDepth) { glUseProgram(progSkinDepth); glUniformMatrix4fv(U(progSkinDepth, "uViewProj"), 1, GL_FALSE, value_ptr(lightVP)); }
+    };
+    auto near = [&](const vec3& at) { vec3 d = at - focus; d -= s * dot(d, s); return dot(d, d) < (R + 4.f) * (R + 4.f); };
+    for (const DrawCmd& c : cmds) {
+        if (c.kind == 1) {              // a skinned or rigid model
+            if (c.id < 0 || c.id >= (int)skins.size() || !skins[c.id].vao || !progSkinDepth) continue;
+            const mat4* bones = &cmdBones[c.first];
+            if (!near(vec3(bones[0][3]))) continue;
+            begin();
+            glUseProgram(progSkinDepth);
+            glUniformMatrix4fv(U(progSkinDepth, "uBones"), SJ_COUNT, GL_FALSE, value_ptr(bones[0]));
+            glBindVertexArray(skins[c.id].vao);
+            glDrawElements(GL_TRIANGLES, skins[c.id].count, GL_UNSIGNED_INT, nullptr);
+        } else if (c.kind == 0) {       // a voxel mesh, or the model that stands for it
+            int mesh = c.id;
+            if (mesh < 0 || !near(vec3(c.model[3]))) continue;
+            if (mesh < (int)heldModels.size() && heldModels[mesh].skin >= 0) {
+                const int sk = heldModels[mesh].skin;
+                if (sk >= (int)skins.size() || !skins[sk].vao || !progSkinDepth) continue;
+                mat4 bones[SJ_COUNT];
+                for (auto& b : bones) b = c.model * heldModels[mesh].fit;
+                begin();
+                glUseProgram(progSkinDepth);
+                glUniformMatrix4fv(U(progSkinDepth, "uBones"), SJ_COUNT, GL_FALSE, value_ptr(bones[0]));
+                glBindVertexArray(skins[sk].vao);
+                glDrawElements(GL_TRIANGLES, skins[sk].count, GL_UNSIGNED_INT, nullptr);
+                continue;
+            }
+            if (mesh >= (int)meshes.size() || !meshes[mesh].vao) continue;
+            if (meshes[mesh].lod >= 0) mesh = meshes[mesh].lod;      // the coarse version is shape enough for a shadow
+            begin();
+            glUseProgram(progDepth);
+            glUniformMatrix4fv(U(progDepth, "uModel"), 1, GL_FALSE, value_ptr(c.model));
+            glUniform4f(U(progDepth, "uBend"), c.bend.x, c.bend.y, c.bend.x != 0.f ? std::fabs(c.bend.x) * 0.22f : 0.f, c.bend.y);
+            glUniform3f(U(progDepth, "uFlare"), c.flare.x, c.flare.y, c.flare.y);
+            glBindVertexArray(meshes[mesh].vao);
+            glDrawElements(GL_TRIANGLES, meshes[mesh].count, GL_UNSIGNED_INT, nullptr);
+        }
+    }
+    if (!any) return false;
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glUseProgram(progDepth);
+    glUniform4f(U(progDepth, "uBend"), 0, 0, 0, 0); glUniform3f(U(progDepth, "uFlare"), 0, 0, 0);
+    // voxels to uv and depth
+    figMat = glm::translate(mat4(1.f), vec3(0.5f)) * glm::scale(mat4(1.f), vec3(0.5f)) * lightVP * glm::scale(mat4(1.f), vec3(1.f / VOXELS_PER_METER));
+    return true;
+}
+
+void Renderer::drawScene() {
+    const FrameParams& p = cur;
+    replaying = true;
     // read back an old timer query (non-blocking)
     int qi = queryFrame % 4;
     if (queryFrame >= 4) {
@@ -761,6 +892,7 @@ void Renderer::beginFrame(const FrameParams& p) {
         }
     }
     glBeginQuery(GL_TIME_ELAPSED, queries[qi]);
+    figOn = drawFigureMap();
 
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     {
@@ -820,6 +952,18 @@ void Renderer::beginFrame(const FrameParams& p) {
     glUniformMatrix4fv(U(progParticle, "uViewProjNJ"), 1, GL_FALSE, value_ptr(viewProjNJ));
     glUniformMatrix4fv(U(progParticle, "uPrevViewProj"), 1, GL_FALSE, value_ptr(prevViewProj));
     glUseProgram(progEntity);
+    for (const DrawCmd& c : cmds) {
+        switch (c.kind) {
+        case 0: nextBend = c.bend; nextFlare = c.flare; drawCoarse = c.coarse; drawMesh(c.id, c.model, c.tint); break;
+        case 1: drawSkinned(c.id, &cmdBones[c.first], c.tint); break;
+        case 2: drawMeshDepth(c.id, c.model); break;
+        case 3: { std::vector<ParticleInst> parts(cmdParts.begin() + c.first, cmdParts.begin() + c.first + c.count); drawParticles(parts); } break;
+        case 4: drawRain(); break;
+        case 5: warmMesh(c.id); break;
+        }
+    }
+    drawCoarse = false;
+    replaying = false;
 }
 
 glm::mat4 Renderer::bendNext(float jointY, float angle) {
@@ -831,6 +975,7 @@ glm::mat4 Renderer::bendNext(float jointY, float angle) {
 void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     const glm::vec2 bend = nextBend; nextBend = glm::vec2(0);
     const glm::vec2 flare = nextFlare; nextFlare = glm::vec2(0);
+    if (!replaying) { cmds.push_back({ 0, mesh, model, tint, bend, flare, drawCoarse, 0, 0 }); return; }
     if (painted && mesh >= 0 && mesh < (int)meshes.size() && meshes[mesh].paintedBody >= 0) {
         if (drawCoarse && meshes[mesh].lod >= 0 && meshes[meshes[mesh].lod].paintedBody >= 0) mesh = meshes[mesh].lod;
         painted->drawBody(meshes[mesh].paintedBody, model, tint);
@@ -874,6 +1019,7 @@ int Renderer::addSkinned(const SkinnedData& d) {
     glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, st, (void*)offsetof(SkinVertex, uv));
     glEnableVertexAttribArray(3); glVertexAttribIPointer(3, 4, GL_UNSIGNED_BYTE, st, (void*)offsetof(SkinVertex, joints));
     glEnableVertexAttribArray(4); glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_TRUE, st, (void*)offsetof(SkinVertex, weights));
+    glEnableVertexAttribArray(5); glVertexAttribPointer(5, 4, GL_UNSIGNED_BYTE, GL_TRUE, st, (void*)offsetof(SkinVertex, ao));
     glBindVertexArray(0);
     k.count = (GLsizei)d.indices.size();
     for (int i = 0; i < SJ_COUNT; ++i) k.joint[i] = d.joint[i];
@@ -898,6 +1044,7 @@ int Renderer::addSkinned(const SkinnedData& d) {
 
 void Renderer::freeSkinned(int skin) {
     if (skin < 0 || skin >= (int)skins.size() || !skins[skin].vao) return;
+    for (DrawCmd& c : cmds) if (c.id == skin && c.kind == 1) c.id = -1;
     Skin& k = skins[skin];
     glDeleteVertexArrays(1, &k.vao); glDeleteBuffers(1, &k.vbo); glDeleteBuffers(1, &k.ibo);
     if (k.tex) glDeleteTextures(1, &k.tex);
@@ -910,7 +1057,9 @@ void Renderer::freeSkinned(int skin) {
 
 void Renderer::drawSkinned(int skin, const mat4* bones, vec4 tint) {
     if (skin < 0 || skin >= (int)skins.size() || !progSkinned) return;
+    if (!replaying) { cmds.push_back({ 1, skin, mat4(1.f), tint, vec2(0), vec2(0), false, cmdBones.size(), (size_t)SJ_COUNT }); cmdBones.insert(cmdBones.end(), bones, bones + SJ_COUNT); return; }
     const Skin& k = skins[skin];
+    if (!k.vao) return;
     if ((size_t)skin >= skinCur.size()) skinCur.resize(skin + 1);
     const size_t n = skinCur[skin].size() / SJ_COUNT;
     skinCur[skin].insert(skinCur[skin].end(), bones, bones + SJ_COUNT);
@@ -951,6 +1100,7 @@ void Renderer::drawRigid(int skin, const mat4& model, vec4 tint) {
 
 void Renderer::warmMesh(int mesh) {
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao) return;
+    if (!replaying) { cmds.push_back({ 5, mesh, mat4(1.f), vec4(0), vec2(0), vec2(0), false, 0, 0 }); return; }
     mat4 none(0.f); none[3][3] = 1.f;
     glUseProgram(progEntity);
     glUniform1f(U(progEntity, "uVoxelsPerMeter"), meshes[mesh].voxelsPerMeter);
@@ -965,6 +1115,7 @@ void Renderer::warmMesh(int mesh) {
 
 void Renderer::drawMeshDepth(int mesh, const mat4& model) {
     if (mesh < 0 || mesh >= (int)meshes.size() || !meshes[mesh].vao || !progDepth) return;
+    if (!replaying) { cmds.push_back({ 2, mesh, model, vec4(0), vec2(0), vec2(0), false, 0, 0 }); return; }
     glUseProgram(progDepth);
     glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     glUniformMatrix4fv(U(progDepth, "uModel"), 1, GL_FALSE, value_ptr(model));
@@ -975,6 +1126,7 @@ void Renderer::drawMeshDepth(int mesh, const mat4& model) {
 
 void Renderer::drawParticles(const std::vector<ParticleInst>& parts) {
     if (parts.empty()) return;
+    if (!replaying) { cmds.push_back({ 3, 0, mat4(1.f), vec4(0), vec2(0), vec2(0), false, cmdParts.size(), parts.size() }); cmdParts.insert(cmdParts.end(), parts.begin(), parts.end()); return; }
     glUseProgram(progParticle);
     glBindVertexArray(cubeVao);
     glBindBuffer(GL_ARRAY_BUFFER, instVbo);
@@ -984,6 +1136,7 @@ void Renderer::drawParticles(const std::vector<ParticleInst>& parts) {
 
 void Renderer::drawRain() {
     if (cur.rain <= 0.01f || !progRain) return;
+    if (!replaying) { cmds.push_back({ 4, 0, mat4(1.f), vec4(0), vec2(0), vec2(0), false, 0, 0 }); return; }
     glUseProgram(progRain);
     glUniformMatrix4fv(U(progRain, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
     glUniform3fv(U(progRain, "uCamPos"), 1, value_ptr(cur.camPos));
@@ -1016,6 +1169,7 @@ void Renderer::drawRain() {
 }
 
 void Renderer::endFrame(int fbW, int fbH) {
+    drawScene();
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     GLuint scene = colorTex;

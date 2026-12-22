@@ -12,6 +12,7 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;   // per voxel
 uniform float uReflect;      // 1: water mirrors the land, trees and walls beside it (a second, short ray from water only)
 uniform float uShine;        // 0: every surface is matt. 1: rain-wet ground and worked metal mirror the sky and glint
+uniform float uSheen;        // 1: dry stone, slate, wood and leaves throw back sun, sky and lamps at a slant, by their material's smoothness
 uniform float uShafts;       // 0: the air is lit evenly. Else: how strongly sunlit air shows against shaded air
 uniform int uDebug;
 uniform int uSeaMat;
@@ -97,9 +98,14 @@ void main() {
         vec3 p = ro + rd * h.t;
         vec3 n = h.n;
         if (dot(n, n) < 0.5) n = -rd;
+        if (dot(gSketchN, gSketchN) > 0.5) {       // far land: lit by the lie of the slope more than by the face of the 40 cm cell
+            vec3 ns = normalize(n * 0.6 + normalize(gSketchN));
+            if (dot(ns, rd) < -0.03) n = ns;
+        }
         vec3 albedo, emissive;
         materialAt(h.mat, h.voxel, albedo, emissive);
         int mflags = gMatFlags;
+        float mgloss = gMatGloss;
         int sset = -1;
         if (uSurfMat[0].x >= 0 && dot(h.n, h.n) > 0.5) { int hm = int(h.mat); for (int si = 0; si < 3; ++si) if (hm >= uSurfMat[si].x && hm <= uSurfMat[si].y) sset = si; }
         if (sset >= 0) {
@@ -190,6 +196,31 @@ void main() {
                 }
                 float top = max(col.r, max(col.g, col.b)), pm = max(plain.r, max(plain.g, plain.b)), cap = metal ? max(pm, 0.9) : max(pm * 1.5, min(pm + 0.2, 0.9));   // wet stone gleams, it does not turn white
                 if (top > cap) col *= cap / top;
+            } else if (uSheen > 0.0 && mgloss > 0.03) {
+                // Dry land is not chalk either. Seen at a slant, worn paving, slate and waxy leaves throw back the sky;
+                // toward the sun a road or a roof shows a broad, soft highlight, and a torch lays one on flagstones.
+                // Each little cube is turned a touch its own way, so the highlight is broken up as on real stone.
+                float fade = 1.0 - smoothstep(1800.0, 2400.0, h.t);
+                float hs = hash31(h.voxel);
+                vec3 nj = normalize(n + (vec3(hs, fract(hs * 37.31), fract(hs * 91.73)) - 0.5) * (0.16 * (1.0 - mgloss)));      // (glass and crystal are not turned: on a dark pane the lot showed as speckle)
+                vec3 v = -rd;
+                float rgh = mix(0.78, 0.3, mgloss), a = rgh * rgh;
+                float nv = max(dot(nj, v), 0.0), f5 = pow(1.0 - nv, 5.0);
+                float open = ao * fade;
+                vec3 rr = reflect(rd, nj);
+                vec3 env = mix(uHorizonColor * 1.2, uSkyColor, clamp(rr.y, 0.0, 1.0)) * gSky + gBlock * 0.5;
+                vec3 add = env * ((0.04 + (max(1.0 - rgh, 0.04) - 0.04) * f5) * (0.22 * mgloss));        // (faint: more of it lays a haze over every shaded street)
+                if (gVis > 0.0) add += uSunColor * (gVis * highlight(nj, v, gSunDir, vec3(0.04), a));
+                for (int i = 0; i < uNumLights; ++i) {
+                    vec3 d = uLightPos[i].xyz - p;
+                    float dist = length(d), r = uLightPos[i].w;
+                    if (dist > r) continue;
+                    float att = 1.0 - dist / r;
+                    att = att * att / (1.0 + dist * dist * uLightCol[i].w);
+                    add += uLightCol[i].rgb * (att * highlight(nj, v, d / max(dist, 1e-3), vec3(0.04), a));
+                }
+                add *= open;
+                col += add / (1.0 + 0.6 * max(add.r, max(add.g, add.b)));
             }
         }
         if (cutIn && h.t < 0.75 && dot(h.n, h.n) < 0.5) col = albedo * 0.16 * (0.4 + 0.6 * max(max(uSkyColor.r, uSkyColor.g), uSkyColor.b));     // rock, masonry or a tree top sliced by the cut: its own colour, dark and flat
