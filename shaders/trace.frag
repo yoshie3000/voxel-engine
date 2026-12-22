@@ -113,7 +113,7 @@ void main() {
         bool pane = int(h.mat) == uWindowMat && uGlowDay < 0.999;
         if (pane) {     // by day a window is dark glass: the candle behind it is lost against the daylight
             emissive *= uGlowDay;
-            albedo = mix(vec3(0.055, 0.065, 0.075), albedo, uGlowDay);
+            albedo = mix(vec3(0.028, 0.036, 0.048), albedo, uGlowDay);
         }
         int sset = -1;
         if (uSurfMat[0].x >= 0 && dot(h.n, h.n) > 0.5) { int hm = int(h.mat); for (int si = 0; si < 3; ++si) if (hm >= uSurfMat[si].x && hm <= uSurfMat[si].y) sset = si; }
@@ -139,7 +139,7 @@ void main() {
         col = shadeSurface(p, sn, albedo, emissive, ao);
         if (pane) {
             vec3 rr = reflect(rd, n);
-            float f = 0.07 + 0.93 * pow(1.0 - clamp(dot(-rd, n), 0.0, 1.0), 5.0);
+            float f = 0.14 + 0.86 * pow(1.0 - clamp(dot(-rd, n), 0.0, 1.0), 5.0);
             vec3 env = mix(uHorizonColor * 0.7, uSkyColor, smoothstep(-0.2, 0.5, rr.y)) * (0.35 + 0.65 * gSky);
             mirror = f * (1.0 - uGlowDay);
             col = mix(col, env, mirror);

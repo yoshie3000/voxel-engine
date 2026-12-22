@@ -788,7 +788,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     {   // windows: how much of their glow is left against the daylight (sun up)
         const float sunLum = (p.sunColor.r + p.sunColor.g + p.sunColor.b) / 3.f;
         const float day = glm::clamp(1.f - p.stars * 2.5f, 0.f, 1.f) * glm::smoothstep(0.5f, 1.6f, sunLum);
-        glUniform1f(U(prog, "uGlowDay"), dayWindows ? 1.f - 0.95f * day : 1.f);
+        glUniform1f(U(prog, "uGlowDay"), dayWindows ? 1.f - day : 1.f);
         glUniform1i(U(prog, "uWindowMat"), (int)Mat::WindowGlow);
         if (getenv("VX_DAYLOG")) { static int n = 0; if (n++ % 120 == 0) printf("[day] stars %.2f sun %.2f cloud %.2f day %.2f\n", p.stars, sunLum, p.cloudShade, day); }
     }

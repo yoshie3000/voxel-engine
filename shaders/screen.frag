@@ -27,11 +27,12 @@ vec3 posAt(vec2 uv) { return posAt(uv, textureLod(uDepth, uv, 0.0).r); }
 void main() {
     vec4 c = texelFetch(uColor, ivec2(gl_FragCoord.xy), 0);
     float d = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r;
+    bool figure = c.a > 1.5;        // figures mark themselves: they carry their own crease shading, and their plates are no flat walls
     float k = uMirror > 0.0 ? clamp(1.0 - c.a, 0.0, 1.0) : 0.0;
     if (d >= 0.9999985) { oColor = vec4(c.rgb, 1.0); return; }      // sky
     vec3 p = posAt(vUV, d);
     float dist = length(p);
-    float aoFade = uAO * (1.0 - smoothstep(26.0, 40.0, dist));
+    float aoFade = figure ? 0.0 : uAO * (1.0 - smoothstep(20.0, 30.0, dist));
     if (aoFade <= 0.0 && k < 0.03) { oColor = vec4(c.rgb, 1.0); return; }
 
     // the way the surface faces, from the depths beside it (on each axis the neighbour that lies on the same surface)
@@ -51,19 +52,19 @@ void main() {
         float rad = min(R * uFocal * 0.5 / dist, 0.09);       // on the screen (uv, by height)
         float occ = 0.0;
         if (rad > 2.0 * uTexel.y) {
-            for (int i = 0; i < 6; ++i) {
+            for (int i = 0; i < 5; ++i) {
                 float ang = (j + float(i) * 0.381966) * 6.2831853;
-                float r = rad * sqrt((float(i) + 0.5 + 0.5 * j) / 6.0);
+                float r = rad * sqrt((float(i) + 0.5 + 0.5 * j) / 5.0);
                 vec2 uv = vUV + vec2(cos(ang) / uAspect, sin(ang)) * r;
                 vec3 v = posAt(uv) - p;
                 float l = length(v);
                 // what rises in front of the surface, weighed by how near it is; the surface's own roughness
                 // (2.5 cm cubes, cobbles, grass) is too near to count: the world pass shades that already
-                occ += max(dot(n, v) / max(l, 1e-3) - 0.2, 0.0) * smoothstep(0.06, 0.3, l) * (1.0 - smoothstep(R * 0.7, R * 1.6, l));
+                occ += max(dot(n, v) / max(l, 1e-3) - 0.3, 0.0) * smoothstep(0.15, 0.45, l) * (1.0 - smoothstep(R * 0.7, R * 1.6, l));
             }
-            occ = clamp(occ / 6.0 * 4.0, 0.0, 1.0);
+            occ = clamp(occ / 5.0 * 4.6, 0.0, 1.0);
         }
-        col *= 1.0 - aoFade * 0.62 * occ;
+        col *= 1.0 - aoFade * 0.55 * occ;
     }
     if (k >= 0.03) {
         vec3 v = p / dist;
