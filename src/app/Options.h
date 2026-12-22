@@ -40,6 +40,7 @@ struct Options {
     bool hasSpawn = false; float spawnX = 0, spawnZ = 0, spawnYaw = 0;   // --spawn: test hook, the hero starts elsewhere
     float quitAfter = 0;                   // --quit-after SEC: leave after SEC seconds of running (test runs)
     float paintBench = 0;                  // --paint-bench SEC: turn on the spot and report frame rates
+    bool undersides = true, dayWindows = true, softShade = true, mirrors = true;     // environment light: see Renderer.h
     bool sheen = false;              // dry stone, slate, wood and leaves throw back sun, sky and lamps at a slant
     bool figureMap = true, figureContact = true;     // figures throw the shadow of their own shape; they darken the land beside them out of the sun too
     bool bendLimbs = true; bool shine = true; bool reflections = true; bool shapes = true; bool meshFigures = true; float shapeRange = 5.f; bool fineFigures = true, bounce = true, figureShading = true; int figureShadows = 8; float bloom = 0.6f; float shafts = 0.f; bool softSun = true; int lightShadows = 2;      // --light-shadows N
@@ -122,6 +123,10 @@ struct Options {
             else if (a == "--limbs") bendLimbs = std::string(next()) != "stiff";
             else if (a == "--shine") shine = std::string(next()) != "off";
             else if (a == "--sheen") sheen = std::string(next()) != "off";
+            else if (a == "--undersides") undersides = std::string(next()) != "off";
+            else if (a == "--day-windows") dayWindows = std::string(next()) != "off";
+            else if (a == "--soft-shade") softShade = std::string(next()) != "off";
+            else if (a == "--mirrors") mirrors = std::string(next()) != "off";
             else if (a == "--reflections") reflections = std::string(next()) != "off";
             else if (a == "--shapes") shapes = std::string(next()) != "off";
             else if (a == "--shape-range") shapeRange = (float)atof(next());
@@ -189,6 +194,10 @@ struct Options {
                        "  --figure-shadows N how many figures at most throw a shadow (default 8, at most 16, 0 = none)\n"
                        "  --sheen on|off           dry stone, slate, wood and leaves shine at a slant and toward the sun and lamps, by material (default off: on the Mac it showed only on sunlit roofs; needs --shine on)\n"
                        "  --figure-map on|off      figures near the hero throw the shadow of their true shape, on the land and on themselves (default on)\n"
+                       "  --undersides on|off      eaves, ceilings of arches and boughs are lit by the ground under them, not by the sky (default on)\n"
+                       "  --day-windows on|off     lit windows are dark glass by day and glow from dusk (default on)\n"
+                       "  --soft-shade on|off      soft shading where large shapes meet, land and figures alike (screen pass, default on)\n"
+                       "  --mirrors on|off         wet streets, water and panes mirror lamps, windows, walls and figures (screen pass, default on)\n"
                        "  --figure-contact on|off  the land under and beside a figure is darker, also out of the sun (default on)\n"
                        "  --bloom F          glow around lit windows, flames and other things brighter than white (default 0.6, 0 = none)\n"
                        "  --sun-edges M      soft (default: sun shadows widen with the distance from what casts them) or hard\n"

@@ -42,7 +42,8 @@ uniform int uNumSunOccluders;    // the first so many are asked about the sun; t
 uniform sampler2DShadow uFigMap;
 uniform mat4 uFigMat;            // voxels to the map's uv and depth
 uniform float uFigOn;            // 0: no map this frame. Else: the size of one of its texels (uv)
-uniform float uFigContact;       // 1: figures shut out part of the sky from the land beside them
+uniform float uFigContact;
+uniform float uUnder;        // 1: faces turned down are lit by the ground under them instead of the sky       // 1: figures shut out part of the sky from the land beside them
 uniform int uFlags;              // 1 shadows, 2 voxel AO, 4 sun shadow map, 8 trace rays at shadow edges, 16 AO with corners, 32 soft sun shadow edges
 uniform float uFarCells;         // distance in voxels beyond which primary rays stop at 2-voxel cells
 uniform int uVariant;            // experimental cost switches, see --variant
@@ -773,6 +774,11 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     if (vis > 0.0 && uCloud.w > 0.0) vis *= cloudShade(pVox);
     albedo *= 1.0 - uWeather.y * 0.38 * smoothstep(0.35, 0.8, sky);       // rain darkens what it reaches
     vec3 amb = mix(uHorizonColor, uSkyColor, n.y * 0.5 + 0.5) * sky;
+#ifndef NO_WORLD
+    // What faces down sees the ground, not the sky: the underside of eaves, jetties, boughs and arches takes the dim,
+    // earth-coloured light the land throws up (the sunlit share of it comes with the bounce below).
+    if (uUnder > 0.0) amb = mix((uHorizonColor + uSkyColor) * (0.5 * sky) * vec3(0.36, 0.31, 0.22), amb, smoothstep(-0.9, 0.15, n.y));
+#endif
     // Sunlight thrown back by the land around: its colour comes from the bake, its strength from how high the sun
     // stands and how much cloud covers it. Surfaces facing down and sideways take the most.
     vec3 bounce = uBounceGain > 0.0

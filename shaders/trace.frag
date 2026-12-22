@@ -13,6 +13,8 @@ uniform float uFogDensity;   // per voxel
 uniform float uReflect;      // 1: water mirrors the land, trees and walls beside it (a second, short ray from water only)
 uniform float uShine;        // 0: every surface is matt. 1: rain-wet ground and worked metal mirror the sky and glint
 uniform float uSheen;        // 1: dry stone, slate, wood and leaves throw back sun, sky and lamps at a slant, by their material's smoothness
+uniform int uWindowMat;      // the lit window pane
+uniform float uGlowDay;      // 1: night, windows glow in full. Toward 0: daylight, the pane is dark glass that mirrors the sky
 uniform float uShafts;       // 0: the air is lit evenly. Else: how strongly sunlit air shows against shaded air
 uniform int uDebug;
 uniform int uSeaMat;
@@ -83,6 +85,7 @@ void main() {
 
     Hit h;
     vec3 col;
+    float gMirror = 0.0;
     float depth = 1.0;
     bool hit = traceRay(ro, rd, uViewDist, (uVariant & 128) != 0 ? 110 : 220, false, h);
     if (!hit && uSeaY > 0.0 && rd.y < -1e-4 && ro.y > uSeaY) {       // past the edge of the grid the sea goes on
@@ -106,6 +109,12 @@ void main() {
         materialAt(h.mat, h.voxel, albedo, emissive);
         int mflags = gMatFlags;
         float mgloss = gMatGloss;
+        float mirror = 0.0;          // how much of this point's colour is a mirror image (kept in alpha for the screen pass)
+        bool pane = int(h.mat) == uWindowMat && uGlowDay < 0.999;
+        if (pane) {     // by day a window is dark glass: the candle behind it is lost against the daylight
+            emissive *= uGlowDay;
+            albedo = mix(vec3(0.028, 0.036, 0.048), albedo, uGlowDay);
+        }
         int sset = -1;
         if (uSurfMat[0].x >= 0 && dot(h.n, h.n) > 0.5) { int hm = int(h.mat); for (int si = 0; si < 3; ++si) if (hm >= uSurfMat[si].x && hm <= uSurfMat[si].y) sset = si; }
         if (sset >= 0) {
@@ -128,6 +137,14 @@ void main() {
         float shallow = 0.0;
         if (water) waterSurface(p, n, h.voxel, mflags, sn, albedo, shallow);
         col = shadeSurface(p, sn, albedo, emissive, ao);
+        if (pane) {
+            vec3 rr = reflect(rd, n);
+            float f = 0.14 + 0.86 * pow(1.0 - clamp(dot(-rd, n), 0.0, 1.0), 5.0);
+            vec3 env = mix(uHorizonColor * 0.7, uSkyColor, smoothstep(-0.2, 0.5, rr.y)) * (0.35 + 0.65 * gSky);
+            mirror = f * (1.0 - uGlowDay);
+            col = mix(col, env, mirror);
+            col += uSunColor * (gVis * (1.0 - uGlowDay) * 1.5 * pow(max(dot(rr, gSunDir), 0.0), 220.0));
+        }
         if (water) {
             vec3 rr = reflect(rd, sn);
             rr.y = abs(rr.y);
@@ -168,7 +185,8 @@ void main() {
                 }
                 gOpenSea = wasSea;
             }
-            col = mix(col, skyRefl * mix(vec3(0.62, 0.78, 0.85), vec3(0.6, 0.66, 0.7), uMood) * (0.25 + 0.75 * gSky), max(fres, 0.5 * landFres * smoothstep(0.07, 0.2, fresFlat)) * (1.0 - 0.5 * shallow));
+            mirror = max(fres, 0.5 * landFres * smoothstep(0.07, 0.2, fresFlat)) * (1.0 - 0.5 * shallow);
+            col = mix(col, skyRefl * mix(vec3(0.62, 0.78, 0.85), vec3(0.6, 0.66, 0.7), uMood) * (0.25 + 0.75 * gSky), mirror);
             col += uSunColor * pow(max(dot(rr, gSunDir), 0.0), 180.0) * gVis * 1.6;
         } else if (uShine > 0.0 && h.t < 2400.0) {
             // Wet land and worked metal answer the light by where you stand: they mirror the sky at a slant and glint
@@ -185,6 +203,7 @@ void main() {
                 vec3 tintS = metal ? albedo : vec3(1.0);
                 vec3 plain = col;
                 col = metal ? col * 0.55 + albedo * env * fres * 1.4 : mix(col, env, fres * gloss);
+                if (!metal) mirror = fres * gloss;
                 // glints by the half-way direction: at a slant they draw out into streaks toward the light, as on a wet street
                 col += tintS * uSunColor * (gVis * gloss * (metal ? 2.0 : 0.8) * pow(max(dot(nj, normalize(gSunDir - rd)), 0.0), metal ? 48.0 : 90.0));
                 for (int i = 0; i < uNumLights; ++i) {
@@ -201,15 +220,19 @@ void main() {
                 // toward the sun a road or a roof shows a broad, soft highlight, and a torch lays one on flagstones.
                 // Each little cube is turned a touch its own way, so the highlight is broken up as on real stone.
                 float fade = 1.0 - smoothstep(1800.0, 2400.0, h.t);
-                float hs = hash31(h.voxel);
-                vec3 nj = normalize(n + (vec3(hs, fract(hs * 37.31), fract(hs * 91.73)) - 0.5) * (0.16 * (1.0 - mgloss)));      // (glass and crystal are not turned: on a dark pane the lot showed as speckle)
+                // Wear is patchy on the scale of a stride, not of a cube: here a flagstone is polished by feet, there it is
+                // dull. (Turning each little cube its own way, as before, showed as speckle on dark glass and as a wash on roofs.)
+                float wear = vnoise(p.xz / 22.0 + p.y / 13.0) * 0.6 + vnoise(p.xz / 7.0 - p.y / 5.0) * 0.4;
+                bool glass = mgloss > 0.7;
+                if (!glass) mgloss *= 0.35 + 1.3 * wear * wear;
+                vec3 nj = n;
                 vec3 v = -rd;
                 float rgh = mix(0.78, 0.3, mgloss), a = rgh * rgh;
                 float nv = max(dot(nj, v), 0.0), f5 = pow(1.0 - nv, 5.0);
                 float open = ao * fade;
                 vec3 rr = reflect(rd, nj);
                 vec3 env = mix(uHorizonColor * 1.2, uSkyColor, clamp(rr.y, 0.0, 1.0)) * gSky + gBlock * 0.5;
-                vec3 add = env * ((0.04 + (max(1.0 - rgh, 0.04) - 0.04) * f5) * (0.22 * mgloss));        // (faint: more of it lays a haze over every shaded street)
+                vec3 add = env * ((0.04 + (max(1.0 - rgh, 0.04) - 0.04) * f5) * (glass ? 1.0 : 0.5 * mgloss));        // (faint on stone: more of it lays a haze over every shaded street)
                 if (gVis > 0.0) add += uSunColor * (gVis * highlight(nj, v, gSunDir, vec3(0.04), a));
                 for (int i = 0; i < uNumLights; ++i) {
                     vec3 d = uLightPos[i].xyz - p;
@@ -220,6 +243,7 @@ void main() {
                     add += uLightCol[i].rgb * (att * highlight(nj, v, d / max(dist, 1e-3), vec3(0.04), a));
                 }
                 add *= open;
+                if (glass) mirror = (0.04 + 0.96 * f5) * fade;
                 col += add / (1.0 + 0.6 * max(add.r, max(add.g, add.b)));
             }
         }
@@ -227,6 +251,7 @@ void main() {
         float fog = 1.0 - exp(-(h.t + tBase) * uFogDensity);
         if (!gOpenSea) fog = max(fog, smoothstep(0.8, 1.0, (h.t + tBase) / uViewDist));
         col = mix(col, uFogColor, fog);
+        gMirror = mirror * (1.0 - fog);
         vec4 clip = uViewProj * vec4(p / 40.0, 1.0);
         depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 0.999999);
         if (uDebug == 2) col = n * 0.5 + 0.5;
@@ -259,7 +284,7 @@ void main() {
         float s = float(h.steps) / 128.0;
         col = vec3(s, 1.0 - abs(s - 0.5) * 2.0, 1.0 - s) * (hit ? 1.0 : 0.5);
     }
-    oColor = vec4(col, 1.0);
+    oColor = vec4(col, 1.0 - gMirror);       // alpha: 1 less the share that is a mirror image
     gl_FragDepth = depth;
     {   // the land stands still: its motion on the screen is the camera's. The sky is taken as very far away.
         vec3 wp = hit ? ((ro - uCamPos) + rd * h.t) / 40.0 : rd * 4000.0;

@@ -89,6 +89,6 @@ void main() {
     }
     col = mix(col, uTint.rgb, uTint.a);
     float fog = 1.0 - exp(-length(p - uCamPos) * uFogDensity);
-    oColor = vec4(mix(col, uFogColor, fog), 1.0);
+    oColor = vec4(mix(col, uFogColor, fog), 2.0);       // alpha 2: a figure (the screen pass leaves its shading alone)
     oVel = vec4(vClipPrev.w > 1e-4 ? (vClipNow.xy / vClipNow.w - vClipPrev.xy / vClipPrev.w) * 0.5 : vec2(8.0), -vClipPrev.w, -vClipNow.w);
 }

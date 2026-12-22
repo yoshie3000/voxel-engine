@@ -111,6 +111,7 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     progPost = compile("fullscreen.vert", "post.frag", false);
     taaSharp = taaQuality != 0;
     progTaa = compile("fullscreen.vert", "taa.frag", false);
+    progScreen = compile("fullscreen.vert", "screen.frag", false);
     progBloom = compile("fullscreen.vert", "bloom.frag", false);
     progRain = compile("rain.vert", "rain.frag", false);
     {   // The cloud layer: four octaves of value noise that tile, stretched to the full range. The sky and the
@@ -311,6 +312,17 @@ void Renderer::resizeRender(int w, int h) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, velTex, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTex, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) fprintf(stderr, "framebuffer incomplete\n");
+    if (screenTex) glDeleteTextures(1, &screenTex);
+    if (!screenFbo) glGenFramebuffers(1, &screenFbo);
+    glGenTextures(1, &screenTex);
+    glBindTexture(GL_TEXTURE_2D, screenTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_FRAMEBUFFER, screenFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, screenTex, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -753,6 +765,7 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1f(U(prog, "uFigOn"), figOn ? 1.f / (float)figSize : 0.f);
     glUniformMatrix4fv(U(prog, "uFigMat"), 1, GL_FALSE, value_ptr(figMat));
     glUniform1f(U(prog, "uFigContact"), figureContact ? 1.f : 0.f);
+    glUniform1f(U(prog, "uUnder"), undersides ? 1.f : 0.f);
     glUniform1i(U(prog, "uNumOccluders"), no);
     if (no) { glUniform4fv(U(prog, "uOccluders"), no, value_ptr(oc[0])); glUniform3fv(U(prog, "uOccluderTops"), no, value_ptr(ot[0])); }
     glUniform1i(U(prog, "uFlags"), (p.shadowMode ? 1 : 0) | (p.aoMode ? 2 : 0) | (p.aoMode == 2 ? 16 : 0) | ((p.shadowMode == 1 || p.shadowMode == 2) ? 4 : 0) | (p.shadowMode == 2 ? 8 : 0) | (softSun && p.shadowMode == 1 ? 32 : 0));
@@ -772,6 +785,13 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1f(U(prog, "uShine"), shine ? 1.f : 0.f);
     glUniform1f(U(prog, "uSheen"), shine && surfaceSheen ? 1.f : 0.f);
     glUniform1f(U(prog, "uReflect"), reflections ? 1.f : 0.f);
+    {   // windows: how much of their glow is left against the daylight (sun up)
+        const float sunLum = (p.sunColor.r + p.sunColor.g + p.sunColor.b) / 3.f;
+        const float day = glm::clamp(1.f - p.stars * 2.5f, 0.f, 1.f) * glm::smoothstep(0.5f, 1.6f, sunLum);
+        glUniform1f(U(prog, "uGlowDay"), dayWindows ? 1.f - day : 1.f);
+        glUniform1i(U(prog, "uWindowMat"), (int)Mat::WindowGlow);
+        if (getenv("VX_DAYLOG")) { static int n = 0; if (n++ % 120 == 0) printf("[day] stars %.2f sun %.2f cloud %.2f day %.2f\n", p.stars, sunLum, p.cloudShade, day); }
+    }
     glUniform1f(U(prog, "uShafts"), taaActive ? shafts : 0.f);     // the looks are scattered by lot, which only the temporal pass evens out
     glUniformMatrix4fv(U(prog, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
 }
@@ -916,6 +936,7 @@ void Renderer::drawScene() {
     const glm::dmat4 projD = glm::dmat4(jitterShift) * glm::dmat4(p.proj);      // the projection with this frame's shift
     mat4 inv = mat4(inverse(projD * glm::dmat4(viewRot)));
     glUniformMatrix4fv(U(progTrace, "uInvViewProj"), 1, GL_FALSE, value_ptr(inv));
+    screenInv = inv; screenRel = mat4(projD * glm::dmat4(viewRot));
     {   // the same for the motion of the land: this frame and the last, both as seen from this frame's camera position
         const mat4 nowRel = p.proj * viewRot;
         if (!historyValid || !taaActive) { prevProjRot = glm::dmat4(p.proj) * glm::dmat4(viewRot); prevCamD = glm::dvec3(p.camPos); }
@@ -1155,7 +1176,7 @@ void Renderer::drawRain() {
     glUniform1f(U(progRain, "uLightDeep"), cur.lightDeep);
     glActiveTexture(GL_TEXTURE0);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);      // (alpha of the picture is kept: it tells the screen pass what mirrors)
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
     glBindVertexArray(vaoEmpty);
@@ -1172,14 +1193,34 @@ void Renderer::endFrame(int fbW, int fbH) {
     drawScene();
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
-    GLuint scene = colorTex;
+    GLuint drawn = colorTex;
+    if ((softShade || mirrors) && !painted && progScreen && screenTex) {
+        glBindFramebuffer(GL_FRAMEBUFFER, screenFbo);
+        glViewport(0, 0, renderW, renderH);
+        glUseProgram(progScreen);
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, depthTex);
+        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, colorTex);
+        glUniform1i(U(progScreen, "uColor"), 0); glUniform1i(U(progScreen, "uDepth"), 1);
+        glUniformMatrix4fv(U(progScreen, "uInvViewProj"), 1, GL_FALSE, value_ptr(screenInv));
+        glUniformMatrix4fv(U(progScreen, "uViewProj"), 1, GL_FALSE, value_ptr(screenRel));
+        glUniform2f(U(progScreen, "uTexel"), 1.f / (float)renderW, 1.f / (float)renderH);
+        glUniform1f(U(progScreen, "uFocal"), cur.proj[1][1]);
+        glUniform1f(U(progScreen, "uAspect"), (float)renderW / (float)renderH);
+        glUniform1f(U(progScreen, "uTime"), taaActive ? cur.time : 0.f);
+        glUniform1f(U(progScreen, "uAO"), softShade ? 1.f : 0.f);
+        glUniform1f(U(progScreen, "uMirror"), mirrors ? 1.f : 0.f);
+        glBindVertexArray(vaoEmpty);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        drawn = screenTex;
+    }
+    GLuint scene = drawn;
     int sceneW = renderW, sceneH = renderH;
     if (taaActive) {
         int dst = 1 - histCur;
         glBindFramebuffer(GL_FRAMEBUFFER, histFbo[dst]);
         glViewport(0, 0, outW, outH);
         glUseProgram(progTaa);
-        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, colorTex);
+        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, drawn);
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, velTex);
         glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, histTex[histCur]);
         glUniform1i(U(progTaa, "uCur"), 0); glUniform1i(U(progTaa, "uVel"), 1); glUniform1i(U(progTaa, "uHist"), 3);
