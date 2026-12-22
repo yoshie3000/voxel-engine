@@ -151,6 +151,10 @@ public:
     int farDetail = 3;                 // sketches of far land: bit 0 coarse cells in 40 cm cells, bit 1 bricks in 5 cm cells
     bool reflections = true;           // water mirrors the land, trees and walls beside it
     bool shine = true;                 // the land: rain-wet ground and worked metal mirror the sky and glint
+    bool undersides = true;            // faces turned down take the ground's light, not the sky's
+    bool dayWindows = true;            // lit windows are dark glass by day and glow at dusk and night
+    bool softShade = true;             // screen pass: soft shading where large shapes meet (land and figures alike)
+    bool mirrors = true;               // screen pass: wet streets, water and panes mirror lamps, windows, walls and figures
     bool surfaceSheen = false;         // dry land: worn stone, slate, leaves throw back sun, sky and lamps at a slant, each by its own smoothness
     void drawParticles(const std::vector<ParticleInst>& parts);
     void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
@@ -232,6 +236,7 @@ private:
     // temporal pass
     enum { kBloomLevels = 3 };
     GLuint progBloom = 0, bloomFbo[kBloomLevels] = {}, bloomTex[kBloomLevels] = {}; int bloomW[kBloomLevels] = {}, bloomH[kBloomLevels] = {};
+    GLuint progScreen = 0, screenFbo = 0, screenTex = 0; glm::mat4 screenInv{1.f}, screenRel{1.f};
     GLuint progTaa = 0, velTex = 0, histFbo[2] = {0, 0}, histTex[2] = {0, 0};
     int histCur = 0, taaFrame = 0;
     bool historyValid = false, taaActive = false, taaSharp = false;

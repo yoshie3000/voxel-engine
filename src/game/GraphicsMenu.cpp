@@ -10,8 +10,8 @@
 using namespace glm;
 
 namespace {
-enum { ROW_RES, ROW_FULL, ROW_TAA, ROW_TORCH, ROW_SUN, ROW_BOUNCE, ROW_GLOW, ROW_FIGURES, ROW_FIGSHADOW, ROW_LIMBS, ROW_SHINE, ROW_SHAPES, ROW_SWAY, ROW_FAR, ROW_REFLECT, ROW_SHAFTS, ROW_COUNT };
-const char* kNames[ROW_COUNT] = { "SCREEN RESOLUTION", "FULLSCREEN", "SMOOTH EDGES", "TORCH AND FIRE SHADOWS", "SOFT SUN SHADOWS", "BOUNCED SUNLIGHT", "GLOW AROUND LIGHTS", "FIGURE SHADING", "FIGURE SHADOWS BY SHAPE", "BENDING LIMBS", "WET AND METAL SHINE", "SHAPED GRASS AND LEAVES", "SWAYING GRASS AND LEAVES", "FAR LAND DETAIL", "WATER REFLECTIONS", "LIGHT SHAFTS" };
+enum { ROW_RES, ROW_FULL, ROW_TAA, ROW_TORCH, ROW_SUN, ROW_BOUNCE, ROW_GLOW, ROW_FIGURES, ROW_FIGSHADOW, ROW_LIMBS, ROW_SHINE, ROW_SHAPES, ROW_SWAY, ROW_FAR, ROW_REFLECT, ROW_SOFT, ROW_MIRROR, ROW_SHAFTS, ROW_COUNT };
+const char* kNames[ROW_COUNT] = { "SCREEN RESOLUTION", "FULLSCREEN", "SMOOTH EDGES", "TORCH AND FIRE SHADOWS", "SOFT SUN SHADOWS", "BOUNCED SUNLIGHT", "GLOW AROUND LIGHTS", "FIGURE SHADING", "FIGURE SHADOWS BY SHAPE", "BENDING LIMBS", "WET AND METAL SHINE", "SHAPED GRASS AND LEAVES", "SWAYING GRASS AND LEAVES", "FAR LAND DETAIL", "WATER REFLECTIONS", "SOFT SHADING WHERE SHAPES MEET", "MIRROR IMAGES IN WET STREETS", "LIGHT SHAFTS" };
 const char* kNotes[ROW_COUNT] = {      // at most 68 letters: one line of the panel
     "THE SIZE THE PICTURE IS DRAWN AT. SMALLER IS FASTER.",
     "FILL THE WHOLE SCREEN, OR PLAY IN A WINDOW.",
@@ -61,6 +61,8 @@ bool GraphicsSettings::load(const std::string& path) {
         else if (k == "glow") glow = a != 0;
         else if (k == "figure_shading") figures = a != 0;
         else if (k == "figure_shadows_by_shape") figShadows = a != 0;
+        else if (k == "soft_shading") softShade = a != 0;
+        else if (k == "mirror_images") mirrors = a != 0;
         else if (k == "bending_limbs") limbs = a != 0;
         else if (k == "shine") shine = a != 0;
         else if (k == "shaped_foliage") shapes = a != 0;
@@ -76,8 +78,8 @@ bool GraphicsSettings::load(const std::string& path) {
 bool GraphicsSettings::save(const std::string& path) const {
     FILE* f = fopen(path.c_str(), "w");
     if (!f) return false;
-    fprintf(f, "resolution %d %d\nfullscreen %d 0\nsmooth_edges %d 0\ntorch_shadows %d 0\nsoft_sun %d 0\nbounced_sunlight %d 0\nglow %d 0\nfigure_shading %d 0\nfigure_shadows_by_shape %d 0\nbending_limbs %d 0\nshine %d 0\nwater_reflections %d 0\nshaped_foliage %d 0\nswaying_foliage %d 0\nlight_shafts %d 0\nfar_detail %d 0\n",
-            w, h, (int)fullscreen, (int)taa, (int)torchShadows, (int)softSun, (int)bounce, (int)glow, (int)figures, (int)figShadows, (int)limbs, (int)shine, (int)reflections, (int)shapes, (int)sway, (int)shafts, (int)farDetail);
+    fprintf(f, "resolution %d %d\nfullscreen %d 0\nsmooth_edges %d 0\ntorch_shadows %d 0\nsoft_sun %d 0\nbounced_sunlight %d 0\nglow %d 0\nfigure_shading %d 0\nfigure_shadows_by_shape %d 0\nbending_limbs %d 0\nshine %d 0\nwater_reflections %d 0\nshaped_foliage %d 0\nswaying_foliage %d 0\nlight_shafts %d 0\nfar_detail %d 0\nsoft_shading %d 0\nmirror_images %d 0\n",
+            w, h, (int)fullscreen, (int)taa, (int)torchShadows, (int)softSun, (int)bounce, (int)glow, (int)figures, (int)figShadows, (int)limbs, (int)shine, (int)reflections, (int)shapes, (int)sway, (int)shafts, (int)farDetail, (int)softShade, (int)mirrors);
     return fclose(f) == 0;
 }
 
@@ -98,6 +100,8 @@ void Game::changeGraphics(int row, int dir) {
     case ROW_GLOW: gfx.glow = !gfx.glow; break;
     case ROW_FIGURES: gfx.figures = !gfx.figures; break;
     case ROW_FIGSHADOW: gfx.figShadows = !gfx.figShadows; break;
+    case ROW_SOFT: gfx.softShade = !gfx.softShade; break;
+    case ROW_MIRROR: gfx.mirrors = !gfx.mirrors; break;
     case ROW_LIMBS: gfx.limbs = !gfx.limbs; break;
     case ROW_SHINE: gfx.shine = !gfx.shine; break;
     case ROW_SHAPES: gfx.shapes = !gfx.shapes; break;
@@ -147,6 +151,8 @@ void Game::drawGraphicsMenu(int, int, float) {
         case ROW_GLOW: on = gfx.glow; break;
         case ROW_FIGURES: on = gfx.figures; break;
         case ROW_FIGSHADOW: on = gfx.figShadows; break;
+        case ROW_SOFT: on = gfx.softShade; break;
+        case ROW_MIRROR: on = gfx.mirrors; break;
         case ROW_LIMBS: on = gfx.limbs; break;
         case ROW_SHINE: on = gfx.shine; break;
         case ROW_SHAPES: on = gfx.shapes; break;
