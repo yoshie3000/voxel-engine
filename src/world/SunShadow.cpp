@@ -1,4 +1,5 @@
 #include "world/SunShadow.h"
+#include "world/Sketch.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -43,6 +44,17 @@ float SunShadowMap::cast(const VoxelWorld& world, int x, int y) const {
         if (c & SOLID_BIT) return (float)t;
         int bx = px >> 3, by = py >> 3, bz = pz >> 3;
         uint32_t b = world.pages[(size_t)c * 512 + VoxelWorld::localIndex(bx & 7, by & 7, bz & 7)];
+        if ((b & 0xC0000000u) && ((b >> sketch::SHIFT) & sketch::BRICK_BITS) && world.sk.size()) {
+            // far land that names a sketch of the brick: the shadow is cast by its 5 cm cells, as the picture is drawn
+            const uint32_t i = world.pageSketchBase(c) + ((b >> sketch::SHIFT) & sketch::BRICK_BITS) - 1;
+            if ((size_t)(world.skTable + i) * 4 + 4 <= world.sk.size()) {
+                const uint32_t* sk = world.sketchAt(i);
+                const int bit = ((px & 7) >> 1) + ((py & 7) >> 1) * 4 + ((pz & 7) >> 1) * 16;
+                if ((sk[bit >> 5] >> (bit & 31)) & 1u) return (float)t;
+                t = std::max(t, boxExit(o, inv, d, px & ~1, py & ~1, pz & ~1, 2.0)) + eps;
+                continue;
+            }
+        }
         if (entryEmpty(b)) {
             int k = std::max(1, (int)(b & 0xFFu)) - 1;
             t = std::max(t, boxExit(o, inv, d, (bx - k) * 8.0, (by - k) * 8.0, (bz - k) * 8.0, (2 * k + 1) * 8.0)) + eps;

@@ -124,6 +124,8 @@ public:
     std::vector<std::pair<uint32_t, uint32_t>> skUploads;   // runs of texels to send to the GPU
     void initSketches(uint32_t colsX, uint32_t cols, uint32_t nStatic, uint32_t pool);
     uint32_t* sketchAt(uint32_t i) { return &sk[(size_t)(skTable + i) * 4]; }
+    const uint32_t* sketchAt(uint32_t i) const { return &sk[(size_t)(skTable + i) * 4]; }
+    uint32_t pageSketchBase(uint32_t page) const { return sk[(size_t)(skCols + page) * 4]; }
     uint32_t& colSketchBase(uint32_t col) { return sk[(size_t)col * 4]; }
     uint32_t& pageSketchBase(uint32_t page) { return sk[(size_t)(skCols + page) * 4]; }
 

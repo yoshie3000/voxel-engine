@@ -762,6 +762,12 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform1i(U(prog, "uVariant"), p.variant);
     // a cell of two voxels covers one pixel where distance * (2 tan(fov/2) / rows) equals two voxels
     glUniform1f(U(prog, "uFarCells"), 2.0f * (float)renderH * p.proj[1][1] * 0.5f);
+    {
+        // Sketches are walked by octants where an octant is no wider than a pixel. VX_SK_WIDE scales that distance
+        // (for measuring: 0 = octants everywhere, 1000 = cells everywhere).
+        static const float wide = getenv("VX_SK_WIDE") ? (float)atof(getenv("VX_SK_WIDE")) : 1.f;
+        glUniform1f(U(prog, "uSkWide"), wide * (float)renderH * p.proj[1][1]);
+    }
     vec3 camVox = p.camPos * VOXELS_PER_METER;
     glUniform3fv(U(prog, "uCamPos"), 1, value_ptr(camVox));
     glUniform3fv(U(prog, "uFogColor"), 1, value_ptr(p.fogColor));

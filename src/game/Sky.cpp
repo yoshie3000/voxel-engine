@@ -210,6 +210,11 @@ void Game::updateSunMaps(float dt) {
             m.invalidateBox(vec3(R.c0) * (float)COARSE_VOX, vec3(R.c1) * (float)COARSE_VOX);
             changed = true;
         }
+        for (int reg : stream->sketchedLate) {       // far land that was drawn in blocks until now: its shadows follow its sketches
+            const WorldStream::Region& R = stream->regions[reg];
+            m.invalidateBox(vec3(R.c0) * (float)COARSE_VOX, vec3(R.c1) * (float)COARSE_VOX);
+            changed = true;
+        }
     }
     if (changed) ++sunEpoch;
     // The map in use is kept fresh first, but it may not take every worker: while new land keeps arriving

@@ -117,6 +117,7 @@ public:
     void update(glm::vec3 camMeters);              // once a frame
     bool idle() const;                             // nothing loading or leaving
     std::vector<int> changed;                      // regions whose voxels switched form since the caller last cleared this
+    std::vector<int> sketchedLate;                 // regions of far land whose sketches arrived after their pages (cleared with `changed`)
     int loadedCount() const;
     std::string status() const;
 

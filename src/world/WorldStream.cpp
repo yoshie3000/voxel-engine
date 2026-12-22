@@ -1003,7 +1003,7 @@ void WorldStream::update(vec3 cam) {
             applyFlips(R, flips);
             flips -= (int)(R.flipAt - before);
             if (R.flipAt >= R.flipPage.size()) {
-                if (!R.sketched) R.noSketch = true;
+                if (!R.sketched) R.noSketch = true; else sketchedLate.push_back(r);
                 clearFlips(R);
                 R.state = Unloaded;
                 static const bool log = getenv("VX_STREAM") != nullptr;
