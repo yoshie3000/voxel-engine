@@ -9,7 +9,8 @@ enum SkinJoint { SJ_PELVIS, SJ_TORSO, SJ_HEAD, SJ_UPPERARM_L, SJ_FOREARM_L, SJ_U
                  SJ_THIGH_L, SJ_SHIN_L, SJ_THIGH_R, SJ_SHIN_R,
                  SJ_HAND_L, SJ_FINGERS_L, SJ_HAND_R, SJ_FINGERS_R, SJ_COUNT };
 
-struct SkinVertex { float pos[3]; float normal[3]; float uv[2]; uint8_t joints[4]; uint8_t weights[4]; };
+// ao[0]: how much of the sky above its surface the model itself leaves open there (255 = all), found once when it is read
+struct SkinVertex { float pos[3]; float normal[3]; float uv[2]; uint8_t joints[4]; uint8_t weights[4]; uint8_t ao[4]; };
 
 struct SkinnedData {
     std::vector<SkinVertex> verts;

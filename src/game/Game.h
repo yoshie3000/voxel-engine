@@ -26,7 +26,7 @@ struct GLFWwindow;
 // What the graphics menu (F2) holds. Kept in graphics.cfg beside the game between runs.
 struct GraphicsSettings {
     int w = 2560, h = 1440;       // the size the picture is drawn at
-    bool fullscreen = false, taa = true, torchShadows = true, softSun = true, bounce = true, glow = true, figures = true, limbs = true, shine = true, reflections = true, shapes = true, sway = true, shafts = false, farDetail = true;
+    bool fullscreen = false, taa = true, torchShadows = true, softSun = true, bounce = true, glow = true, figures = true, figShadows = true, limbs = true, shine = true, reflections = true, shapes = true, sway = true, shafts = false, farDetail = true;
     bool load(const std::string& path);
     bool save(const std::string& path) const;
 };

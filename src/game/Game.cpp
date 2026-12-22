@@ -1454,6 +1454,7 @@ FrameParams Game::frameParams(float aspect) {
     p.proj = perspective(radians(fov), aspect, 0.05f, 400.f);
     p.view = lookAt(camPos, camPos + camFwd, UP);
     p.camPos = camPos;
+    if (!overrideCam && !flyMode) p.focus = vec4(player.pos + vec3(0, 1.f, 0), 1.f);
     p.seaY = info ? info->seaY : 0.f;
     p.viewDist = opt.viewDist;
     lastViewProj = p.proj * p.view;
