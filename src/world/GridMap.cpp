@@ -396,7 +396,7 @@ bool isGridText(const std::string& text) {
 std::string writeGridText(const GridMap& g) {
     std::string o;
     o += "; A map on squared paper. One character for every square, with the edges and crossings between them:\n";
-    o += ";   squares   # stone   . floor   ~ cave floor   o pillar   * marked spot   L lava   E the way in\n";
+    o += ";   squares   # stone   . floor   ~ cave floor   o pillar   * marked spot   L lava   W water   E the way in\n";
     o += ";             > < v ^  steps leading DOWN toward that side   X the stair down to the next level (mega dungeons)\n";
     o += ";   edges     | or - wall   D door   blank: open\n";
     o += ";   crossings o pillar\n";
@@ -413,7 +413,7 @@ std::string writeGridText(const GridMap& g) {
             const int x = c / 2; char ch = ' ';
             if ((r & 1) && (c & 1)) {
                 const uint8_t f = g.featAt(x, y);
-                static const char fc[] = { 0, 'o', '>', '<', 'v', '^', '*', 'L' };
+                static const char fc[] = { 0, 'o', '>', '<', 'v', '^', '*', 'L', 'W' };
                 ch = g.at(x, y) == GC_STONE ? '#' : (x == g.entX && y == g.entY) ? 'E' : (x == g.exitX && y == g.exitY) ? 'X' : f ? fc[f] : g.at(x, y) == GC_CAVE ? '~' : '.';
             } else if ((r & 1) && !(c & 1)) { const uint8_t e = g.ev[(size_t)(y * (g.W + 1) + x)]; ch = e == GE_WALL ? '|' : e == GE_DOOR ? 'D' : e == GE_SECRET ? 'S' : ' '; }
             else if (!(r & 1) && (c & 1)) { const uint8_t e = g.eh[(size_t)(y * g.W + x)]; ch = e == GE_WALL ? '-' : e == GE_DOOR ? 'D' : e == GE_SECRET ? 'S' : ' '; }
@@ -468,6 +468,7 @@ bool parseGridText(const std::string& text, GridMap& g, std::string& err) {
                 case 'o': g.cell[i] = GC_FLOOR; g.feat[i] = GF_PILLAR; break;
                 case '*': g.cell[i] = GC_FLOOR; g.feat[i] = GF_MARK; break;
                 case 'L': g.cell[i] = GC_FLOOR; g.feat[i] = GF_LAVA; break;
+                case 'W': g.cell[i] = GC_CAVE; g.feat[i] = GF_WATER; break;
                 case '>': g.cell[i] = GC_FLOOR; g.feat[i] = GF_DOWN_E; break;
                 case '<': g.cell[i] = GC_FLOOR; g.feat[i] = GF_DOWN_W; break;
                 case 'v': g.cell[i] = GC_FLOOR; g.feat[i] = GF_DOWN_S; break;
@@ -542,7 +543,7 @@ bool planGrid(const GridMap& g, GridPlan& P, std::string& err, const std::vector
     // Ways go round pillars and lava: such a square is reached, but nothing is reached through it until every
     // square that can be reached without it has been.
     std::deque<int> later;
-    auto inTheWay = [&](int n) { const uint8_t f = g.feat[(size_t)n]; return f == GF_PILLAR || f == GF_LAVA; };
+    auto inTheWay = [&](int n) { const uint8_t f = g.feat[(size_t)n]; return f == GF_PILLAR || f == GF_LAVA || f == GF_WATER; };
     while (!q.empty() || !later.empty()) {
         if (q.empty()) { q.push_back(later.front()); later.pop_front(); }
         const int c = q.front(); q.pop_front();
@@ -596,7 +597,7 @@ bool planGrid(const GridMap& g, GridPlan& P, std::string& err, const std::vector
         const int bx = (r.x0 + r.x1 - 1) / 2, by = (r.y0 + r.y1 - 1) / 2;
         int best = -1, bestD = 1 << 30;
         for (int y = r.y0; y < r.y1; ++y) for (int x = r.x0; x < r.x1; ++x) {
-            if (!reachedAt(x, y) || gridStairDir(g.featAt(x, y)) >= 0 || g.featAt(x, y) == GF_PILLAR || g.featAt(x, y) == GF_LAVA) continue;
+            if (!reachedAt(x, y) || gridStairDir(g.featAt(x, y)) >= 0 || g.featAt(x, y) == GF_PILLAR || g.featAt(x, y) == GF_LAVA || g.featAt(x, y) == GF_WATER) continue;
             const int d = (std::abs(x - bx) + std::abs(y - by)) * 4 + (g.featAt(x, y) ? 1 : 0);
             if (d < bestD) { bestD = d; best = y * W + x; }
         }

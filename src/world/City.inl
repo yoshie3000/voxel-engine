@@ -151,6 +151,22 @@ void buildCityCaves(int index) {
 
 // Dresses one hall of the second level or the hall beyond the great bridge. The kit's frame has its origin in the
 // hall's door, u running away from the door, v across and y = 0 on the floor: the hall is L long, hw to each side, H high.
+// Set pieces of the dwarves, each a plain core of voxels (what the hero bumps into) under a model the game draws.
+void dwarfStatue(Kit& h, float u, float y, float v, float fu, float fv, float size) {
+    const float pl = size * 0.19f;
+    h.box(BS_PLAIN, Mat::DwarfStoneDark, u - pl, y, v - pl, u + pl, y + size * 0.24f, v + pl);
+    h.box(BS_PLAIN, Mat::DwarfStoneDark, u - pl * 0.55f, y + size * 0.24f, v - pl * 0.55f, u + pl * 0.55f, y + size * 0.8f, v + pl * 0.55f);
+    h.prop(PK_STATUE, u, y, v, fu, fv, size);
+}
+void dwarfAnvil(Kit& h, float u, float y, float v, float fu, float fv) {
+    h.box(BS_PLAIN, Mat::Iron, u - 0.22f, y, v - 0.22f, u + 0.22f, y + 0.6f, v + 0.22f);
+    h.prop(PK_ANVIL, u, y, v, fu, fv, 0.95f);
+}
+void mineCart(Kit& h, float u, float y, float v, float fu, float fv) {
+    const float a = fu != 0 ? 0.55f : 0.32f, b = fu != 0 ? 0.32f : 0.55f;
+    h.box(BS_PLAIN, Mat::PlankDark, u - a, y, v - b, u + a, y + 0.7f, v + b);
+    h.prop(PK_CART, u, y, v, fv, fu, 1.7f);
+}
 void dressMineHall(Kit& h, noise::Rng& rng, int kind, float L, float hw, float H, int tier) {
     const vec3 lavaGlow(3.4f, 1.0f, 0.2f), coolGlow(0.5f, 1.0f, 1.9f), runeGlow(0.2f, 1.4f, 0.9f);
     h.box(BS_DWTRIM, 0, 0, H * 0.5f, -hw, L, H * 0.5f + 0.8f, -hw + 0.1f); h.box(BS_DWTRIM, 0, 0, H * 0.5f, hw - 0.1f, L, H * 0.5f + 0.8f, hw);
@@ -160,6 +176,7 @@ void dressMineHall(Kit& h, noise::Rng& rng, int kind, float L, float hw, float H
             h.cyl(CS_DCOL, 0, u, 0, v, 1.2f, H);
             if ((i + j) & 1) h.brazier(u + 1.7f, 0, v, 0.45f, 1.1f, 1.3f);
         } }
+        for (float u = 8.f; u < L - 6.f; u += 16.f) for (int s = -1; s <= 1; s += 2) dwarfStatue(h, u, 0, s * (hw - 1.3f), 0, (float)-s, 4.2f);      // warriors of stone along both walls
         for (int a = 0; a < 2; ++a) for (int b = 0; b < 2; ++b) h.spot(L * (0.25f + 0.5f * a), 0, hw * (b ? 0.5f : -0.5f), tier, ES_CITY, ES_HIGH | ES_LARGE | ES_FIRE);
     } else if (kind == MH_TREASURY) {
         for (int i = 0; i < 2; ++i) for (int j = 0; j < 2; ++j) h.cyl(CS_DCOL, 0, L * (0.28f + 0.44f * i), 0, hw * (j ? 0.5f : -0.5f), 1.1f, H);
@@ -191,7 +208,7 @@ void dressMineHall(Kit& h, noise::Rng& rng, int kind, float L, float hw, float H
             h.air(u - 0.8f, 0.7f, face - (s > 0 ? 0.1f : 1.5f), u + 0.8f, 2.1f, face + (s > 0 ? 1.5f : 0.1f), 2);
             h.box(BS_PLAIN, Mat::Ember, u - 0.8f, 0.7f, s > 0 ? face + 0.5f : face - 1.5f, u + 0.8f, 1.0f, s > 0 ? face + 1.5f : face - 0.5f);
             h.light(u, 1.5f, face - s * 0.6f, kTorchLight * 1.4f);
-            h.box(BS_ANVIL, 0, u - 0.45f, 0, face - s * 2.4f - 0.2f, u + 0.45f, 0.85f, face - s * 2.4f + 0.2f);
+            dwarfAnvil(h, u, 0, face - s * 2.4f, 0, (float)-s);
             h.barrel(u + 2.3f, 0, w - s * 0.6f);
             h.crate(u - 2.5f, 0, w - s * 0.7f, 0.45f);
         }
@@ -199,6 +216,7 @@ void dressMineHall(Kit& h, noise::Rng& rng, int kind, float L, float hw, float H
             h.table(L * 0.5f, 0, s * 3.2f, 1.6f, 0.7f);
             addPrim(P_ROCK, h.W(L - 9.5f, 0.3f, s * hw * 0.66f), vec3(34, 20, 30), 0, 0, Mat::Ore, 0, rng.next());      // heaps of ore and coal
             addPrim(P_ROCK, h.W(2.5f, 0.3f, s * hw * 0.72f), vec3(30, 18, 30), 0, 0, Mat::Charcoal, 0, rng.next());
+            mineCart(h, L - 8.2f, 0, s * 1.7f, 1, 0);                                           // a cart of ore drawn up beside the heap
         }
         h.spot(L * 0.46f, 0, 0, tier, ES_CITY, ES_HIGH | ES_LARGE | ES_FIRE);
         h.spot(L * 0.65f, 0, -hw * 0.5f, tier, ES_CITY, ES_HIGH | ES_FIRE);
@@ -210,7 +228,7 @@ void dressMineHall(Kit& h, noise::Rng& rng, int kind, float L, float hw, float H
             for (int i = -2; i <= 2; ++i) h.box(BS_PLAIN, i & 1 ? Mat::Iron : Mat::Brass, u + i * 0.8f - 0.06f, 0.3f, w - s * 0.5f - 0.06f, u + i * 0.8f + 0.06f, 2.2f, w - s * 0.5f + 0.06f);
             h.sconce(u + 3.4f, 2.1f, s * (hw - 0.15f));
         }
-        for (float u = 6.f; u < L - 4.f; u += 9.f) { h.table(u, 0, 0, 1.6f, 0.7f); h.box(BS_ANVIL, 0, u + 2.6f, 0, -0.2f, u + 3.5f, 0.85f, 0.2f); h.crate(u - 2.6f, 0, rng.range(-1.f, 1.f), 0.45f); }
+        for (float u = 6.f; u < L - 4.f; u += 9.f) { h.table(u, 0, 0, 1.6f, 0.7f); dwarfAnvil(h, u + 3.05f, 0, 0, -1, 0); h.crate(u - 2.6f, 0, rng.range(-1.f, 1.f), 0.45f); }
         for (int i = -1; i <= 1; ++i) h.box(BS_BANNER, i ? (uint8_t)Mat::ClothBlue : (uint8_t)Mat::ClothRed, L - 0.15f, 2.2f, i * hw * 0.5f - 1.3f, L - 0.08f, H - 0.8f, i * hw * 0.5f + 1.3f);
         h.brazier(L - 2.5f, 0, -hw + 2.5f, 0.5f, 1.2f, 1.4f); h.brazier(L - 2.5f, 0, hw - 2.5f, 0.5f, 1.2f, 1.4f);
         h.spot(L * 0.3f, 0, hw * 0.3f, tier, ES_CITY, ES_HIGH | ES_FIRE);
@@ -276,6 +294,7 @@ void buildGridMine(WorldInfo& info, uint32_t seed, int index, const GridSite& gs
     k.brazier(-5, G, -4.6f, 0.75f, 1.5f, 1.6f); k.brazier(-5, G, 4.6f, 0.75f, 1.5f, 1.6f);
     for (int i = 0; i < 4; ++i) for (int s = -1; s <= 1; s += 2) k.cyl(CS_DCOL, 0, 14 + i * 5.33f, G, s * 5.2f, 1.0f, 10);
     for (int i = 0; i < 2; ++i) for (int s = -1; s <= 1; s += 2) k.brazier(16.7f + i * 10.6f, G, s * 7.6f, 0.55f, 1.2f, 1.4f);
+    for (int i = 0; i < 3; ++i) for (int s = -1; s <= 1; s += 2) dwarfStatue(k, 11.6f + i * 10.4f, G, s * 7.7f, 0, (float)-s, 4.6f);      // the grand entrance hall: a guard of stone warriors between the columns
     // the test walk: in at the gate, down the hall, on by the map's route
     std::vector<vec3> walk = { k.M(-14, G, 0), k.M(-2, G, 0), k.M(8, G, 0), k.M(22, G, 0) };
     if (index == 0) { for (const vec3& q : walk) info.botCityRoute.push_back(q); for (const vec3& q : gs.route) info.botCityRoute.push_back(q); info.benchCity.push_back(k.M(-24, G + 3.5f, 3)); for (const vec3& q : walk) info.benchCity.push_back(q + vec3(0, 2.8f, 0)); }
@@ -432,6 +451,7 @@ void buildCity(WorldInfo& info, uint32_t seed, int index) {
             const float u = mid + s * off;                  // the way to the bridge passes between two pairs of columns
             k.cyl(CS_DCOL, 0, u, A, v, 2.45f, H - 1.4f);
             k.brazier(u - s * 2.6f, A, v, 0.6f, 1.3f, 1.5f);
+            if (!(i & 1) && std::fabs(v) > 6.5f) dwarfStatue(k, s < 0 ? U0 + 1.5f : U1 - 1.5f, A, v, (float)-s, 0, 5.5f);      // kings of old against the long walls, clear of the ways in
             if ((i & 1) && H > 12.5f) {                     // a lantern of blue crystal high on every second column
                 k.box(BS_PLAIN, Mat::Brass, u - s * 1.75f, A + 9.6f, v - 0.2f, u - s * 1.45f, A + 9.7f, v + 0.2f);
                 k.box(BS_PLAIN, Mat::CrystalBlue, u - s * 1.75f, A + 9.7f, v - 0.15f, u - s * 1.5f, A + 10.3f, v + 0.15f);

@@ -82,6 +82,7 @@ struct Actor {
     float walkPhase = 0, moveAmount = 0;
     float attackT = -1; bool attackHitDone = false; int attackSide = 1;
     float cooldown = 0, hurtT = 0, deathT = 0, draw = 0, rollT = -1, block = 0;
+    float lastHitT = -1e9f;                // when its last blow landed (the bear's crush)
     glm::vec3 rollDir{0};
     // AI
     bool aware = false; float aiTimer = 0, strafeT = 0, strafeDir = 1, stuckT = 0, wanderYaw = 0;
@@ -361,13 +362,13 @@ private:
     bool heroSafe = false;                 // the hero is inside the town walls: nothing notices or attacks them
     // Adventuring sites (Sites.cpp): what the rolled rooms of the dungeon, the caves and the towers hold.
     struct RoomState { bool entered = false, sprung = false, looted = false, fell = false; float roundT = 0;
-                       int rounds = 0, lootLeft = -1; bool lootGone = false, dimTold = false; };     // a keyed area's events (RoomEvents.cpp)
+                       int rounds = 0, lootLeft = -1; bool lootGone = false, dimTold = false; uint32_t trapsSprung = 0; };     // a keyed area's events (RoomEvents.cpp)
     void roomEvents(const worldgen::MegaArea& key, int room, float dt, bool round);
     int megaLockDC(glm::vec3 door);
     float lightDrain = 1.f;                      // how many times as fast light burns where the hero stands
     // The mega dungeon this world holds (world/MegaDungeon.h): its key is read when the game starts, so who waits in an
     // encounter area, its treasure and its text can change without building the world again.
-    const worldgen::MegaDungeon* megaKeyFile = nullptr; bool megaKeyRead = false;
+    const worldgen::MegaDungeon* megaOf(int megaLevel);              // the mega dungeon a room's megaLevel names (nullptr: none)
     const worldgen::MegaArea* megaArea(const RoomInfo& r);
     float storyShotT = 0; int storyShots = 0;
     std::string storyText; float storyT = 0, storyLife = 0;      // an area's text, shown in a panel at the foot of the screen
@@ -415,7 +416,7 @@ private:
     struct SpotState { int creature = -1, count = 0, alive = 0; bool live = false, cleared = false; float restT = 0; };
     std::vector<SpotState> spots;
     float encounterT = 0; int heroTier = 0, shownTier = -1; float tierT = 0;
-    struct Ailments { float poisonT = 0, poisonTick = 0, poisonDmg = 0, stunT = 0, stunGuardT = 0, slowT = 0, weakT = 0, darkT = 0, pullT = 0; glm::vec3 pullTo{0}; } ail;
+    struct Ailments { float poisonT = 0, poisonTick = 0, poisonDmg = 0, stunT = 0, stunGuardT = 0, slowT = 0, weakT = 0, darkT = 0, pullT = 0, corrodeT = 0; glm::vec3 pullTo{0}; } ail;
     int webMesh = -1, spitMesh = -1, warmNext = 0;
     float fireCooldownMax = 2.5f;
     Actor player;
@@ -569,7 +570,7 @@ private:
     int foragedDay[HERO_COUNT] = {};
     int bedMesh = -1, logsMesh = -1;
     // set pieces of the great rooms drawn as models (Props.cpp)
-    int propMesh[8] = { -1, -1, -1, -1, -1, -1, -1, -1 }, propSkin[8] = {}; glm::vec3 propLo[8], propHi[8];
+    int propMesh[PK_COUNT], propSkin[PK_COUNT] = {}; glm::vec3 propLo[PK_COUNT], propHi[PK_COUNT];      // initProps fills them
     void initProps();
     void drawProps();
     void initCamp();

@@ -4,8 +4,9 @@ A mega dungeon is an encounter area made by hand: several large levels, each a m
 numbered encounter areas that say who waits there, what treasure lies there and what the player reads on
 entering. It is story content: nothing in it is rolled unless you leave it to the dice.
 
-A finished mega dungeon is **saved as a folder**. When a new world is made, the seed picks one of the saved
-mega dungeons and builds it into the land, under an area of the kind its theme asks for.
+A finished mega dungeon is **saved as a folder**. When a new world is made, every saved mega dungeon marked
+`fixed: yes` is built into the land, and the seed picks one of the others to go with them. Each is built
+under an area of the kind its theme asks for, and each takes an area of its own.
 
 ## The package
 
@@ -140,6 +141,7 @@ level: The Crypts of the Nameless
 | `under:` | built under another kind of area than the theme's: `dungeon`, `cave`, `tower`, `castle`, `mine` |
 | `danger:` | `unsafe`, `risky` or `deadly` (wandering monsters, traps). Left out: rolled, risky or deadly |
 | `table:` | whose encounter table wanderers come from: `ruins`, `tomb`, `tunnels`, `cave`. Left out: by theme |
+| `fixed:` | `yes`: this package is built into every world |
 | `rest:` | `rolled`: rooms outside your areas are found and filled by the dice (up to 14 a level); `empty`: only your areas hold anything |
 | `pen:`, `cave pen:` | the creator's pens for the drawn map (`stipple`, `hatch`, `blocks`, `timber`, `solid`; `jagged`, `plain`); the game does not use them |
 | `at:` | the area's first and last square, across and down, counted from 0 |
@@ -195,10 +197,18 @@ semicolons; the creator offers them in a list.
 | `curse; CHA 15 or lose 1d6 xp` | each thing taken from the area's treasure: a save, or the loss. `curse; CON 13 or 2d6` harms instead |
 | `dim; light burns 4 times as fast` | torch and lantern burn down faster here |
 | `lock; DEX 21` | the doors into the area are locked and need this number. Each class opens it its own way (pick, force, knock) |
+| `trap; DEX 15 or 1d6; the floor falls away` | a trap, sprung once a round after the hero has come in: a save or the hurt. With `every 3 rounds` it goes off again and again |
 
 `every other round` and `every N rounds` set the pace (a round is 6 seconds). `until the treasure is taken` ends
 an event when nothing of the area's treasure is left on the floor. Any other part is shown as the event's own
 words when it happens. Events are read each time the game starts, like creatures and treasure.
+
+**Caves.** Cave squares are hollowed out of living rock and carry the cave rock pictures. Stalagmites and
+mushroom clusters (the cave models) stand by their walls. An encounter area with cave squares in it is never
+furnished as a room.
+
+**Water.** A square drawn as `W` (the creator's Water tool) is cave floor under a pool some 60 cm deep. It is waded
+through; ways are planned round it where they can be.
 
 **Lava.** A square drawn as `L` (the creator's Lava tool) is a pool of lava a step below the floor. Whoever
 stands in it burns. Ways through the level are planned round lava and round pillars.
@@ -215,6 +225,19 @@ faces that look down (1024 pixels square, tiling; a wall and floor picture cover
 Replace a file to change the look; `VX_SURF=0` shows the plain colours. Models and pictures were made
 with 3D AI Studio.
 
+**The same looks outside the mega dungeons.** The looks, models and pictures are not kept for mega dungeons:
+
+- A rolled dungeon furnishes its rooms by what the dice made them: the boss sits in a throne room, treasure
+  lies in a vault, captives in cells, a lone monster in a crypt, a laboratory or a torture chamber, and
+  some empty rooms are storerooms or chapels.
+- Cave rock everywhere carries `cave_wall.jpg` and `cave_floor.jpg`; caves hold stands of stalagmites and
+  clusters of glowing mushrooms as models (`stalagmites.glb`, `shrooms.glb`).
+- Dwarven masonry (the mines, and a mega dungeon of theme `mine`) carries `dwarf_wall.jpg`, with its bands
+  of knotwork, and `dwarf_floor.jpg`. The mines have stone warriors in the gate hall, the Hall of Kings and
+  the pillared halls (`statue.glb`), anvils (`anvil.glb`) and ore carts (`cart.glb`) at the forges.
+
+The reference boards these follow are in `megadungeons/reference/`.
+
 A level may have at most 200 by 200 squares; a mega dungeon at most 8 levels, and as many as fit above the
 bottom of the world (about 55 m under the first hall).
 
@@ -229,16 +252,30 @@ gets light and, where it holds treasure, a chest, and nothing that needs a plain
 
 ## The examples
 
+`megadungeons/forge-of-the-metallic-sisters/` is **fixed**: its head says `fixed: yes`, so every new world
+holds it (the creator's "In every world" box). It takes the first dungeon of the land.
+
+`megadungeons/crypt-of-death/` is the first true mega dungeon: the Crypt of Death (Raging Swan Press), four
+levels and twenty keyed locations, written by `tools/make_crypt_mega.py`, which also says how the book's five
+parts became four sheets. Not being fixed, it is one of those the seed picks among; while it is the only
+one, every world holds it, under the second dungeon of the land. `--mega name` builds one package alone.
+Its eight creatures that the rulebook's first three levels do not hold (flying skull, skull cloud, crystal
+ooze, guardian statue, shadow gibberer, spider, bear, headless skeleton) are in the bestiary under their own
+names, with the numbers of its key and models of their own: see [CREATURES.md](CREATURES.md).
+
+A land with fewer dungeons than mega dungeons builds those it has room for and says which it left out
+(`--sites`).
+
 `megadungeons/examples/` is not read by the game unless `VX_MEGA` points at it.
 
-- `hollow-deeps/`: a stand-in of three large levels, written by `tools/make_example_mega.py`.
+- `examples/hollow-deeps/`: a stand-in of three large levels, written by `tools/make_example_mega.py`.
 - `forge-of-the-metallic-sisters/`: the one-page adventure by K. Dionne (2026, for Shadowdark RPG), the first
   dungeon built from a real map and key. The map was traced by hand in `tools/make_forge_mega.py`; its rooms
   carry the key's creatures on their letters, treasure, a text of the room and the key's rulings as notes.
   Its own creatures are played by bestiary ones (`creature:` lines).
 
 ```
-VX_MEGA=megadungeons/examples ./voxelgame --seed 1337 --mega forge --mega-test
+./voxelgame --seed 1337 --mega-test
 ```
 
 ## Trying it
@@ -264,8 +301,11 @@ A world with a mega dungeon is kept in a folder of its own (`world_<seed>_v<n>_g
   theme hangs the levels under the castle or tower that stands there.
 - The theme chooses between dungeon masonry and dwarven stone. Other stonework, set dressing and creatures
   made after the reference pictures are work done by hand for each mega dungeon.
-- The bestiary holds the rulebook's creatures of levels 1 to 3. A creature of a key with its own numbers
-  (armour, hit points, attacks) is played by one the game has (`creature:`); its own numbers are not read.
-- Traps other than the kinds the dice know are not on the map. Doors are locked one in four by the seed,
-  as on any map.
+- The bestiary holds the rulebook's creatures of levels 1 to 3 and those added for a mega dungeon (the Crypt
+  of Death's eight). Stat blocks are not read from a package: any other creature of a key with its own
+  numbers is played by one the game has (`creature:`) until it is added to `src/game/Bestiary.cpp` by hand.
+- A trap is a `trap` event of its area: it is not a thing on a square, cannot be found or disarmed, and is
+  sprung a round after the hero comes in. Doors are locked one in four by the seed, as on any map.
+- A level cannot lie above the one before it, and pits, chasms and chimneys are not built: the Crypt of
+  Death's chasm is a pool to wade, and its chimney is the stair between its levels.
 - Which areas were cleared is not kept in a saved game.

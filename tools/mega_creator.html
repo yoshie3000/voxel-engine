@@ -46,9 +46,11 @@
   <label>Mega dungeon <input id="name" type="text" value="My Mega Dungeon" style="width:220px"></label>
   <label>Theme <select id="theme"><option value="ruin">dungeon or ruin</option><option value="mine">dwarven mine</option><option value="castle">castle</option><option value="tower">tower</option><option value="cave">caves</option></select></label>
   <label>Danger <select id="danger"><option value="">rolled</option><option>unsafe</option><option>risky</option><option>deadly</option></select></label>
+  <label>Encounters <select id="table" title="The table its rolled rooms and wanderers come from"><option value="">by theme</option><option>ruins</option><option>tomb</option><option>cave</option><option>tunnels</option></select></label>
   <label title="Rooms you have not made an encounter area of">Other rooms <select id="rest"><option value="rolled">filled by the dice</option><option value="empty">left empty</option></select></label>
   <button id="openFolder">Open package folder…</button>
   <button id="openFile">Open mega.txt…</button>
+  <label title="Built into every new world, whatever the seed would pick"><input id="fixed" type="checkbox"> In every world</label>
   <label title="How the rock round the rooms is drawn">Wall pen <select id="pen"><option value="">by dungeon type</option><option value="stipple">stippled ink</option><option value="hatch">cross-hatched</option><option value="blocks">masonry blocks</option><option value="timber">timbered mine</option><option value="solid">solid rock</option></select></label>
   <label title="How the walls of cave floor are drawn">Cave pen <select id="cavePen"><option value="">soft brush</option><option value="jagged">jagged rock</option><option value="plain">straight lines</option></select></label>
   <button id="save">Save package</button>
@@ -91,6 +93,7 @@
     <button data-tool="steps">Steps down (drag the way down) <kbd>S</kbd></button>
     <button data-tool="mark">Brazier <kbd>M</kbd></button>
     <button data-tool="lava">Lava <kbd>L</kbd></button>
+    <button data-tool="water">Water <kbd>U</kbd></button>
     <button data-tool="clear">Clear what stands there <kbd>R</kbd></button>
     <h2>Between levels</h2>
     <button data-tool="entry">The way in <kbd>E</kbd></button>
@@ -121,6 +124,7 @@
       <select id="aEventAdd"><option value="">add an event...</option>
         <option value="gravity; every 2 rounds; DEX 15 or 3d6">gravity flips: a save or a fall</option>
         <option value="lightning; every round; DEX 12 or 3d6; until the treasure is taken">lightning leaps across the room</option>
+        <option value="trap; DEX 15 or 1d6; the floor falls away">a trap: sprung once, a save or the hurt</option>
         <option value="curse; CHA 15 or lose 1d6 xp">cursed treasure: each thing taken costs experience</option>
         <option value="curse; CON 13 or 2d6">cursed treasure: each thing taken burns</option>
         <option value="dim; light burns 4 times as fast">light burns faster here</option>
@@ -166,7 +170,7 @@
 // A mega dungeon is saved as a folder: mega.txt (all the game reads: docs/MEGA_DUNGEONS.md), reference/ (pictures for
 // its look) and trace/ (the pictures its levels were drawn over). Put the folder into the game's megadungeons folder.
 const STONE = 0, FLOOR = 1, CAVE = 2;
-const NONE = 0, PILLAR = 1, DOWN_E = 2, DOWN_W = 3, DOWN_S = 4, DOWN_N = 5, MARK = 6, LAVA = 7;
+const NONE = 0, PILLAR = 1, DOWN_E = 2, DOWN_W = 3, DOWN_S = 4, DOWN_N = 5, MARK = 6, LAVA = 7, WATER = 8;
 const OPEN = 0, WALL = 1, DOOR = 2, SECRET = 3;
 const S = 26;                       // pixels per square on screen
 const CREATURES = "ACOLYTE|ANIMATED ARMOR|ANKHEG|APE|APPRENTICE|AZER|BADGER|BANDIT|BARBED DEVIL|BEASTMAN|BERSERKER|BOAR|BUGBEAR|CAMEL|CENTAUR|COBRA|COCKATRICE|CULTIST|DARKMANTLE|DEEP GNOME|DEEP ONE|DIRE RAT|DRETCH|DROW|DUERGAR|ELF|ETTERCAP|FAIRY|GHOUL|GIANT BAT|GIANT CENTIPEDE|GIANT DUNG BEETLE|GIANT FROG|GIANT LEECH|GIANT RAT|GIANT SCORPION|GIANT SPIDER|GIANT WASP|GLADIATOR|GNOLL|GOBLIN|GRAY OOZE|GUARD|HARPY|HIPPOGRIFF|HOBGOBLIN|HORSE|IMP|KNIGHT|KOBOLD SORCERER|LION|LIZARDFOLK|MASTIFF|MERFOLK|MUSHROOMFOLK|ORC|PANTHER|PEASANT|PEGASUS|PIRANHA SWARM|PIRATE|ROT FLOWER|SAHUAGIN|SCARAB SWARM|SCARECROW|SERAPH|SHADOW|SHARK|SKELETON|SMILODON|SOLDIER|SPIDER SWARM|STINGBAT|STRANGLER|THIEF|THUG|VELOCIRAPTOR|VIOLET FUNGUS|VIPERIAN|VULTURE|WERERAT|WIGHT|WOLF|WORG|ZOMBIE".split("|");
@@ -191,7 +195,7 @@ function note(t) { $("note").textContent = t; }
 
 // ---- the text of the file ----
 function drawingText(m) {
-  const fc = ["", "o", ">", "<", "v", "^", "*", "L"];
+  const fc = ["", "o", ">", "<", "v", "^", "*", "L", "W"];
   let o = "";
   for (let r = 0; r <= 2 * m.H; ++r) {
     let line = ""; const y = r >> 1;
@@ -216,8 +220,8 @@ function readDrawing(m, lines, i) {
       if ((r & 1) && (c & 1)) {
         const k = y * W + x;
         if (ch === "#" || ch === " ") continue;
-        m.cell[k] = ch === "~" ? CAVE : FLOOR;
-        const f = { o: PILLAR, "*": MARK, L: LAVA, ">": DOWN_E, "<": DOWN_W, v: DOWN_S, "^": DOWN_N }[ch];
+        m.cell[k] = ch === "~" || ch === "W" ? CAVE : FLOOR;
+        const f = { o: PILLAR, "*": MARK, L: LAVA, W: WATER, ">": DOWN_E, "<": DOWN_W, v: DOWN_S, "^": DOWN_N }[ch];
         if (f) m.feat[k] = f; else if (ch === "E") { m.entX = x; m.entY = y; } else if (ch === "X") { m.exitX = x; m.exitY = y; }
         else if (ch !== "." && ch !== "~") throw new Error("Row " + y + ", square " + x + ": '" + ch + "' is not a kind of square");
       } else if ((r & 1) && !(c & 1)) { if (y < H) m.ev[y * (W + 1) + x] = ch === "|" ? WALL : ch === "D" ? DOOR : ch === "S" ? SECRET : OPEN; }
@@ -231,6 +235,9 @@ function megaText(g) {
   let o = "; A mega dungeon, saved by tools/mega_creator.html. The format is described in docs/MEGA_DUNGEONS.md.\n";
   o += "megadungeon: " + g.name + "\ntheme: " + g.theme + "\n";
   if (g.danger) o += "danger: " + g.danger + "\n";
+  if (g.table) o += "table: " + g.table + "\n";
+  if (g.under) o += "under: " + g.under + "\n";
+  if (g.fixed) o += "fixed: yes\n";
   o += "rest: " + g.rest + "\n";
   if (g.pen) o += "pen: " + g.pen + "\n";
   if (g.cavePen) o += "cave pen: " + g.cavePen + "\n";
@@ -307,9 +314,12 @@ function parseMega(text) {
     }
     if (key === "megadungeon" || key === "name") g.name = val;
     else if (key === "theme") g.theme = val.toLowerCase();
+    else if (key === "fixed") g.fixed = val.toLowerCase() === "yes";
     else if (key === "pen") g.pen = val.toLowerCase();
     else if (key === "cave pen") g.cavePen = val.toLowerCase();
     else if (key === "danger") g.danger = val.toLowerCase();
+    else if (key === "table") g.table = val.toLowerCase();
+    else if (key === "under") g.under = val.toLowerCase();
     else if (key === "rest") g.rest = val.toLowerCase();
     else if (key === "story") g.story += (g.story ? " " : "") + val;
     else if (key === "reference") g.refs.push(val);
@@ -444,7 +454,8 @@ function paint(canvas, ctx, m, s, clean) {
   const circle = (cx, cy) => { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(cx, cy, s * 0.21, 0, 7); ctx.fill(); ctx.fillStyle = "#000"; ctx.lineWidth = Math.max(2, s * 0.08); ctx.beginPath(); ctx.arc(cx, cy, s * 0.21, 0, 7); ctx.stroke(); };
   for (let y = 0; y < m.H; ++y) for (let x = 0; x < m.W; ++x) {
     const f = m.feat[y * m.W + x], cx = (x + 0.5) * s, cy = (y + 0.5) * s;
-    if (f === LAVA) { ctx.save(); ctx.fillStyle = "rgba(40,20,10,0.82)"; ctx.fillRect(x * s + 1, y * s + 1, s - 2, s - 2); ctx.fillStyle = "#ff8a2a"; ctx.fillRect(cx - s * 0.08, cy - s * 0.08, s * 0.16, s * 0.16); ctx.restore(); }
+    if (f === WATER) { ctx.save(); ctx.fillStyle = "rgba(60,110,140,0.55)"; ctx.fillRect(x * s + 1, y * s + 1, s - 2, s - 2); ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx - s * 0.28, cy); ctx.quadraticCurveTo(cx - s * 0.14, cy - s * 0.12, cx, cy); ctx.quadraticCurveTo(cx + s * 0.14, cy + s * 0.12, cx + s * 0.28, cy); ctx.stroke(); ctx.restore(); }
+    else if (f === LAVA) { ctx.save(); ctx.fillStyle = "rgba(40,20,10,0.82)"; ctx.fillRect(x * s + 1, y * s + 1, s - 2, s - 2); ctx.fillStyle = "#ff8a2a"; ctx.fillRect(cx - s * 0.08, cy - s * 0.08, s * 0.16, s * 0.16); ctx.restore(); }
     else if (f === PILLAR) circle(cx, cy);
     else if (f === MARK) { ctx.beginPath(); for (let k = 0; k < 10; ++k) { const a = -Math.PI / 2 + k * Math.PI / 5, r = (k & 1 ? 0.14 : 0.34) * s; ctx.lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a)); } ctx.closePath(); ctx.fill(); }
     else if (f >= DOWN_E && f <= DOWN_N) {
@@ -617,6 +628,7 @@ function apply(ev, first) {
     else if (m.cell[i] !== STONE) m.feat[i] = m.feat[i] === PILLAR ? NONE : PILLAR;
   }
   else if (tool === "lava") { if (m.cell[i] === STONE) m.cell[i] = FLOOR; m.feat[i] = LAVA; }
+  else if (tool === "water") { m.cell[i] = CAVE; m.feat[i] = WATER; }
   else if (tool === "mark") { if (first && m.cell[i] !== STONE) m.feat[i] = m.feat[i] === MARK ? NONE : MARK; }
   else if (tool === "entry") { if (first) { if (m.cell[i] === STONE) m.cell[i] = FLOOR; m.feat[i] = NONE; m.entX = x; m.entY = y; if (m.exitX === x && m.exitY === y) m.exitX = m.exitY = -1; } }
   else if (tool === "exit") { if (first) { if (m.cell[i] === STONE) m.cell[i] = FLOOR; m.feat[i] = NONE; m.exitX = x; m.exitY = y; if (m.entX === x && m.entY === y) m.entX = m.entY = -1; } }
@@ -669,7 +681,7 @@ canvas.addEventListener("pointerup", () => {
 
 function chooseTool(t) { tool = t; document.querySelectorAll("#tools button[data-tool]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === t ? "true" : "false")); }
 document.querySelectorAll("#tools button[data-tool]").forEach(b => b.addEventListener("click", () => chooseTool(b.dataset.tool)));
-const keys = { f: "floor", c: "cave", x: "stone", w: "wall", d: "door", t: "secret", o: "open", p: "pillar", s: "steps", m: "mark", l: "lava", e: "entry", n: "exit", r: "clear", a: "area", q: "select" };
+const keys = { f: "floor", c: "cave", x: "stone", w: "wall", d: "door", t: "secret", o: "open", p: "pillar", s: "steps", m: "mark", l: "lava", u: "water", e: "entry", n: "exit", r: "clear", a: "area", q: "select" };
 function undo() { const u = undoStack.pop(); if (!u || u.cur >= mega.levels.length) return; mega.levels[u.cur] = u.level; goLevel(u.cur); }
 document.addEventListener("keydown", ev => {
   if (["INPUT", "TEXTAREA", "SELECT"].includes(ev.target.tagName)) return;
@@ -688,13 +700,15 @@ function goLevel(i) {
   $("lname").value = map.name; $("w").value = map.W; $("h").value = map.H;
   tabs(); showArea(); draw(); check();
 }
-function syncHead() { $("name").value = mega.name; $("theme").value = mega.theme; $("pen").value = mega.pen || ""; $("cavePen").value = mega.cavePen || ""; $("danger").value = mega.danger; $("rest").value = mega.rest; $("story").value = mega.story; $("art").value = mega.art || ""; $("wander").value = (mega.wander || []).join("\n"); $("standIns").value = (mega.standIns || []).join("\n"); showRefs(); goLevel(Math.min(cur, mega.levels.length - 1)); }
+function syncHead() { $("table").value = mega.table || ""; $("name").value = mega.name; $("theme").value = mega.theme; $("pen").value = mega.pen || ""; $("fixed").checked = !!mega.fixed; $("cavePen").value = mega.cavePen || ""; $("danger").value = mega.danger; $("rest").value = mega.rest; $("story").value = mega.story; $("art").value = mega.art || ""; $("wander").value = (mega.wander || []).join("\n"); $("standIns").value = (mega.standIns || []).join("\n"); showRefs(); goLevel(Math.min(cur, mega.levels.length - 1)); }
 $("name").addEventListener("input", () => { mega.name = $("name").value.trim(); });
 $("theme").addEventListener("change", () => { mega.theme = $("theme").value; draw(); });
+$("fixed").addEventListener("change", () => { mega.fixed = $("fixed").checked; });
 $("pen").addEventListener("change", () => { mega.pen = $("pen").value; draw(); });
 $("cavePen").addEventListener("change", () => { mega.cavePen = $("cavePen").value; draw(); });
 $("savePic").addEventListener("click", () => { const a = document.createElement("a"); a.href = mapPicture().toDataURL("image/png"); a.download = (mega.name + " - " + map.name).replace(/[^\w .-]+/g, "") + ".png"; a.click(); });
 $("danger").addEventListener("change", () => { mega.danger = $("danger").value; });
+$("table").addEventListener("change", () => { mega.table = $("table").value; });
 $("rest").addEventListener("change", () => { mega.rest = $("rest").value; });
 $("story").addEventListener("input", () => { mega.story = $("story").value; });
 $("art").addEventListener("input", () => { mega.art = $("art").value; });

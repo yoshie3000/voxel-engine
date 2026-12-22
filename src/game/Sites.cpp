@@ -45,8 +45,14 @@ int firstKnown(std::initializer_list<const char*> names, uint32_t h) {
 
 const worldgen::MegaArea* Game::megaArea(const RoomInfo& r) {
     if (r.megaKey <= 0) return nullptr;
-    if (!megaKeyRead) { megaKeyRead = true; megaKeyFile = worldgen::megaFor(opt.seed); }
-    return megaKeyFile ? megaKeyFile->area(r.megaLevel, r.megaKey) : nullptr;
+    const worldgen::MegaDungeon* md = megaOf(r.megaLevel);
+    return md ? md->area(worldgen::megaLevelOf(r.megaLevel), r.megaKey) : nullptr;
+}
+const worldgen::MegaDungeon* Game::megaOf(int megaLevel) {
+    if (megaLevel <= 0) return nullptr;
+    const auto& picks = worldgen::megasFor(opt.seed);
+    const int slot = worldgen::megaSlotOf(megaLevel);
+    return slot < (int)picks.size() ? picks[(size_t)slot] : nullptr;
 }
 void Game::showStory(const std::string& head, const std::string& text) {
     storyText = head;
@@ -110,8 +116,8 @@ int Game::roomCreature(int spot, uint32_t h, int& count) {
     if (const worldgen::MegaArea* key = megaArea(rm)) {            // a keyed area of the mega dungeon: who its key names, one kind a spot
         const int g = spot - rm.spot;
         if (g < 0 || g >= (int)key->creatures.size()) return -1;
-        const int id = rpg::creatureByName(megaKeyFile->creatureFor(key->creatures[(size_t)g].creature).c_str());
-        if (id < 0) { printf("[mega] area %d of level %d: the bestiary has no creature called %s\n", rm.megaKey, rm.megaLevel, key->creatures[(size_t)g].creature.c_str()); return -1; }
+        const int id = rpg::creatureByName(megaOf(rm.megaLevel)->creatureFor(key->creatures[(size_t)g].creature).c_str());
+        if (id < 0) { printf("[mega] area %d of level %d: the bestiary has no creature called %s\n", rm.megaKey, worldgen::megaLevelOf(rm.megaLevel), key->creatures[(size_t)g].creature.c_str()); return -1; }
         count = key->creatures[(size_t)g].count;
         return id;
     }
@@ -246,8 +252,8 @@ void Game::updateSites(float dt) {
         snprintf(b, sizeof(b), "%s  -  %s %s, %s", si.name, worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
         if (si.kind == ES_CAVE) snprintf(sub, sizeof(sub), "%s CAVES  -  %s", worldgen::sizeName(si.size), worldgen::dangerName(si.danger));
         else snprintf(sub, sizeof(sub), "%s  -  %s %s, %s", si.kind == ES_TOWER ? "TOWER" : "DUNGEON", worldgen::sizeName(si.size), worldgen::typeName(si.type), worldgen::dangerName(si.danger));
-        if (const int ml = info->rooms[(size_t)in].megaLevel) {             // a level of the mega dungeon
-            megaArea(info->rooms[(size_t)in]);
+        if (const int mlAll = info->rooms[(size_t)in].megaLevel) {          // a level of a mega dungeon
+            const worldgen::MegaDungeon* megaKeyFile = megaOf(mlAll); const int ml = worldgen::megaLevelOf(mlAll);
             snprintf(sub, sizeof(sub), "LEVEL %d  -  %s", ml, worldgen::dangerName(si.danger));
             if (megaKeyFile && ml > 1) { showTitle(megaKeyFile->name, std::string(sub) + "  -  " + si.name); for (char& c : titleText) c = (char)std::toupper((unsigned char)c); }
             else showTitle(si.name, sub);
@@ -283,7 +289,7 @@ void Game::updateSites(float dt) {
                 if (const worldgen::MegaArea* key = megaArea(r)) {
                     char head[96]; snprintf(head, sizeof(head), "%d. %s", key->key, key->name.c_str());
                     if (!key->text.empty() || !key->name.empty()) showStory(head, key->text);
-                    if (log) printf("[mega] area %d of level %d: %s\n", key->key, r.megaLevel, key->name.c_str());
+                    if (log) printf("[mega] area %d of level %d: %s\n", key->key, worldgen::megaLevelOf(r.megaLevel), key->name.c_str());
                 }
                 if (log) printf("[site] room %d of %s: %s %s %s\n", in - info->sites[r.site].firstRoom + 1, info->sites[r.site].name, worldgen::roomTypeName(r.type), worldgen::detailName(r.type, 0, r.a), worldgen::detailName(r.type, 1, r.b));
             }
@@ -370,7 +376,7 @@ void Game::updateSites(float dt) {
                     for (char& c : name) c = (char)std::toupper((unsigned char)c);
                     put({ name, gp, gp >= 500 ? 3 : gp >= 100 ? 1 : 0 });
                 }
-                if (n && log) printf("[mega] treasure of area %d, level %d: %d gold, %zu things at (%.1f %.1f %.1f)\n", key->key, r.megaLevel, key->gold, key->items.size(), r.chest.x, r.chest.y, r.chest.z);
+                if (n && log) printf("[mega] treasure of area %d, level %d: %d gold, %zu things at (%.1f %.1f %.1f)\n", key->key, worldgen::megaLevelOf(r.megaLevel), key->gold, key->items.size(), r.chest.x, r.chest.y, r.chest.z);
             }
         } else
         if ((r.type == RT_TREASURE || hoard) && !st.looted) {
@@ -418,7 +424,8 @@ void Game::updateSites(float dt) {
     if (live >= 10) return;
     rpg::Encounter enc;
     bool own = false;                                                     // a mega dungeon with a wandering table of its own
-    if (megaKeyFile && !megaKeyFile->wander.empty() && roomNow >= 0 && info->rooms[(size_t)roomNow].megaLevel > 0) {
+    const worldgen::MegaDungeon* megaKeyFile = roomNow >= 0 ? megaOf(info->rooms[(size_t)roomNow].megaLevel) : nullptr;
+    if (megaKeyFile && !megaKeyFile->wander.empty()) {
         const worldgen::MegaWander& w = megaKeyFile->wander[(size_t)(dice.dice(1, (int)megaKeyFile->wander.size()) - 1)];
         const int id = rpg::creatureByName(megaKeyFile->creatureFor(w.creature).c_str());
         if (id >= 0) { enc.bands = 1; enc.band[0].creature = id; enc.band[0].count = std::max(1, (w.dice > 0 ? dice.dice(w.dice, w.sides) : 0) + w.add); enc.attitude = rpg::AT_HOSTILE; enc.treasure = false; own = true; }

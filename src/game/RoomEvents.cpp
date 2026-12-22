@@ -5,6 +5,7 @@
 //   curse       each thing taken from the area's treasure: a save or the loss
 //   dim         light burns faster here
 //   lock        the doors into the area are locked, and harder than other doors (Doors.cpp)
+//   trap        sprung once when the hero has come into the area (or again and again with `every`): a save or the hurt
 #include "game/Game.h"
 #include "audio/Audio.h"
 #include "world/MegaDungeon.h"
@@ -93,6 +94,23 @@ void Game::roomEvents(const worldgen::MegaArea& key, int room, float dt, bool ro
                 message = b; messageT = 2.5f; rollNote(b, safe ? vec3(0.6f, 1.f, 0.6f) : vec3(1.f, 0.5f, 0.4f));
                 if (log) printf("[event] area %d: %s\n", key.key, b);
             }
+            break;
+        }
+        case worldgen::ME_TRAP: {
+            const uint32_t bit = 1u << (uint32_t)((&ev - key.events.data()) & 31);
+            if (ev.repeats ? !due : (!round || (st.trapsSprung & bit))) break;
+            st.trapsSprung |= bit;
+            audio::playAt(audio::A_TRAP, player.pos);
+            const bool safe = ev.stat >= 0 && heroSaves(ev.stat, ev.dc);
+            const char* what = ev.text.empty() ? "A TRAP IS SPRUNG" : ev.text.c_str();
+            if (safe) snprintf(b, sizeof(b), "%s: YOU LEAP CLEAR (%s %d)", what, kStat[ev.stat], ev.dc);
+            else {
+                if (ev.dice > 0) damageActor(player, (float)dice.dice(ev.dice, ev.sides) * sheetHp, player.pos, 0.f, kNoRoll);
+                snprintf(b, sizeof(b), "%s: IT CATCHES YOU (%dD%d)", what, ev.dice, ev.sides);
+            }
+            for (char& ch : b) ch = (char)std::toupper((unsigned char)ch);
+            message = b; messageT = 2.5f; rollNote(b, safe ? vec3(0.6f, 1.f, 0.6f) : vec3(1.f, 0.5f, 0.4f));
+            if (log) printf("[event] area %d: %s\n", key.key, b);
             break;
         }
         case worldgen::ME_DIM:

@@ -89,6 +89,11 @@ void Game::spawnAll() {
         const vec3 spawn0 = info->spawn;
         struct Back { WorldInfo* i; vec3 s; ~Back() { i->spawn = s; } } back{ info, spawn0 };
         if (info->townHalf > 0) info->spawn = info->camp;
+        if (const char* at = getenv("VX_GALLERY_AT")) {      // VX_GALLERY_AT=x,z: the row stands on the open ground there instead
+            float x = 0, z = 0, g = 0;
+            if (sscanf(at, "%f,%f", &x, &z) == 2)
+                for (float y = 200.f; y > 20.f; y -= 2.f) if (groundHeight(*world, vec3(x, y, z), 0.2f, 0.f, 2.f, g)) { info->spawn = vec3(x, g, z); break; }
+        }
         float gx = info->spawn.x - 2.6f;
         printf("[gallery] row starts at (%.1f %.1f %.1f) and runs toward +x\n", gx, info->spawn.y, info->spawn.z + 2.f);
         for (int k = 0; k < AK_COUNT; ++k) {
@@ -107,7 +112,7 @@ void Game::spawnAll() {
         for (int i = 0; i < rpg::creatureCount(); ++i) {
             const rpg::Creature& c = rpg::creature(i);
             if (c.legacyKind >= 0 || (only && rpg::creatureByName(only) != i)) continue;
-            int k = rpg::actorKind(i), row = only ? 0 : c.foe.level;
+            int k = rpg::actorKind(i), row = only ? 0 : std::min(c.foe.level, 3);
             float wide = std::max(defs[k].radius * 2.4f, 0.7f) + (c.body == rpg::B_QUAD || c.body == rpg::B_CRAWLER || c.body == rpg::B_FISH ? 0.9f : 0.35f);
             Actor a; a.kind = (ActorKind)k; a.hp = defs[k].maxHp; a.yaw = 3.14159f + (c.body == rpg::B_BIPED ? 0.f : 0.7f);
             a.pos = vec3(info->spawn.x - 6.f + rowX[row] + wide * 0.5f, info->spawn.y, info->spawn.z + (only ? 1.2f : 2.f + row * 7.f));

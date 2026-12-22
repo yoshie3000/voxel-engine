@@ -231,15 +231,17 @@ int main() {
     }
     // the bestiary: every creature is usable, and deeper places hold higher levels
     {
-        int perLevel[4] = {};
+        int perLevel[4] = {}, own = 0;
         for (int i = 0; i < creatureCount(); ++i) {
             const Creature& c = creature(i);
-            CHECK(c.foe.level >= 1 && c.foe.level <= 3 && c.foe.hp > 0 && c.foe.armor >= 7 && c.group >= 1 && c.habitat != 0);
+            // the rulebook's creatures are of levels 1 to 3 and live somewhere; those a mega dungeon brought (no habitat) may be of any level
+            if (c.habitat != 0) CHECK(c.foe.level >= 1 && c.foe.level <= 3);
+            CHECK(c.foe.level >= 0 && c.foe.level <= 10 && c.foe.hp > 0 && c.foe.armor >= 7 && c.group >= 1);
             CHECK(creatureByName(c.name) == i && creatureOf(actorKind(i)) == &c);
             CHECK(&foe(actorKind(i)) == &c.foe || c.legacyKind >= 0);
-            ++perLevel[c.foe.level];
+            if (c.habitat != 0) ++perLevel[c.foe.level]; else ++own;
         }
-        CHECK(perLevel[1] == 19 && perLevel[2] == 34 && perLevel[3] == 33);
+        CHECK(perLevel[1] == 19 && perLevel[2] == 34 && perLevel[3] == 33 && own == 8);
         double mean[6] = {};
         for (int tier = 1; tier <= 5; ++tier) for (int site = 1; site <= 4; ++site) {
             int seen = 0; double sum = 0;
@@ -746,8 +748,48 @@ int main() {
             CHECK(areas == 60 && e.refs.size() == 3 && e.wander.size() == 4 && !e.art.empty());
             { int looks = 0; for (const MegaLevel& L : e.levels) for (const MegaArea& ar : L.areas) if (ar.look) ++looks; CHECK(looks >= 10); }
         }
+        {   // the Crypt of Death: four levels, a pool to wade, traps, secret doors, creatures of its own
+            std::ifstream in(std::string(VX_SOURCE_DIR) + "/megadungeons/crypt-of-death/mega.txt", std::ios::binary); std::stringstream ss; ss << in.rdbuf();
+            MegaDungeon e; err.clear(); const bool read = parseMega(ss.str(), e, err); CHECK(read && e.levels.size() == 4 && !e.fixed); if (!read) printf("%s\n", err.c_str());
+            if (read && e.levels.size() == 4) {
+                int areas = 0, water = 0, secret = 0;
+                for (const MegaLevel& L : e.levels) {
+                    CHECK(L.plan.reached == L.grid.floors());
+                    areas += (int)L.areas.size();
+                    for (uint8_t ed : L.grid.ev) secret += ed == GE_SECRET; for (uint8_t ed : L.grid.eh) secret += ed == GE_SECRET;
+                    for (const MegaArea& ar : L.areas) for (const MegaGroup& mg : ar.creatures) CHECK(rpg::creatureByName(e.creatureFor(mg.creature).c_str()) >= 0);
+                }
+                for (const MegaWander& w : e.wander) CHECK(rpg::creatureByName(e.creatureFor(w.creature).c_str()) >= 0);
+                // its eight creatures are in the bestiary under their own names, with the numbers of its key, and are met nowhere else
+                {
+                    static const struct { const char* n; int lv, hp, ac; } own[] = { { "FLYING SKULL", 1, 3, 12 }, { "SKULL CLOUD", 2, 10, 12 }, { "CRYSTAL OOZE", 2, 9, 11 },
+                        { "GUARDIAN STATUE", 2, 11, 15 }, { "SHADOW GIBBERER", 3, 11, 12 }, { "SPIDER", 0, 1, 11 }, { "BEAR", 5, 25, 13 }, { "HEADLESS SKELETON", 2, 11, 13 } };
+                    for (auto& o : own) {
+                        const int id = rpg::creatureByName(o.n); CHECK(id >= 0);
+                        if (id < 0) continue;
+                        const rpg::Creature& c = rpg::creature(id);
+                        CHECK(c.foe.level == o.lv && c.foe.hp == o.hp && c.foe.armor == o.ac && c.habitat == 0);
+                        std::string low = o.n; for (char& ch : low) ch = (char)std::tolower((unsigned char)ch);
+                        CHECK(rpg::creatureByName(e.creatureFor(low).c_str()) == id);
+                    }
+                    CHECK(rpg::creatureByName("spider") != rpg::creatureByName("spider swarm"));
+                    for (uint32_t hsh = 1; hsh < 4000; ++hsh) { int n = 0; int id = rpg::pickEncounter((int)(hsh % 6), (int)(hsh % 6), (int)(hsh % 32), (float)(hsh % 300), hsh * 2654435761u, n); CHECK(id < 0 || rpg::creature(id).habitat != 0); }
+                }
+                const GridMap& g = e.levels[0].grid;
+                for (size_t i = 0; i < g.feat.size(); ++i) if (g.feat[i] == GF_WATER) { ++water; CHECK(g.cell[i] == GC_CAVE); }
+                CHECK(areas == 22 && water == 53 && secret == 6);
+                for (int l = 0; l < 3; ++l) CHECK(e.levels[(size_t)l].grid.exitX >= 0);
+                const MegaArea* a3 = e.area(1, 3); const MegaArea* a12 = e.area(3, 12); const MegaArea* a15 = e.area(3, 15); const MegaArea* a80 = e.area(2, 80);
+                CHECK(a3 && a3->events.size() == 1 && a3->events[0].kind == ME_TRAP && !a3->events[0].repeats && a3->events[0].stat == 1 && a3->events[0].dc == 15 && a3->events[0].dice == 1 && a3->events[0].sides == 6);
+                CHECK(a12 && a12->events.size() == 1 && a12->events[0].kind == ME_TRAP && a12->events[0].dice == 2);
+                CHECK(a15 && a15->events.size() == 1 && a15->events[0].kind == ME_LOCK && a15->events[0].dc == 18);
+                CHECK(a80 && a80->creatures.size() == 1 && a80->creatures[0].mood == 1);
+                MegaEvent ev; std::string why;
+                CHECK(parseMegaEvent("trap; every 3 rounds; CON 12 or 1d4; gas hisses from the walls", ev, why) && ev.kind == ME_TRAP && ev.repeats && ev.every == 3 && ev.stat == 2);
+            }
+        }
         {   // the Forge of the Metallic Sisters: one level, lava, eight keyed rooms, creatures of its own
-            std::ifstream in(std::string(VX_SOURCE_DIR) + "/megadungeons/examples/forge-of-the-metallic-sisters/mega.txt", std::ios::binary); std::stringstream ss; ss << in.rdbuf();
+            std::ifstream in(std::string(VX_SOURCE_DIR) + "/megadungeons/forge-of-the-metallic-sisters/mega.txt", std::ios::binary); std::stringstream ss; ss << in.rdbuf();
             MegaDungeon e; err.clear(); const bool read = parseMega(ss.str(), e, err); CHECK(read && e.levels.size() == 1); if (!read) printf("%s\n", err.c_str());
             if (read && e.levels.size() == 1) {
                 const MegaLevel& L = e.levels[0];

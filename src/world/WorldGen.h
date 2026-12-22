@@ -41,7 +41,7 @@ struct SiteInfo {
     int16_t boss, levels;          // the room with the highest roll (index into WorldInfo::rooms); how many levels or floors
 };
 // One room of a site: where it is, what its die showed and where its creatures stand.
-enum PropKind { PK_THRONE = 0, PK_RACK, PK_STILL, PK_TOMB, PK_HOARD, PK_ALTAR, PK_CAGE, PK_FORGE, PK_COUNT };
+enum PropKind { PK_THRONE = 0, PK_RACK, PK_STILL, PK_TOMB, PK_HOARD, PK_ALTAR, PK_CAGE, PK_FORGE, PK_SHROOMS, PK_STALAG, PK_STATUE, PK_ANVIL, PK_CART, PK_COUNT };
 constexpr int kMegaSpots = 4;
 struct RoomInfo {
     glm::vec3 pos;                 // the middle of the floor
@@ -181,7 +181,7 @@ enum : uint8_t { HX_POI = 64 };      // the hex holds a point of interest (World
 inline int hexDanger(uint8_t hex) { return (hex >> 4) & 3; }
 
 namespace worldgen {
-constexpr int kVersion = 33;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 34;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 constexpr int kFullRegions = 130;   // regions (25.6 m) along one side of the full grid

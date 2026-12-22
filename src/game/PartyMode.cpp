@@ -107,7 +107,7 @@ void Game::tickSeat(Seat& s, float dt) {
     down1(m.armorT); down1(m.shieldT); down1(m.holyT); down1(m.cleanseT); down1(m.lightT); down1(m.glowT); down1(m.conduitT); down1(m.hiddenT);
     if (m.imagesT > 0) { m.imagesT -= dt; if (m.imagesT <= 0) m.images = 0; }
     Ailments& a = s.ail;
-    down1(a.stunGuardT); down1(a.slowT); down1(a.weakT); down1(a.darkT); down1(a.pullT);
+    down1(a.stunGuardT); down1(a.slowT); down1(a.weakT); down1(a.corrodeT); down1(a.darkT); down1(a.pullT);
     s.sinceDamage += dt;
 }
 
