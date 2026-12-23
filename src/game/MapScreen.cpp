@@ -57,8 +57,22 @@ const uint8_t kIcon[IC_COUNT][7] = {
 
 struct Rect { float x0, y0, x1, y1; bool hits(const Rect& o) const { return x0 < o.x1 && o.x0 < x1 && y0 < o.y1 && o.y0 < y1; } };
 
-void icon(Renderer* r, int which, vec2 at, float u, vec4 color) {
+// A name broken at its spaces into lines no wider than `width` pixels.
+std::vector<std::string> wrapped(std::string t, float width, float scale) {
+    const size_t fit = (size_t)std::max(8.f, width / (6 * scale));
+    std::vector<std::string> out;
+    while (!t.empty()) {
+        size_t cut = t.size();
+        if (cut > fit) { cut = t.rfind(' ', fit); if (cut == std::string::npos || cut == 0) cut = fit; }
+        out.push_back(t.substr(0, cut));
+        t = cut < t.size() ? t.substr(cut + (t[cut] == ' ' ? 1 : 0)) : "";
+    }
+    return out;
+}
+
+void icon(Renderer* r, int which, vec2 at, float u, vec4 color, vec4 frame = vec4(0)) {
     const float h = 3.5f * u;
+    if (frame.a > 0) r->hudRect(at.x - h - 2 * u, at.y - h - 2 * u, 11 * u, 11 * u, frame);
     r->hudRect(at.x - h - u, at.y - h - u, 9 * u, 9 * u, vec4(0.04f, 0.03f, 0.03f, 0.88f));
     for (int row = 0; row < 7; ++row) for (int c = 0; c < 7; ++c)
         if (kIcon[which][row] & (0x40 >> c)) r->hudRect(at.x - h + c * u, at.y - h + row * u, u, u, color);
@@ -458,6 +472,34 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
     const bool inArea = mapArea() >= 0;
     const AreaInfo* A = M.level == 2 && M.areaIndex >= 0 ? &info->areas[(size_t)M.areaIndex] : nullptr;
 
+    // The showcase places: the mega dungeons and the dwarven mines. They stand out on the world and the biome map
+    // (a large framed sign, the name in large gold letters, a pointer at the map's edge when they lie outside it)
+    // and the side panel lists them with how far off they are and which way.
+    struct Show { const AreaInfo* a; vec3 q; int what; std::string tag; };       // what: 1 a mega dungeon, 2 the mines
+    std::vector<Show> shows;
+    const float pulse = 0.5f + 0.5f * std::sin((float)glfwGetTime() * 5.f);
+    const vec4 kFrame(1.f, 0.78f + 0.12f * pulse, 0.25f + 0.2f * pulse, 1.f);
+    if (M.level < 2) {
+        std::vector<char> megaSite(info->sites.size(), 0);
+        for (const RoomInfo& rm : info->rooms) if (rm.megaLevel > 0 && rm.site < megaSite.size()) megaSite[rm.site] = 1;
+        for (const AreaInfo& a : info->areas) {
+            const int what = a.kind == AR_MINES ? 2 : a.site >= 0 && megaSite[(size_t)a.site] ? 1 : 0;
+            if (!what) continue;
+            vec3 q = a.pos;
+            if (a.kind == AR_DUNGEON) q = a.pos + vec3(-18.8f, 0, 0);      // the abbey's west door (the area's own place is the stair down inside)
+            static const char* kWay[8] = { "NORTH", "NORTH-EAST", "EAST", "SOUTH-EAST", "SOUTH", "SOUTH-WEST", "WEST", "NORTH-WEST" };   // north is the top of the map
+            const vec2 d(q.x - player.pos.x, q.z - player.pos.z);
+            const float far = length(d);
+            const int way = ((int)std::floor(std::atan2(d.x, -d.y) / 0.7853982f + 0.5f) % 8 + 8) % 8;
+            char b[96];
+            if (far < 30.f) snprintf(b, sizeof(b), "YOU ARE THERE");
+            else if (far < 1000.f) snprintf(b, sizeof(b), "%.0f M %s", std::round(far / 10.f) * 10.f, kWay[way]);
+            else snprintf(b, sizeof(b), "%.1f KM %s", far / 1000.f, kWay[way]);
+            shows.push_back({ &a, q, what, b });
+        }
+        std::stable_sort(shows.begin(), shows.end(), [](const Show& x, const Show& y) { return x.what < y.what; });
+    }
+
     // ---- the side panel: which map, its name, what the signs mean, the keys ----
     float ty = Y + pad;
     auto line = [&](const std::string& t, vec4 c, float k = 1.f) { r->hudText(sx, ty, s * k, t, c); ty += 10 * s * k; };
@@ -474,16 +516,8 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
     static const char* kThe[BI_COUNT] = { "OPEN WATER", "THE PLAINS", "THE FOREST", "THE MOUNTAINS", "THE SWAMP" };
     const int hx = info->hexAt(player.pos.x, player.pos.z);
     const int danger = hx >= 0 ? hexDanger(info->hexes[(size_t)hx]) : 0;
-    std::string title = M.level == 0 ? "THE WORLD" : M.level == 1 ? kThe[clamp(M.biomeKind, 0, BI_COUNT - 1)] : (A ? A->name : "");
-    {   // the title, broken into lines that fit the panel
-        const float k = 2.f; const size_t fit = (size_t)std::max(8.f, sideW / (6 * s * k));
-        while (!title.empty()) {
-            size_t cut = title.size();
-            if (cut > fit) { cut = title.rfind(' ', fit); if (cut == std::string::npos || cut == 0) cut = fit; }
-            line(title.substr(0, cut), kGold, k);
-            title = cut < title.size() ? title.substr(cut + (title[cut] == ' ' ? 1 : 0)) : "";
-        }
-    }
+    const std::string title = M.level == 0 ? "THE WORLD" : M.level == 1 ? kThe[clamp(M.biomeKind, 0, BI_COUNT - 1)] : (A ? A->name : "");
+    for (const std::string& part : wrapped(title, sideW, 2.f * s)) line(part, kGold, 2.f);
     ty += 4 * s;
     char buf[160];
     if (M.level == 0) {
@@ -506,6 +540,18 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
     }
     ty += 12 * s;
     r->hudRect(sx, ty, sideW, s, vec4(0.5f, 0.42f, 0.25f, 0.6f)); ty += 8 * s;
+    if (!shows.empty()) {                                        // the showcase places, with the way to each
+        line("SHOWCASE DUNGEONS", kGold, 1.5f); ty += 5 * s;
+        for (const Show& sh : shows) {
+            icon(r, sh.a->kind, vec2(sx + 6 * s, ty + 9 * s), s, dangerColor(sh.a->danger), kFrame);
+            const float tx = sx + 20 * s;
+            for (const std::string& part : wrapped(sh.a->name, sideW - 20 * s, s * 1.25f)) { r->hudText(tx, ty, s * 1.25f, part, vec4(1, 0.95f, 0.8f, 1)); ty += 11 * s; }
+            ty += s;
+            r->hudText(tx, ty, s, std::string(sh.what == 1 ? "MEGA DUNGEON, " : "DWARVEN MINES, ") + rpg::dangerName(sh.a->danger), dangerColor(sh.a->danger)); ty += 10 * s;
+            r->hudText(tx, ty, s, sh.tag, kText); ty += 14 * s;
+        }
+        r->hudRect(sx, ty, sideW, s, vec4(0.5f, 0.42f, 0.25f, 0.6f)); ty += 8 * s;
+    }
     // the signs
     auto sign = [&](int ic, const char* name, vec4 c) { icon(r, ic, vec2(sx + 5 * s, ty + 3 * s), s, c); r->hudText(sx + 16 * s, ty, s, name, kText); ty += 13 * s; };
     arrow(r, vec2(sx + 5 * s, ty + 3 * s), 2.4f, 5 * s, vec4(1, 1, 1, 1)); r->hudText(sx + 16 * s, ty, s, "YOU, AND THE WAY YOU LOOK", kText); ty += 13 * s;
@@ -559,9 +605,10 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
     auto inside = [&](vec2 p, float mrg) { return p.x > pic.x0 + mrg && p.y > pic.y0 + mrg && p.x < pic.x1 - mrg && p.y < pic.y1 - mrg; };
 
     // named places: their signs first, then the names where there is room
-    struct Place { vec2 p; int ic; vec4 c; std::string name; bool must, faint; };
+    struct Place { vec2 p; int ic; vec4 c; std::string name; bool must, faint; int show = 0; std::string tag; bool edge = false; };
     std::vector<Place> places;
     std::vector<Rect> taken;
+    taken.push_back({ pic.x0, pic.y1 - 30 * s, pic.x0 + size.x * 0.22f + 14 * s, pic.y1 });       // the scale bar's corner
     const float iu = s;                                          // an icon's square
     if (M.level < 2) {
         auto mine = [&](vec3 q) {                                // biome map: does the place lie in the hero's stretch of country (or at its edge)?
@@ -583,14 +630,35 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
         for (const AreaInfo& a : info->areas) {
             vec3 q = a.pos;
             if (a.kind == AR_DUNGEON) q = a.pos + vec3(-18.8f, 0, 0);      // the abbey's west door (the area's own place is the stair down inside)
-            places.push_back({ at(q.x, q.z), a.kind, dangerColor(a.danger), a.name, M.level == 1 || a.kind != AR_TOWER, !mine(q) });
+            const Show* sh = nullptr;
+            for (const Show& o : shows) if (o.a == &a) sh = &o;
+            if (sh) places.push_back({ at(q.x, q.z), a.kind, dangerColor(a.danger), a.name, true, false, sh->what, sh->what == 1 ? "MEGA DUNGEON" : "DWARVEN MINES" });
+            else places.push_back({ at(q.x, q.z), a.kind, dangerColor(a.danger), a.name, M.level == 1 || a.kind != AR_TOWER, !mine(q) });
         }
     } else if (A) {
         vec3 q = A->pos;
         if (A->site >= 0) { const SiteInfo& si = info->sites[(size_t)A->site]; q = si.pos; }
         if (A->kind != AR_CASTLE) places.push_back({ at(q.x, q.z), AR_CAVES, kGold, "THE WAY IN", true, false });
     }
-    for (Place& pl : places) {
+    for (int pass = 0; pass < 2; ++pass) for (Place& pl : places) {         // the showcase places last, over the others
+        if ((pl.show != 0) != (pass == 1)) continue;
+        if (pl.show) {
+            const float u = 2 * iu;
+            if (!inside(pl.p, 6 * u)) {                          // outside this map: a pointer at its edge, the way it lies
+                const Rect in{ pic.x0 + 12 * s, pic.y0 + 12 * s, pic.x1 - 12 * s, pic.y1 - 12 * s };
+                const vec2 h = at(player.pos.x, player.pos.z), from(clamp(h.x, in.x0, in.x1), clamp(h.y, in.y0, in.y1)), d = pl.p - from;    // seen from the hero
+                const float fx = d.x > 0 ? (in.x1 - from.x) / d.x : d.x < 0 ? (in.x0 - from.x) / d.x : 1.f;
+                const float fy = d.y > 0 ? (in.y1 - from.y) / d.y : d.y < 0 ? (in.y0 - from.y) / d.y : 1.f;
+                pl.p = from + d * clamp(std::min(fx, fy), 0.f, 1.f); pl.edge = true;
+                for (const Show& o : shows) if (pl.name == o.a->name) pl.tag += ", " + o.tag;
+                arrow(r, pl.p, std::atan2(d.x, d.y), 8 * s, kFrame);
+                taken.push_back({ pl.p.x - 10 * s, pl.p.y - 10 * s, pl.p.x + 10 * s, pl.p.y + 10 * s });
+                continue;
+            }
+            icon(r, pl.ic, pl.p, u, pl.c, kFrame);
+            taken.push_back({ pl.p.x - 5.5f * u, pl.p.y - 5.5f * u, pl.p.x + 5.5f * u, pl.p.y + 5.5f * u });
+            continue;
+        }
         if (!inside(pl.p, 5 * iu)) { pl.ic = -1; continue; }
         if (pl.faint) pl.c = vec4(vec3(pl.c) * 0.6f, 0.8f);
         icon(r, pl.ic, pl.p, iu, pl.c);
@@ -600,26 +668,43 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
     const vec2 hp = at(player.pos.x, player.pos.z);
     const bool heroShown = inside(hp, 2 * s);
     if (heroShown) taken.push_back({ hp.x - 8 * s, hp.y - 8 * s, hp.x + 8 * s, hp.y + 8 * s });
-    for (int pass = 0; pass < 2; ++pass) for (const Place& pl : places) {       // the names that must stand first, then the towers where room is left
-        if (pl.ic < 0 || pl.must != (pass == 0) || (pl.faint && M.level == 1)) continue;
-        const float tw = Renderer::textWidth(pl.name, s), th = 7 * s, g = 8 * iu;
-        const vec2 tries[4] = { { pl.p.x - tw / 2, pl.p.y + g }, { pl.p.x - tw / 2, pl.p.y - g - th }, { pl.p.x + g, pl.p.y - th / 2 }, { pl.p.x - g - tw, pl.p.y - th / 2 } };
-        int pick = -1;
+    for (int pass = 0; pass < 3; ++pass) for (const Place& pl : places) {       // the showcase places first, then the names that must stand, then the towers where room is left
+        if (pl.ic < 0 || (pl.show ? 0 : pl.must ? 1 : 2) != pass || (pl.faint && M.level == 1)) continue;
+        const float ns = pl.show ? (pl.edge ? 1.5f : 2.f) * s : s;                // a showcase place: large letters and a second line saying what it is
+        const float tw = std::max(Renderer::textWidth(pl.name, ns), pl.show ? Renderer::textWidth(pl.tag, s) : 0.f);
+        const float th = pl.show ? 7 * ns + 10 * s : 7 * s, g = pl.show ? (pl.edge ? 13 * s : 14 * iu) : 8 * iu;
+        const float pd = pl.show ? 4 * s : 2 * s;                                 // the dark plate reaches this far past the letters
+        // Under the sign, over it, beside it, then the same shifted along: the first place that covers nothing. Where
+        // there is none a tower goes without its name and the others take the place that covers least.
         Rect rc{};
-        for (int t = 0; t < 4 && pick < 0; ++t) {
-            vec2 q = tries[t];
-            q.x = clamp(q.x, pic.x0 + 3 * s, std::max(pic.x0 + 3 * s, pic.x1 - tw - 3 * s)); q.y = clamp(q.y, pic.y0 + 3 * s, pic.y1 - th - 3 * s);
-            rc = { q.x - 2 * s, q.y - 2 * s, q.x + tw + 2 * s, q.y + th + 2 * s };
-            bool free = true;
-            for (const Rect& o : taken) if (rc.hits(o)) { free = false; break; }
-            if (free) pick = t;
+        float best = 1e30f;
+        auto attempt = [&](float px, float py) {
+            if (best <= 0) return;
+            const float qx = clamp(px, pic.x0 + pd + s, std::max(pic.x0 + pd + s, pic.x1 - tw - pd - s)), qy = clamp(py, pic.y0 + pd + s, pic.y1 - th - pd - s);
+            const Rect c{ qx - pd, qy - pd, qx + tw + pd, qy + th + pd };
+            float over = 0;
+            for (const Rect& o : taken) if (c.hits(o)) over += (std::min(c.x1, o.x1) - std::max(c.x0, o.x0)) * (std::min(c.y1, o.y1) - std::max(c.y0, o.y0));
+            if (over < best) { best = over; rc = c; }
+        };
+        static const float along[] = { 0.5f, 0.3f, 0.7f, 0.12f, 0.88f };
+        for (float f : along) {
+            attempt(pl.p.x - tw * f, pl.p.y + g); attempt(pl.p.x - tw * f, pl.p.y - g - th);
+            if (f == 0.5f) { attempt(pl.p.x + g, pl.p.y - th / 2); attempt(pl.p.x - g - tw, pl.p.y - th / 2); }
+            if (!pl.must) break;
         }
-        if (pick < 0) {
-            if (!pl.must) continue;
-            vec2 q(clamp(tries[0].x, pic.x0 + 3 * s, std::max(pic.x0 + 3 * s, pic.x1 - tw - 3 * s)), clamp(tries[0].y, pic.y0 + 3 * s, pic.y1 - th - 3 * s));
-            rc = { q.x - 2 * s, q.y - 2 * s, q.x + tw + 2 * s, q.y + th + 2 * s };
+        if (pl.show) for (float f : along) {                     // still no room: a row further off
+            const float row = th + 2 * pd + 3 * s;
+            attempt(pl.p.x - tw * f, pl.p.y + g + row); attempt(pl.p.x - tw * f, pl.p.y - g - th - row);
         }
+        if (best > 0 && !pl.must) continue;
         taken.push_back(rc);
+        if (pl.show) {
+            r->hudRect(rc.x0 - s, rc.y0 - s, rc.x1 - rc.x0 + 2 * s, rc.y1 - rc.y0 + 2 * s, kFrame);
+            r->hudRect(rc.x0, rc.y0, rc.x1 - rc.x0, rc.y1 - rc.y0, vec4(0.05f, 0.035f, 0.03f, 0.94f));
+            r->hudText(rc.x0 + pd + (tw - Renderer::textWidth(pl.name, ns)) / 2 + ns / 2, rc.y0 + pd, ns, pl.name, kGold, false);
+            r->hudText(rc.x0 + pd + (tw - Renderer::textWidth(pl.tag, s)) / 2 + s / 2, rc.y0 + pd + 3 * s + 7 * ns, s, pl.tag, pl.c, false);
+            continue;
+        }
         r->hudRect(rc.x0, rc.y0, rc.x1 - rc.x0, rc.y1 - rc.y0, vec4(0.04f, 0.03f, 0.03f, 0.72f));
         r->hudText(rc.x0 + 2 * s, rc.y0 + 2 * s, s, pl.name, pl.must ? vec4(1, 0.95f, 0.8f, 1) : kText, false);
     }
@@ -630,7 +715,6 @@ void Game::drawMapPage(float X, float Y, float Wd, float Ht, float s) {
         if (inside(q, 2 * s)) { r->hudRect(q.x - 3 * s, q.y - 3 * s, 6 * s, 6 * s, vec4(0, 0, 0, 0.9f)); r->hudRect(q.x - 2 * s, q.y - 2 * s, 4 * s, 4 * s, vec4(0.6f, 0.85f, 1, 1)); }
     }
     if (heroShown) {
-        const float pulse = 0.5f + 0.5f * std::sin((float)glfwGetTime() * 5.f);
         const bool here = M.level < 2 || M.viewLevel == M.heroLevel;
         arrow(r, hp, camYaw, (5.5f + pulse * 1.2f) * s, here ? vec4(1, 1, 1, 1) : vec4(0.6f, 0.6f, 0.6f, 0.85f));
     }
