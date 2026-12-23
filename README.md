@@ -206,7 +206,7 @@ the mouse and a gamepad (kept in `controls.cfg`). The table shows what the game 
 | Z | Make camp: eat a ration and sleep eight hours (see docs/CAMPING.md) |
 | G | Forage for a ration, once a day |
 | V | Go round the three views: over the shoulder, first person, and the old-school view from above with its status window, see [docs/OLD_SCHOOL.md](docs/OLD_SCHOOL.md) (a party's fight is always seen from above; the chosen view returns when it ends) |
-| , . | Old-school view: turn the land (also the middle mouse button held); - and = move the view farther and closer |
+| , . | Old-school view: turn the land (the mouse turns and tilts it too, and slides it with the middle button held; C makes the mouse a pointer); - and = move the view farther and closer |
 | ` (left of 1) | Free camera (W A S D, Q/E down/up, Shift fast) |
 | [ and ] | Turn the clock back and forward |
 | K | Hold the next kind of weather: clear, fair, overcast, rain, storm, then as it comes again (see docs/WEATHER.md) |

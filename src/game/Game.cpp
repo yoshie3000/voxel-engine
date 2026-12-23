@@ -473,22 +473,24 @@ void Game::updatePlayer(float dt) {
         }
         aimPos = eye - aimFwd * 1.5f;
     } else if (old.on && !flyMode && !overrideCam) {
-        // The old-school view: the hero aims at what the pointer is on; with a gamepad (or the test bot) the way the hero
-        // faces (the way the view looks).
+        // The old-school view: the hero aims at what the pointer is on; when the mouse turns the view instead, the way
+        // the view looks (up the screen); with a gamepad the way the hero faces.
         const vec3 eye = p.pos + vec3(0, 1.45f, 0);
-        aimYaw = opt.bot ? camYaw : p.yaw; aimFwd = yawDir(aimYaw);
+        aimYaw = opt.bot || (old.look && !old.pad) ? camYaw : p.yaw; aimFwd = yawDir(aimYaw);     // the mouse turning the view: up the screen
         if (old.pointer && old.aimOk && !opt.bot) {
             vec3 d = old.aimAt - eye;
             if (length(vec2(d.x, d.z)) > 0.3f) { aimFwd = normalize(d); aimYaw = std::atan2(d.x, d.z); }
         } else {                                 // no pointer: the nearest foe within 30 m and 30 degrees of that way
             float best = 30.f; const float yaw0 = aimYaw;
             for (auto& e : enemies) {
-                if (!e.alive || e.removed || e.friendly || e.keeper || !e.aware) continue;
+                if (!e.alive || e.removed || e.friendly || e.keeper || (!e.aware && !old.look)) continue;
                 const vec3 d = e.pos + vec3(0, defs[e.kind].height * 0.6f, 0) - eye;
                 const float len = length(d);
-                if (len < 0.3f || len > best || std::fabs(wrapAngle(std::atan2(d.x, d.z) - yaw0)) > 0.52f) continue;
+                if (len < 0.3f || len > best || std::fabs(wrapAngle(std::atan2(d.x, d.z) - yaw0)) > (e.aware ? 0.52f : 0.21f)) continue;
+                if (!e.aware && world->raycast(eye, d / len, std::max(0.1f, len - defs[e.kind].radius - 0.3f), true).hit) continue;     // one that has not noticed the hero: nearly straight ahead and in sight
                 best = len; aimFwd = d / len; aimYaw = std::atan2(d.x, d.z);
             }
+            old.mark = eye + aimFwd * (best < 30.f ? best : 4.f);
         }
         aimPos = eye - aimFwd * 1.5f;
     }
@@ -1123,16 +1125,33 @@ void Game::updateCamera(float dt) {
         float sens = 0.0022f * (player.draw > 0 ? 0.6f : 1.f) * input::settings().mouseSens;
         float dx = (float)(mx - lastMx) * sens, dy = (float)(my - lastMy) * sens * (input::settings().mouseInvertY ? -1.f : 1.f);
         if (flyMode) { flyCam.yaw -= dx; flyCam.pitch = clamp(flyCam.pitch - dy, -1.5f, 1.5f); }
+        else if (oldView()) {                    // the old-school view: the mouse turns the land and tilts the view; with the middle button held it slides the view over the land
+            if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS) oldSlide(vec2((float)(mx - lastMx), (float)(my - lastMy)) * input::settings().mouseSens);
+            else { camYaw -= dx; oldTilt(-dy); }
+        }
         else { camYaw -= dx; camPitch = clamp(camPitch - dy, -1.2f, 1.1f); }
     }
-    if (haveMouse && old.on && !mouseCaptured && !screenUp() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS)
-        camYaw -= (float)(mx - lastMx) * 0.005f * input::settings().mouseSens;      // the old-school view: the middle button held turns the land
+    if (haveMouse && old.on && !mouseCaptured && !screenUp() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS) {
+        // the old-school view with the mouse as a pointer: the middle button held turns the land and tilts the view
+        camYaw -= (float)(mx - lastMx) * 0.005f * input::settings().mouseSens;
+        oldTilt(-(float)(my - lastMy) * 0.004f * input::settings().mouseSens * (input::settings().mouseInvertY ? -1.f : 1.f));
+    }
+    {   // VX_OLD_LOOK="yaw,tilt" (degrees): a test moves the mouse by so much between frames 30 and 60 of the view
+        static const char* test = getenv("VX_OLD_LOOK");
+        if (test && oldView() && old.look && old.frame >= 30 && old.frame < 60) {
+            float yawDeg = 0, tiltDeg = 0; sscanf(test, "%f,%f", &yawDeg, &tiltDeg);
+            camYaw += glm::radians(yawDeg) / 30.f; oldTilt(glm::radians(tiltDeg) / 30.f);
+        }
+        static const char* slide = getenv("VX_OLD_SLIDE");      // VX_OLD_SLIDE="x,y" (pixels): the same with the middle button held
+        if (slide && oldView() && old.look && old.frame >= 30 && old.frame < 60) { vec2 d(0); sscanf(slide, "%f,%f", &d.x, &d.y); oldSlide(d / 30.f); }
+    }
     if (old.on && !screenUp() && !flyMode) camYaw += ((actDown(input::TURN_LEFT) ? 1.f : 0.f) - (actDown(input::TURN_RIGHT) ? 1.f : 0.f)) * 1.9f * dt;
     lastMx = mx; lastMy = my; haveMouse = true;
     if (!screenUp()) {                                     // a gamepad's right stick looks around
         const vec2 look = input::lookStick() * (2.6f * dt * input::settings().padSens * (player.draw > 0 ? 0.6f : 1.f));
         const float dy = look.y * 0.7f * (input::settings().padInvertY ? -1.f : 1.f);
         if (flyMode) { flyCam.yaw -= look.x; flyCam.pitch = clamp(flyCam.pitch + dy, -1.5f, 1.5f); }
+        else if (oldView()) { camYaw -= look.x; oldTilt(dy); }
         else { camYaw -= look.x; camPitch = clamp(camPitch + dy, -1.2f, 1.1f); }
     }
 
@@ -1544,7 +1563,7 @@ FrameParams Game::frameParams(float aspect) {
     if (partyOn && !choosing) partyLights(p, daySky);
     // the old-school view looks through what stands between it and the hero: a tree's crown, or the roof of where the hero is
     if (old.k > 0.5f && old.cutR > 0.3f && p.cut.w <= 0 && opt.cutaway && !opt.painted && !choosing && !flyMode && !overrideCam)
-        p.cut = vec4(old.focus.x, old.cutY, old.focus.z, old.cutR);
+        p.cut = vec4(old.cutAt.x, old.cutY, old.cutAt.z, old.cutR);
     return p;
 }
 
@@ -1927,12 +1946,17 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
 
     // crosshair
     float cx = fbW * 0.5f, cy = fbH * 0.5f;
-    if (!flyMode && player.alive && combat.camK < 0.5f && old.k < 0.5f) {
+    bool cross = old.k < 0.5f; float hx = cx, hy = cy;
+    if (!cross && oldView() && old.look) {       // seen from above it stands on the marked foe, or a few steps before the hero
+        const vec4 clip = lastViewProj * vec4(old.mark, 1);
+        if (clip.w > 0.5f) { cross = true; hx = (clip.x / clip.w * 0.5f + 0.5f) * fbW; hy = (1.f - (clip.y / clip.w * 0.5f + 0.5f)) * fbH; }
+    }
+    if (!flyMode && player.alive && combat.camK < 0.5f && cross) {
         float g = (player.draw > 0 ? mix(10.f, 3.f, player.draw) : 5.f) * s, l = 4 * s;
         vec4 cc(1, 1, 1, 0.8f);
-        r->hudRect(cx - g - l, cy - s * 0.5f, l, s, cc); r->hudRect(cx + g, cy - s * 0.5f, l, s, cc);
-        r->hudRect(cx - s * 0.5f, cy - g - l, s, l, cc); r->hudRect(cx - s * 0.5f, cy + g, s, l, cc);
-        r->hudRect(cx - s * 0.5f, cy - s * 0.5f, s, s, cc);
+        r->hudRect(hx - g - l, hy - s * 0.5f, l, s, cc); r->hudRect(hx + g, hy - s * 0.5f, l, s, cc);
+        r->hudRect(hx - s * 0.5f, hy - g - l, s, l, cc); r->hudRect(hx - s * 0.5f, hy + g, s, l, cc);
+        r->hudRect(hx - s * 0.5f, hy - s * 0.5f, s, s, cc);
     }
     // enemy health bars
     for (auto& e : enemies) {
