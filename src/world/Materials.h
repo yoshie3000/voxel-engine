@@ -52,6 +52,7 @@ enum : uint8_t {
     // the gothic look: black timber frames, grimy plaster, slate, stained glass
     Timber, TimberLight, Plaster, PlasterDark, PlasterOchre, PlasterRed, PlasterGrey, Slate, SlateDark, SlateLight,
     GlassAmber, GlassRed, GlassBlue, GlassDark,
+    Waterfall,
     Count
 };
 }

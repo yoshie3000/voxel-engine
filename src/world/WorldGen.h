@@ -117,6 +117,9 @@ struct WorldInfo {
     // middle of its foot, then (PropKind, the way it faces as a turn about y in radians, its size in meters: its
     // height, or for the long pieces its length).
     std::vector<glm::vec3> props;
+    // The great caverns of the dwarven cities, three entries each: the low and the high corner of the box they fill
+    // (halls and stairs that open on them included), then (x, z: the way toward their cold end; y: the height of the water).
+    std::vector<glm::vec3> voids;
     glm::vec3 castle{118, 12.3f, 38};     // centre of the castle yard
     float spawnYaw = 0.6f;                // the hero looks down the path
     glm::vec3 abbeyDoor{29.2f, 14, 114};  // just outside the west door of the first abbey
@@ -181,7 +184,7 @@ enum : uint8_t { HX_POI = 64 };      // the hex holds a point of interest (World
 inline int hexDanger(uint8_t hex) { return (hex >> 4) & 3; }
 
 namespace worldgen {
-constexpr int kVersion = 34;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 35;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 constexpr int kFullRegions = 130;   // regions (25.6 m) along one side of the full grid

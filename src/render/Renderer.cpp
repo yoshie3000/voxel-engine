@@ -782,6 +782,10 @@ void Renderer::setCommonUniforms(GLuint prog, const FrameParams& p) {
     glUniform3fv(U(prog, "uFogColor"), 1, value_ptr(p.fogColor));
     glUniform1f(U(prog, "uMood"), p.mood);
     glUniform1f(U(prog, "uFogDensity"), p.fogDensity / VOXELS_PER_METER);
+    glUniform4f(U(prog, "uVast"), p.vast ? 1.f : 0.f, p.vastDensity / VOXELS_PER_METER, p.vastMistTop * VOXELS_PER_METER, p.vastMist);
+    { const vec3 va = p.vastA * VOXELS_PER_METER, vb = p.vastB * VOXELS_PER_METER; glUniform3fv(U(prog, "uVastA"), 1, value_ptr(va)); glUniform3fv(U(prog, "uVastB"), 1, value_ptr(vb)); }
+    glUniform2f(U(prog, "uVastCold"), p.vastCold.x, p.vastCold.y);
+    glUniform1i(U(prog, "uFallMat"), (int)Mat::Waterfall);
     glUniform1f(U(prog, "uShine"), shine ? 1.f : 0.f);
     glUniform1f(U(prog, "uSheen"), shine && surfaceSheen ? 1.f : 0.f);
     glUniform1f(U(prog, "uReflect"), reflections ? 1.f : 0.f);

@@ -564,6 +564,7 @@ float caveSdf(vec3 p, const std::vector<int>& elems) {
 // Primitives (trees, rocks, decorations), voxel units.
 // ---------------------------------------------------------------------------
 enum PrimType { P_LEAVES, P_CONE, P_TRUNK, P_ROCK, P_LOG, P_MUSHROOM, P_SPIKE, P_CRYSTAL, P_TORCH, P_GLOWSHROOM, P_BUSH, P_FERN, P_BONE, P_SKULL,
+                P_VOID, P_GRAND, P_COLOSS,                       // see Grand.inl; what follows is sampled finely (genFine)
                 P_WALL, P_TOWER, P_AIR, P_ROOF, P_BOXM, P_CYLM, P_BEAM, P_STAIRS, P_BRIDGE, P_GRAVE, P_FENCE, P_CAMPFIRE, P_LAMP, P_DISC, P_STALK, P_WEB, P_GABLE };
 struct Prim {
     PrimType type;
@@ -588,7 +589,8 @@ void finishPrim(Prim& p) {
         case P_TORCH: p.bmin = p.a - vec3(5, 2, 5); p.bmax = p.a + vec3(5, 26, 5); break;
         case P_WALL: p.bmin = p.a - vec3(1); p.bmax = p.b + vec3(1, p.ra + 1, 1); break;
         case P_TOWER: p.bmin = p.a - vec3(p.ra + 5, 1, p.ra + 5); p.bmax = p.a + vec3(p.ra + 5, p.rb + p.b.x + 1, p.ra + 5); break;
-        case P_AIR: case P_BOXM: case P_STAIRS: p.bmin = p.a - vec3(1); p.bmax = p.b + vec3(1); break;
+        case P_COLOSS: p.bmin = p.a - vec3(p.ra * 0.32f, 1, p.ra * 0.32f); p.bmax = p.a + vec3(p.ra * 0.32f, p.ra + 1, p.ra * 0.32f); break;
+        case P_VOID: case P_GRAND: case P_AIR: case P_BOXM: case P_STAIRS: p.bmin = p.a - vec3(1); p.bmax = p.b + vec3(1); break;
         case P_ROOF: case P_CYLM: p.bmin = p.a - vec3(p.ra + 3, 1, p.ra + 3); p.bmax = p.a + vec3(p.ra + 3, p.rb + 1, p.ra + 3); break;
         case P_BRIDGE: p.bmin = vec3(p.a.x - 1, p.a.y - 152, p.a.z - p.ra - 1); p.bmax = vec3(p.b.x + 1, p.a.y + 46, p.a.z + p.ra + 1); break;
         case P_GRAVE: p.bmin = p.a - vec3(p.ra + 6, 7, p.ra + 6); p.bmax = p.a + vec3(p.ra + 6, p.rb + 2, p.ra + 6); break;
@@ -1309,9 +1311,17 @@ uint8_t evalStructure(const Prim& pr, vec3 p, int ix, int iy, int iz) {
     }
 }
 
+#include "world/Grand.inl"
+
 uint8_t evalPrim(const Prim& pr, vec3 p, int ix, int iy, int iz) {
     if (pr.type >= P_WALL) return evalStructure(pr, p, ix, iy, iz);
     switch (pr.type) {
+    case P_VOID: {
+        const float e = p.y < pr.a.y || p.y >= pr.b.y ? -1e3f : voidEdgeAt(pr, ix, iy, iz);
+        return e > 0.f ? kAir : e > -4.f ? cavernRock(ix, iy, iz) : (uint8_t)0;
+    }
+    case P_GRAND: return evalGrand(pr, p, ix, iy, iz);
+    case P_COLOSS: return evalColossus(pr, p, ix, iy, iz);
     case P_LEAVES: case P_BUSH: {
         vec3 d = p - pr.a;
         if (pr.rb > 0.f) d.y *= pr.rb;                    // a flattened crown: wide for its depth
@@ -1628,6 +1638,11 @@ uint8_t lilyAt(int x, int z) {
 
 // Generates one brick. Returns true if any voxel is non-air. out[512].
 inline bool reaches(const Prim& p, vec3 lo, vec3 hi);
+// A plain block or a plain hollow around the whole box lo..hi: nothing built before it is left there.
+inline bool coversWhole(const Prim& p, vec3 lo, vec3 hi) {
+    if (!(p.a.x <= lo.x && p.a.y <= lo.y && p.a.z <= lo.z && p.b.x >= hi.x && p.b.y >= hi.y && p.b.z >= hi.z)) return false;
+    return (p.type == P_AIR && p.mat2 == 0) || (p.type == P_BOXM && (p.mat2 == BS_DWARF || p.mat2 == BS_DWFLOOR));
+}
 void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::vector<int>& caves, uint8_t* out, uint8_t* base = nullptr) {
     memset(out, 0, 512);
     // ---- cave lattice (3x3x3 samples at 4 voxel spacing) ----
@@ -1648,7 +1663,8 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
     for (int pi : prims) {
         const Prim& p = gPrims[pi];
         if (p.bmax.x < bmin.x || p.bmin.x > bmax.x || p.bmax.y < bmin.y || p.bmin.y > bmax.y || p.bmax.z < bmin.z || p.bmin.z > bmax.z) continue;
-        if ((p.type == P_LEAVES || p.type == P_BUSH || p.type == P_CONE) && !reaches(p, bmin, bmax)) continue;
+        if (!reaches(p, bmin, bmax)) continue;
+        if (coversWhole(p, bmin, bmax)) nl = 0;      // what was built before it no longer shows here
         if (nl < 64) local[nl++] = pi;
     }
     // Deep inside a cave: nothing but air.
@@ -1664,6 +1680,9 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
         return;
     }
 
+    // Far under the ground the rock's layers are worked out only for the voxels that no wall, floor or hall takes.
+    const uint8_t kLater = 254;
+    const bool deepDown = nl && (float)(bo.y + 16) < g.bMin[g.bi(bo.x >> 3, bo.z >> 3)] - 80.f;
     for (int z = 0; z < 8; ++z) for (int x = 0; x < 8; ++x) {
         int wx = bo.x + x, wz = bo.z + z;
         const Column& c = g.col(wx, wz);
@@ -1671,7 +1690,8 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
         for (int y = 0; y < 8; ++y) {
             int wy = bo.y + y;
             uint8_t m = 0;
-            if ((float)wy < c.h) m = terrainMat(g, wx, wy, wz, c);
+            if (deepDown) m = kLater;
+            else if ((float)wy < c.h) m = terrainMat(g, wx, wy, wz, c);
             else if (c.blade && wy >= yTop && wy < yTop + c.blade) {
                 int k = wy - yTop;
                 if (c.kind == 1) m = (c.flower && k >= c.blade - 5 && k < c.blade - 1) ? (uint8_t)Mat::ReedHead : (uint8_t)Mat::Reed;
@@ -1704,7 +1724,7 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
                     m = caveWallMat(wx, wy, wz, s, gy, vec3(wx, wy, wz) / VPM);
                 }
             }
-            if (base) base[x + y * 8 + z * 64] = m;
+            const uint8_t was = m;
             if (nl) {
                 vec3 p(wx + 0.5f, wy + 0.5f, wz + 0.5f);
                 for (int i = 0; i < nl; ++i) {
@@ -1712,6 +1732,8 @@ void genBrick(const Gen& g, ivec3 bo, const std::vector<int>& prims, const std::
                     if (pm) m = pm == kAir ? (uint8_t)0 : pm;
                 }
             }
+            if (m == kLater) m = strata(wx, wy, wz);
+            if (base) base[x + y * 8 + z * 64] = was != kLater ? was : m ? m : (uint8_t)Mat::Stone;
             out[x + y * 8 + z * 64] = m;
         }
     }
@@ -1730,6 +1752,8 @@ bool genFine(ivec3 bo, const std::vector<int>& prims, const uint8_t* base, uint8
     for (int pi : prims) {
         const Prim& p = gPrims[pi];
         if (p.bmax.x < bmin.x || p.bmin.x > bmax.x || p.bmax.y < bmin.y || p.bmin.y > bmax.y || p.bmax.z < bmin.z || p.bmin.z > bmax.z) continue;
+        if (!reaches(p, bmin, bmax)) continue;
+        if (coversWhole(p, bmin, bmax)) { nl = 0; anyStruct = false; }
         if (nl < 64) { local[nl++] = pi; anyStruct |= p.type >= P_WALL; }
     }
     if (!anyStruct) return false;
@@ -3019,6 +3043,18 @@ inline bool reaches(const Prim& p, vec3 lo, vec3 hi) {
         float R = p.ra + (p.type == P_TOWER ? 5.f : 2.5f);
         return dx * dx + dz * dz <= R * R;
     }
+    if (p.type == P_VOID) {                                       // the raw walls of a cavern
+        const float side = std::min(std::min(lo.x - p.a.x, p.b.x - hi.x), std::min(lo.z - p.a.z, p.b.z - hi.z));
+        return std::min(side, (p.b.y - hi.y) * 1.6f) > p.ra + 16.f || voidEdge(p, (lo + hi) * 0.5f) > -voidSlack(length(hi - lo) * 0.5f);
+    }
+    if (p.type == P_COLOSS) return colossusWhole(p, lo, hi) != 3;
+    if (p.type == P_GRAND && (p.mat2 == GS_SPAN || p.mat2 == GS_CRAG)) return grandWhole(p, lo, hi) != 3;
+    if (p.type == P_GRAND && p.mat2 == GS_CLUSTER) {
+        const float cx = (p.a.x + p.b.x) * 0.5f, cz = (p.a.z + p.b.z) * 0.5f, R = (p.b.x - p.a.x) * 0.5f;
+        if (lo.y < p.a.y + R * 0.6f || hi.y > p.b.y - R * 1.4f) return true;
+        const float dx = std::max(std::max(lo.x - cx, cx - hi.x), 0.f), dz = std::max(std::max(lo.z - cz, cz - hi.z), 0.f);
+        return dx * dx + dz * dz <= (R * 0.76f + 6.f) * (R * 0.76f + 6.f);
+    }
     if (p.type == P_LEAVES || p.type == P_BUSH) {                 // a ball of foliage, not the cube around it
         vec3 d = max(max(lo - p.a, p.a - hi), vec3(0.f));
         return dot(d, d) <= p.ra * p.ra * 1.0609f;
@@ -3060,6 +3096,13 @@ inline uint8_t insideSolid(vec3 lo, vec3 hi, const std::vector<int>& prims) {
             bool in = std::sqrt(dx * dx + dz * dz) < p.ra * 0.62f - 1.f && lo.y >= p.a.y + 36.f && hi.y <= p.a.y + p.rb - 40.f;
             return in ? (uint8_t)Mat::DwarfStone : (uint8_t)0;
         }
+        if (p.type == P_GRAND && p.mat2 == GS_CLUSTER) {
+            const float cx = (p.a.x + p.b.x) * 0.5f, cz = (p.a.z + p.b.z) * 0.5f, R = (p.b.x - p.a.x) * 0.5f;
+            const float dx = std::max(std::fabs(lo.x - cx), std::fabs(hi.x - cx)), dz = std::max(std::fabs(lo.z - cz), std::fabs(hi.z - cz));
+            return std::sqrt(dx * dx + dz * dz) < R * 0.53f && lo.y >= p.a.y && hi.y <= p.b.y ? (uint8_t)Mat::DwarfStone : (uint8_t)0;
+        }
+        if (p.type == P_COLOSS) return colossusWhole(p, lo, hi) == 2 ? (uint8_t)Mat::StandingStone : (uint8_t)0;
+        if (p.type == P_GRAND) { const int w = grandWhole(p, lo, hi); return w == 2 ? (uint8_t)Mat::DwarfStone : w == 4 ? (uint8_t)Mat::CaveRock : (uint8_t)0; }
         if (p.type == P_STAIRS && p.mat == 2) {                   // the mass under a flight of steps
             if (!(p.a.x <= lo.x && p.a.y <= lo.y && p.a.z <= lo.z && p.b.x >= hi.x && p.b.z >= hi.z)) return 0;
             int len = (int)((p.mat2 < 2) ? p.b.x - p.a.x : p.b.z - p.a.z);
@@ -3072,6 +3115,7 @@ inline uint8_t insideSolid(vec3 lo, vec3 hi, const std::vector<int>& prims) {
         switch (p.mat2) {
             case BS_DWARF: case BS_DWFLOOR: return Mat::DwarfStone;
             case BS_LAVA: return Mat::Lava;
+            case BS_PLAIN: return p.mat >= Mat::Water0 && p.mat < Mat::Water0 + 8 ? (uint8_t)0 : p.mat;
             case BS_DUNGEON: return Mat::DungeonStone;
             default: return 0;
         }
@@ -3085,6 +3129,8 @@ inline bool insideAir(vec3 lo, vec3 hi, const std::vector<int>& prims) {
     for (int k = (int)prims.size() - 1; k >= 0; --k) {
         const Prim& p = gPrims[prims[k]];
         if (!reaches(p, lo, hi)) continue;
+        if (p.type == P_GRAND) return grandWhole(p, lo, hi) == 1;
+        if (p.type == P_VOID) return lo.y >= p.a.y && hi.y < p.b.y && voidEdge(p, (lo + hi) * 0.5f) > voidSlack(length(hi - lo) * 0.5f);
         if (p.type != P_AIR || !(p.a.x <= lo.x && p.a.y <= lo.y && p.a.z <= lo.z && p.b.x >= hi.x && p.b.y >= hi.y && p.b.z >= hi.z)) return false;
         if (p.mat2 == 0) return true;
         // under an arch: the two upper edges of the box must lie inside the round
@@ -3707,13 +3753,16 @@ bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int thread
     auto bakeLight = [&]() {
         if (lightReady.empty()) return;
         double t0 = since();
+        // the light volume counts from the bottom of the grid, the lights still from the generator's y = 0
+        std::vector<LightSource> lifted = info.lights;
+        for (LightSource& l : lifted) l.pos.y += kLift;
         std::atomic<int> next{0};
         const int nb = (int)lightReady.size() * ls.bdim.y;
         auto work = [&]() {
             std::vector<uint8_t> out;
             for (int i; (i = next++) < nb;) {
                 ivec3 bc(lightReady[i / ls.bdim.y].x, i % ls.bdim.y, lightReady[i / ls.bdim.y].y);
-                int kind = bakeLightBlock(T, info.lights, bc, out);
+                int kind = bakeLightBlock(T, lifted, bc, out);
                 ls.put(ls.index(bc), kind, out.data());
             }
         };
@@ -3815,6 +3864,7 @@ static void liftInfo(WorldInfo& info) {
     for (auto& e : info.encounters) e.pos.y += L;
     for (size_t d = 0; d + 1 < info.doors.size(); d += 2) info.doors[d].y += L;
     for (size_t d = 0; d + 1 < info.props.size(); d += 2) info.props[d].y += L;
+    up(info.voids);
     for (auto& s : info.sites) s.pos.y += L;
     for (auto& a : info.areas) a.pos.y += L;
     for (auto& r : info.rooms) { r.pos.y += L; r.feature.y += L; r.chest.y += L; }
@@ -4813,7 +4863,7 @@ template <class B, class I> void infoFields(B& b, I& i, bool write) {
     f(i.town); f(i.townHalf); f(i.camp); f(i.hexAcross); f(i.hexCols); f(i.hexRows); fv(i.hexes); f(i.seaY);
     fv(i.sites); fv(i.rooms);
     f(i.biomeCell); f(i.biomeCols); f(i.biomeRows); fv(i.biomes); fv(i.areas);
-    fv(i.doors); fv(i.props);
+    fv(i.doors); fv(i.props); fv(i.voids);
     f(i.townName); fv(i.settlements); fv(i.pois);
 }
 }

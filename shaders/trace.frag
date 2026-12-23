@@ -13,6 +13,7 @@ uniform float uFogDensity;   // per voxel
 uniform float uReflect;      // 1: water mirrors the land, trees and walls beside it (a second, short ray from water only)
 uniform float uShine;        // 0: every surface is matt. 1: rain-wet ground and worked metal mirror the sky and glint
 uniform float uSheen;        // 1: dry stone, slate, wood and leaves throw back sun, sky and lamps at a slant, by their material's smoothness
+uniform int uFallMat;        // falling water
 uniform int uWindowMat;      // the lit window pane
 uniform float uGlowDay;      // 1: night, windows glow in full. Toward 0: daylight, the pane is dark glass that mirrors the sky
 uniform float uShafts;       // 0: the air is lit evenly. Else: how strongly sunlit air shows against shaded air
@@ -108,6 +109,11 @@ void main() {
         vec3 albedo, emissive;
         materialAt(h.mat, h.voxel, albedo, emissive);
         int mflags = gMatFlags;
+        if (int(h.mat) == uFallMat) {        // falling water: streaks that run down it
+            float across = p.x + p.z, run = p.y * 0.05 + uTime * 9.0;
+            float st = vnoise(vec2(across * 0.55, run * 0.35)) * 0.6 + vnoise(vec2(across * 0.16, run * 0.12 + 9.0)) * 0.6;
+            albedo *= 0.35 + 1.1 * st * st; emissive *= 0.3 + 1.6 * st * st;
+        }
         float mgloss = gMatGloss;
         float mirror = 0.0;          // how much of this point's colour is a mirror image (kept in alpha for the screen pass)
         bool pane = int(h.mat) == uWindowMat && uGlowDay < 0.999;
@@ -250,6 +256,7 @@ void main() {
         if (cutIn && h.t < 0.75 && dot(h.n, h.n) < 0.5) col = albedo * 0.16 * (0.4 + 0.6 * max(max(uSkyColor.r, uSkyColor.g), uSkyColor.b));     // rock, masonry or a tree top sliced by the cut: its own colour, dark and flat
         float fog = 1.0 - exp(-(h.t + tBase) * uFogDensity);
         if (!gOpenSea) fog = max(fog, smoothstep(0.8, 1.0, (h.t + tBase) / uViewDist));
+        if (uVast.x > 0.0) fog = 0.0;                // the air of a great cavern is laid over it below
         col = mix(col, uFogColor, fog);
         gMirror = mirror * (1.0 - fog);
         vec4 clip = uViewProj * vec4(p / 40.0, 1.0);
@@ -259,6 +266,28 @@ void main() {
         if (uDebug == 3) { float sky; vec3 bl = sampleLightVolume(p + n * 9.0, sky); col = bl + vec3(sky) * 0.3; }
     } else {
         col = skyColor(rd);
+    }
+    if (uVast.x > 0.0) {
+        // Ten looks along the ray at the light that hangs in the air: fires glow into it, the far end lies in blue haze,
+        // and mist gathers over the water. Where the looks fall changes every frame; the temporal pass evens that out.
+        float tEnd = min(hit ? h.t + tBase : 9000.0, 9000.0);
+        float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uTime * 37.0);
+        float trans = 1.0, t0 = 0.0;
+        vec3 air = vec3(0.0);
+        for (int i = 0; i < 10; ++i) {
+            float f = float(i + 1) / 10.0, t1 = tEnd * f * (0.4 + 0.6 * f), dt = t1 - t0;       // closer together near the eye
+            vec3 q = (ro - rd * tBase) + rd * (t0 + dt * j);
+            vec3 o = max(uVastA - q, q - uVastB);
+            float in01 = 1.0 - smoothstep(-40.0, 40.0, max(o.x, max(o.y, o.z)));
+            float swirl = 0.75 + 0.5 * vnoise(vec2(q.x * 0.0022 + q.y * 0.003 + uTime * 0.012, q.z * 0.0022 - q.y * 0.002 - uTime * 0.008));
+            float dens = uVast.y * mix(1.6, swirl * (1.0 + uVast.w * smoothstep(uVast.z, uVast.z - 640.0, q.y)), in01);
+            float s2, a = exp(-dens * dt);
+            air += trans * (1.0 - a) * (sampleLightVolume(q, s2) * 0.34 + vastAmbient(q) * 0.55 * in01);
+            trans *= a;
+            t0 = t1;
+        }
+        col = col * trans + air;
+        gMirror *= trans;
     }
     if (uShafts > 0.0 && uSunMapOn != 0 && (uVariant & 512) == 0) {
         // Light in the air: six looks at the sun map along the first 60 m of the view ray tell how much of that air

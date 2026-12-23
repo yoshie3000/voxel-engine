@@ -75,11 +75,13 @@ Six things are in every land, placed by the generator where they fit:
 * **Towers to climb:** about two dozen of them, a track leading to each door. Round watchtowers with a beacon on
   the battlements, square keeps, and wizards' spires with a crystal in the room under the roof. Every floor is
   a room; flights of wooden steps change sides from floor to floor up to the roof.
-* **The dwarven city under the mountain.** A gate in a cliff, a pillared gate hall, and a great stair of 150
-  steps down to the Hall of Kings: 80 m long under a barrel vault 22 m high, two rows of colossal columns, a
-  throne at one end. Beyond it a bridge crosses a chasm with lava far below to the forges. Stairs at both ends
-  of the hall go down to a second level (a hall of pillars, a second bridge, a treasury) and a third (the deep
-  road, a bare span over the lava, and natural caves with glowing fungi and crystals).
+* **The dwarven city under the mountain.** A gate in a cliff, a pillared gate hall, and a grand stair going down
+  32 m under stepped, angular vaults between banded pillars. It opens on the Deep: one cavern 150 m long, 68 m
+  wide and more than 60 m from its water to its roof. A great bridge crosses it between four dwarf kings 17 m
+  high who lean on their hammers; slender single-arch bridges cross above and below. One side of the chasm is
+  stacked arcades with firelight behind them, the other bare crag, and at the far end cold blue light falls
+  through tall pointed arches beside waterfalls. The bridge leads to a gate wall with an eight-sided opening and
+  the Hall of Kings behind it. Halls on three levels, caves behind both banks. A fall into the Deep is death.
 
 Around them the generator lays out the river (in at one edge of the land, round the moat, on into a marshy lake with
 reed beds, islands, a jetty and a fisher's hut, and out again), woodland, meadows and heather moor, six to eleven rocky

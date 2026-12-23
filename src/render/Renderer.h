@@ -30,6 +30,9 @@ struct FrameParams {
     glm::vec3 horizonColor{0.50f, 0.60f, 0.70f};
     glm::vec3 fogColor{0.5f, 0.6f, 0.7f};
     float fogDensity = 0.004f;     // per meter
+    // The eye is in one of the great caverns (WorldInfo::voids): its box, the thickness of its air per meter, how high
+    // the mist over its water reaches and how much thicker that is, and the way (x, z) toward its cold end.
+    bool vast = false; glm::vec3 vastA{0}, vastB{0}; float vastDensity = 0, vastMistTop = 0, vastMist = 0; glm::vec2 vastCold{1, 0};
     float viewDist = 640.f;        // meters: land further than this is lost in the haze and not traced
     float seaY = 0;                // meters: beyond the grid the sea goes on to the horizon at this height (0 = none)
     float exposure = 1.0f;
