@@ -218,7 +218,7 @@ void Game::updateCamp(float dt) {
         passHours(slept);
         hours += slept;
         bool found = false, hurt = player.hp < camp.hpWas - 0.5f;
-        for (auto& e : enemies) if (e.alive && e.aware && !e.friendly && distance(e.pos, player.pos) < 32.f) { found = true; break; }
+        for (auto& e : enemies) if (e.alive && e.aware && !foeCalm(e) && distance(e.pos, player.pos) < 32.f) { found = true; break; }
         camp.hpWas = player.hp;
         if (met) {
             if (log) printf("[camp] day %d %02d:00: the check brings an encounter (%s)\n", dayNumber, (int)dayHours, under ? "below ground" : rpg::dangerName(hudDanger));

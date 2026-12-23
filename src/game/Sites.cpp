@@ -194,7 +194,11 @@ void Game::dressRoomActor(Actor& a, int spot, int k) {
     const RoomInfo& rm = info->rooms[(size_t)spotRoom[(size_t)spot]];
     if (const worldgen::MegaArea* key = megaArea(rm)) {            // a keyed area: its key says how each group takes to the hero, the dice have no say
         const int g = spot - rm.spot;
-        if (g >= 0 && g < (int)key->creatures.size()) if (const int mood = key->creatures[(size_t)g].mood) { a.friendly = true; a.provoked = false; a.wary = mood == 2; a.noTreasure = mood == 1; }
+        if (g >= 0 && g < (int)key->creatures.size()) {
+            const int mood = key->creatures[(size_t)g].mood;
+            a.mood = mood == 1 ? rpg::DS_FRIENDLY : (mood == 2 ? rpg::DS_NEUTRAL : std::max<uint8_t>(a.mood, rpg::DS_HOSTILE));
+            if (mood == 1) a.noTreasure = true;
+        }
     }
     const int da = roomDetail(rm, 0), db = roomDetail(rm, 1);
     const uint32_t h = noise::hash3i(spot, (int)opt.seed, 77, 4409u);
@@ -211,14 +215,12 @@ void Game::dressRoomActor(Actor& a, int spot, int k) {
         break;
     case RT_BOSS:
         if (spot == rm.spot && k == 0) { a.hp *= 2.f; a.size = 1.25f; a.notice = 1.4f; }
+        a.mood = std::max<uint8_t>(a.mood, rpg::DS_HOSTILE);                      // a master and its guard suffer no visitors
         break;
+    case RT_TREASURE: a.mood = std::max<uint8_t>(a.mood, rpg::DS_HOSTILE); break;  // it guards the treasure
     case RT_NPC:
-        if (da == 3) {                                                            // rival crawlers: how they take to the hero is rolled
-            rpg::Rng r; r.s = h | 1u;
-            const int att = rpg::rollAttitude(r, sheet().mod(rpg::CHA), false);
-            a.friendly = att != rpg::AT_HOSTILE; a.provoked = !a.friendly; a.wary = att == rpg::AT_SUSPICIOUS;
-        } else {
-            a.friendly = true; a.noTreasure = true;
+        if (da != 3) {                                                            // (rival crawlers keep the disposition they rolled)
+            a.mood = rpg::DS_FRIENDLY; a.noTreasure = true;
             if (da == 2) a.hp *= 0.5f;                                            // wounded
         }
         break;
@@ -407,7 +409,7 @@ void Game::updateSites(float dt) {
 
     // ---- wandering monsters ----
     if (siteNow < 0) return;
-    for (auto& e : enemies) if (e.alive && e.aware && !e.friendly && distance(e.pos, p) < 32.f) return;      // the count of rounds stands still while a fight is on
+    for (auto& e : enemies) if (e.alive && e.aware && !foeCalm(e) && distance(e.pos, p) < 32.f) return;      // the count of rounds stands still while a fight is on
     static const bool force = getenv("VX_SITE_TEST") != nullptr;          // testing: a check every round and every check a 1
     crawlT += dt;
     if (crawlT < (force ? 6.f : rpg::kCrawlRound)) return;
@@ -428,7 +430,7 @@ void Game::updateSites(float dt) {
     if (megaKeyFile && !megaKeyFile->wander.empty()) {
         const worldgen::MegaWander& w = megaKeyFile->wander[(size_t)(dice.dice(1, (int)megaKeyFile->wander.size()) - 1)];
         const int id = rpg::creatureByName(megaKeyFile->creatureFor(w.creature).c_str());
-        if (id >= 0) { enc.bands = 1; enc.band[0].creature = id; enc.band[0].count = std::max(1, (w.dice > 0 ? dice.dice(w.dice, w.sides) : 0) + w.add); enc.attitude = rpg::AT_HOSTILE; enc.treasure = false; own = true; }
+        if (id >= 0) { enc.bands = 1; enc.band[0].creature = id; enc.band[0].disposition = std::max(rpg::dispositionOf(rpg::creature(id), rpg::rollReaction(dice, sheet().mod(rpg::CHA))), (int)rpg::DS_HOSTILE); enc.band[0].count = std::max(1, (w.dice > 0 ? dice.dice(w.dice, w.sides) : 0) + w.add); enc.treasure = false; own = true; }
     }
     if (!own && !rpg::rollSiteEncounter(si.type, dice, sheet().mod(rpg::CHA), enc)) return;
     // they come from a room nearby that the hero is not in, by preference one out of sight
@@ -461,20 +463,20 @@ void Game::updateSites(float dt) {
                 if (bodyBlocked(*world, q, d0.radius, d0.height) || inWater(*world, q + vec3(0, 0.4f, 0))) continue;
                 if (d0.flying) q.y += std::min(1.6f, rf.height - 1.f);
                 Actor& a = spawnCreature(kind, q, band);
-                a.friendly = enc.attitude != rpg::AT_HOSTILE; a.provoked = !a.friendly; a.wary = enc.attitude == rpg::AT_SUSPICIOUS;
+                a.mood = (uint8_t)enc.band[bi].disposition;
                 a.noTreasure = !enc.treasure;
-                a.aware = !a.friendly;                                          // wanderers are on the move: the hostile ones come looking
+                a.aware = !foeCalm(a);                                          // wanderers are on the move: the hostile ones come looking
                 a.notice = 1.5f;
                 ++here; ++made; ++live;
                 break;
             }
         }
-        if (here > 0) { char b2[64]; snprintf(b2, sizeof(b2), "%s%d %s", what.empty() ? "" : " AND ", here, rpg::creature(enc.band[bi].creature).name); what += b2; }
+        if (here > 0) { char b2[64]; snprintf(b2, sizeof(b2), "%s%d %s %s", what.empty() ? "" : " AND ", here, rpg::dispositionName(enc.band[bi].disposition), rpg::creature(enc.band[bi].creature).name); what += b2; }
     }
     if (!made) return;
     ++crawlMet;
     char buf[200];
-    snprintf(buf, sizeof(buf), "WANDERING: %s, %s", what.c_str(), rpg::attitudeName(enc.attitude));
+    snprintf(buf, sizeof(buf), "WANDERING: %s", what.c_str());
     message = buf; messageT = 3.f;
     if (log || getenv("VX_CREATURES")) printf("[site] wandering monsters (d100 %d) from room %d: %s%s\n", enc.roll, from - si.firstRoom + 1, buf, enc.treasure ? "" : ", no treasure");
 }

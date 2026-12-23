@@ -176,13 +176,8 @@ int rollActivity(Rng& d) {
     int r = d.dice(2, 6);
     return r <= 4 ? AC_HUNTING : (r <= 6 ? AC_EATING : (r <= 8 ? AC_NESTING : (r <= 10 ? AC_SOCIAL : (r == 11 ? AC_GUARDING : AC_SLEEPING))));
 }
-int rollAttitude(Rng& d, int chaMod, bool alwaysHostile) {
-    if (alwaysHostile) return AT_HOSTILE;
-    int r = d.dice(2, 6) + chaMod;
-    return r <= 6 ? AT_HOSTILE : (r <= 8 ? AT_SUSPICIOUS : (r == 9 ? AT_NEUTRAL : (r <= 11 ? AT_CURIOUS : AT_FRIENDLY)));
-}
+int rollReaction(Rng& d, int chaMod) { return d.dice(2, 6) + chaMod; }
 const char* activityName(int a) { static const char* n[6] = { "HUNTING", "EATING", "NESTING", "AT PLAY", "ON GUARD", "ASLEEP" }; return n[a < 0 || a > 5 ? 0 : a]; }
-const char* attitudeName(int a) { static const char* n[5] = { "HOSTILE", "SUSPICIOUS", "NEUTRAL", "CURIOUS", "FRIENDLY" }; return n[a < 0 || a > 4 ? 0 : a]; }
 
 int biomeTerrain(int biome) { return biome == 2 ? TE_FOREST : (biome == 3 ? TE_MOUNTAIN : (biome == 4 ? TE_SWAMP : TE_GRASSLAND)); }
 int biomeTable(int biome, bool waterside, Rng& d) { return waterside && d.die(6) <= 3 ? (int)TE_RIVER : biomeTerrain(biome); }
@@ -248,9 +243,8 @@ bool rollTable(int terrain, Rng& d, int chaMod, Encounter& out) {
     if (out.bands == 0) return false;
     out.distance = rollDistance(d);
     out.activity = rollActivity(d);
-    bool undead = false;
-    for (int i = 0; i < out.bands; ++i) undead = undead || creature(out.band[i].creature).foe.undead;
-    out.attitude = rollAttitude(d, chaMod, undead);
+    out.reaction = rollReaction(d, chaMod);                                // one roll for all; each kind takes it in its own way
+    for (int i = 0; i < out.bands; ++i) out.band[i].disposition = dispositionOf(creature(out.band[i].creature), out.reaction);
     out.treasure = d.die(2) == 1;
     return true;
 }

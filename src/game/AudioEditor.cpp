@@ -64,7 +64,7 @@ void Game::audioFrame(float dt) {
     // a few seconds past the last of them, so a foe losing sight of the hero for a moment changes nothing.
     bool fight = combat.on;
     if (!fight && player.alive && !choosing && !overrideCam && !flyMode && !heroSafe)
-        for (auto& e : enemies) if (e.alive && !e.removed && e.aware && !e.friendly && !foeCalm(e) && distance(e.pos, player.pos) < 32.f) { fight = true; break; }
+        for (auto& e : enemies) if (e.alive && !e.removed && e.aware && !foeCalm(e) && distance(e.pos, player.pos) < 32.f) { fight = true; break; }
     snd.fightT = fight ? 5.f : std::max(0.f, snd.fightT - dt);
     audio::setArea(musicArea());
     const vec3 ear = camPos;

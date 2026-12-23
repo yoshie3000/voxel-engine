@@ -62,7 +62,7 @@ enum Trick : uint8_t {
 
 enum Trait : uint32_t {
     TR_FLY = 1, TR_SWIM = 2, TR_CLIMB = 4,
-    TR_PEACEFUL = 8,        // leaves the hero alone unless struck
+    TR_PEACEFUL = 8,        // lawful or gentle folk: rarer in strongholds (whether it attacks is its disposition)
     TR_HALF_MUNDANE = 16,   // only silver and magic bite fully: plain weapons do half
     TR_FIREPROOF = 32,
     TR_PACK = 64,           // harder blows with a packmate close
@@ -79,6 +79,31 @@ enum Trait : uint32_t {
 
 enum Habitat : uint8_t { H_WILD = 1, H_CAVE = 2, H_DUNGEON = 4, H_TOWER = 8, H_CITY = 16, H_WATER = 32 };
 
+enum Alignment : uint8_t { LAWFUL = 0, NEUTRAL, CHAOTIC };      // as the rules give it for each creature
+
+// What kind of being it is, as far as it matters for how it takes to strangers.
+enum Nature : uint8_t {
+    N_PEOPLE = 0,  // thinks and speaks: its alignment decides
+    N_BEAST,       // hunts, or guards its ground
+    N_GENTLE,      // grazers and shy folk: at worst they stand their ground
+    N_VERMIN,      // crawling things that bite what comes near
+    N_UNDEAD,      // hates the living
+    N_FIEND,       // demons, devils and wicked spirits
+    N_MINDLESS,    // oozes and plants: everything is food
+    N_GUARDIAN,    // made to keep others out
+    N_COUNT
+};
+
+// How a creature takes to the hero, from friendly to aggressive. Each has a distance within which it attacks.
+enum Disposition : uint8_t {
+    DS_FRIENDLY = 0,   // never attacks unless struck
+    DS_NEUTRAL,        // the same, and backs away from a hero who comes close
+    DS_TERRITORIAL,    // gives warning, then attacks a hero who comes nearer still
+    DS_HOSTILE,        // attacks on sight
+    DS_AGGRESSIVE,     // attacks on sight from farther away
+    DS_COUNT
+};
+
 struct Creature {
     const char* name;
     Foe foe;
@@ -88,6 +113,7 @@ struct Creature {
     uint8_t habitat;
     uint8_t group;         // how many are usually met together, at most
     int8_t legacyKind;     // ActorKind of a creature the game already had (goblin, skeleton, giant bat), else -1
+    uint8_t alignment, nature;
 };
 
 int creatureCount();
@@ -97,6 +123,14 @@ constexpr int kFirstCreatureKind = 5;        // == AK_COUNT in Game.h
 inline int actorKind(int id) { int l = creature(id).legacyKind; return l >= 0 ? l : kFirstCreatureKind + id; }
 // The bestiary entry behind an ActorKind, or nullptr for the hero and the cave troll.
 const Creature* creatureOf(int actorKind);
+
+// The disposition of a creature whose band rolled this reaction (2d6 + the hero's Charisma modifier; high is
+// good). Alignment and nature shift the roll; the undead, fiends, the mindless and guardians do not roll at all.
+int dispositionOf(const Creature& c, int reaction);
+int reactionShift(const Creature& c);
+float attackReach(int disposition);          // meters within which it attacks a hero it sees; 0: only when struck
+constexpr float kWarnReach = 13.f;           // a territorial creature gives warning from here
+const char* dispositionName(int disposition);
 
 // What is met at a place: tier 0 is open land (far = meters from where the hero set out), 1 and up are the
 // levels of a dungeon, tower or underground city. site and flags are those of EncounterSpot in WorldGen.h.

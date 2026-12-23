@@ -106,16 +106,12 @@ int Game::rollResident(int own, int around, int tier, uint32_t h, int& count, co
     return best;
 }
 
-// A lair of the open country as it is found: what its band is doing and how it takes to the hero, by the rules.
+// A lair of the open country as it is found: what its band is doing, by the rules. (How it takes to the hero is
+// its disposition, rolled in spawnCreature.)
 void Game::dressLairActor(Actor& a, int spot) {
     rpg::Rng r; r.s = noise::hash3i(spot, (int)opt.seed, 31, 0x1A17u) | 1u; r.next();
-    const rpg::Creature* c = rpg::creatureOf(a.kind);
     const int activity = rpg::rollActivity(r);
-    const int attitude = rpg::rollAttitude(r, sheet().mod(rpg::CHA), c && c->foe.undead);
     static const float notice[6] = { 1.3f, 0.6f, 0.8f, 0.7f, 1.4f, 0.25f };
-    a.friendly = attitude != rpg::AT_HOSTILE;
-    a.provoked = !a.friendly;
-    a.wary = attitude == rpg::AT_SUSPICIOUS;
     a.notice = notice[activity];
     a.noTreasure = r.die(2) == 2;
 }
@@ -183,7 +179,7 @@ void Game::updateAreas(float dt) {
 
     // ---- wandering monsters in the castle and the mines: counted in crawling rounds, as in a rolled site ----
     if (areaNow < 0 || siteNow >= 0 || !player.alive || !opt.enemies) return;
-    for (auto& e : enemies) if (e.alive && e.aware && !e.friendly && distance(e.pos, p) < 32.f) return;
+    for (auto& e : enemies) if (e.alive && e.aware && !foeCalm(e) && distance(e.pos, p) < 32.f) return;
     static const bool force = getenv("VX_SITE_TEST") != nullptr;
     const bool log = logAreas(opt) || getenv("VX_SITES");
     areaCrawlT += dt;
@@ -233,20 +229,20 @@ void Game::updateAreas(float dt) {
                 if (bodyBlocked(*world, q, d0.radius, d0.height) || wetAt(*world, q + vec3(0, 0.4f, 0))) continue;
                 if (d0.flying) q.y += 1.6f;
                 Actor& a = spawnCreature(kind, q, band);
-                a.friendly = enc.attitude != rpg::AT_HOSTILE; a.provoked = !a.friendly; a.wary = enc.attitude == rpg::AT_SUSPICIOUS;
+                a.mood = (uint8_t)enc.band[bi].disposition;
                 a.noTreasure = !enc.treasure;
-                a.aware = !a.friendly;
+                a.aware = !foeCalm(a);
                 a.notice = 1.5f;
                 ++here; ++made; ++live;
                 break;
             }
         }
-        if (here > 0) { char b2[64]; snprintf(b2, sizeof(b2), "%s%d %s", what.empty() ? "" : " AND ", here, rpg::creature(enc.band[bi].creature).name); what += b2; }
+        if (here > 0) { char b2[64]; snprintf(b2, sizeof(b2), "%s%d %s %s", what.empty() ? "" : " AND ", here, rpg::dispositionName(enc.band[bi].disposition), rpg::creature(enc.band[bi].creature).name); what += b2; }
     }
     if (!made) return;
     ++crawlMet;
     char buf[200];
-    snprintf(buf, sizeof(buf), "WANDERING: %s, %s", what.c_str(), rpg::attitudeName(enc.attitude));
+    snprintf(buf, sizeof(buf), "WANDERING: %s", what.c_str());
     message = buf; messageT = 3.f;
     if (log || getenv("VX_CREATURES")) printf("[area] wandering monsters (d100 %d, %s table) in %s: %s%s\n", enc.roll, country ? "country" : "area", ar.name, buf, enc.treasure ? "" : ", no treasure");
 }

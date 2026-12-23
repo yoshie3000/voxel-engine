@@ -268,21 +268,21 @@ void main() {
         col = skyColor(rd);
     }
     if (uVast.x > 0.0) {
-        // Ten looks along the ray at the light that hangs in the air: fires glow into it, the far end lies in blue haze,
+        // Six looks along the ray at the light that hangs in the air: fires glow into it, the far end lies in blue haze,
         // and mist gathers over the water. Where the looks fall changes every frame; the temporal pass evens that out.
         float tEnd = min(hit ? h.t + tBase : 9000.0, 9000.0);
         float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uTime * 37.0);
         float trans = 1.0, t0 = 0.0;
-        vec3 air = vec3(0.0);
-        for (int i = 0; i < 10; ++i) {
-            float f = float(i + 1) / 10.0, t1 = tEnd * f * (0.4 + 0.6 * f), dt = t1 - t0;       // closer together near the eye
+        vec3 air = vec3(0.0), m = (ro - rd * tBase) + rd * min(tEnd * 0.4, 1200.0);
+        float swirl = 0.75 + 0.5 * vnoise(vec2(m.x * 0.0022 + m.y * 0.003 + uTime * 0.012, m.z * 0.0022 - m.y * 0.002 - uTime * 0.008));
+        for (int i = 0; i < 6; ++i) {
+            float f = float(i + 1) / 6.0, t1 = tEnd * f * (0.4 + 0.6 * f), dt = t1 - t0;       // closer together near the eye
             vec3 q = (ro - rd * tBase) + rd * (t0 + dt * j);
             vec3 o = max(uVastA - q, q - uVastB);
             float in01 = 1.0 - smoothstep(-40.0, 40.0, max(o.x, max(o.y, o.z)));
-            float swirl = 0.75 + 0.5 * vnoise(vec2(q.x * 0.0022 + q.y * 0.003 + uTime * 0.012, q.z * 0.0022 - q.y * 0.002 - uTime * 0.008));
             float dens = uVast.y * mix(1.6, swirl * (1.0 + uVast.w * smoothstep(uVast.z, uVast.z - 640.0, q.y)), in01);
-            float s2, a = exp(-dens * dt);
-            air += trans * (1.0 - a) * (sampleLightVolume(q, s2) * 0.34 + vastAmbient(q) * 0.55 * in01);
+            float a = exp(-dens * dt);
+            air += trans * (1.0 - a) * vastAir(q, in01);
             trans *= a;
             t0 = t1;
         }

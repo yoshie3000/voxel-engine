@@ -38,19 +38,17 @@ struct Rest {
 
 enum Distance : uint8_t { DI_CLOSE = 0, DI_NEAR, DI_FAR };               // d6: 1 close, 2-4 near, 5-6 far
 enum Activity : uint8_t { AC_HUNTING = 0, AC_EATING, AC_NESTING, AC_SOCIAL, AC_GUARDING, AC_SLEEPING };   // 2d6
-enum Attitude : uint8_t { AT_HOSTILE = 0, AT_SUSPICIOUS, AT_NEUTRAL, AT_CURIOUS, AT_FRIENDLY };           // 2d6 + CHA
 int rollDistance(Rng& d);
 int rollActivity(Rng& d);
-int rollAttitude(Rng& d, int chaMod, bool alwaysHostile);
+int rollReaction(Rng& d, int chaMod);                                    // 2d6 + CHA; what a creature makes of it: dispositionOf in Bestiary.h
 const char* activityName(int a);
-const char* attitudeName(int a);
 
 // One party of a random encounter: a creature of the bestiary and how many.
-struct Band { int creature = -1, count = 0; };
+struct Band { int creature = -1, count = 0, disposition = DS_HOSTILE; };
 struct Encounter {
     Band band[4]; int bands = 0;
     int roll = 0;                    // the d100 that chose it (the first, when two were combined)
-    int distance = DI_NEAR, activity = AC_HUNTING, attitude = AT_HOSTILE;
+    int distance = DI_NEAR, activity = AC_HUNTING, reaction = 2;
     bool treasure = true;            // half of all random encounters carry none
 };
 // Rolls on the table of a kind of country. Lines of the tables that call for something the game cannot show

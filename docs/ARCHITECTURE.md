@@ -165,7 +165,7 @@ is noise. The dwarf kings are a volume, `assets/world/colossus.vol`, made from a
 `tools/world/statue_volume.py` and read at the size the city asks for.
 
 A cavern that large has its own air. `WorldInfo::voids` names its box, the end its cold light comes from and the
-height of its water. While the eye is inside, `trace.frag` replaces the plain fog with a march of ten steps through
+height of its water. While the eye is inside, `trace.frag` replaces the plain fog with a march of six steps through
 the baked light volume, so the air glows orange around the fires, blue at the cold end, and thickens over the water.
 
 ## Ray traversal (`shaders/common.glsl: traceRay`)

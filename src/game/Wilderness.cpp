@@ -91,7 +91,7 @@ void Game::updateTravel(float dt) {
     const vec3 focus = cam ? camPos : player.pos;
     heroSafe = !cam && inTown(player.pos, 0.f);
     const bool log = opt.bot || getenv("VX_TRAVEL");
-    // bands left far behind are put away; a suspicious band turns on a hero who walks up to it
+    // bands left far behind are put away
     travelTickT -= dt;
     if (travelTickT <= 0) {
         travelTickT = 0.25f;
@@ -99,8 +99,6 @@ void Game::updateTravel(float dt) {
             if (e.spot > kWildSpot || !e.alive || e.removed) continue;
             float d = distance(e.pos, focus);
             if (d > 95.f || (d > 72.f && !e.aware)) { e.removed = true; continue; }
-            if (e.wary && !e.provoked && !cam && player.alive && distance(e.pos, player.pos) < 4.5f)
-                for (auto& o : enemies) if (o.spot == e.spot) o.provoked = true;
         }
     }
     if (!cam && !player.alive) return;
@@ -192,19 +190,17 @@ void Game::updateTravel(float dt) {
                 if (wet(*world, p + vec3(0, 0.4f, 0)) || bodyBlocked(*world, p, d0.radius, d0.height)) continue;
                 if (d0.flying) p.y += 1.8f;
                 Actor& a = spawnCreature(kind, p, band);
-                a.friendly = enc.attitude != rpg::AT_HOSTILE;
-                a.provoked = !a.friendly;                              // gentle folk who took against the hero fight too
-                a.wary = enc.attitude == rpg::AT_SUSPICIOUS;
+                a.mood = (uint8_t)enc.band[b].disposition;
                 a.notice = notice[enc.activity];
                 a.noTreasure = !enc.treasure;
-                a.aware = !cam && !a.friendly && enc.activity == rpg::AC_HUNTING;
+                a.aware = !cam && !foeCalm(a) && enc.activity == rpg::AC_HUNTING;
                 a.yaw = std::atan2(focus.x - p.x, focus.z - p.z) + (enc.activity == rpg::AC_HUNTING ? 0.f : frand(-2.f, 2.f));
                 ++here; ++made; ++live;
                 break;
             }
         }
         if (here > 0) {
-            char b2[64]; snprintf(b2, sizeof(b2), "%s%d %s", what.empty() ? "" : " AND ", here, rpg::creature(enc.band[b].creature).name);
+            char b2[64]; snprintf(b2, sizeof(b2), "%s%d %s %s", what.empty() ? "" : " AND ", here, rpg::dispositionName(enc.band[b].disposition), rpg::creature(enc.band[b].creature).name);
             what += b2;
         }
     }
@@ -212,7 +208,7 @@ void Game::updateTravel(float dt) {
     ++travelMet;
     static const char* far[3] = { "CLOSE BY", "NEAR", "FAR OFF" };
     char buf[200];
-    snprintf(buf, sizeof(buf), "%s %s: %s, %s", what.c_str(), far[enc.distance], rpg::activityName(enc.activity), rpg::attitudeName(enc.attitude));
+    snprintf(buf, sizeof(buf), "%s %s: %s", what.c_str(), far[enc.distance], rpg::activityName(enc.activity));
     if (!cam) { message = buf; messageT = 3.5f; }
     if (log || getenv("VX_CREATURES")) printf("[travel] random encounter (d100 %d): %s%s\n", enc.roll, buf, enc.treasure ? "" : ", no treasure");
 }

@@ -34,12 +34,11 @@ A d100 on the table of that kind of country (`src/game/Travel.cpp`, five tables)
 * **how far**: d6, 1 close (about 5 m), 2-4 near (9 to 12 m), 5-6 far (20 to 27 m);
 * **what it is doing**: 2d6, hunting, eating, nesting, at play, on guard or asleep. Hunters that are hostile
   come straight for the hero; the others notice the hero from nearer or farther, a sleeper only from a few steps;
-* **how it takes to the hero**: 2d6 plus the hero's Charisma modifier, 6 or less hostile, 7-8 suspicious,
-  9 neutral, 10-11 curious, 12 or more friendly. The undead are always hostile. Anything but hostile leaves the
-  hero alone unless struck; a suspicious band also turns on a hero who walks right up to it;
+* **how it takes to the hero**: 2d6 plus the hero's Charisma modifier, shifted by the alignment and the nature of
+  the creature, gives its disposition, from friendly to aggressive (see Dispositions in `CREATURES.md`);
 * **treasure**: half of all random encounters carry none.
 
-The roll is shown on screen ("4 WOLF NEAR: HUNTING, HOSTILE"). `VX_TRAVEL=1` prints every check and roll.
+The roll is shown on screen ("4 HOSTILE WOLF NEAR: HUNTING"). `VX_TRAVEL=1` prints every check and roll.
 
 ## What was bent
 

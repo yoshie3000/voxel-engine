@@ -26,6 +26,13 @@ Every named place has a sign, coloured by its danger (yellow unsafe, orange risk
 green). On the world map the castle, the dungeon, the caves, the mines and the town always carry their names;
 a tower's name is written where there is room for it.
 
+The showcase places, which are the mega dungeons (`docs/MEGA_DUNGEONS.md`) and the dwarven mines, stand out from
+all others: a sign of twice the size in a glowing gold frame, and the name in large gold letters on a framed plate
+with a second line saying which of the two it is. The side panel lists them under SHOWCASE DUNGEONS with their
+danger, how far off they are and which way (north is the top of the map). On the biome map those that lie outside
+it are shown too, by a gold pointer at the edge of the map, with the name and the distance. Any mega dungeon a
+world holds is picked up by itself: an area counts as one when a room of its site has a `megaLevel`.
+
 The biome map takes the cells of the biome grid (`docs/BIOMES.md`) that hang together with the one the hero
 stands in. The land outside them is greyed and a dark line runs round them. A biome up to 700 m across is shown
 whole; of a larger one (the plains reach across most of the island) the map shows the 700 m around the hero and

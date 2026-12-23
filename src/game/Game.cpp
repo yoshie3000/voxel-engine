@@ -130,6 +130,8 @@ void Game::spawnAll() {
     auto add = [&](ActorKind k, vec3 p) {
         Actor a; a.kind = k; a.pos = p; a.home = p; a.hp = defs[k].maxHp; a.yaw = frand(0, 6.28f); a.wanderYaw = a.yaw;
         a.visualY = p.y; a.lastPos = p;
+        const rpg::Creature* c = rpg::creatureOf(k);
+        a.mood = c ? (uint8_t)std::max(rpg::dispositionOf(*c, 7), (int)rpg::DS_HOSTILE) : (uint8_t)rpg::DS_AGGRESSIVE;     // the troll is no friend of anyone
         enemies.push_back(a);
     };
     for (auto& p : info->trollSpawns) add(AK_TROLL, p);
@@ -276,8 +278,8 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
     }
     a.aware = true;
     if (&a != &player) {             // struck: it fights back, and so do its fellows
-        a.provoked = true; a.sleepT = 0;
-        if ((a.spot >= 0 || a.spot <= kWildSpot) && dmg > 0) for (auto& e : enemies) if (e.spot == a.spot && e.alive) { e.provoked = true; if (distance(e.pos, a.pos) < 14.f) e.aware = true; }
+        a.sleepT = 0;
+        if (dmg > 0) rouse(a); else a.provoked = true;
         if (a.hp <= 0 && being && (being->traits & rpg::TR_RELENTLESS) && dice.die(20) + being->foe.mod[rpg::CON] >= 15) {
             a.hp = rpg::kHpScale;        // the dead thing will not lie down
             burst(a.pos + vec3(0, defs[a.kind].height * 0.6f, 0), 12, vec3(0.3f, 0.5f, 0.2f), 2.f, 1.f, 0.03f, 0.6f);
@@ -334,6 +336,27 @@ void Game::explode(vec3 pos, float damage, int rule) {
         rollNote(b, vec3(1.0f, 0.9f, 0.6f));
     }
     if (distance(player.pos, pos) < 1.6f) hurt(player);
+}
+
+// The one creature a swing lands on: of those within reach in front of the hero, the one the blow is aimed at
+// most directly, nearness deciding between two in the same line. One that means no harm is struck only when nobody
+// else is in reach. In a fight in turns the marked foe goes before all others.
+Actor* Game::swingTarget(float range) {
+    const vec3 fw = yawDir(player.yaw);
+    Actor* best = nullptr; float bestScore = 1e9f;
+    for (auto& e : enemies) {
+        if (!e.alive || e.removed) continue;
+        const vec3 d = e.pos - player.pos;
+        const float dist = length(vec2(d.x, d.z));
+        if (dist > range + defs[e.kind].radius || std::fabs(d.y) > (defs[e.kind].flying ? 2.8f : 2.2f)) continue;
+        const float facing = dist > 0.3f ? dot(vec3(d.x, 0, d.z) / dist, fw) : 1.f;
+        if (facing < 0.35f) continue;
+        float score = (1.f - facing) * 4.f + std::max(0.f, dist - defs[e.kind].radius) * 0.5f;
+        if (foeCalm(e)) score += 100.f;
+        if (combat.on && combat.hasTarget && distance(e.pos, combat.targetPos) <= 0.05f) score -= 1000.f;
+        if (score < bestScore) { bestScore = score; best = &e; }
+    }
+    return best;
 }
 
 // The hammer breaks whatever it lands on: stone and masonry chip away in a fist-sized bite, wood splinters,
@@ -483,7 +506,7 @@ void Game::updatePlayer(float dt) {
         } else {                                 // no pointer: the nearest foe within 30 m and 30 degrees of that way
             float best = 30.f; const float yaw0 = aimYaw;
             for (auto& e : enemies) {
-                if (!e.alive || e.removed || e.friendly || e.keeper || (!e.aware && !old.look)) continue;
+                if (!e.alive || e.removed || foeCalm(e) || e.keeper || (!e.aware && !old.look)) continue;
                 const vec3 d = e.pos + vec3(0, defs[e.kind].height * 0.6f, 0) - eye;
                 const float len = length(d);
                 if (len < 0.3f || len > best || std::fabs(wrapAngle(std::atan2(d.x, d.z) - yaw0)) > (e.aware ? 0.52f : 0.21f)) continue;
@@ -623,7 +646,6 @@ void Game::updatePlayer(float dt) {
         p.attackT += dt;
         if (!p.attackHitDone && p.attackT >= def.attackHit) {
             p.attackHitDone = true;
-            vec3 fw = yawDir(p.yaw);
             bool any = false;
             const bool missile = hero == HERO_WIZARD && sheet().knows(rpg::SP_MAGIC_MISSILE) && lostT[rpg::SP_MAGIC_MISSILE] <= 0;
             if (missile) {                   // the staff hand casts magic missile, each one a casting roll; with the spell lost the staff is only a stick
@@ -631,20 +653,14 @@ void Game::updatePlayer(float dt) {
                 castSpell(rpg::SP_MAGIC_MISSILE);
                 any = true;
             } else
-            // In a fight in turns one blow is one attack: it goes to the marked foe, or failing that to one foe in reach.
-            for (int pass = turn ? 0 : 1; pass < 2; ++pass)
-            for (auto& e : enemies) {
-                if (!e.alive) continue;
-                if (turn && (any || (pass == 0 && (!combat.hasTarget || distance(e.pos, combat.targetPos) > 0.05f)))) continue;
-                vec3 d = e.pos - p.pos;
-                float dist = length(vec2(d.x, d.z));
-                if (dist > def.meleeRange + defs[e.kind].radius || std::fabs(d.y) > (defs[e.kind].flying ? 2.8f : 2.2f)) continue;
-                if (dist > 0.3f && dot(normalize(vec3(d.x, 0, d.z)), fw) < 0.35f) continue;
-                bool backstab = hero == HERO_THIEF && !e.aware;                 // an unseen blade strikes deep
+            // One swing is one attack on one creature, however many stand in its reach.
+            if (Actor* e = swingTarget(def.meleeRange)) {
+                const bool backstab = hero == HERO_THIEF && !e->aware;          // an unseen blade strikes deep
                 any = true;
-                if (!heroStrikes(e, rpg::ACT_MELEE, backstab, p.pos, e.kind == AK_TROLL ? 1.f : (hero == HERO_PRIEST ? 8.f : (hero == HERO_THIEF ? 2.f : 4.5f)))) continue;
-                if (backstab) { message = "BACKSTAB!"; messageT = 1.2f; }
-                burst(e.pos + vec3(0, defs[e.kind].height * 0.65f, 0), 8, vec3(1.0f, 0.8f, 0.4f), 4.f, 4.f, 0.02f, 0.3f);
+                if (heroStrikes(*e, rpg::ACT_MELEE, backstab, p.pos, e->kind == AK_TROLL ? 1.f : (hero == HERO_PRIEST ? 8.f : (hero == HERO_THIEF ? 2.f : 4.5f)))) {
+                    if (backstab) { message = "BACKSTAB!"; messageT = 1.2f; }
+                    burst(e->pos + vec3(0, defs[e->kind].height * 0.65f, 0), 8, vec3(1.0f, 0.8f, 0.4f), 4.f, 4.f, 0.02f, 0.3f);
+                }
             }
             if (opt.chop && ++chopMiss >= 2) { chopFound = false; chopMiss = 0; }   // nothing left in reach: find the trunk again
             // The blade sweeps an arc and cuts what it meets: grass and leaves fall, wood is notched,
@@ -729,7 +745,7 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
         if (!e.alive || heroSafe) continue;
         // leave alone what leaves the hero alone: townsfolk, gentle creatures and bands that did not turn hostile
         if (e.spot >= 0 && e.spot < (int)info->encounters.size() && info->encounters[e.spot].site == ES_TOWN) continue;
-        if (!e.provoked && !e.aware) { const rpg::Creature* c = rpg::creatureOf(e.kind); if (e.friendly || (c && (c->traits & rpg::TR_PEACEFUL))) continue; }
+        if (!e.aware && foeCalm(e)) continue;
         if (botSkipFliersT > 0 && defs[e.kind].flying && e.pos.y - p.pos.y > 2.0f) continue;      // shot at it long enough: walk on
         float d = distance(e.pos, p.pos);
         if (d < best && (e.aware || d < 9.f)) {
@@ -834,7 +850,7 @@ void Game::updateEnemy(Actor& a, float dt) {
     if (foeHelpless(a, dt)) return;
     a.trickT = std::max(0.f, a.trickT - dt); a.hideT = std::max(0.f, a.hideT - dt);
     const rpg::Creature* being = def.creature >= 0 ? &rpg::creature(def.creature) : nullptr;
-    const bool calm = heroSafe || (being && ((being->traits & rpg::TR_PEACEFUL) || a.friendly) && !a.provoked);
+    a.watchT = std::max(0.f, a.watchT - dt);
     if (heroSafe) a.aware = false;
     const bool lurks = being && (being->traits & (rpg::TR_STATUE | rpg::TR_AMBUSH | rpg::TR_ROOTED));
     if (def.swims) { updateSwimmer(a, dt); return; }
@@ -854,10 +870,7 @@ void Game::updateEnemy(Actor& a, float dt) {
         }
         if (a.aiTimer <= 0) {
             a.aiTimer = 0.25f;
-            if (los && !calm && dist < a.notice * (a.kind == AK_SKELETON ? 22.f : (lurks ? (being->traits & rpg::TR_STATUE ? 4.5f : 8.f) : 15.f))) {
-                if (!a.aware && (a.spot >= 0 || a.spot <= kWildSpot)) for (auto& e : enemies) if (e.spot == a.spot && e.alive && !e.aware && distance(e.pos, a.pos) < 12.f) e.aware = true;     // one sees, all know
-                a.aware = true;
-            }
+            if (los) takeStock(a, dist, a.notice * std::min(rpg::attackReach(a.provoked ? std::max<int>(a.mood, rpg::DS_HOSTILE) : a.mood), lurks ? (being->traits & rpg::TR_STATUE ? 4.5f : 8.f) : 99.f));
             if (a.aware && dist > 30.f) a.aware = false;
         }
     } else if (!playerOk) a.aware = false;
@@ -927,10 +940,13 @@ void Game::updateEnemy(Actor& a, float dt) {
         }
     } else {
         // idle wander near home
-        if (a.aiTimer <= 0 && frand() < 0.1f) a.wanderYaw = frand(0, 6.28f);
+        if (frand() < dt * 0.35f) a.wanderYaw = frand(0, 6.28f);
         vec3 hd = a.home - a.pos; hd.y = 0;
         if (length(hd) > 4.f) a.wanderYaw = std::atan2(hd.x, hd.z);
-        if (std::fmod(time + a.home.x, 7.f) < 2.5f && !lurks) { wish = yawDir(a.wanderYaw); speed *= 0.3f; a.yaw = turnToward(a.yaw, a.wanderYaw, dt * 3.f); }
+        if (a.watchT > 0 && playerOk) {                 // it leaves the hero alone, but not out of its sight
+            a.yaw = turnToward(a.yaw, std::atan2(to.x, to.z), dt * 5.f);
+            if (a.mood == rpg::DS_NEUTRAL && flat < 4.5f && flat > 0.1f && length(hd) < 9.f && !lurks) { wish = -vec3(to.x, 0, to.z) / flat; speed *= 0.45f; }     // and gives way
+        } else if (std::fmod(time + a.home.x, 7.f) < 2.5f && !lurks) { wish = yawDir(a.wanderYaw); speed *= 0.3f; a.yaw = turnToward(a.yaw, a.wanderYaw, dt * 3.f); }
         a.attackT = -1; a.draw = 0;
     }
     vec3 tv = wish * speed;
@@ -955,7 +971,7 @@ void Game::updateBat(Actor& a, float dt) {
         bool los = false;
         if (playerOk && dist < 16.f) { RayHit h = world->raycast(a.pos, to, dist, true); los = !h.hit; }
         const rpg::Creature* being = def.creature >= 0 ? &rpg::creature(def.creature) : nullptr;
-        if (los && dist < 13.f * a.notice && !heroSafe && !(being && ((being->traits & rpg::TR_PEACEFUL) || a.friendly) && !a.provoked)) a.aware = true;
+        if (los) takeStock(a, dist, a.notice * std::min(16.f, rpg::attackReach(a.provoked ? std::max<int>(a.mood, rpg::DS_HOSTILE) : a.mood)));
         if (heroSafe) { a.aware = false; a.mode = 0; }
         if (being && a.aware && los) { vec3 w(0); float sp = 0; creatureThinks(a, 0.3f, los, length(vec2(to.x, to.z)), to, w, sp); }
         if (a.aware && (!playerOk || dist > 26.f || distance(a.pos, a.home) > 34.f)) { a.aware = false; a.mode = 0; }
@@ -1958,8 +1974,21 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
         r->hudRect(hx - s * 0.5f, hy - g - l, s, l, cc); r->hudRect(hx - s * 0.5f, hy + g, s, l, cc);
         r->hudRect(hx - s * 0.5f, hy - s * 0.5f, s, s, cc);
     }
-    // enemy health bars
+    // enemy health bars; over those that watch the hero without attacking, what they are and how they feel about it
     for (auto& e : enemies) {
+        if (e.alive && !e.aware && e.watchT > 0 && foeCalm(e)) {
+            const vec4 c = lastViewProj * vec4(e.pos + vec3(0, defs[e.kind].height + 0.25f, 0), 1);
+            if (c.w < 0.5f || c.w > 14.f) continue;
+            bool speaker = true;                                 // the nearest of a band carries the label for all of it
+            for (auto& o : enemies) if (&o != &e && o.alive && o.watchT > 0 && o.spot == e.spot && o.kind == e.kind && distance(o.pos, player.pos) < distance(e.pos, player.pos)) { speaker = false; break; }
+            if (!speaker) continue;
+            const float x = (c.x / c.w * 0.5f + 0.5f) * fbW, y = (1.f - (c.y / c.w * 0.5f + 0.5f)) * fbH;
+            const vec4 col = e.mood == rpg::DS_TERRITORIAL ? vec4(1.0f, 0.65f, 0.25f, 0.95f) : (e.mood == rpg::DS_FRIENDLY ? vec4(0.6f, 0.95f, 0.6f, 0.9f) : vec4(0.9f, 0.9f, 0.75f, 0.9f));
+            const char* feel = rpg::dispositionName(e.mood);
+            r->hudText(x - Renderer::textWidth(defs[e.kind].name, s) / 2, y - 20 * s, s, defs[e.kind].name, col);
+            r->hudText(x - Renderer::textWidth(feel, s) / 2, y - 10 * s, s, feel, col);
+            continue;
+        }
         if (!e.alive || (e.hp >= defs[e.kind].maxHp && !e.aware)) continue;
         vec4 clip = lastViewProj * vec4(e.pos + vec3(0, defs[e.kind].height + 0.25f, 0), 1);
         if (clip.w < 0.5f || clip.w > 40.f) continue;
