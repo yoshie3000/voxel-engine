@@ -1,5 +1,6 @@
 #include "world/WorldStream.h"
 #include "world/Sketch.h"
+#include "world/Lighting.h"
 #include <unordered_map>
 #include <chrono>
 #include <algorithm>
@@ -815,6 +816,97 @@ bool WorldStream::finishCreate(const std::vector<uint8_t>& extra) {
     fclose(f);
     creating = false;
     return ok;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// putting right a part of a finished world
+// ---------------------------------------------------------------------------------------------------
+namespace {
+struct IndexFile {
+    uint64_t hdr[8] = {};
+    std::vector<int> ycut;
+    std::vector<uint64_t> rec;               // 7 a region, as finishCreate writes them
+    std::vector<uint32_t> coarse;
+    std::vector<uint8_t> extra;
+    bool read(const std::string& path) {
+        FILE* f = fopen(path.c_str(), "rb");
+        if (!f) return false;
+        std::vector<uint8_t> raw;
+        bool ok = rd(f, hdr, 8) && hdr[0] == kIndexMagic;
+        if (ok) { ycut.resize(hdr[6]); rec.resize(hdr[5] * 7); extra.resize(hdr[7]); }
+        ok = ok && rd(f, ycut.data(), ycut.size()) && rd(f, rec.data(), rec.size()) && readPacked(f, raw) && raw.size() % 4 == 0 && rd(f, extra.data(), extra.size());
+        fclose(f);
+        if (ok) { coarse.resize(raw.size() / 4); memcpy(coarse.data(), raw.data(), raw.size()); }
+        return ok;
+    }
+    bool write(const std::string& path) {
+        hdr[7] = extra.size();
+        FILE* f = fopen(path.c_str(), "wb");
+        if (!f) return false;
+        uint64_t packed = 0;
+        const bool ok = wr(f, hdr, 8) && wr(f, ycut.data(), ycut.size()) && wr(f, rec.data(), rec.size()) &&
+                        writePacked(f, (const uint8_t*)coarse.data(), coarse.size() * 4, 3, (int)std::max(1u, std::thread::hardware_concurrency()), packed) && wr(f, extra.data(), extra.size());
+        return fclose(f) == 0 && ok;
+    }
+};
+// Appends a stretch of one file to another; at becomes where it lies there.
+bool appendBytes(FILE* from, FILE* to, uint64_t& at, uint64_t bytes) {
+    std::vector<uint8_t> buf(bytes);
+    fseeko(from, (off_t)at, SEEK_SET);
+    if (!rd(from, buf.data(), buf.size())) return false;
+    fseeko(to, 0, SEEK_END);
+    at = (uint64_t)ftello(to);
+    return wr(to, buf.data(), buf.size());
+}
+}
+
+// The files only grow, and the index that points into them is replaced last: a run that is broken off leaves the
+// world as it was.
+bool WorldStream::graft(const std::string& dir, const std::string& from, const std::function<bool(int, int)>& wanted,
+                        const std::function<bool(const std::vector<uint8_t>& fresh, std::vector<uint8_t>& kept)>& merge) {
+    IndexFile A, B;
+    if (!A.read(dir + "/index.bin") || !B.read(from + "/index.bin")) return false;
+    for (int i = 0; i < 7; ++i) if (A.hdr[i] != B.hdr[i]) return false;          // another size of land, or other layers
+    if (A.ycut != B.ycut || A.coarse.size() != B.coarse.size() || !merge(B.extra, A.extra)) return false;
+    VoxelWorld w;
+    w.init(ivec3((int)A.hdr[1], (int)A.hdr[2], (int)A.hdr[3]), 64, 16, 16);
+    WorldStream st;
+    st.world = &w;
+    st.layout(A.ycut);
+    LightStore la, lb;
+    const ivec3 lc = w.dim / LIGHT_CELL;
+    if (st.regions.size() * 7 != A.rec.size() || w.coarse.size() != A.coarse.size() || !la.open(dir + "/light.bin", lc) || !lb.open(from + "/light.bin", lc)) return false;
+    FILE* f[4] = { fopen((from + "/regions.bin").c_str(), "rb"), fopen((dir + "/regions.bin").c_str(), "r+b"), fopen((from + "/far.bin").c_str(), "rb"), fopen((dir + "/far.bin").c_str(), "r+b") };
+    fclose(la.f); la.f = fopen((dir + "/light.bin").c_str(), "r+b");
+    bool ok = f[0] && f[1] && f[2] && f[3] && la.f;
+    std::vector<uint8_t> texels(LIGHT_BLOCK_BYTES);
+    for (int z = 0; ok && z < st.rdim.z; ++z) for (int x = 0; ok && x < st.rdim.x; ++x) {
+        if (!wanted(x, z)) continue;
+        for (int y = 0; ok && y < st.rdim.y; ++y) {
+            const int r = st.regionIndex(x, y, z);
+            uint64_t* a = &A.rec[(size_t)r * 7];
+            memcpy(a, &B.rec[(size_t)r * 7], 7 * 8);
+            ok = appendBytes(f[0], f[1], a[0], a[1]) && appendBytes(f[2], f[3], a[5], a[6]);
+            const Region& R = st.regions[r];
+            for (int cz = R.c0.z; cz < R.c1.z; ++cz) for (int cy = R.c0.y; cy < R.c1.y; ++cy) for (int cx = R.c0.x; cx < R.c1.x; ++cx) { const size_t c = (size_t)w.coarseIndex(cx, cy, cz); A.coarse[c] = B.coarse[c]; }
+        }
+        for (int y = 0; y < la.bdim.y; ++y) {          // a block of light is as wide as a region
+            const int b = la.index(ivec3(x, y, z));
+            if (lb.table[b] < 2) { la.table[b] = lb.table[b]; continue; }
+            lb.read(b, texels.data());
+            la.put(b, 2, texels.data());
+        }
+    }
+    for (int i = 0; i < 4; ++i) if (f[i]) ok = (fclose(f[i]) == 0) && ok;
+    if (!ok) return false;
+    w.coarse = A.coarse;                               // the empty space between the cells is measured over the whole land
+    w.computeCoarseDistances(0);
+    A.coarse = w.coarse;
+    std::error_code ec;
+    if (!A.write(dir + "/index.tmp") || !la.finish()) return false;
+    std::filesystem::rename(dir + "/index.tmp", dir + "/index.bin", ec);
+    if (!ec) std::filesystem::remove(dir + "/sketch.bin", ec);       // drawn anew when the world is next opened
+    return !ec;
 }
 
 // ---------------------------------------------------------------------------------------------------

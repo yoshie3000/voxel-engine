@@ -49,6 +49,9 @@ struct SiteRoom {
     // and up to four places in it where its creatures stand.
     int megaLevel = 0, key = 0; bool rough = false;
     int look = 0;                         // RoomLook
+    // Where the stair (or gate) from above comes in, from the centre; 0: no such way. No link tells of it, so whoever
+    // furnishes the room must be told here to keep that wall and the way from it clear.
+    glm::vec2 wayIn{0};
     int stands = 0; glm::vec2 stand[4] = {};
 };
 // A passage between two rooms: a line from the centre of a to the centre of b, with at most one flight of steps.
@@ -66,6 +69,7 @@ struct SiteSpec {
     glm::vec2 lo{0}, hi{0};                  // the sheet
     glm::vec2 lo1{0}, hi1{0};                // where the rooms of the first level may lie (lo1 == hi1: anywhere on the sheet)
     glm::vec2 entry{0}, entryHalf{4.5f, 4.f};// the room the way in leads to (always room 0, or the first room below a tower)
+    glm::vec2 wayIn{0};                      // SiteRoom::wayIn of that room
     float drop = 3.4f;                       // one level lies this far below the last
     float topHeight = 3.f;                   // rooms of the first level are no higher than this
     int towerFloors = 0;                     // this many of the dice fell on the tower: one room each, stacked

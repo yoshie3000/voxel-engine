@@ -226,6 +226,13 @@ int main(int argc, char** argv) {
     }
     if (megaTest) cache += "_megatest";
     if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());
+    if (opt.rebuildR > 0) {
+        if (!WorldStream::exists(cache)) { fprintf(stderr, "[world] there is no %s to rebuild a part of\n", cache.c_str()); return 1; }
+        const bool done = worldgen::rebuildArea(cache, opt.seed, opt.rebuildX, opt.rebuildZ, opt.rebuildR);
+        if (done) printf("[world] %s: the land within %.0f m of (%.0f, %.0f) is new\n", cache.c_str(), opt.rebuildR, opt.rebuildX, opt.rebuildZ);
+        else fprintf(stderr, "[world] %s could not be changed; it is as it was\n", cache.c_str());
+        return done ? 0 : 1;
+    }
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
     stream.cfg.loadRadius = opt.loadRadius;
