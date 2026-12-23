@@ -27,7 +27,7 @@ With the mouse as a pointer (`C`) the hero aims at what it points at, a foe unde
 window can be dragged, and the middle button held turns the land and tilts the view.
 
 A low view rises by itself over a wall right behind the hero, and comes nearer where it would stand inside a hill, a
-house or a tower. A fight in turns keeps its own tilt; there the mouse only turns the land.
+house or a tower. Under a roof or under the ground it stays at 40 degrees or steeper. A fight in turns keeps its own tilt; there the mouse only turns the land.
 
 What stands between the view and the hero is looked through. Under a roof or under the ground everything above the
 heads is left out as wide as the picture, so houses, dungeons, caves and mines are seen as a floor plan with the

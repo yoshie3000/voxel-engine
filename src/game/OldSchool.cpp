@@ -20,6 +20,7 @@ namespace {
 const float kOldPitch = -0.93f;           // to begin with the view looks down at a little over 50 degrees: three quarters from above
 const float kPitchSteep = -1.48f, kPitchFlat = -0.30f;     // how far the mouse may tilt it: nearly straight down, to 17 degrees
 const float kOldFov = 50.f;
+const float kPitchRoofed = -0.70f;        // under a roof: no flatter than 40 degrees
 const float kSlideFar = 25.f;             // how far off the hero the view may be slid (meters)
 const float kZoomNear = 6.f, kZoomFar = 44.f;      // how near and how far the view may stand from the hero (meters)
 const float kWinW = 156.f, kTitleH = 12.f, kRowH = 36.f, kPad = 4.f;      // the status window, in units of the HUD's scale
@@ -104,7 +105,8 @@ void Game::oldSchoolCamera(float dt, vec3& pos, vec3& fwd) {
         steep = std::max(steep, kOldPitch);
     }
     old.steep += (steep - old.steep) * std::min(1.f, dt * 6.f);
-    const float pitch = std::min(std::min(old.pitchNow, old.steep), -std::asin(clamp((old.cutY - old.focus.y - 1.f + 0.6f) / std::max(old.dist, 1.f), 0.f, 0.9f)));
+    // Under a roof it stays steeper too: from low down a room without its ceiling is only a slit in the floor above.
+    const float pitch = std::min(std::min(std::min(old.pitchNow, old.steep), kPitchRoofed * ease(old.roofT)), -std::asin(clamp((old.cutY - old.focus.y - 1.f + 0.6f) / std::max(old.dist, 1.f), 0.f, 0.9f)));
     const vec3 dirT(std::sin(camYaw) * std::cos(pitch), std::sin(pitch), std::cos(camYaw) * std::cos(pitch));
     const vec3 look = old.focus + vec3(old.slide.x, 1.0f, old.slide.y);
 
@@ -200,7 +202,7 @@ void Game::updateOldSchool(float dt) {
         o.dragging = false; o.overWin = false; o.aimOk = false; o.lmbWas = false;
         o.pad = length(input::moveStick()) > 0.3f || length(input::lookStick()) > 0.3f ? true : (mouseCaptured && haveMouse && (o.mx != lastMx || o.my != lastMy) ? false : o.pad);
         o.mx = lastMx; o.my = lastMy;
-        if (log && o.frame % 60 == 0) printf("[old-school] view %.2f dist %.1f mouse turns the view: yaw %.1f tilt %.1f degrees  slid %.1f %.1f  clear %.1f\n", o.k, o.dist, degrees(camYaw), degrees(std::min(o.pitch, o.steep)), o.slide.x, o.slide.y, o.clear);
+        if (log && o.frame % 60 == 0) printf("[old-school] view %.2f dist %.1f mouse turns the view: yaw %.1f tilt %.1f degrees  slid %.1f %.1f  clear %.1f\n", o.k, o.dist, degrees(camYaw), degrees(std::min(std::min(o.pitch, o.steep), kPitchRoofed * ease(o.roofT))), o.slide.x, o.slide.y, o.clear);
         ++o.frame;
         return;
     }
