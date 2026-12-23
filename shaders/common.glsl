@@ -593,6 +593,18 @@ vec3 vastAmbient(vec3 p) {
     float t = dot(p.xz - mid.xz, uVastCold) / max(dot(hf.xz, abs(uVastCold)), 1.0);
     return mix(vec3(0.085, 0.046, 0.021), vec3(0.026, 0.047, 0.052), smoothstep(-0.55, 0.05, t)) + vec3(0.040, 0.095, 0.125) * smoothstep(0.15, 0.95, t);
 }
+// Many fires add up in one hall: the brightest is held back and burns a deeper orange, and the cold light leans to teal.
+vec3 vastTone(vec3 L) {
+    L.rg += max(L.b - L.r, 0.0) * vec2(0.12, 0.22);
+    float m = max(L.r, max(L.g, L.b)), w = clamp((L.r - L.b) / max(m, 1e-3) * 1.4, 0.0, 1.0);
+    return L * vec3(1.0, mix(1.0, 0.66, w), mix(1.0, 0.42, w)) * (0.85 / (1.0 + 2.2 * m));
+}
+// The light that hangs in that air at p: one look at the light volume, fading into the fallback at its window's edge.
+vec3 vastAir(vec3 p, float in01) {
+    vec3 c = p / 16.0, amb = vastAmbient(p), L = textureLod(uLight, c / uLightDim, 0.0).rgb, e = min(c - uLightMin, uLightMax - c);
+    float k = clamp((min(e.x, min(e.y, e.z)) - 0.5) / 6.0, 0.0, 1.0);
+    return vastTone(max(L * L * k, amb * (0.42 * (1.0 - 0.6 * k)))) * 1.36 + amb * (0.55 * in01);
+}
 vec3 gBounce = vec3(0.0);        // set by sampleLightVolume
 vec3 sampleLightVolume(vec3 pVox, out float sky) {
     vec3 c = pVox / 16.0;
@@ -603,11 +615,7 @@ vec3 sampleLightVolume(vec3 pVox, out float sky) {
     float k = clamp((min(e.x, min(e.y, e.z)) - 0.5) / 6.0, 0.0, 1.0);
     L = mix(vec4(0.0, 0.0, 0.0, c.y >= uLightDeep && uVast.x <= 0.0 ? 1.0 : 0.0), L, k);
     if (uVast.x > 0.0) L.rgb = max(L.rgb, vastAmbient(pVox) * (0.42 * (1.0 - 0.6 * k)));
-    if (uVast.x > 0.0) {            // many fires add up in one hall: the brightest is held back and burns a deeper orange
-        L.rg += max(L.b - L.r, 0.0) * vec2(0.12, 0.22);         // the cold light leans to teal
-        float m = max(L.r, max(L.g, L.b)), w = clamp((L.r - L.b) / max(m, 1e-3) * 1.4, 0.0, 1.0);
-        L.rgb *= vec3(1.0, mix(1.0, 0.66, w), mix(1.0, 0.42, w)) * (0.85 / (1.0 + 2.2 * m));
-    }
+    if (uVast.x > 0.0) L.rgb = vastTone(L.rgb);
     sky = L.a;
     gBounce = vec3(0.0);
     if (uBounceGain > 0.0) { vec3 B = texture(uBounce, c / uLightDim).rgb; gBounce = B * B * k; }
