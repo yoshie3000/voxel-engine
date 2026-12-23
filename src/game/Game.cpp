@@ -580,6 +580,11 @@ void Game::updatePlayer(float dt) {
         lavaT = (lm == Mat::Lava || lm == Mat::LavaCrust) ? lavaT + dt : 0.f;
         if (lavaT > 0.35f) { lavaT = 0; damageActor(p, 3.f, p.pos - vec3(0, 1, 0), 0.f); }
     }
+    // whoever falls into the Deep of a dwarven city is lost
+    if (p.alive && !flyMode && !overrideCam) for (size_t i = 0; i + 2 < info->voids.size(); i += 3) {
+        const vec3 a = info->voids[i], b = info->voids[i + 1];
+        if (p.pos.x > a.x && p.pos.x < b.x && p.pos.z > a.z && p.pos.z < b.z && p.pos.y < info->voids[i + 2].y + 0.4f) damageActor(p, 1000.f, p.pos + vec3(0, 1, 0), 0.f);
+    }
     if (p.rollT >= 0) {
         p.rollT += dt;
         p.vel.x = p.rollDir.x * 8.5f * kFigurePace; p.vel.z = p.rollDir.z * 8.5f * kFigurePace;
@@ -708,8 +713,13 @@ void Game::botInput(vec3& wish, bool& lmb, bool& rmb, bool& jump, bool& fire) {
     // The routes follow the land the seed produced: the path into the caves and down to the troll's lair, or with
     // --bot dungeon in at the abbey door, down the stair in the chancel and through all three levels to the deep hall.
     const std::vector<vec3>& routeV = opt.botRoute == 3 ? info->botTowerRoute : opt.botRoute == 2 ? info->botCityRoute : opt.botRoute == 1 ? info->botDungeonRoute : info->botCaveRoute;
-    const vec3* route = routeV.data();
-    const int nRoute = (int)routeV.size();
+    static const std::vector<vec3> given = [] {         // test hook: VX_BOT_ROUTE="x,y,z;x,y,z;..." (meters) is walked instead
+        std::vector<vec3> r; vec3 q; int n = 0;
+        for (const char* c = getenv("VX_BOT_ROUTE"); c && sscanf(c, "%f,%f,%f%n", &q.x, &q.y, &q.z, &n) == 3; c += n + (c[n] == ';')) r.push_back(q);
+        return r;
+    }();
+    const vec3* route = given.empty() ? routeV.data() : given.data();
+    const int nRoute = given.empty() ? (int)routeV.size() : (int)given.size();
     if (combat.on) { botCombat(wish, lmb, rmb, jump, fire); prevLmb = prevLmb && lmb; return; }
     Actor& p = player;
     Actor* tgt = nullptr; float best = 16.f;
@@ -1501,6 +1511,12 @@ FrameParams Game::frameParams(float aspect) {
     }
     // rain and low cloud thicken the air (gothic: a standing mist to begin with)
     p.fogDensity = mix(0.03f, (gothic ? 0.0040f : 0.0032f) * (1.f + 0.4f * smoothstep(0.45f, 0.95f, wx.s.cover) + 1.4f * wx.s.rain), sky);
+    for (size_t i = 0; i + 2 < info->voids.size(); i += 3) {          // in the halls of a dwarven city the air itself is lit
+        const vec3 a = info->voids[i], b = info->voids[i + 1], c = info->voids[i + 2];
+        if (any(lessThan(camPos, a)) || any(greaterThan(camPos, b))) continue;
+        p.vast = true; p.vastA = a; p.vastB = b; p.vastCold = vec2(c.x, c.z); p.vastMistTop = c.y + 22.f; p.vastDensity = 0.0125f; p.vastMist = 2.2f;
+        p.fogDensity = 0.012f; p.fogColor = vec3(0.012f, 0.019f, 0.022f);        // for the figures, which take plain fog
+    }
     p.damage = player.alive ? clamp(player.hurtT * 4.f + (1.f - player.hp / defs[AK_PLAYER].maxHp) * 0.5f, 0.f, 1.f) : 1.f;
     if (combat.camK > 0.5f) p.damage *= 0.3f;        // seen from above, a wound does not redden the whole field
     // dynamic lights: lantern, fireballs, explosion flashes

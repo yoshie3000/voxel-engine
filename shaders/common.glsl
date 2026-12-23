@@ -583,6 +583,16 @@ void materialAt(uint m, ivec3 voxel, out vec3 albedo, out vec3 emissive) {
     gMatGloss = fract(e.w) * 2.0;
 }
 
+// The great caverns under the mountains: their air is seen, not only what stands in it.
+uniform vec4 uVast;       // x: 1 while the eye is in one, y: how thick its air is (per voxel), z: below this height mist lies, w: how much thicker it is there
+uniform vec3 uVastA, uVastB;      // the box they fill, voxels
+uniform vec2 uVastCold;           // the way (x, z) toward the end the cold light comes from
+// The light that hangs in their air where the light volume does not reach: firelight at one end, blue at the other.
+vec3 vastAmbient(vec3 p) {
+    vec3 mid = (uVastA + uVastB) * 0.5, hf = (uVastB - uVastA) * 0.5;
+    float t = dot(p.xz - mid.xz, uVastCold) / max(dot(hf.xz, abs(uVastCold)), 1.0);
+    return mix(vec3(0.085, 0.046, 0.021), vec3(0.026, 0.047, 0.052), smoothstep(-0.55, 0.05, t)) + vec3(0.040, 0.095, 0.125) * smoothstep(0.15, 0.95, t);
+}
 vec3 gBounce = vec3(0.0);        // set by sampleLightVolume
 vec3 sampleLightVolume(vec3 pVox, out float sky) {
     vec3 c = pVox / 16.0;
@@ -591,7 +601,13 @@ vec3 sampleLightVolume(vec3 pVox, out float sky) {
     // fade to the far-land assumption over the last cells of the window
     vec3 e = min(c - uLightMin, uLightMax - c);
     float k = clamp((min(e.x, min(e.y, e.z)) - 0.5) / 6.0, 0.0, 1.0);
-    L = mix(vec4(0.0, 0.0, 0.0, c.y >= uLightDeep ? 1.0 : 0.0), L, k);
+    L = mix(vec4(0.0, 0.0, 0.0, c.y >= uLightDeep && uVast.x <= 0.0 ? 1.0 : 0.0), L, k);
+    if (uVast.x > 0.0) L.rgb = max(L.rgb, vastAmbient(pVox) * (0.42 * (1.0 - 0.6 * k)));
+    if (uVast.x > 0.0) {            // many fires add up in one hall: the brightest is held back and burns a deeper orange
+        L.rg += max(L.b - L.r, 0.0) * vec2(0.12, 0.22);         // the cold light leans to teal
+        float m = max(L.r, max(L.g, L.b)), w = clamp((L.r - L.b) / max(m, 1e-3) * 1.4, 0.0, 1.0);
+        L.rgb *= vec3(1.0, mix(1.0, 0.66, w), mix(1.0, 0.42, w)) * (0.85 / (1.0 + 2.2 * m));
+    }
     sky = L.a;
     gBounce = vec3(0.0);
     if (uBounceGain > 0.0) { vec3 B = texture(uBounce, c / uLightDim).rgb; gBounce = B * B * k; }
@@ -751,7 +767,7 @@ vec3 highlight(vec3 n, vec3 v, vec3 l, vec3 F0, float a) {
     float nl = dot(n, l);
     if (nl <= 0.0) return vec3(0.0);
     vec3 h = normalize(l + v);
-    float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-3), vh = max(dot(v, h), 0.0);
+    float nh = max(dot(n, h), 0.0), nv = max(dot(n, v), 1e-3), vh = clamp(dot(v, h), 0.0, 1.0);
     float a2 = a * a, dd = nh * nh * (a2 - 1.0) + 1.0;
     float D = a2 / (3.14159265 * dd * dd);
     float k = a * 0.5;
@@ -763,6 +779,11 @@ vec3 shadeSurface(vec3 pVox, vec3 n, vec3 albedo, vec3 emissive, float ao) {
     float sky;
     pickSun();
     vec3 block = sampleLightVolume(pVox + n * 9.0, sky);
+#ifndef NO_WORLD
+    // In the great caverns everything is lit by fires and windows far off, and it is the difference between a stone's
+    // lit side and its dark one that shows its shape: ask again a stride out from the face.
+    if (uVast.x > 0.0) { float s2; vec3 b2 = sampleLightVolume(pVox + n * 60.0, s2); block = max(b2 * 1.5 - block * 0.35, block * 0.3); }
+#endif
     // Sun shadows are cast by the stored cubes. Between blades the eye sees deep into the grass, where the cubes
     // around shade everything: a blade takes the sunlight that reaches the top of the grass above it instead.
     float lift = gBlade ? 6.0 * length(gShapeN) : 0.0;

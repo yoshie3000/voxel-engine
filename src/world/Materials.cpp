@@ -160,6 +160,7 @@ static std::array<Material, 256> build() {
     def(GlassRed, 0xa02820, 0.04f, MF_SOLID, glm::vec3(1.3f, 0.16f, 0.1f));
     def(GlassBlue, 0x2a48a0, 0.04f, MF_SOLID, glm::vec3(0.14f, 0.35f, 1.3f));
     def(GlassDark, 0x1a1c20, 0.03f);
+    def(Waterfall, 0xb8dcec, 0.18f, MF_SOLID, glm::vec3(0.10f, 0.26f, 0.42f));
     {
         using namespace Mat;
         for (uint8_t id : { Steel, SteelDark, SteelLight, Iron, Gold, GoldDark, Chain, Brass }) m[id].flags |= MF_METAL;
