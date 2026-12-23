@@ -36,10 +36,47 @@ the distance and 1.25 cm voxels for close up, on worker threads at start-up (abo
 `--gallery` lines them all up behind the heroes, one row per level. `VX_GALLERY=NAME` shows one alone (`VX_GALLERY_AT=x,z` stands the row on the open ground there),
 `VX_CREATURES=1` prints triangle counts and every encounter as it is placed.
 
+## Dispositions
+
+Every creature has a disposition toward the hero, and each has a distance within which it attacks a hero it sees:
+
+| Disposition | Attacks within | What it does until then |
+|---|---|---|
+| aggressive | 22 m | nothing: it comes as soon as it sees the hero |
+| hostile | 15 m | goes about its business |
+| territorial | 8 m | from 13 m on it faces the hero and gives warning; it stays if the hero does |
+| neutral | only when struck | watches the hero and backs away from one who comes close |
+| friendly | only when struck | watches the hero |
+
+One roll of 2d6 plus the hero's Charisma modifier stands for a whole band, and is the same on every return to a
+place. The creature's alignment (from the rulebook) and nature shift it:
+
+| | Shift |
+|---|---|
+| lawful / neutral / chaotic | +3 / -1 / -4 |
+| hunting beasts / vermin / gentle creatures | -2 / -1 / +4 |
+
+3 or less is aggressive, 4-6 hostile, 7-8 territorial, 9-10 neutral, 11 and more friendly. Gentle creatures (horses,
+camels, fairies, centaurs, mushroomfolk, pegasi) are never worse than territorial. The undead and fiends are always
+aggressive; oozes, plants and guardians (animated armor, statues, scarecrows) always hostile. So of 36 rolls an orc
+attacks on sight in 33, a wolf in 30, an apprentice in 21 and a guard in 3 (at Charisma +0).
+
+What a creature is doing changes the distances: a sleeper notices the hero at a quarter of them, one on guard from
+farther. Those that lie in wait keep their short distance (statues 4.5 m, ambushers 8 m). Once one of a band is struck,
+or a territorial band is crowded, all of it fights. In a site, masters, their guards and the keepers of a treasure are
+never better than hostile; captives and the wounded are friendly; a mega dungeon's key has the last word.
+The name and disposition stand over a band that watches the hero without attacking.
+
+`VX_CREATURES=1` prints when a creature warns or attacks and from how far. `VX_BAND="WOLF,4,18,2"` puts four wolves
+18 m in front of the hero; the last number is the disposition (0 friendly to 4 aggressive), or leave it out to roll.
+
+A swing of a weapon is one attack on one creature: the one it is aimed at most directly within reach, and never a
+peaceful one while a foe is in reach. Spells and burning oil still strike an area.
+
 ## What follows the rules and what was bent
 
 Followed: level, hit points, armor class, attack bonus, damage dice, number of attacks, ability modifiers,
-undeath, and who is peaceful until struck (the rules' lawful and neutral folk and the grazing beasts).
+undeath, and alignment.
 A creature's attack is a d20 roll against the hero's armor, as before.
 
 Bent to suit a real-time game where one hero fights alone:

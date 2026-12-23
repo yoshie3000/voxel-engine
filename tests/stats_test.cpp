@@ -289,13 +289,31 @@ int main() {
             if (!rollEncounter(i % TE_COUNT, tr, 0, e)) continue;
             ++met; ++dist[e.distance];
             CHECK(e.bands >= 1 && e.bands <= 4);
-            for (int k = 0; k < e.bands; ++k) { CHECK(e.band[k].creature >= 0 && e.band[k].count >= 1 && e.band[k].count <= 40); if (creature(e.band[k].creature).foe.undead && e.attitude != AT_HOSTILE) ++undeadCalm; }
-            if (e.attitude == AT_HOSTILE) ++hostile;
+            for (int k = 0; k < e.bands; ++k) { CHECK(e.band[k].creature >= 0 && e.band[k].count >= 1 && e.band[k].count <= 40); if (creature(e.band[k].creature).foe.undead && e.band[k].disposition != DS_AGGRESSIVE) ++undeadCalm; }
+            CHECK(e.reaction >= 2 && e.reaction <= 12);
+            for (int k = 0; k < e.bands; ++k) { CHECK(e.band[k].disposition == dispositionOf(creature(e.band[k].creature), e.reaction)); if (k == 0 && e.band[k].disposition >= DS_HOSTILE) ++hostile; }
             if (!e.treasure) ++noTreasure;
         }
         CHECK(met > 5900 && undeadCalm == 0);
         CHECK(dist[DI_CLOSE] > met / 6 - 150 && dist[DI_CLOSE] < met / 6 + 150 && dist[DI_NEAR] > met / 2 - 200 && dist[DI_NEAR] < met / 2 + 200);
-        CHECK(hostile > met * 38 / 100 && hostile < met * 48 / 100);              // 2d6 of 6 or less is 15 in 36; the undead add a little
+        CHECK(hostile > met * 60 / 100 && hostile < met * 95 / 100);              // most of what the wilds hold attacks on sight, not all of it
+        {   // dispositions: alignment and nature against the roll
+            auto share = [](const char* name, int from) { const Creature& c = creature(creatureByName(name)); int n = 0; for (int a = 1; a <= 6; ++a) for (int b = 1; b <= 6; ++b) if (dispositionOf(c, a + b) >= from) ++n; return n; };    // of 36
+            CHECK(share("ORC", DS_HOSTILE) >= 32 && share("GOBLIN", DS_AGGRESSIVE) >= 18);                      // chaotic folk attack on sight, nearly always
+            CHECK(share("WOLF", DS_HOSTILE) >= 28 && share("WOLF", DS_HOSTILE) < 36);                           // hunting beasts mostly
+            CHECK(share("APPRENTICE", DS_HOSTILE) > 8 && share("APPRENTICE", DS_HOSTILE) < 28);                 // neutral folk may go either way
+            CHECK(share("GUARD", DS_HOSTILE) <= 4 && share("GUARD", DS_FRIENDLY) == 36);                        // lawful folk seldom
+            CHECK(share("HORSE", DS_HOSTILE) == 0 && share("HORSE", DS_TERRITORIAL) > 0);                       // grazers never do more than stand their ground
+            CHECK(share("ZOMBIE", DS_AGGRESSIVE) == 36 && share("IMP", DS_AGGRESSIVE) == 36 && share("GRAY OOZE", DS_HOSTILE) == 36 && share("ANIMATED ARMOR", DS_HOSTILE) == 36);
+            for (int i = 0; i < creatureCount(); ++i) {
+                CHECK(creature(i).alignment <= CHAOTIC && creature(i).nature < N_COUNT);
+                CHECK(!creature(i).foe.undead || creature(i).nature == N_UNDEAD);
+                for (int r = 2; r < 16; ++r) CHECK(dispositionOf(creature(i), r + 1) <= dispositionOf(creature(i), r));      // a better roll never makes it worse
+            }
+            for (int d = 1; d < DS_COUNT; ++d) CHECK(attackReach(d) >= attackReach(d - 1));
+            CHECK(attackReach(DS_NEUTRAL) == 0.f && attackReach(DS_TERRITORIAL) < kWarnReach && kWarnReach < attackReach(DS_AGGRESSIVE));
+            printf("dispositions, hostile or worse of 36: orc %d, wolf %d, apprentice %d, guard %d; first bands met in the wilds %d%%\n", share("ORC", DS_HOSTILE), share("WOLF", DS_HOSTILE), share("APPRENTICE", DS_HOSTILE), share("GUARD", DS_HOSTILE), hostile * 100 / met);
+        }
         CHECK(noTreasure > met * 45 / 100 && noTreasure < met * 55 / 100);
     }
     // save and load

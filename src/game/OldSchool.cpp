@@ -173,7 +173,7 @@ void Game::updateOldSchool(float dt) {
             float best = h.hit ? h.t + 0.8f : 160.f;
             if (h.hit) { o.aimAt = h.pos + vec3(0, 1.0f, 0); o.aimOk = true; }
             for (auto& e : enemies) {
-                if (!e.alive || e.removed || e.friendly || e.keeper) continue;
+                if (!e.alive || e.removed || foeCalm(e) || e.keeper) continue;
                 const ActorDef& d = defs[e.kind];
                 const vec3 ec = e.pos + vec3(0, d.height * 0.5f, 0);
                 const float along = dot(ec - org, dir);
