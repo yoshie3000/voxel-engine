@@ -194,8 +194,7 @@ void Game::heroFalls() {
 bool Game::foeCalm(const Actor& a) const {
     if (heroSafe) return true;
     if (a.spot >= 0 && a.spot < (int)info->encounters.size() && info->encounters[a.spot].site == ES_TOWN) return true;
-    const rpg::Creature* c = rpg::creatureOf(a.kind);
-    return ((c && (c->traits & rpg::TR_PEACEFUL)) || a.friendly) && !a.provoked;
+    return a.mood < rpg::DS_HOSTILE && !a.provoked;
 }
 
 // A fight is with what can get at the party: a creature on the floor below, behind rock, is not in it.

@@ -95,8 +95,9 @@ struct Actor {
     int spot = -1;                         // the encounter spot it belongs to
     float trickT = 0, hideT = 0, size = 1; // time to its next trick, time left unseen, how much it has grown
     bool provoked = false, shooting = false, raged = false;
-    // creatures of a random encounter (Wilderness.cpp); their spot is kWildSpot or below, one number per band
-    bool friendly = false, wary = false, noTreasure = false;   // how the band took to the hero; half carry no treasure
+    uint8_t mood = rpg::DS_HOSTILE;        // its disposition toward the hero (rpg::Disposition); once provoked it fights whatever this says
+    float watchT = 0, warnedT = -1e9f;     // it keeps an eye on the hero for this long; when its band last gave warning
+    bool noTreasure = false;               // half of those met by a random encounter (spot kWildSpot or below, one number per band) carry none
     float notice = 1.f;                    // how far it notices the hero, by what it was doing
     // what the hero's spells and oil have done to it (Abilities.cpp)
     float sleepT = 0, heldT = 0;           // asleep until hurt; held fast while the caster keeps focus
@@ -467,7 +468,10 @@ private:
     void restParty();
     bool healParty(const char* what, int hp, const std::string& dice, bool all);
     void heroFalls();
-    bool foeCalm(const Actor& a) const;
+    bool foeCalm(const Actor& a) const;            // it leaves the hero alone as things stand
+    void rouse(Actor& a);                          // struck or crowded: it fights, and so does its band
+    void takeStock(Actor& a, float dist, float reach);   // a creature that sees the hero decides: attack, warn or watch
+    Actor* swingTarget(float range);               // the one creature a swing of the hero's weapon can land on
     bool foeReaches(const Actor& e);         // it can see one of the heroes, or stands right by one
     void startCombat();
     void endCombat(const char* why, bool wiped);

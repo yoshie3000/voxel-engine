@@ -150,7 +150,7 @@ level: The Crypts of the Nameless
 | `gold:` `items:` | what lies there. A thing may end in its worth in gold |
 | `look:` | what the room is furnished as, see below. Left out: by its kind |
 | `creatures:` ... `at x y` | `3 ghoul at 41 22`: the square that group stands on |
-| `creatures:` ... `friendly`, `wary` | `2 friendly scholar`, `4 wary automaton at 23 18`: the group leaves the hero alone unless it is struck; the wary ones shrink back when the hero comes close. Without the word a group is hostile |
+| `creatures:` ... `friendly`, `wary` | `2 friendly scholar`, `4 wary automaton at 23 18`: the group leaves the hero alone unless it is struck; the wary ones shrink back when the hero comes close. Without the word a group is hostile, or aggressive if its kind is (see Dispositions in `CREATURES.md`) |
 | `text:` | shown in a panel when the area is first entered, under its number and name |
 | `event:` | something that happens in the room, see Room events |
 | `notes:` | rulings of the room that the game does not play. Kept with it, not shown in the game |

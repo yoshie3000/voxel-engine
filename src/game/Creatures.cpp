@@ -117,8 +117,56 @@ Actor& Game::spawnCreature(int kind, vec3 p, int spot) {
     Actor a; a.kind = (ActorKind)kind; a.pos = p; a.home = p; a.hp = defs[kind].maxHp; a.yaw = frand(0, 6.28f); a.wanderYaw = a.yaw;
     a.visualY = p.y; a.lastPos = p; a.spot = spot; a.strafeDir = (enemies.size() & 1) ? 1.f : -1.f;
     a.trickT = frand(0.5f, 2.5f); a.walkPhase = frand(0, 6.f);
+    if (const rpg::Creature* c = rpg::creatureOf(kind)) {        // how it takes to the hero: one roll for the whole band, the same on every return
+        rpg::Rng r; r.s = noise::hash3i(spot, (int)opt.seed, 53, 0x0D15u) | 1u; r.next();
+        a.mood = (uint8_t)rpg::dispositionOf(*c, rpg::rollReaction(r, sheet().mod(rpg::CHA)));
+        if (spot >= 0 && spot < (int)info->encounters.size() && info->encounters[(size_t)spot].site == ES_TOWN) a.mood = rpg::DS_FRIENDLY;
+    }
     enemies.push_back(a);
     return enemies.back();
+}
+
+// ---------------------------------------------------------------------------
+// how they take to the hero
+// ---------------------------------------------------------------------------
+// Struck, or crowded on its own ground: from now on it fights, whatever its disposition was, and so does its band.
+void Game::rouse(Actor& a) {
+    a.provoked = a.aware = true;
+    if (a.spot < 0 && a.spot > kWildSpot) return;                // it belongs to no band
+    for (auto& e : enemies) if (e.spot == a.spot && e.alive) { e.provoked = true; if (distance(e.pos, a.pos) < 14.f) e.aware = true; }
+}
+
+// Called a few times a second for a creature that sees the hero, dist meters away. Reach is the distance within
+// which its disposition has it attack. Those that attack on sight take their band along; the territorial give
+// warning first; the rest only watch.
+void Game::takeStock(Actor& a, float dist, float reach) {
+    if (heroSafe) return;
+    static const bool log = getenv("VX_CREATURES") != nullptr;
+    if (a.provoked || a.mood >= rpg::DS_HOSTILE) {
+        if (dist >= reach || a.aware) return;
+        if (log) printf("[disposition] %s, %s, attacks at %.1f m\n", defs[a.kind].name, rpg::dispositionName(a.mood), dist);
+        a.aware = true;
+        if (a.spot >= 0 || a.spot <= kWildSpot)                 // one sees, all know
+            for (auto& e : enemies) if (e.spot == a.spot && e.alive && !foeCalm(e) && distance(e.pos, a.pos) < 12.f) e.aware = true;
+        return;
+    }
+    if (a.spot >= 0 && a.spot < (int)info->encounters.size() && info->encounters[(size_t)a.spot].site == ES_TOWN) return;     // townsfolk have work to do
+    if (a.mood == rpg::DS_TERRITORIAL) {
+        const float warn = reach * rpg::kWarnReach / rpg::attackReach(rpg::DS_TERRITORIAL);
+        if (dist < reach) {
+            if (log) printf("[disposition] %s, crowded at %.1f m, attacks\n", defs[a.kind].name, dist);
+            rollNote(std::string("YOU CAME TOO CLOSE: ") + defs[a.kind].name + " ATTACKS", vec3(1.0f, 0.5f, 0.42f));
+            rouse(a);
+        } else if (dist < warn) {
+            a.watchT = 0.6f;
+            if (time - a.warnedT > 15.f) {                      // one of the band speaks for all
+                for (auto& e : enemies) if (&e == &a || (e.spot == a.spot && (a.spot >= 0 || a.spot <= kWildSpot))) e.warnedT = time;
+                if (log) printf("[disposition] %s gives warning at %.1f m\n", defs[a.kind].name, dist);
+                rollNote(std::string(defs[a.kind].name) + " WARNS YOU: STAY BACK", vec3(1.0f, 0.75f, 0.35f));
+                audio::playAt(audio::A_FOE_ATTACK, a.pos + vec3(0, 1.f, 0));
+            }
+        }
+    } else if (dist < (a.mood == rpg::DS_NEUTRAL ? 10.f : 7.f)) a.watchT = 0.6f;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +182,22 @@ void Game::updateEncounters(float dt) {
     encounterT -= dt;
     if (encounterT > 0) return;
     encounterT = 0.4f;
+    // test hook: VX_BAND="WOLF,4,18,2" puts four wolves 18 m in front of the hero, once; the last number is their
+    // disposition (0 friendly to 4 aggressive), left out: rolled as usual
+    static bool bandDone = false;
+    if (const char* e = getenv("VX_BAND"); e && !bandDone && time > 2.f) {
+        bandDone = true;
+        char name[40] = ""; int n = 1, mood = -1; float off = 12.f;
+        sscanf(e, "%39[^,],%d,%f,%d", name, &n, &off, &mood);
+        if (const int id = rpg::creatureByName(name); id >= 0) for (int k = 0; k < n; ++k) {
+            const float yaw = player.yaw + (k - (n - 1) * 0.5f) * 0.9f / std::max(off, 1.f); float g;
+            vec3 p = player.pos + vec3(std::sin(yaw), 0, std::cos(yaw)) * off;
+            if (groundHeight(*world, p + vec3(0, 3.f, 0), 0.3f, 0.f, 12.f, g)) p.y = g;
+            Actor& a = spawnCreature(rpg::actorKind(id), p, kWildSpot - 100000);
+            if (mood >= 0) a.mood = (uint8_t)std::min(mood, (int)rpg::DS_COUNT - 1);
+            printf("[band] %s at %.1f %.1f %.1f, %s\n", defs[a.kind].name, p.x, p.y, p.z, rpg::dispositionName(a.mood));
+        }
+    }
     const float kNear = 46.f, kFar = 72.f;
     size_t live = 0;
     for (auto& e : enemies) if (e.alive) ++live;
@@ -236,7 +300,7 @@ void Game::updateEncounters(float dt) {
                 break;
             }
         }
-        if (made > 0) { ++filled; st.live = true; st.alive = made; if (getenv("VX_BOTLOG") || getenv("VX_CREATURES")) printf("[encounter] spot %zu tier %d site %d: %d x %s (level %d)\n", i, es.tier, es.site, made, c.name, c.foe.level); }
+        if (made > 0) { ++filled; st.live = true; st.alive = made; if (getenv("VX_BOTLOG") || getenv("VX_CREATURES")) printf("[encounter] spot %zu tier %d site %d: %d x %s (level %d), %s\n", i, es.tier, es.site, made, c.name, c.foe.level, rpg::dispositionName(enemies.back().mood)); }
     }
     // How deep the hero is, for the banner.
     int tierNow = 0, siteNow = 0;
@@ -489,11 +553,10 @@ void Game::updateSwimmer(Actor& a, float dt) {
     vec3 to = chest - a.pos;
     float dist = length(to);
     bool wading = playerOk && (inWater(*world, player.pos + vec3(0, 0.25f, 0)) || inWater(*world, player.pos + vec3(0, 0.7f, 0)));
-    bool calm = heroSafe || (((c.traits & rpg::TR_PEACEFUL) || a.friendly) && !a.provoked);
     a.aiTimer -= dt;
     if (a.aiTimer <= 0) {
         a.aiTimer = 0.3f;
-        if (wading && dist < 11.f && !calm) a.aware = true;
+        if (wading) takeStock(a, dist, std::min(11.f, rpg::attackReach(a.mood)));
         if (a.aware && (!wading || dist > 16.f)) a.aware = false;
     }
     float t = time + a.home.x * 1.3f + a.home.z;

@@ -98,7 +98,7 @@ bool Game::heroStrikes(Actor& e, rpg::Action act, bool backstab, vec3 from, floa
     }
     vec3 at = e.pos + vec3(0, defs[e.kind].height * 0.65f, 0);
     if (roll.miss) {                                   // it saw the blow coming all the same
-        e.aware = true;
+        rouse(e);
         burst(at, 6, vec3(0.7f, 0.7f, 0.75f), 2.5f, 1.5f, 0.02f, 0.3f);
         audio::playAt(audio::A_MISS, at);
         return false;
