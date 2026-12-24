@@ -19,12 +19,18 @@ The top right of the screen shows the country and danger where the hero stands, 
 
 ## The clock and the checks
 
-Crossing a hex on foot takes 4 hours, so an hour of travel lasts about 3.6 seconds at a walk. The clock runs
+The hours are those of the sky clock: with a day of 24 minutes an hour lasts a minute. The travel clock runs
 while the hero is out on the open land and not in a fight. It stands still in the town, inside any of the
 five kinds of place, and under any roof.
 
 A check for a random encounter falls due every 3 hours in unsafe country, every 2 in risky and every hour in
 deadly country. The check is a d6, and a 1 brings an encounter. Safe country is never checked.
+
+So the open land is empty most of the time: in deadly country a band turns up about every six minutes of
+walking, in unsafe country about every eighteen. (Until the land was made emptier the hours were counted by the
+ground covered, four to a hex, about 3.6 seconds each, which brought a band every half minute or so.
+`VX_TRAVEL_CLOCK=hex` brings that back.) Nothing else lives in the open: see "An empty country" in
+`docs/BIOMES.md`.
 
 ## What is met
 

@@ -8,9 +8,9 @@ name from the rule book's adventuring site name table, and the name stands acros
 ![The biomes of seed 7](biomes_seed7.png)
 
 *`VX_MAP_BIOMES=1 ./build/voxelgame --seed 7 --map biomes.bmp`: plains yellow-green, forest dark green, mountains
-grey, swamp violet. Each dark dot is a lair.*
+grey, swamp violet.*
 
-`./build/voxelgame --seed 7 --sites` prints the biomes' shares of the land, the number of lairs and every
+`./build/voxelgame --seed 7 --sites` prints the biomes' shares of the land and every
 encounter area with its name, danger and table, in about a second.
 
 ## Biomes
@@ -31,14 +31,17 @@ danger level; the kind of country now comes from the biome the hero stands in.
 
 Walking from one biome into another shows its name ("THE FOREST") with the danger of the hex below it.
 
-### Lairs
+### An empty country
 
-The open country has residents now, not only what is met by the travel checks. Every hex that is not safe may hold
-lairs: an unsafe hex has one on a 1-2 of a d6, a risky hex on a 1-4, a deadly hex always has one and a second on
-a 1-3. Who lives in a lair is rolled on the table of the biome it lies in, with the numbers the line gives (at
-most six are shown). What they are doing and how they take to the hero is rolled as for any random encounter
-(2d6 activity, 2d6 + CHA reaction), so some lairs hold folk who leave the hero alone. Half carry no treasure.
-A lair that has been cleared stays empty. Seed 7 has 574 lairs on its 3.8 square kilometers.
+The open country has no fixed residents. What is met there comes from the rule book alone:
+
+* the **travel checks** hex by hex, as often as the hex's danger says (`docs/TRAVEL.md`);
+* the **checks on a night's rest** when the heroes camp (`docs/CAMPING.md`);
+* whoever a hex's **point of interest** holds by its dice: a monster nest, a barbarian camp, a place taken by
+  invaders or a cult (`docs/OVERLAND.md`).
+
+Earlier lands also had lairs, one or two to a hex by its danger (1186 of them on seed 7). They were the game's own
+addition and are gone. `VX_LAIRS=1`, set when a world is made, brings them back for a test.
 
 ## Encounter areas
 
@@ -92,9 +95,9 @@ A smaller test land (`VX_REGIONS`) takes as many as fit; the full island always 
 4. Small woods count as plains: a wood has to be about 50 m across before the country around it is forest.
 5. The River and Coast table has no biome of its own; it is mixed in at the water's edge.
 6. The castle is always named "Castle of the ...", and towers no longer take the castle words of the table.
-7. Lair numbers per hex are the game's own; the book only gives the danger level and the tables.
+7. (Gone: the lairs of the open country, whose numbers per hex were the game's own.)
 8. The mines and the castle roll their plans within a fixed frame (see "Layouts from the seed"): a mine always has a gate, a great stair, a Hall of Kings and a chasm; the castle always has its square platform with the gate toward the road.
-9. The number of towers did not grow with the land.
+9. Only one in four of the hexes whose dice show a small tower or a keep has it standing (`docs/OVERLAND.md`).
 
 ## Test switches
 
@@ -105,8 +108,10 @@ A smaller test land (`VX_REGIONS`) takes as many as fit; the full island always 
 | `VX_GEN_ONLY="x,z,r;x,z,r"` | builds only the land round the given places (set it when the world is built) |
 | `--rebuild-area X,Z,R` | builds the land within R meters of (X, Z) anew inside the world already saved, in minutes, and exits; for taking a mended generator into an old world. Close the game first |
 | `VX_SITE_TEST=1` | every round check in a site, the castle or the mines brings wandering monsters |
-| `VX_CREATURES=1` | logs who is put at each lair, post and room |
-| `VX_NO_LAIRS=1` | generates a land without lairs (set it when the world is built) |
+| `VX_CREATURES=1` | logs who is put at each post and room |
+| `VX_LAIRS=1` | generates a land with the old lairs of the open country (set it when the world is built) |
+| `VX_WOODS=0` | generates a land with the thinner woods of earlier versions (set it when the world is built) |
+| `VX_TOWER_ONE_IN=1` | a tower in every hex whose dice show one, as before (set it when the world is built) |
 | `VX_MAP_BIOMES=1` with `--map` | the biome map above |
 
 ## Layouts from the seed

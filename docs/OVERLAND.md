@@ -9,7 +9,7 @@ book: "Shadowdark Maps" (pages 130 and 131), "Overland Hex Maps" (132 and 133) a
 The land is laid over with hexes 64 m across. For each hex on land:
 
 * **Danger**: a d6. 1 safe, 2-3 unsafe, 4-5 risky, 6 deadly. It sets how often random encounters are checked
-  (`docs/TRAVEL.md`) and how many lairs the hex holds (`docs/BIOMES.md`).
+  (`docs/TRAVEL.md`).
 * **Point of interest**: a d6; on a 1 the hex holds one. A d20 says what stands there and a second d20 what has
   become of it. A disaster rolls a d8 on the cataclysm table.
 * **Terrain is not rolled.** The hex terrain table and the "new hex" table are left out: the country is made when
@@ -17,8 +17,8 @@ The land is laid over with hexes 64 m across. For each hex on land:
 
 | d20 | what stands there | in the game |
 | --- | --- | --- |
-| 1 | small tower | one of the land's towers (watchtower or spire), an encounter area of its own |
-| 2 | fortified keep | one of the land's keeps, an encounter area of its own |
+| 1 | small tower | one of the land's towers (watchtower or spire), an encounter area of its own; only one such hex in four has it standing |
+| 2 | fortified keep | one of the land's keeps, an encounter area of its own; one such hex in four |
 | 3-4 | natural landmark | a great standing rock with lesser stones about it |
 | 5 | temple | a roofed hall on a platform with an altar |
 | 6 | barrow mounds | three grassed mounds with stone doors |
@@ -39,9 +39,12 @@ arch; a great treasure lies hidden on the spot and is found by walking to it. A 
 wizards are told in the name only. The place and its fate are shown across the screen as you reach it, and the
 biome map (M) names the points of interest of the country you are in.
 
+The land is meant to feel empty, so towers are rare: of the hexes whose dice show a small tower or a keep, one in
+four has it standing (seed 7: 9 towers where there were 43). The others stay bare, and no land has fewer than three.
+
 A point of interest needs ground to stand on: a hex that is all water, cliff, road or somebody's doorstep loses
 its roll ("found no ground" in `--sites`). On seed 7 the full land has 2131 hexes, 295 of them rolled a point of
-interest and 225 found ground.
+interest and 192 have one (the others found no ground, or are tower hexes left bare).
 
 ## Settlements (pages 134 and 135)
 

@@ -1324,7 +1324,25 @@ struct Planner {
             t.kind = kinds[p.towers.size() % 3];
             finishTower(t);
         }
-        return p.towers.size() >= 6 || U;
+        if (p.towers.size() < 6 && !U) return false;
+        // An empty country: only one in kTowerOneIn of these towers is left standing, and never fewer than
+        // kLeastTowers. Which ones is told by the hex each stands in. (They are all set down first and thinned
+        // afterwards, so the dice that follow fall as they always did and a seed keeps the land it had.)
+        const char* oneIn = getenv("VX_TOWER_ONE_IN");                    // testing: 1 leaves every tower standing
+        const int towerOneIn = oneIn ? std::max(1, atoi(oneIn)) : kTowerOneIn;
+        if (towerOneIn > 1) {
+            std::vector<char> keep(p.towers.size(), 0);
+            int kept = 0;
+            for (size_t i = 0; i < p.towers.size(); ++i) {
+                int hc, hr; hexAtPoint(p.towers[i].c, A, hc, hr);
+                if (noise::hash3i(hc, hr, (int)p.seed, 0x70E7u) % (uint32_t)towerOneIn == 0u) { keep[i] = 1; ++kept; }
+            }
+            for (size_t i = 0; i < p.towers.size() && kept < kLeastTowers; ++i) if (!keep[i]) { keep[i] = 1; ++kept; }
+            std::vector<TowerSite> left;
+            for (size_t i = 0; i < p.towers.size(); ++i) if (keep[i]) left.push_back(p.towers[i]);
+            p.towers.swap(left);
+        }
+        return true;
     }
 
     // ---- roads: cheapest routes over a coarse grid ----

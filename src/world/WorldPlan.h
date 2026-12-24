@@ -78,6 +78,8 @@ struct Settlement {
     float box(float x, float z) const;                       // signed distance to its edge
 };
 constexpr float kHexAcross = 64.f;     // the travel hexes: meters from flat side to flat side
+constexpr int kTowerOneIn = 4;         // towers and keeps: one in this many of the hexes whose dice show one still has it (the land is to feel empty)
+constexpr int kLeastTowers = 3;        // a small land is filled up to this many
 constexpr float kCragAt = 0.7f;        // how far up the flank of a range (0 foot, 1 crest) the wall of crags stands: below it lie slopes anyone can climb
 constexpr float kWaterLevel = 11.25f;  // the level of the sea, the lakes and the rivers (meters, generator height)
 constexpr float kPassHalf = 64.f;      // a pass is a valley this wide to either side of its line (meters); its floor is far narrower
