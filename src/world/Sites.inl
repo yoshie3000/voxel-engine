@@ -125,6 +125,7 @@ RoomPlan planRoom(const SiteLayout& L, int idx) {
             rp.lanes.push_back({ prev, q }); prev = q;
         }
     }
+    if (r.wayIn != vec2(0)) rp.lanes.push_back({ vec2(0), r.wayIn });      // the stair from above: nothing is built across it
     // the back wall: a side without a door, by preference the one facing the first door
     static const vec2 sides[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
     int best = 0; float bestScore = -1e9f;
@@ -852,6 +853,7 @@ SiteSpec abbeySpec() {
     s.lo = vec2(-26, -16); s.hi = vec2(48, 23);                // the footprint the plan keeps free under and east of the abbey
     s.lo1 = vec2(-26, -7); s.hi1 = vec2(17, 20);               // the first level lies close under the ground: only where the plan allows
     s.entry = vec2(-3.5f, 0); s.entryHalf = vec2(4.5f, 4.f);   // the hall at the foot of the stair from the abbey floor
+    s.wayIn = vec2(4.5f, 0);
     s.keepOut.push_back({ vec2(0.6f, -1.8f), vec2(8.4f, 1.8f) });   // that stair
     s.drop = 3.4f; s.topHeight = 3.f;
     s.nameMask = worldgen::nameMaskFor(s.kind);
@@ -936,7 +938,7 @@ void gridLayout(uint32_t seed, GridSite& gs) {
     SiteLayout& L = gs.L;
     L = SiteLayout();
     auto die = [&](int i, int salt, int sides) { return 1 + (int)(noise::hash3i((int)seed, 77 + index * 13 + kind * 1013 + gs.megaLevel * 7717, i, (uint32_t)salt) % (uint32_t)sides); };
-    { SiteRoom r; r.c = gs.hallC; r.half = gs.hallHalf; r.height = gs.hallH; r.y = 0; r.level = 1; r.roll = 1; r.type = RT_EMPTY; r.megaLevel = gs.megaLevel ? gs.megaLevel + gs.megaSlot * worldgen::kMegaSlotMul : 0; L.rooms.push_back(r); }
+    { SiteRoom r; r.c = gs.hallC; r.half = gs.hallHalf; r.height = gs.hallH; r.wayIn = vec2(gs.hallHalf.x, 0); r.y = 0; r.level = 1; r.roll = 1; r.type = RT_EMPTY; r.megaLevel = gs.megaLevel ? gs.megaLevel + gs.megaSlot * worldgen::kMegaSlotMul : 0; L.rooms.push_back(r); }
     int boss = -1, far = -1;
     for (size_t i = 0; i < P.rooms.size(); ++i) {
         const worldgen::GridRoom& gr = P.rooms[i];
@@ -1398,8 +1400,12 @@ void buildMegaLower(WorldInfo& info, uint32_t seed) {
         }
         std::vector<vec3>& rt = info.siteRoads;                       // a test walk (VX_BOT_SITE=50, 51 for the second) from the first hall to the bottom
         rt.push_back(vec3(WorldInfo::kRoadMark, 50.f + (float)slot, 0));
-        for (const vec3& q : M.route) rt.push_back(q);
         const GridSite& top = M.lv[0];
+        if (M.kind == worldgen::MK_DUNGEON) {                         // in by the stair from the abbey floor, so that the walk meets whatever stands in the way there
+            const vec2 a = top.world(vec2(8.2f, 0)), b = top.world(vec2(1.2f, 0));
+            rt.push_back(vec3(a.x, kAbbeyY, a.y)); rt.push_back(vec3(b.x, kDun1, b.y));
+        }
+        for (const vec3& q : M.route) rt.push_back(q);
         const vec2 h = top.world(top.hallC);
         printf("  mega dungeon: %s under %s %d, %zu levels, first hall at (%.0f, %.1f, %.0f), deepest floor %.0f m below it\n", M.md->name.c_str(), worldgen::mapKindName(M.kind), M.index + 1, M.lv.size(),
                h.x, top.base + top.hallY + kLift, h.y, top.hallY - (M.lv.back().y0 + (float)M.lv.back().m->plan.hMin));
@@ -1561,6 +1567,7 @@ SiteLayout rollTower(uint32_t seed, int index, const worldgen::TowerSite& t, int
     s.towerHalf = vec2(Ri);
     s.lo = vec2(-26, -26); s.hi = vec2(26, 26);
     s.entry = vec2(-9.5f, 1.f); s.entryHalf = vec2(4.f, 3.5f);   // the room at the foot of the stair from the ground floor
+    s.wayIn = vec2(4.f, 0);
     s.keepOut.push_back({ vec2(-5.5f, -0.4f), vec2(3.f, 2.4f) });
     s.drop = 3.4f; s.topHeight = 2.8f;
     s.nameMask = worldgen::nameMaskFor(s.kind);

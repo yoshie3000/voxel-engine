@@ -93,7 +93,7 @@ struct Builder {
             const bool one = i < n1;
             bool ok = false;
             for (int tries = 0; tries < 300 && !ok; ++tries) {
-                if (i == 0) { r.c = spec.entry; r.half = spec.entryHalf; }
+                if (i == 0) { r.c = spec.entry; r.half = spec.entryHalf; r.wayIn = spec.wayIn; }
                 else if (spec.cave) {
                     float a = r.type == RT_BOSS || r.objective ? rng.range(6.8f, 7.8f) : (r.type == RT_MOB ? rng.range(5.8f, 6.8f) : rng.range(4.8f, 6.2f));
                     float b = a * rng.range(0.85f, 1.f);

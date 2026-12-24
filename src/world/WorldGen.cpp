@@ -9,6 +9,7 @@
 #include "world/WorldStream.h"
 #include "world/Lighting.h"
 #include <algorithm>
+#include <filesystem>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -3849,6 +3850,40 @@ bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int thread
     printf("[worldgen] done in %.1fs: %zu pages, %zu bricks (%zu of them with 1.25 cm detail), %.1f GB of voxels on disk\n",
            since(), npages, bricks, fine, disk / 1073741824.0);
     return true;
+}
+
+bool rebuildArea(const std::string& dir, uint32_t seed, float x, float z, float r) {
+    const float R = REGION_CELLS * 64 / VPM;           // a region is this many meters across
+    const std::string part = dir + "_part";
+    std::error_code ec;
+    std::filesystem::remove_all(part, ec);
+    std::filesystem::create_directories(part, ec);
+    // a ring of regions more than is kept: light and empty space look into the neighbours
+    char only[96];
+    snprintf(only, sizeof(only), "%.1f,%.1f,%.1f", x, z, r + 2.f * R);
+    setenv("VX_GEN_ONLY", only, 1);
+    WorldInfo built;
+    auto wanted = [&](int rx, int rz) { const vec2 lo = vec2(rx, rz) * R, c(x, z); return length(clamp(c, lo, lo + R) - c) <= r; };
+    auto inside = [&](const vec3& p) { return wanted((int)std::floor(p.x / R), (int)std::floor(p.z / R)); };
+    auto merge = [&](const std::vector<uint8_t>& fresh, std::vector<uint8_t>& kept) {
+        WorldInfo a, b;
+        if (!deserializeInfo(kept, a) || !deserializeInfo(fresh, b) || a.rooms.size() != b.rooms.size()) return false;
+        // lights and set pieces: those of the area from the new land, the others as they were
+        std::vector<LightSource> lights;
+        for (const LightSource& l : a.lights) if (!inside(l.pos)) lights.push_back(l);
+        for (const LightSource& l : b.lights) if (inside(l.pos)) lights.push_back(l);
+        a.lights = lights;
+        std::vector<vec3> props;
+        for (size_t i = 0; i + 1 < a.props.size(); i += 2) if (!inside(a.props[i])) { props.push_back(a.props[i]); props.push_back(a.props[i + 1]); }
+        for (size_t i = 0; i + 1 < b.props.size(); i += 2) if (inside(b.props[i])) { props.push_back(b.props[i]); props.push_back(b.props[i + 1]); }
+        a.props = props;
+        for (size_t i = 0; i < a.rooms.size(); ++i) if (inside(a.rooms[i].pos)) { a.rooms[i].feature = b.rooms[i].feature; a.rooms[i].featureHalf = b.rooms[i].featureHalf; a.rooms[i].chest = b.rooms[i].chest; }
+        kept = serializeInfo(a);
+        return true;
+    };
+    const bool ok = generate(part, built, seed) && WorldStream::graft(dir, part, wanted, merge);
+    std::filesystem::remove_all(part, ec);
+    return ok;
 }
 
 static void liftInfo(WorldInfo& info) {

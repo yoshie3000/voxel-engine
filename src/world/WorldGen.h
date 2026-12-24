@@ -197,6 +197,9 @@ constexpr int kLiftVox = 2560;
 // region at a time. Prints progress. threads = 0 -> hardware concurrency.
 bool generate(const std::string& dir, WorldInfo& info, uint32_t seed, int threads = 0);
 // The spawn lists, routes and lights that go with a generated world (stored in its index).
+// Builds the land within r meters of (x, z) anew and puts it into the finished world in dir: a mistake of the
+// generator put right in minutes, where a whole island takes hours. The game must not be running on that world.
+bool rebuildArea(const std::string& dir, uint32_t seed, float x, float z, float r);
 std::vector<uint8_t> serializeInfo(const WorldInfo& info);
 bool deserializeInfo(const std::vector<uint8_t>& data, WorldInfo& info);
 // Prints the sites a seed gives (name, size, danger, every room and what its die showed) without generating voxels.
