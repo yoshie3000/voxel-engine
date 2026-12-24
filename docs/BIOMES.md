@@ -103,6 +103,7 @@ A smaller test land (`VX_REGIONS`) takes as many as fit; the full island always 
 | `VX_AREAS=1` | logs every name shown, and the round checks in the castle and the mines |
 | `VX_BOT_SITE=n` with `--bot` | the test walker goes into cave system n (1 to 3), dungeon n - 10 (11, 12) or mine n - 20 (21); the first of each kind are `--bot`, `--bot dungeon`, `--bot city` |
 | `VX_GEN_ONLY="x,z,r;x,z,r"` | builds only the land round the given places (set it when the world is built) |
+| `--rebuild-area X,Z,R` | builds the land within R meters of (X, Z) anew inside the world already saved, in minutes, and exits; for taking a mended generator into an old world. Close the game first |
 | `VX_SITE_TEST=1` | every round check in a site, the castle or the mines brings wandering monsters |
 | `VX_CREATURES=1` | logs who is put at each lair, post and room |
 | `VX_NO_LAIRS=1` | generates a land without lairs (set it when the world is built) |

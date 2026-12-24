@@ -101,6 +101,7 @@ bool Game::heroStrikes(Actor& e, rpg::Action act, bool backstab, vec3 from, floa
         rouse(e);
         burst(at, 6, vec3(0.7f, 0.7f, 0.75f), 2.5f, 1.5f, 0.02f, 0.3f);
         audio::playAt(audio::A_MISS, at);
+        swayed(e, from);
         return false;
     }
     if (roll.crit) {
@@ -110,6 +111,7 @@ bool Game::heroStrikes(Actor& e, rpg::Action act, bool backstab, vec3 from, floa
     if (boon.dieSides) e.burnT = rpg::kRound;
     audio::playAt(audio::A_HIT, at, roll.crit ? 1.3f : 1.f);
     damageActor(e, roll.damage, from, knock);
+    if (act == rpg::ACT_MELEE) blowLanded(e, roll.crit);
     return true;
 }
 
@@ -130,6 +132,7 @@ float Game::defendRoll(int foeKind) {
     if (roll.miss) {
         snprintf(b, sizeof(b), "%s  D20 %d%+d = %d VS AC %d  MISS", name, roll.d20, roll.total - roll.d20, roll.total, roll.need);
         burst(at, 8, vec3(0.8f, 0.8f, 0.85f), 3.f, 3.f, 0.018f, 0.25f);      // turned by the armor, or dodged
+        for (auto& e : enemies) if (e.alive && e.kind == foeKind && e.attackT >= 0 && distance(e.pos, player.pos) < defs[foeKind].meleeRange * 1.3f + 0.5f) { swayed(player, e.pos); break; }
     } else snprintf(b, sizeof(b), "%s  D20 %d%+d = %d VS AC %d  %s  %s = %d", name, roll.d20, roll.total - roll.d20, roll.total, roll.need, roll.crit ? "CRITICAL" : "HIT", roll.dice, roll.hp);
     rollNote(b, roll.miss ? vec3(0.6f, 0.8f, 1.0f) : vec3(1.0f, 0.5f, 0.42f));
     return roll.damage;

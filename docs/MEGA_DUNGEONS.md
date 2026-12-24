@@ -105,6 +105,10 @@ shore, rivers and lakes, the town, and the other areas. If none has room, the wo
 mega dungeon and the game says why. The area takes the mega dungeon's name; each deeper level shows its own
 name on entering.
 
+The abbey's stair, like every way down into a first hall, comes in through the middle of one wall of that hall
+(`SiteRoom::wayIn`). The furniture is placed with that wall and the way from it kept clear, whatever the dice make of
+the hall.
+
 ## mega.txt
 
 The creator writes it; it is plain text and can be edited by hand.
@@ -290,7 +294,7 @@ A land with fewer dungeons than mega dungeons builds those it has room for and s
 ```
 
 `--mega-test` builds in minutes where the whole island takes much longer; its world is kept apart
-(`world_..._megatest`). `VX_BOT_SITE=50 --bot` walks the test hero from the first hall down every level.
+(`world_..._megatest`). `VX_BOT_SITE=50 --bot` walks the test hero from the abbey floor down the stair to the first hall and on through every level.
 `VX_SITE_DEBUG=1 --sites` prints where each level lies and why an area was passed over.
 
 A world with a mega dungeon is kept in a folder of its own (`world_<seed>_v<n>_g<code>`).

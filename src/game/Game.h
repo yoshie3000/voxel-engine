@@ -26,7 +26,7 @@ struct GLFWwindow;
 // What the graphics menu (F2) holds. Kept in graphics.cfg beside the game between runs.
 struct GraphicsSettings {
     int w = 2560, h = 1440;       // the size the picture is drawn at
-    bool fullscreen = false, taa = true, torchShadows = true, softSun = true, bounce = true, glow = true, figures = true, figShadows = true, limbs = true, shine = true, reflections = true, shapes = true, sway = true, shafts = false, farDetail = true, softShade = true, mirrors = true;
+    bool fullscreen = false, taa = true, torchShadows = true, softSun = true, bounce = true, glow = true, figures = true, figShadows = true, limbs = true, shine = true, reflections = true, shapes = true, sway = true, hitKick = true, shafts = false, farDetail = true, softShade = true, mirrors = true;
     bool load(const std::string& path);
     bool save(const std::string& path) const;
 };
@@ -74,6 +74,19 @@ struct MeshSink {
     int add(MeshData&& l, MeshData&& h) { lo.push_back(std::move(l)); hi.push_back(std::move(h)); return (int)lo.size() - 1; }
 };
 
+// What is seen of the blows a figure deals and takes (Impact.cpp). The rules never read it.
+constexpr float kFallTime = 0.42f;             // seconds the slain take to reach the ground
+struct Feel {
+    bool on = false;                       // kept up once a frame; off for figures only put up to be looked at
+    float blowT = -1, blowWas = -1;        // the moment of its blow that is shown; attackT at the last frame
+    float hold = 0, held = 0;              // seconds its own blow, or its struck body, still stands still
+    float stood = 0, low = 0;              // how long this blow has stood still; how much shorter than it its mark is (meleeBlow)
+    float power = 0, shiver = 0, flash = 0;
+    float tilt = 0, tiltV = 0, turn = 0, turnV = 0;     // thrown over along `push`, and twisted; both swing back
+    float fallT = 0; bool landed = false;
+    glm::vec3 push{0}, at{0}, slide{0};    // the way the last blow went; where the body was then; how far from its place it is drawn
+};
+
 struct Actor {
     ActorKind kind = AK_GOBLIN;
     glm::vec3 pos{0}, vel{0};
@@ -107,6 +120,7 @@ struct Actor {
     bool engaged = false, turnDone = false;   // it is part of the fight; it has had its turn this round
     // the town (Services.cpp): a keeper stands at their work and serves the hero (Game::Keeper); townsfolk carry no weapon
     int keeper = 0; bool unarmed = false;
+    Feel feel;
     float turnMoved = 0; int turnBlows = 0, turnTarget = -1, lostRounds = 0;
 };
 
@@ -208,6 +222,24 @@ private:
     void carve(glm::vec3 pos);
     void burst(glm::vec3 pos, int n, glm::vec3 color, float speed, float emissive, float size = 0.03f, float life = 0.8f);
     void drawActor(const Actor& a);
+    // How a blow feels (Impact.cpp): only what is seen.
+    struct Flinch { float lean = 0, twist = 0, head = 0, arms = 0; };
+    struct Kick { float yaw = 0, yawV = 0, pitch = 0, pitchV = 0, zoom = 0, zoomV = 0, shake = 0; } kick;
+    void updateImpact(float dt);
+    void feelActor(Actor& a, const ActorDef& d, float dt);
+    void struck(Actor& a, float dmg, glm::vec3 from, float knock, int foeKind);
+    void swayed(Actor& a, glm::vec3 from);
+    void blowLanded(const Actor& e, bool crit);
+    void holdBlow(Actor& a, float seconds);
+    void jolt(glm::vec3 along, float size);
+    void joltedView(glm::vec3& fwd, float& fovDeg) const;
+    float blowTime(const Actor& a) const;
+    float fallOf(const Actor& a) const;
+    glm::mat4 fallTurn(const Actor& a, float angle) const;
+    glm::vec4 hurtTint(const Actor& a) const;
+    Flinch flinchOf(const Actor& a) const;
+    glm::mat4 placeOf(const Actor& a, const ActorDef& d) const;
+    void drawTrails();
     bool keyPressed(int key);
     // Controls (Input.h): an action's key, mouse button or gamepad button. While a screen is open the gamepad walks
     // the screen (keyDown answers for its cross and buttons as for the arrows, enter and escape) and plays no action.
@@ -278,6 +310,7 @@ private:
     bool choosing = false; float chooseT = 0;   // the hero selection screen
     void setHero(int h);
     void drawActor(const Actor& a, const ActorDef& d);
+    void drawFigure(const Actor& a, const ActorDef& d);
     // Character statistics (HeroStats.cpp): one sheet per hero, kept between runs.
     static constexpr int kNoRoll = -100;         // damageActor: harm that asks no attack roll (falls, blasts, trees)
     rpg::Party party;
@@ -622,16 +655,26 @@ private:
     // hero aims at, and a status window with the heroes' heads that the mouse drags about.
     struct OldSchool {
         bool on = false, freed = false;          // freed: it was this view that let the mouse go
+        bool look = true;                        // the mouse turns and tilts the view, as in the other views; false: it is a pointer on the screen
+        float pitch = -0.93f, pitchNow = -0.93f; // how steeply the view looks down (radians); the mouse tilts it
         float k = 0, zoom = 24.f, dist = 24.f;   // k eases between the views; meters from the hero
         glm::vec3 focus{0}; float cutY = 0, cutR = 0, roofT = 0;
         glm::vec2 mouse{0}, win{-1}, grab{0};    // the pointer (pixels); the window's corner (in units of the HUD's scale; below zero: not placed yet)
         glm::vec2 winSize{0};
-        bool dragging = false, overWin = false, lmbWas = false, pointer = true, cfgRead = false;
+        bool dragging = false, overWin = false, lmbWas = false, pointer = true, cfgRead = false, pad = false;      // pad: a gamepad steers, not the mouse
         double mx = 0, my = 0; float padT = 0; int frame = 0;
         glm::vec3 aimAt{0}; bool aimOk = false;
+        glm::vec2 slide{0};                      // how far the view was slid off the hero (meters east and north)
+        glm::vec3 cutAt{0}, mark{0};             // the middle of what is looked through; where the hero aims while the mouse turns the view
+        float steep = 0;                         // the flattest tilt at which nothing low stands between the view and the hero
+        float clear = 60.f;                      // how far back the view can stand before it is inside a hill
         int tex[HERO_COUNT] = { -1, -1, -1, -1 }; bool texTried = false;
     } old;
-    bool oldPointer() const { return old.on && !choosing && !flyMode && !overrideCam && !opt.benchmark; }   // the mouse is a pointer on the screen
+    bool oldView() const { return old.on && !choosing && !flyMode && !overrideCam && !opt.benchmark; }      // the old-school view is what is played in
+    bool oldPointer() const { return oldView() && !old.look; }      // the mouse is a pointer on the screen
+    void oldTilt(float d);                   // the view tilts by so much (radians; below zero: steeper)
+    void oldSlide(glm::vec2 px);             // the view slides over the land, as if the land were pulled by the mouse (pixels)
+    void saveHudFile() const;
     bool oldWindowUp() const { return old.on && !choosing && !flyMode && !overrideCam && !packOpen && !sheetOpen && svc.keeper == 0; }
     void setView(int v);                     // 0 over the shoulder, 1 first person, 2 old-school
     int viewNow() const { return old.on ? 2 : (firstPerson ? 1 : 0); }

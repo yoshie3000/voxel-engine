@@ -126,6 +126,23 @@ void Game::spawnAll() {
         }
         return;
     }
+    if (const char* duel = getenv("VX_DUEL")) {     // test hook: one foe and nothing else, VX_DUEL=name[,meters[,seconds between the hero's blows]]
+        char name[64] = "ORC"; float away = 1.5f;
+        sscanf(duel, "%63[^,],%f", name, &away);
+        const int i = rpg::creatureByName(name);
+        const bool troll = std::string(name) == "TROLL";       // the cave troll is not in the bestiary
+        if (i < 0 && !troll) fprintf(stderr, "VX_DUEL: no creature is called %s; a goblin stands in\n", name);
+        Actor a; a.kind = troll ? AK_TROLL : i >= 0 ? (ActorKind)rpg::actorKind(i) : AK_GOBLIN;
+        a.pos = player.pos + yawDir(player.yaw) * away; a.hp = defs[a.kind].maxHp; a.yaw = player.yaw + 3.14159f;
+        float g;
+        if (groundHeight(*world, a.pos + vec3(0, 1, 0), 0.2f, 1.f, 4.f, g)) a.pos.y = g;
+        if (defs[a.kind].flying || defs[a.kind].swims) a.pos.y += 1.f;
+        a.visualY = a.pos.y; a.home = a.lastPos = a.pos; a.aware = a.provoked = true; a.wanderYaw = a.yaw;
+        camYaw = player.yaw;
+        enemies.push_back(a);
+        spots.assign(info->encounters.size(), SpotState()); ail = Ailments();
+        return;
+    }
     if (!opt.enemies) return;
     auto add = [&](ActorKind k, vec3 p) {
         Actor a; a.kind = k; a.pos = p; a.home = p; a.hp = defs[k].maxHp; a.yaw = frand(0, 6.28f); a.wanderYaw = a.yaw;
@@ -287,10 +304,14 @@ void Game::damageActor(Actor& a, float dmg, vec3 from, float knock, int foeKind)
     } else if (ail.stunT > 0.3f && dmg > 0) ail.stunT = std::min(ail.stunT, 0.3f);      // pain breaks sleep and stupor
     vec3 d = a.pos - from; d.y = 0;
     if (dot(d, d) > 1e-4f) { d = normalize(d); a.vel += d * knock; a.vel.y += knock * 0.25f; }
+    struck(a, dmg, from, knock, foeKind);        // what is seen of it
     const ActorDef& def = defs[a.kind];
     vec3 c = a.pos + vec3(0, def.height * 0.6f, 0);
     vec3 col = a.kind >= AK_COUNT && !def.debrisMats.empty() ? materials()[def.debrisMats[(size_t)(frand() * (def.debrisMats.size() - 1))]].albedo * 0.8f : a.kind == AK_SKELETON ? vec3(0.8f, 0.78f, 0.65f) : (a.kind == AK_PLAYER ? vec3(0.5f, 0.02f, 0.02f) : (a.kind == AK_BAT ? vec3(0.12f, 0.08f, 0.08f) : vec3(0.15f, 0.3f, 0.05f)));
-    burst(c, 14, col, 3.0f, 0, 0.03f);
+    for (int i = 0; i < 16 && particles.size() < 4000; ++i) {      // chips of it, most of them the way the blow went
+        const vec3 v = normalize(vec3(frand(-1, 1), frand(-0.3f, 1), frand(-1, 1)) + vec3(1e-4f)) * frand(0.8f, 2.6f) + (knock > 0.1f ? a.feel.push * frand(0.5f, 4.5f) : vec3(0));
+        particles.push_back({ c + v * 0.03f, v, col * frand(0.7f, 1.2f), frand(0.4f, 0.8f), 0.8f, frand(0.016f, 0.042f), 0, 11.f });
+    }
     if (&a == &player) sinceDamage = 0;
     if (a.hp <= 0) {
         a.alive = false; a.deathT = 0; a.attackT = -1;
@@ -496,22 +517,24 @@ void Game::updatePlayer(float dt) {
         }
         aimPos = eye - aimFwd * 1.5f;
     } else if (old.on && !flyMode && !overrideCam) {
-        // The old-school view: the hero aims at what the pointer is on; with a gamepad (or the test bot) the way the hero
-        // faces (the way the view looks).
+        // The old-school view: the hero aims at what the pointer is on; when the mouse turns the view instead, the way
+        // the view looks (up the screen); with a gamepad the way the hero faces.
         const vec3 eye = p.pos + vec3(0, 1.45f, 0);
-        aimYaw = opt.bot ? camYaw : p.yaw; aimFwd = yawDir(aimYaw);
+        aimYaw = opt.bot || (old.look && !old.pad) ? camYaw : p.yaw; aimFwd = yawDir(aimYaw);     // the mouse turning the view: up the screen
         if (old.pointer && old.aimOk && !opt.bot) {
             vec3 d = old.aimAt - eye;
             if (length(vec2(d.x, d.z)) > 0.3f) { aimFwd = normalize(d); aimYaw = std::atan2(d.x, d.z); }
         } else {                                 // no pointer: the nearest foe within 30 m and 30 degrees of that way
             float best = 30.f; const float yaw0 = aimYaw;
             for (auto& e : enemies) {
-                if (!e.alive || e.removed || foeCalm(e) || e.keeper || !e.aware) continue;
+                if (!e.alive || e.removed || foeCalm(e) || e.keeper || (!e.aware && !old.look)) continue;
                 const vec3 d = e.pos + vec3(0, defs[e.kind].height * 0.6f, 0) - eye;
                 const float len = length(d);
-                if (len < 0.3f || len > best || std::fabs(wrapAngle(std::atan2(d.x, d.z) - yaw0)) > 0.52f) continue;
+                if (len < 0.3f || len > best || std::fabs(wrapAngle(std::atan2(d.x, d.z) - yaw0)) > (e.aware ? 0.52f : 0.21f)) continue;
+                if (!e.aware && world->raycast(eye, d / len, std::max(0.1f, len - defs[e.kind].radius - 0.3f), true).hit) continue;     // one that has not noticed the hero: nearly straight ahead and in sight
                 best = len; aimFwd = d / len; aimYaw = std::atan2(d.x, d.z);
             }
+            old.mark = eye + aimFwd * (best < 30.f ? best : 4.f);
         }
         aimPos = eye - aimFwd * 1.5f;
     }
@@ -553,6 +576,8 @@ void Game::updatePlayer(float dt) {
     }
     bool jumpKey = actPressed(input::JUMP), fireKey = actPressed(input::QUICK);
     if (opt.bot && !flyMode && !overrideCam) botInput(wish, lmb, rmb, jumpKey, fireKey);
+    static const float duelEvery = [] { const char* d = getenv("VX_DUEL"); float m = 0, e = 0; return d && sscanf(d, "%*[^,],%f,%f", &m, &e) == 2 ? e : 0.f; }();
+    if (duelEvery > 0) lmb = lmb || std::fmod(time, duelEvery) < 0.1f;      // test hook, see spawnAll
     if (ail.pullT > 0) { vec3 to = ail.pullTo - p.pos; to.y = 0; if (length(to) > 0.8f) wish = normalize(to); jumpKey = false; }     // drawn by a song
     if (ail.stunT > 0) { wish = vec3(0); lmb = rmb = jumpKey = fireKey = false; }                                               // cannot move a limb
     if (turn) {          // a turn: one action and a move of "near", or two moves and no action
@@ -684,6 +709,7 @@ void Game::updatePlayer(float dt) {
                     }
                 }
                 if (cutWhat != CC_AIR && !(cutWhat == CC_STONE && any)) {
+                    if (cutWhat == CC_WOOD || cutWhat == CC_STONE) { holdBlow(p, 0.05f); jolt(-yawDir(p.yaw), 0.6f); }      // it bites, or rings off
                     const vec3 at = origin + vec3(std::sin(p.yaw) * ch, dy, std::cos(p.yaw) * ch) * 1.2f;
                     audio::playAt(cutWhat == CC_WOOD ? audio::A_CHOP_WOOD : cutWhat == CC_STONE ? audio::A_STONE_SPARK : cutWhat == CC_SOIL ? audio::A_DIG_EARTH : audio::A_CUT_GRASS, at);
                 }
@@ -1139,16 +1165,33 @@ void Game::updateCamera(float dt) {
         float sens = 0.0022f * (player.draw > 0 ? 0.6f : 1.f) * input::settings().mouseSens;
         float dx = (float)(mx - lastMx) * sens, dy = (float)(my - lastMy) * sens * (input::settings().mouseInvertY ? -1.f : 1.f);
         if (flyMode) { flyCam.yaw -= dx; flyCam.pitch = clamp(flyCam.pitch - dy, -1.5f, 1.5f); }
+        else if (oldView()) {                    // the old-school view: the mouse turns the land and tilts the view; with the middle button held it slides the view over the land
+            if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS) oldSlide(vec2((float)(mx - lastMx), (float)(my - lastMy)) * input::settings().mouseSens);
+            else { camYaw -= dx; oldTilt(-dy); }
+        }
         else { camYaw -= dx; camPitch = clamp(camPitch - dy, -1.2f, 1.1f); }
     }
-    if (haveMouse && old.on && !mouseCaptured && !screenUp() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS)
-        camYaw -= (float)(mx - lastMx) * 0.005f * input::settings().mouseSens;      // the old-school view: the middle button held turns the land
+    if (haveMouse && old.on && !mouseCaptured && !screenUp() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS) {
+        // the old-school view with the mouse as a pointer: the middle button held turns the land and tilts the view
+        camYaw -= (float)(mx - lastMx) * 0.005f * input::settings().mouseSens;
+        oldTilt(-(float)(my - lastMy) * 0.004f * input::settings().mouseSens * (input::settings().mouseInvertY ? -1.f : 1.f));
+    }
+    {   // VX_OLD_LOOK="yaw,tilt" (degrees): a test moves the mouse by so much between frames 30 and 60 of the view
+        static const char* test = getenv("VX_OLD_LOOK");
+        if (test && oldView() && old.look && old.frame >= 30 && old.frame < 60) {
+            float yawDeg = 0, tiltDeg = 0; sscanf(test, "%f,%f", &yawDeg, &tiltDeg);
+            camYaw += glm::radians(yawDeg) / 30.f; oldTilt(glm::radians(tiltDeg) / 30.f);
+        }
+        static const char* slide = getenv("VX_OLD_SLIDE");      // VX_OLD_SLIDE="x,y" (pixels): the same with the middle button held
+        if (slide && oldView() && old.look && old.frame >= 30 && old.frame < 60) { vec2 d(0); sscanf(slide, "%f,%f", &d.x, &d.y); oldSlide(d / 30.f); }
+    }
     if (old.on && !screenUp() && !flyMode) camYaw += ((actDown(input::TURN_LEFT) ? 1.f : 0.f) - (actDown(input::TURN_RIGHT) ? 1.f : 0.f)) * 1.9f * dt;
     lastMx = mx; lastMy = my; haveMouse = true;
     if (!screenUp()) {                                     // a gamepad's right stick looks around
         const vec2 look = input::lookStick() * (2.6f * dt * input::settings().padSens * (player.draw > 0 ? 0.6f : 1.f));
         const float dy = look.y * 0.7f * (input::settings().padInvertY ? -1.f : 1.f);
         if (flyMode) { flyCam.yaw -= look.x; flyCam.pitch = clamp(flyCam.pitch + dy, -1.5f, 1.5f); }
+        else if (oldView()) { camYaw -= look.x; oldTilt(dy); }
         else { camYaw -= look.x; camPitch = clamp(camPitch + dy, -1.2f, 1.1f); }
     }
 
@@ -1224,6 +1267,10 @@ void Game::updateCamera(float dt) {
 // One frame of play: everything that stands still while the menu is open.
 void Game::playFrame(float dt) {
     time += dt;
+    {   // test hook: VX_FILM=t0,t1 asks for a picture of every frame between two moments (VX_SHOTS=prefix writes them)
+        static const vec2 film = [] { vec2 f(1, 0); if (const char* e = getenv("VX_FILM")) sscanf(e, "%f,%f", &f.x, &f.y); return f; }();
+        if (time >= film.x && time <= film.y) ++shotRequest;
+    }
     // Where a restart goes back to: the moment the hero set out, or the saved game that was loaded.
     if (!choosing && !startSaved && (keepHeroes || getenv("VX_KEYS")) && canSave()) { startSaved = true; saveGame("start"); }
     if (keyPressed(GLFW_KEY_ESCAPE)) {         // out of the backpack; otherwise the menu
@@ -1361,6 +1408,7 @@ void Game::update(float dt) {
     if (!held && updateMap()) return;      // ... and while the map is looked at
     if (held) chooseT += dt; else playFrame(dt);
     enemies.erase(std::remove_if(enemies.begin(), enemies.end(), [](const Actor& a) { return a.removed; }), enemies.end());
+    updateImpact(dt);
     updateParticles(dt);
     updateCamera(dt);
 
@@ -1482,8 +1530,10 @@ void Game::update(float dt) {
 
 FrameParams Game::frameParams(float aspect) {
     FrameParams p;
-    p.proj = perspective(radians(fov), aspect, 0.05f, 400.f);
-    p.view = lookAt(camPos, camPos + camFwd, UP);
+    vec3 fwd = camFwd; float fovNow = fov;
+    joltedView(fwd, fovNow);
+    p.proj = perspective(radians(fovNow), aspect, 0.05f, 400.f);
+    p.view = lookAt(camPos, camPos + fwd, UP);
     p.camPos = camPos;
     if (!overrideCam && !flyMode) p.focus = vec4(player.pos + vec3(0, 1.f, 0), 1.f);
     p.seaY = info ? info->seaY : 0.f;
@@ -1560,7 +1610,7 @@ FrameParams Game::frameParams(float aspect) {
     if (partyOn && !choosing) partyLights(p, daySky);
     // the old-school view looks through what stands between it and the hero: a tree's crown, or the roof of where the hero is
     if (old.k > 0.5f && old.cutR > 0.3f && p.cut.w <= 0 && opt.cutaway && !opt.painted && !choosing && !flyMode && !overrideCam)
-        p.cut = vec4(old.focus.x, old.cutY, old.focus.z, old.cutR);
+        p.cut = vec4(old.cutAt.x, old.cutY, old.cutAt.z, old.cutR);
     return p;
 }
 
@@ -1626,6 +1676,12 @@ void Game::poseSkin(const ActorDef& d, const mat4& body, const SkinPose& p, cons
 void Game::drawActor(const Actor& a) { if (a.keeper || a.unarmed) drawActor(a, townLook(a)); else drawActor(a, defs[a.kind]); }
 
 void Game::drawActor(const Actor& a, const ActorDef& d) {
+    r->place = placeOf(a, d); r->placed = a.feel.on;
+    drawFigure(a, d);
+    r->placed = false;
+}
+
+void Game::drawFigure(const Actor& a, const ActorDef& d) {
     if (d.body >= 0) { drawCreature(a, d); return; }
     if (d.flying) { drawBat(a); return; }
     const int H = d.hero;
@@ -1635,8 +1691,8 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     float bob = std::fabs(std::cos(a.walkPhase)) * 0.035f * m;
     mat4 body = translate(mat4(1), vec3(a.pos.x, a.visualY + bob, a.pos.z)) * rotY(a.yaw);
     if (!a.alive) {
-        float k = ease(a.deathT / 0.7f);
-        body = body * rotX(-1.5f * k) * translate(mat4(1), vec3(0, d.radius * 0.6f * k, 0));
+        const float k = fallOf(a);
+        body = body * fallTurn(a, 1.5f * k) * translate(mat4(1), vec3(0, d.radius * 0.6f * k, 0));
     } else if (&a == &player && camp.lie > 0) {            // asleep on the bedroll
         float k = ease(camp.lie);
         body = body * rotX(-1.5f * k) * translate(mat4(1), vec3(0, d.radius * 0.6f * k, 0));
@@ -1655,41 +1711,54 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     float lean = 0.06f * m, twist = wb.twist, spreadR = 0.06f, spreadL = -0.06f, weaponA = 1.15f, headPitch = 0;
     float kneeR = -wb.knee[1], kneeL = -wb.knee[0], elbR = wb.elbow[1], elbL = wb.elbow[0];
     bool bowDrawn = a.draw > 0 && d.offhand >= 0;
-    if (a.attackT >= 0 && !d.ranged && H != HERO_WIZARD && H != HERO_THIEF) {
-        // the blow: hand drawn back over the shoulder with the elbow folded, then the elbow snaps straight as it lands
-        const Blow b = meleeBlow(a.attackT / d.attackTime, d.attackHit / d.attackTime, a.attackSide, armR, elbR, weaponA);
-        armR = b.arm; elbR = b.elbow; weaponA = b.weapon; twist = b.twist; lean = b.lean; spreadR = b.spread;
+    const float blowT = blowTime(a);
+    const Strike st = blowT >= 0 ? strikeAt(blowT / d.attackTime, d.attackHit / d.attackTime) : Strike();
+    float rollR = 0;                         // how far the edge in the right hand is turned
+    if (blowT >= 0 && !d.ranged && H != HERO_WIZARD && H != HERO_THIEF) {
+        // the blow: hand drawn back with the elbow folded, then the elbow snaps straight as it lands
+        const BlowKind kind = H == HERO_PRIEST || d.height > 2.3f ? BLOW_SMASH : (a.attackSide > 0 ? BLOW_CUT : BLOW_SWEEP);
+        const Blow b = meleeBlow(blowT / d.attackTime, d.attackHit / d.attackTime, kind, armR, elbR, weaponA, spreadR, a.feel.low);
+        armR = b.arm; elbR = b.elbow; weaponA = b.weapon; twist = b.twist; lean = b.lean; spreadR = b.spread; rollR = b.roll;
         const float off = H == HERO_PRIEST ? 0.4f : 1.f;          // the shield arm stays nearer the body
         armL = mix(armL, b.offArm, b.k * off); elbL = mix(elbL, 0.3f + b.offElbow, b.k * off);
-        if (skinned) { kneeR -= b.crouch; kneeL -= b.crouch; legSwing -= 0.2f * b.step; }   // it sinks into the blow, left foot ahead
+        if (skinned) { kneeR -= b.crouch; kneeL -= b.crouch; legSwing -= 0.36f * b.step; }   // it sinks into the blow, left foot ahead
     }
     float weaponL = 1.3f;
     if (H == HERO_WIZARD) {                      // the staff is carried upright and thrust forward to cast
         armR = 0.32f - s * 0.12f * m; weaponA = armR; elbR = 0.5f;
-        if (a.attackT >= 0) {
-            float k = std::sin(clamp(a.attackT / d.attackTime, 0.f, 1.f) * 3.14159f);
-            armR = mix(armR, 1.3f, k); elbR = mix(0.5f, 0.12f, k * k); weaponA = armR - 0.55f * k;        // the arm straightens into the thrust
-            armL = mix(armL, 1.0f, k * 0.8f); elbL = mix(elbL, 0.75f, k); lean = 0.16f * k; twist = -0.2f * k;
+        if (blowT >= 0) {                    // drawn in to the body, then the arm shoots out straight and the off hand is thrown back
+            const float k = st.hit, w = st.draw;
+            armR = mix(armR, 1.35f, k) - 0.3f * w; elbR = mix(0.5f, 0.06f, k) + 0.95f * w; weaponA = armR - 0.55f * k + 0.25f * w;
+            armL = mix(armL, 1.05f, w) - 0.7f * k; elbL = mix(elbL, 0.75f, std::max(k, w)); lean = 0.24f * k - 0.12f * w; twist = 0.42f * k - 0.38f * w;
+            if (skinned) { kneeR -= 0.22f * std::max(k, w); kneeL -= 0.22f * std::max(k, w); legSwing -= 0.2f * k; }
         }
     } else if (H == HERO_THIEF) {                // daggers: quick stabs, right and left in turn
         weaponA = 1.35f;
-        if (a.attackT >= 0) {
-            // the elbow is drawn back first, then the arm shoots out straight
-            const float t = clamp(a.attackT / d.attackTime, 0.f, 1.f);
-            const float k = t < 0.6f ? ease((t - 0.18f) / 0.3f) : 1.f - ease((t - 0.6f) / 0.4f), pull = std::sin(3.14159f * clamp(t / 0.4f, 0.f, 1.f)) * (1.f - k);
-            if (a.attackSide > 0) { armR = mix(armR, 1.5f, k) - 0.45f * pull; elbR = mix(elbR, 0.08f, k) + 1.15f * pull; twist = 0.45f * k - 0.2f * pull; weaponA = 1.35f + 0.2f * k; }
-            else { armL = mix(armL, 1.5f, k) - 0.45f * pull; elbL = mix(elbL, 0.08f, k) + 1.15f * pull; twist = -0.45f * k + 0.2f * pull; weaponL = 1.5f; }
-            lean = 0.24f * k;
-            if (skinned) { kneeR -= 0.3f * k; kneeL -= 0.3f * k; legSwing += (a.attackSide > 0 ? 0.18f : -0.18f) * k; }
+        if (blowT >= 0) {
+            // the elbow is drawn back first, then the arm shoots out straight with the shoulder behind it; the other hand guards
+            const float k = st.hit, pull = st.draw, sg = a.attackSide > 0 ? 1.f : -1.f, busy = std::max(k, pull);
+            float& arm = sg > 0 ? armR : armL; float& elb = sg > 0 ? elbR : elbL; float& offA = sg > 0 ? armL : armR; float& offE = sg > 0 ? elbL : elbR;
+            arm = mix(arm, 1.5f, k) - 0.6f * pull; elb = mix(elb, 0.05f, k) + 1.35f * pull;
+            offA = mix(offA, 0.55f, busy); offE = mix(offE, 1.5f, busy);
+            (sg > 0 ? weaponA : weaponL) = mix(1.35f, 2.75f, k);        // the point goes in ahead of the hand
+            twist = sg * (0.62f * k + 0.12f * st.through - 0.42f * pull);
+            lean = 0.32f * k + 0.06f * st.through - 0.06f * pull;
+            if (skinned) { kneeR -= 0.4f * k + 0.2f * pull; kneeL -= 0.4f * k + 0.2f * pull; legSwing += sg * 0.34f * k; }
         }
     } else if (H == HERO_PRIEST) {               // the shield comes up across the body
         armL = mix(armL, 1.25f, a.block); spreadL = mix(spreadL, -0.45f, a.block);
-        if (a.attackT < 0) { weaponA = mix(0.85f, 1.15f, a.block); lean += 0.08f * a.block; }
+        if (blowT < 0) { weaponA = mix(0.85f, 1.15f, a.block); lean += 0.08f * a.block; }
     }
     if (bowDrawn) { armL = 1.5f; armR = 1.25f - 0.35f * a.draw; spreadR = -0.35f; twist = 0.25f; }
-    if (a.hurtT > 0) lean -= a.hurtT * 1.2f;
-    vec4 tint(1.f, 0.15f, 0.1f, clamp(a.hurtT * 2.4f, 0.f, 0.6f));
-    if (!a.alive) tint = vec4(0.02f, 0.02f, 0.02f, clamp((a.deathT - 0.9f) / 0.7f, 0.f, 0.85f));
+    const Flinch fl = flinchOf(a);
+    lean += fl.lean; twist += fl.twist; headPitch += fl.head;
+    armL += 0.35f * fl.arms; armR += 0.35f * fl.arms * (blowT < 0 ? 1.f : 0.f); spreadL += 0.7f * fl.arms; spreadR -= 0.7f * fl.arms * (blowT < 0 ? 1.f : 0.f);
+    if (!a.alive) {                          // the arms go up as it falls, and lie flung out
+        const float k = fallOf(a), up = std::sin(3.14159f * std::min(k, 1.f));
+        armL = 0.25f + 0.9f * up; armR = 0.1f + 0.7f * up; spreadL = 0.75f * k; spreadR = -0.9f * k; elbL = 0.35f; elbR = 0.5f; lean = -0.12f * up; twist = 0;
+    }
+    vec4 tint = hurtTint(a);
+    if (!a.alive && a.deathT > 0.9f) tint = vec4(0.02f, 0.02f, 0.02f, clamp((a.deathT - 0.9f) / 0.7f, 0.f, 0.85f));
 
     if (H == HERO_PRIEST) elbL = mix(elbL, 0.9f, a.block);
     if (bowDrawn) { elbL = 0; elbR = 1.3f; }
@@ -1710,7 +1779,7 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
         const float S = d.skinScale;
         poseSkin(d, body, sp, tint, handM, foreM, foreLen);
         const mat4& hR = handM[1]; const mat4& hL = handM[0];
-        if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, hR * rotX(weaponA + elbR), tint);
+        if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, hR * rotX(weaponA + elbR) * rotY(rollR), tint);
         if (lit) {          // the light takes the hand: what it held is slung for the while
             const mat4 upright = hL * rotX(elbL) * rotZ(-spreadL) * fwd(-armL);
             if (lights.lanternLit) r->drawMesh(lanternMesh, upright * translate(mat4(1), vec3(0, -7.f * VOXEL_SIZE, 0)));
@@ -1744,7 +1813,7 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
     const mat4 foreL = r->bendNext(-d.armLen * 0.5f, elbL);
     r->drawMesh(d.arm, aL, tint);
     aR = aR * foreR; aL = aL * foreL;
-    if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, aR * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponA + elbR), tint);
+    if (d.weapon >= 0 && !bowDrawn) r->drawMesh(d.weapon, aR * translate(mat4(1), vec3(0, -d.armLen, 0)) * rotX(weaponA + elbR) * rotY(rollR), tint);
     if (d.offItem >= 0 && !bowDrawn) {
         if (H == HERO_PRIEST) {                  // strapped to the forearm: at the side when lowered, facing forward when raised
             float b = a.block;
@@ -1769,7 +1838,7 @@ void Game::drawActor(const Actor& a, const ActorDef& d) {
 void Game::drawBat(const Actor& a) {
     const ActorDef& d = defs[a.kind];
     const float V = VOXEL_SIZE;
-    vec4 tint(1.f, 0.15f, 0.1f, clamp(a.hurtT * 2.4f, 0.f, 0.6f));
+    vec4 tint = hurtTint(a);
     float up = 0.15f + 0.85f * std::sin(a.walkPhase), up2 = 0.7f * std::sin(a.walkPhase - 0.9f);
     mat4 body = translate(mat4(1), a.pos) * rotY(a.yaw);
     if (a.alive) body = body * rotX(clamp(-a.vel.y * 0.12f, -0.7f, 0.7f) + 0.12f) * rotZ(0.12f * std::sin(a.walkPhase * 0.31f));
@@ -1885,6 +1954,7 @@ void Game::drawEntities() {
         float k = clamp(p.life / (p.maxLife * 0.3f), 0.f, 1.f);
         inst.push_back({ vec4(p.pos, p.size * k), vec4(p.color, p.emissive * k) });
     }
+    drawTrails();
     r->drawParticles(inst);
     r->drawRain();
 }
@@ -1943,12 +2013,17 @@ void Game::drawHud(int fbW, int fbH, float fps, float cpuMs, double gpuMs, const
 
     // crosshair
     float cx = fbW * 0.5f, cy = fbH * 0.5f;
-    if (!flyMode && player.alive && combat.camK < 0.5f && old.k < 0.5f) {
+    bool cross = old.k < 0.5f; float hx = cx, hy = cy;
+    if (!cross && oldView() && old.look) {       // seen from above it stands on the marked foe, or a few steps before the hero
+        const vec4 clip = lastViewProj * vec4(old.mark, 1);
+        if (clip.w > 0.5f) { cross = true; hx = (clip.x / clip.w * 0.5f + 0.5f) * fbW; hy = (1.f - (clip.y / clip.w * 0.5f + 0.5f)) * fbH; }
+    }
+    if (!flyMode && player.alive && combat.camK < 0.5f && cross) {
         float g = (player.draw > 0 ? mix(10.f, 3.f, player.draw) : 5.f) * s, l = 4 * s;
         vec4 cc(1, 1, 1, 0.8f);
-        r->hudRect(cx - g - l, cy - s * 0.5f, l, s, cc); r->hudRect(cx + g, cy - s * 0.5f, l, s, cc);
-        r->hudRect(cx - s * 0.5f, cy - g - l, s, l, cc); r->hudRect(cx - s * 0.5f, cy + g, s, l, cc);
-        r->hudRect(cx - s * 0.5f, cy - s * 0.5f, s, s, cc);
+        r->hudRect(hx - g - l, hy - s * 0.5f, l, s, cc); r->hudRect(hx + g, hy - s * 0.5f, l, s, cc);
+        r->hudRect(hx - s * 0.5f, hy - g - l, s, l, cc); r->hudRect(hx - s * 0.5f, hy + g, s, l, cc);
+        r->hudRect(hx - s * 0.5f, hy - s * 0.5f, s, s, cc);
     }
     // enemy health bars; over those that watch the hero without attacking, what they are and how they feel about it
     for (auto& e : enemies) {

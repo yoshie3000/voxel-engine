@@ -110,6 +110,11 @@ public:
     void promoteAt(glm::ivec3 coarseCell);   // the whole column of regions over a cell
     bool finishCreate(const std::vector<uint8_t>& extra);
 
+    // Takes the columns of regions that `wanted` names from a second world of the same land (built only there) into the
+    // world in dir. merge brings what the generator noted down (see worldgen::serializeInfo) into the kept world's.
+    static bool graft(const std::string& dir, const std::string& from, const std::function<bool(int rx, int rz)>& wanted,
+                      const std::function<bool(const std::vector<uint8_t>& fresh, std::vector<uint8_t>& kept)>& merge);
+
     // ---- playing ----
     static bool exists(const std::string& dir);
     bool open(const std::string& dir, VoxelWorld& w, std::vector<uint8_t>& extra, size_t brickCap, size_t fineCap, size_t pageCap);

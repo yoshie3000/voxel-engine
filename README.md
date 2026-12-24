@@ -136,7 +136,7 @@ from the rule book's name table, and the name is shown as you enter: see [docs/B
 A blow, an arrow or a spell still has to reach its target in the world. When it does, the dice decide: a d20
 against armor class, then the damage dice, for heroes and creatures alike. Spells ask a casting roll, and a failed
 one is lost for a while. The rolls are listed at the lower right of the screen. `Q` uses the first tile of the bar
-(the wizard's second, the priest's healing). All of it is described in [docs/STATS.md](docs/STATS.md).
+(the wizard's second, the priest's healing). All of it is described in [docs/STATS.md](docs/STATS.md). How blows are shown is in [docs/COMBAT_FEEL.md](docs/COMBAT_FEEL.md).
 
 ## Build
 
@@ -206,7 +206,7 @@ the mouse and a gamepad (kept in `controls.cfg`). The table shows what the game 
 | Z | Make camp: eat a ration and sleep eight hours (see docs/CAMPING.md) |
 | G | Forage for a ration, once a day |
 | V | Go round the three views: over the shoulder, first person, and the old-school view from above with its status window, see [docs/OLD_SCHOOL.md](docs/OLD_SCHOOL.md) (a party's fight is always seen from above; the chosen view returns when it ends) |
-| , . | Old-school view: turn the land (also the middle mouse button held); - and = move the view farther and closer |
+| , . | Old-school view: turn the land (the mouse turns and tilts it too, and slides it with the middle button held; C makes the mouse a pointer); - and = move the view farther and closer |
 | ` (left of 1) | Free camera (W A S D, Q/E down/up, Shift fast) |
 | [ and ] | Turn the clock back and forward |
 | K | Hold the next kind of weather: clear, fair, overcast, rain, storm, then as it comes again (see docs/WEATHER.md) |

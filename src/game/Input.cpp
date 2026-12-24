@@ -50,6 +50,7 @@ const ActionInfo kActions[ACTION_COUNT] = {
     { "zoom_out",      "VIEW FROM ABOVE: FARTHER",     "THE VIEW FROM ABOVE", B(GLFW_KEY_MINUS) },
     { "turn_left",     "OLD-SCHOOL VIEW: TURN LEFT",   "THE VIEW FROM ABOVE", B(GLFW_KEY_COMMA) },
     { "turn_right",    "OLD-SCHOOL VIEW: TURN RIGHT",  "THE VIEW FROM ABOVE", B(GLFW_KEY_PERIOD) },
+    { "old_mouse",     "OLD-SCHOOL VIEW: MOUSE TURNS THE VIEW / POINTER", "THE VIEW FROM ABOVE", B(GLFW_KEY_C) },
     { "menu",          "THIS MENU",                    "OTHER", B(GLFW_KEY_TAB, -1, GLFW_GAMEPAD_BUTTON_START) },
     { "help",          "KEY HELP ON SCREEN ON / OFF",  "OTHER", B(GLFW_KEY_F1) },
     { "free_camera",   "FREE CAMERA",                  "OTHER", B(GLFW_KEY_GRAVE_ACCENT) },

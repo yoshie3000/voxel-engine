@@ -129,6 +129,7 @@ bool parseSiteMap(const std::string& text, const SiteSpec& spec, uint32_t seed, 
         const vec2 lo = vec2((float)r.x0 * S, (float)r.y0 * S) + off, hi = vec2((float)(r.x1 + 1) * S, (float)(r.y1 + 1) * S) + off;
         o.c = (lo + hi) * 0.5f; o.half = (hi - lo) * 0.5f;
         if (o.half.x < 1.5f || o.half.y < 1.5f) { err = std::string("room ") + r.c + " is under 3 m across: draw it larger or raise the scale"; return false; }
+        if (i == 0) o.wayIn = vec2(o.half.x, 0);
         o.level = r.l + 1; o.y = -(float)r.l * spec.drop;
         o.height = r.l == 0 ? std::min(spec.topHeight, 2.8f) : (o.half.x * o.half.y >= 20.f ? 3.4f : 2.8f);
         o.roll = i == 0 ? 1 : die(9); o.a = die(6); o.b = die(6);

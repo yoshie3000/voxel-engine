@@ -18,6 +18,7 @@ struct Options {
     bool noVsync = false;
 #endif
     bool fullscreen = false, regen = false;
+    float rebuildX = 0, rebuildZ = 0, rebuildR = 0;      // --rebuild-area
     bool benchmark = false, profile = false; float benchSeconds = 100.f;
     uint32_t seed = 1337;
     std::string screenshot; int screenshotFrame = 3;
@@ -68,6 +69,7 @@ struct Options {
             else if (a == "--novsync") noVsync = true;
             else if (a == "--vsync") noVsync = false;
             else if (a == "--regen") regen = true;
+            else if (a == "--rebuild-area") { if (sscanf(next(), "%f,%f,%f", &rebuildX, &rebuildZ, &rebuildR) != 3 || rebuildR <= 0) { fprintf(stderr, "--rebuild-area wants X,Z,R in meters\n"); return false; } }
             else if (a == "--benchmark") { benchmark = true; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
             else if (a == "--profile") { benchmark = true; profile = true; benchSeconds = 34.f; if (i + 1 < argc && argv[i + 1][0] != '-') benchSeconds = (float)atof(next()); }
             else if (a == "--seed") seed = (uint32_t)atoi(next());
@@ -170,6 +172,8 @@ struct Options {
                        "  --read-map f [out] read a map on squared paper (picture or text) and write it as map text; see docs/DUNGEON_MAPS.md\n"
                        "  --sites            print the dungeon, the caves and the towers the seed gives, as the dice fell, and exit\n"
                        "  --regen            regenerate the world even if a cached one exists\n"
+                       "  --rebuild-area X,Z,R  build the land within R meters of (X, Z) anew inside the world already saved, and exit:\n"
+                       "                     takes a mended generator into an old world in minutes (close the game first)\n"
                        "  --radius M         meters around the camera kept at full detail (default 66); further land is drawn in 20 cm blocks\n"
                        "  --view M           meters a ray travels before the land is lost in the haze (default 640)\n"
                        "  --far M            meters around the camera whose 20 cm pages are held (default 170; drawn in 5 cm cells, see\n"

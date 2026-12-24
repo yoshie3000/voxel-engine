@@ -169,13 +169,13 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i)
         for (const char* k : { "--res", "--window", "--fullscreen", "--taa", "--scale", "--light-shadows", "--sun-edges", "--bounce", "--figure-shading", "--figure-map", "--figure-contact", "--sheen", "--undersides", "--day-windows", "--soft-shade", "--mirrors", "--limbs", "--shine", "--reflections", "--shapes", "--bloom", "--shafts" })
             if (std::string(argv[i]) == k) gfxFromFile = false;
-    bool gfxSway = true, gfxFar = true;
+    bool gfxSway = true, gfxFar = true, gfxKick = true;
     {
         GraphicsSettings g;
         g.w = opt.renderW; g.h = opt.renderH; g.fullscreen = opt.fullscreen; g.taa = opt.taa; g.torchShadows = opt.lightShadows > 0;
         g.softSun = opt.softSun; g.figures = opt.figureShading; g.figShadows = opt.figureMap; g.softShade = opt.softShade; g.mirrors = opt.mirrors; g.limbs = opt.bendLimbs; g.shine = opt.shine; g.reflections = opt.reflections; g.shapes = opt.shapes; g.bounce = opt.bounce; g.glow = opt.bloom > 0; g.shafts = opt.shafts > 0; g.farDetail = opt.farDetail != 0;
         if (gfxFromFile && g.load(gfxPath)) {
-            opt.renderW = g.w; opt.renderH = g.h; opt.fullscreen = g.fullscreen; opt.taa = g.taa; opt.softSun = g.softSun; opt.bounce = g.bounce; opt.figureShading = g.figures; opt.figureMap = opt.figureContact = g.figShadows; opt.softShade = g.softShade; opt.mirrors = g.mirrors; opt.bendLimbs = g.limbs; opt.shine = g.shine; opt.reflections = g.reflections; opt.shapes = g.shapes; gfxSway = g.sway; gfxFar = g.farDetail;
+            opt.renderW = g.w; opt.renderH = g.h; opt.fullscreen = g.fullscreen; opt.taa = g.taa; opt.softSun = g.softSun; opt.bounce = g.bounce; opt.figureShading = g.figures; opt.figureMap = opt.figureContact = g.figShadows; opt.softShade = g.softShade; opt.mirrors = g.mirrors; opt.bendLimbs = g.limbs; opt.shine = g.shine; opt.reflections = g.reflections; opt.shapes = g.shapes; gfxSway = g.sway; gfxKick = g.hitKick; gfxFar = g.farDetail;
             if (g.torchShadows != (opt.lightShadows > 0)) opt.lightShadows = g.torchShadows ? 2 : 0;
             if (g.glow != (opt.bloom > 0)) opt.bloom = g.glow ? 0.6f : 0.f;
             if (g.shafts != (opt.shafts > 0)) opt.shafts = g.shafts ? 0.5f : 0.f;
@@ -226,6 +226,13 @@ int main(int argc, char** argv) {
     }
     if (megaTest) cache += "_megatest";
     if (worldgen::landRegions() != worldgen::kFullRegions) cache += "_r" + std::to_string(worldgen::landRegions());
+    if (opt.rebuildR > 0) {
+        if (!WorldStream::exists(cache)) { fprintf(stderr, "[world] there is no %s to rebuild a part of\n", cache.c_str()); return 1; }
+        const bool done = worldgen::rebuildArea(cache, opt.seed, opt.rebuildX, opt.rebuildZ, opt.rebuildR);
+        if (done) printf("[world] %s: the land within %.0f m of (%.0f, %.0f) is new\n", cache.c_str(), opt.rebuildR, opt.rebuildX, opt.rebuildZ);
+        else fprintf(stderr, "[world] %s could not be changed; it is as it was\n", cache.c_str());
+        return done ? 0 : 1;
+    }
     size_t brickCap = std::min<size_t>((size_t)opt.poolBricks * 1000, renderer.maxBricks());
     size_t fineCap = std::min<size_t>((size_t)opt.poolFine * 1000, brickCap / 3);
     stream.cfg.loadRadius = opt.loadRadius;
@@ -343,7 +350,7 @@ int main(int argc, char** argv) {
     // 66 fps 1% low against 96 and 50 for one ray per pixel without it). Without it every pixel gets its ray.
     game.renderScale = opt.scale > 0 ? opt.scale : (opt.taa && !opt.painted ? 0.75f : 1.f);
     game.gfx.w = opt.renderW; game.gfx.h = opt.renderH; game.gfx.fullscreen = opt.fullscreen; game.gfx.taa = opt.taa; game.gfx.torchShadows = opt.lightShadows > 0;
-    game.gfx.bounce = opt.bounce; game.gfx.figures = opt.figureShading; game.gfx.figShadows = opt.figureMap; game.gfx.softShade = opt.softShade; game.gfx.mirrors = opt.mirrors; game.gfx.limbs = opt.bendLimbs; game.gfx.shine = opt.shine; game.gfx.reflections = opt.reflections; game.gfx.shapes = opt.shapes; game.gfx.sway = gfxSway; game.gfx.farDetail = gfxFar && opt.farDetail != 0; renderer.farDetail = game.gfx.farDetail ? opt.farDetail : 0; game.gfx.softSun = opt.softSun; game.gfx.glow = opt.bloom > 0; game.gfx.shafts = opt.shafts > 0;
+    game.gfx.bounce = opt.bounce; game.gfx.figures = opt.figureShading; game.gfx.figShadows = opt.figureMap; game.gfx.softShade = opt.softShade; game.gfx.mirrors = opt.mirrors; game.gfx.limbs = opt.bendLimbs; game.gfx.shine = opt.shine; game.gfx.reflections = opt.reflections; game.gfx.shapes = opt.shapes; game.gfx.sway = gfxSway; game.gfx.hitKick = gfxKick; game.gfx.farDetail = gfxFar && opt.farDetail != 0; renderer.farDetail = game.gfx.farDetail ? opt.farDetail : 0; game.gfx.softSun = opt.softSun; game.gfx.glow = opt.bloom > 0; game.gfx.shafts = opt.shafts > 0;
     g_assetDir = findAssetDir(argv[0]);
     VoxelModel::meshFigures = opt.meshFigures && !opt.painted;
     if (opt.fineFigures && !opt.painted) { VoxelModel::sculpted = true; VoxelModel::organic = true; }       // must be set before the models are built
