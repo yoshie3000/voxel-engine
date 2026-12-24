@@ -136,7 +136,7 @@ from the rule book's name table, and the name is shown as you enter: see [docs/B
 A blow, an arrow or a spell still has to reach its target in the world. When it does, the dice decide: a d20
 against armor class, then the damage dice, for heroes and creatures alike. Spells ask a casting roll, and a failed
 one is lost for a while. The rolls are listed at the lower right of the screen. `Q` uses the first tile of the bar
-(the wizard's second, the priest's healing). All of it is described in [docs/STATS.md](docs/STATS.md).
+(the wizard's second, the priest's healing). All of it is described in [docs/STATS.md](docs/STATS.md). How blows are shown is in [docs/COMBAT_FEEL.md](docs/COMBAT_FEEL.md).
 
 ## Build
 

@@ -160,6 +160,12 @@ public:
     bool mirrors = true;               // screen pass: wet streets, water and panes mirror lamps, windows, walls and figures
     bool surfaceSheen = false;         // dry land: worn stone, slate, leaves throw back sun, sky and lamps at a slant, each by its own smoothness
     void drawParticles(const std::vector<ParticleInst>& parts);
+    // The streak of a blade: triangles, each corner with its strength. After everything solid.
+    struct TrailVert { glm::vec3 pos; float alpha; };
+    void drawTrail(const std::vector<TrailVert>& v, glm::vec3 color);
+    float meshTop(int mesh) const { return mesh >= 0 && mesh < (int)meshes.size() ? meshes[mesh].top : 0.f; }      // meters from a mesh's pivot to its highest point
+    glm::mat4 place{1}; bool placed = false;       // set: moves every figure and mesh drawn until it is taken back
+    bool watching = false; std::vector<std::pair<int, glm::mat4>> watched;     // on: nothing is drawn, the places of the meshes are noted instead
     void drawRain();               // the frame's rain, after everything solid (see shaders/rain.vert)
     void endFrame(int fbW, int fbH);                               // post + start HUD
 
@@ -187,7 +193,7 @@ private:
     // Everything drawn after beginFrame is kept in a list and drawn by endFrame: the land is traced there, after the
     // figures' shadow map, which needs to know every figure of the frame first.
     struct DrawCmd { int kind; int id; glm::mat4 model; glm::vec4 tint; glm::vec2 bend, flare; bool coarse; size_t first, count; };
-    std::vector<DrawCmd> cmds; std::vector<glm::mat4> cmdBones; std::vector<ParticleInst> cmdParts;
+    std::vector<DrawCmd> cmds; std::vector<glm::mat4> cmdBones; std::vector<ParticleInst> cmdParts; std::vector<TrailVert> cmdTrail;
     bool replaying = false;
     void drawScene();                  // the shadow map of the figures, the world pass, then the list
     bool drawFigureMap();
@@ -200,7 +206,7 @@ private:
     void createBrickBuffers(const VoxelWorld& world, size_t brickCapacity);
     std::string shaderDir;
     GLuint progTrace = 0, progEntity = 0, progParticle = 0, progPost = 0, progHud = 0;
-    GLuint progDepth = 0, progRain = 0, cloudTex = 0;
+    GLuint progDepth = 0, progRain = 0, progTrail = 0, trailVao = 0, trailVbo = 0, cloudTex = 0;
     GLuint fbo = 0, colorTex = 0, depthTex = 0;
     GLuint vaoEmpty = 0;
     GLuint coarseBuf = 0, coarseTex = 0, pageBuf = 0, pageTex = 0;
@@ -216,7 +222,7 @@ private:
     int brickShift = 20;
     size_t bricksPerBuf = 0, pageCapacity = 0, brickCapacity = 0;
     glm::ivec3 coarseDim{0}; glm::vec3 worldDim{0};
-    struct Mesh { GLuint vao, vbo, ibo; GLsizei count; float voxelsPerMeter; int lod; int paintedBody = -1; };
+    struct Mesh { GLuint vao, vbo, ibo; GLsizei count; float voxelsPerMeter; int lod; int paintedBody = -1; float top = 0; };
     std::vector<Mesh> meshes;
     struct Skin { GLuint vao = 0, vbo = 0, ibo = 0, tex = 0, mr = 0; GLsizei count = 0; glm::vec3 joint[15]; glm::vec3 palm[2]; };
     std::vector<Skin> skins; std::vector<int> skinFree;

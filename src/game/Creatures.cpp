@@ -648,15 +648,15 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
     // VX_WALK=phase freezes every creature in mid-stride at that phase of its walk, for stills of the gait
     static const char* walkTest = std::getenv("VX_WALK");
     const float ph = walkTest ? (float)std::atof(walkTest) : a.walkPhase, s = std::sin(ph), m = walkTest ? 1.f : std::min(a.moveAmount, 1.2f);
-    vec4 tint(1.f, 0.15f, 0.1f, clamp(a.hurtT * 2.4f, 0.f, 0.6f));
+    vec4 tint = hurtTint(a);
     float dead = 0;
-    if (!a.alive) { dead = ease(a.deathT / 0.7f); tint = vec4(0.02f, 0.02f, 0.02f, clamp((a.deathT - 0.9f) / 0.7f, 0.f, 0.85f)); }
+    if (!a.alive) { dead = fallOf(a); if (a.deathT > 0.9f) tint = vec4(0.02f, 0.02f, 0.02f, clamp((a.deathT - 0.9f) / 0.7f, 0.f, 0.85f)); }
     if (a.raged && a.alive && a.hurtT <= 0) tint = vec4(1.f, 0.1f, 0.05f, 0.18f);
-    // progress of a blow: 0..1 wind up, then the strike
+    // progress of a blow: atk drawn back, then strike as it goes home: all the way at the moment the blow lands
     float atk = 0, strike = 0;
     static const char* swingTest = std::getenv("VX_SWING");          // VX_SWING=0..1 freezes the gallery's creatures in a blow too
-    const float blowT = swingTest && opt.gallery ? (float)std::atof(swingTest) : (a.attackT >= 0 ? a.attackT / d.attackTime : -1.f);
-    if (blowT >= 0) { float t = blowT, hit = d.attackHit / d.attackTime; atk = t < hit ? ease(t / hit) : 1.f - ease((t - hit) / (1.f - hit)); strike = t < hit ? 0.f : std::sin(clamp((t - hit) / (1.f - hit), 0.f, 1.f) * 3.14159f); }
+    const float blowT = swingTest && opt.gallery ? (float)std::atof(swingTest) : (blowTime(a) >= 0 ? blowTime(a) / d.attackTime : -1.f);
+    if (blowT >= 0) { const Strike st = strikeAt(blowT, d.attackHit / d.attackTime); atk = st.draw; strike = st.hit * (0.85f + 0.15f * st.through); }
     const float y0 = d.flying || d.swims ? a.pos.y : a.visualY;
     mat4 B = T(a.pos.x, y0, a.pos.z) * rotY(a.yaw);
     if (a.size != 1.f) B = B * S(a.size);
@@ -756,7 +756,7 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
         const bool air = d.flying && a.alive;
         float bob = air ? 0.05f * std::sin(time * 3.f + a.home.x) : std::fabs(std::cos(ph)) * 0.035f * m * (d.height / 1.8f);
         mat4 body = B * T(0, bob, 0);
-        if (dead > 0) body = body * rotX(-1.5f * dead) * T(0, d.radius * 0.6f * dead, 0);
+        if (dead > 0) body = body * fallTurn(a, 1.5f * dead) * T(0, d.radius * 0.6f * dead, 0);
         // Knees and elbows work through the stride and the blow as the heroes' do (walkBend, meleeBlow in GameUtil.h).
         const bool skinned = d.skin >= 0 && !r->painted;
         const WalkBend wb = walkBend(ph, air ? 0.f : m);
@@ -765,20 +765,29 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
         float lean = air ? 0.25f : 0.06f * m, twist = wb.twist, spreadR = 0.06f, spreadL = -0.06f, weaponA = 1.15f;
         float kneeR = air ? -0.5f : -wb.knee[1], kneeL = air ? -0.5f : -wb.knee[0], elbR = wb.elbow[1], elbL = wb.elbow[0];
         const bool bowDrawn = a.draw > 0 && d.offhand >= 0 && a.shooting;
-        if (a.attackT >= 0 && !bowDrawn) {
-            const Blow b = meleeBlow(a.attackT / d.attackTime, d.attackHit / d.attackTime, a.attackSide, armR, elbR, weaponA);
-            armR = b.arm; elbR = b.elbow; weaponA = b.weapon; twist = b.twist; lean = b.lean; spreadR = b.spread;
-            if (d.weapon < 0) { armL = armR * 0.8f; elbL = elbR; }    // claws: both arms rake
+        float rollR = 0;
+        if (blowT >= 0 && !bowDrawn) {
+            const BlowKind kind = d.height > 2.3f ? BLOW_SMASH : (a.attackSide > 0 || d.weapon < 0 ? BLOW_CUT : BLOW_SWEEP);
+            const Blow b = meleeBlow(blowT, d.attackHit / d.attackTime, kind, armR, elbR, weaponA, spreadR, a.feel.low);
+            armR = b.arm; elbR = b.elbow; weaponA = b.weapon; twist = b.twist; lean = b.lean; spreadR = b.spread; rollR = b.roll;
+            if (d.weapon < 0) { armL = armR * 0.8f; elbL = elbR; spreadL = -spreadR; }    // claws: both arms rake
             else { armL = mix(armL, b.offArm, b.k); elbL = mix(elbL, 0.3f + b.offElbow, b.k); }
-            if (skinned && !air) { kneeR -= b.crouch; kneeL -= b.crouch; legSwing -= 0.2f * b.step; }
+            if (skinned && !air) { kneeR -= b.crouch; kneeL -= b.crouch; legSwing -= 0.36f * b.step; }
         }
         if (bowDrawn) { armL = 1.5f; armR = 1.25f - 0.35f * a.draw; spreadR = -0.35f; twist = 0.25f; }
         if (d.shield && !bowDrawn) { armL = 0.75f; spreadL = -0.3f; }
-        if (a.hurtT > 0) lean -= a.hurtT * 1.2f;
+        const Flinch fl = flinchOf(a);
+        lean += fl.lean; twist += fl.twist;
+        if (blowT < 0) { armR += 0.35f * fl.arms; spreadR -= 0.7f * fl.arms; }
+        armL += 0.35f * fl.arms; spreadL += 0.7f * fl.arms;
+        if (dead > 0) {                      // the arms go up as it falls, and lie flung out
+            const float up = std::sin(3.14159f * std::min(dead, 1.f));
+            armL = 0.25f + 0.9f * up; armR = 0.1f + 0.7f * up; spreadL = 0.75f * dead; spreadR = -0.9f * dead; elbL = 0.35f; elbR = 0.5f; lean = -0.12f * up; twist = 0;
+        }
         mat4 torso = body * T(0, d.legLen, 0) * rotX(lean) * rotY(twist);
         if (!skinned) {
             draw(d.torso, torso);
-            draw(d.head, torso * T(0, d.neckY - d.legLen, 0) * rotX(-lean * 0.5f + 0.04f * idle));
+            draw(d.head, torso * T(0, d.neckY - d.legLen, 0) * rotX(-lean * 0.5f + 0.04f * idle + fl.head));
         }
         mat4 aR = torso * T(-d.shoulderX, d.shoulderY - d.legLen, 0) * fwd(armR) * rotZ(spreadR);
         mat4 aL = torso * T(d.shoulderX, d.shoulderY - d.legLen, 0) * fwd(armL) * rotZ(spreadL);
@@ -787,13 +796,13 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
         if (dead > 0) kneeR = kneeL = 0;
         if (!r->bendLimbs) kneeR = kneeL = elbR = elbL = 0;
         if (d.skin >= 0 && !r->painted) {            // a skinned textured model in place of the voxel parts
-            SkinPose sp; sp.lean = lean; sp.twist = twist; sp.headPitch = -lean * 0.5f + 0.04f * idle; sp.plant = !air && dead <= 0 && r->bendLimbs;
+            SkinPose sp; sp.lean = lean; sp.twist = twist; sp.headPitch = -lean * 0.5f + 0.04f * idle + fl.head; sp.plant = !air && dead <= 0 && r->bendLimbs;
             sp.arm[0] = armL; sp.arm[1] = armR; sp.spread[0] = spreadL; sp.spread[1] = spreadR; sp.elbow[0] = elbL; sp.elbow[1] = elbR;
             sp.knee[0] = kneeL; sp.knee[1] = kneeR; sp.legSwing = legSwing;
             sp.holds[0] = d.offItem >= 0 || bowDrawn; sp.holds[1] = d.weapon >= 0 && !bowDrawn;
             mat4 handM[2], foreM[2]; float foreLen[2];
             poseSkin(d, body, sp, tint, handM, foreM, foreLen);
-            if (d.weapon >= 0 && !bowDrawn) draw(d.weapon, handM[1] * rotX(weaponA + elbR));
+            if (d.weapon >= 0 && !bowDrawn) draw(d.weapon, handM[1] * rotX(weaponA + elbR) * rotY(rollR));
             if (d.offItem >= 0 && !bowDrawn) draw(d.offItem, foreM[0] * T(0, -foreLen[0] * 0.6f, 0) * S(1.f / d.skinScale) * rotX(elbL) * rotZ(-spreadL) * fwd(-armL) * T(0, 0, 7.f * VOXEL_SIZE));
             if (d.offhand >= 0 && bowDrawn) draw(d.offhand, handM[0] * rotX(elbL) * rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f));
             break;
@@ -808,7 +817,7 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
             draw(d.arm, torso * T(-d.shoulderX * 0.9f, low, 0) * fwd(armL * 0.7f + 0.3f + 0.6f * strike) * rotZ(0.3f));
             draw(d.arm, torso * T(d.shoulderX * 0.9f, low, 0) * fwd(armR * 0.7f + 0.3f + 0.6f * strike) * rotZ(-0.3f));
         }
-        if (d.weapon >= 0 && !bowDrawn) draw(d.weapon, aR * T(0, -d.armLen, 0) * rotX(weaponA + elbR));
+        if (d.weapon >= 0 && !bowDrawn) draw(d.weapon, aR * T(0, -d.armLen, 0) * rotX(weaponA + elbR) * rotY(rollR));
         if (d.offItem >= 0 && !bowDrawn) draw(d.offItem, aL * T(0, -d.armLen * 0.62f, 0) * rotX(elbL) * rotZ(-spreadL) * fwd(-armL) * T(2.5f * VOXEL_SIZE, 0, 3.f * VOXEL_SIZE) * rotY(0.6f));
         if (d.offhand >= 0 && bowDrawn) draw(d.offhand, aL * T(0, -d.armLen, 0) * rotX(elbL) * rotZ(-spreadL) * fwd(-armL) * rotX(-0.1f));
         r->bendNext(-d.legLen * 0.5f, kneeR);
@@ -830,7 +839,8 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
         const float bodyY = d.m[0], legZ = d.m[1], legX = d.m[2], legLen = d.m[3];
         float bob = air ? 0.06f * std::sin(time * 2.6f) : std::fabs(std::cos(ph)) * 0.03f * m * bodyY;
         mat4 body = B;
-        if (dead > 0) body = body * rotZ(1.45f * dead) * T(0, d.m[9] * dead, 0);
+        const float over = dot(a.feel.push, vec3(std::cos(a.yaw), 0, -std::sin(a.yaw))) > 0 ? -1.45f : 1.45f;      // onto the side away from the blow
+        if (dead > 0) body = body * rotZ(over * dead) * T(0, d.m[9] * dead, 0);
         float pitch = -0.12f * atk + 0.22f * strike + (air ? -0.1f : 0.f);
         if (d.skin >= 0 && !r->painted) {
             // One skinned model (tools/characters/rig_quad.py): trunk, neck, head, tail and two-part legs, moved by the same
@@ -975,7 +985,7 @@ void Game::drawCreature(const Actor& a, const ActorDef& d) {
     case rpg::B_BLOB: {
         float q = 0.07f * std::sin(time * 2.2f + a.home.x) + 0.1f * m * s, flat = 1.f - 0.6f * dead;
         draw(d.part[0], B * scale(mat4(1), vec3(1.f + q, (1.f - q) * flat, 1.f - q * 0.5f)));
-        if (a.attackT >= 0) draw(d.part[1], B * T(0, d.m[0] * 0.25f, d.m[0] * 0.55f) * rotX(1.2f * strike + 0.2f) * scale(mat4(1), vec3(1, 0.3f + 0.9f * std::max(atk, strike), 1)));
+        if (blowT >= 0) draw(d.part[1], B * T(0, d.m[0] * 0.25f, d.m[0] * 0.55f) * rotX(1.2f * strike + 0.2f) * scale(mat4(1), vec3(1, 0.3f + 0.9f * std::max(atk, strike), 1)));
         break; }
     case rpg::B_PLANT: {
         mat4 body = B * scale(mat4(1), vec3(1, 1.f - 0.7f * dead, 1));

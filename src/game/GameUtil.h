@@ -65,30 +65,56 @@ inline QuadLeg quadLeg(float q, float m, bool front) {
 // after another), half a stride at a trot (the legs move in diagonal pairs).
 inline float quadFrontLag(float m) { const float k = clamp((m - 0.45f) / 0.45f, 0.f, 1.f); return mix(1.5708f, 3.14159265f, k * k * (3.f - 2.f * k)); }
 
-struct Blow { float arm, elbow, weapon, twist, lean, spread, offArm, offElbow, crouch, step, k; };
-// An overhand blow with the right arm. t: 0..1 through the blow, hitT: when it lands, side: +1/-1 which way it cuts.
-// The hand is drawn back over the shoulder with the elbow folded, the shoulder leads the cut and the elbow snaps
-// straight as it lands, then the arm folds again as it comes back to rest. `weapon` is the weapon's angle to the
-// upper arm, as in the walk. `k` is how far the pose is from rest (0..1), to blend the other limbs by.
-inline Blow meleeBlow(float t, float hitT, float side, float restArm, float restElbow, float restWeapon) {
-    Blow b; const float wind = hitT * 0.75f, land = hitT + 0.08f;
-    const float cockArm = 2.15f, cockElbow = 1.7f, cockWeapon = -0.35f, hitArm = 0.55f, hitElbow = 0.12f, hitWeapon = 1.9f;
-    if (t < wind) {
-        const float k = ease(t / wind);
-        b.arm = mix(restArm, cockArm, k); b.elbow = mix(restElbow, cockElbow, ease(std::min(1.f, t / wind * 1.25f))); b.weapon = mix(restWeapon, cockWeapon, k);
-        b.twist = -0.38f * k * side; b.lean = -0.1f * k; b.offArm = 0.55f * k; b.offElbow = 0.8f * k; b.crouch = 0.12f * k; b.step = 0; b.k = k;
-    } else if (t < land) {
-        const float u = (t - wind) / (land - wind), k = ease(u), late = k * k;      // the forearm and the weapon whip through late
-        b.arm = mix(cockArm, hitArm, k); b.elbow = mix(cockElbow, hitElbow, late); b.weapon = mix(cockWeapon, hitWeapon, late);
-        b.twist = mix(-0.38f, 0.45f, k) * side; b.lean = mix(-0.1f, 0.3f, k); b.offArm = mix(0.55f, -0.45f, k); b.offElbow = mix(0.8f, 0.55f, k);
-        b.crouch = mix(0.12f, 0.42f, k); b.step = k; b.k = 1;
-    } else {
-        const float u = (t - land) / std::max(1.f - land, 0.01f), k = ease(u);
-        b.arm = mix(hitArm, restArm, k); b.elbow = mix(hitElbow, restElbow, k) + 0.35f * std::sin(3.14159265f * clamp(u, 0.f, 1.f)) * (1.f - 0.5f * k);
-        b.weapon = mix(hitWeapon, restWeapon, k); b.twist = 0.45f * (1 - k) * side; b.lean = 0.3f * (1 - k);
-        b.offArm = -0.45f * (1 - k); b.offElbow = 0.55f * (1 - k); b.crouch = 0.42f * (1 - k); b.step = 1 - k; b.k = 1 - k;
+// The course of any blow: the weapon is drawn back and held there a moment, goes faster and faster until it lands at hitT
+// (the moment the game rolls for it), is carried on past the mark by its own weight, and is brought back to rest.
+// t and hitT are shares of the whole blow. draw: how far drawn back, hit: how far struck, through: how far past the mark.
+struct Strike { float draw = 0, hit = 0, through = 0; };
+const float kStrikeFrom = 0.78f, kThroughTo = 0.36f;      // the stroke begins at this share of hitT; it is spent at this share of the rest
+inline Strike strikeAt(float t, float hitT) {
+    Strike s;
+    const float back = hitT * 0.56f, go = hitT * kStrikeFrom, spent = hitT + (1.f - hitT) * kThroughTo;
+    if (t <= 0 || t >= 1) return s;
+    if (t < back) { const float x = 1.f - t / back; s.draw = 0.9f * (1.f - x * x); }
+    else if (t < go) s.draw = 0.9f + 0.1f * (t - back) / (go - back);
+    else if (t < hitT) { s.hit = std::pow((t - go) / (hitT - go), 2.f); s.draw = 1.f - s.hit; }
+    else if (t < spent) { const float x = 1.f - (t - hitT) / (spent - hitT); s.hit = 1; s.through = 1.f - x * x * x; }
+    else s.hit = s.through = 1.f - ease((t - spent) / (1.f - spent));
+    return s;
+}
+
+struct Blow { float arm, elbow, weapon, spread, twist, lean, offArm, offElbow, crouch, step, roll, k; };
+enum BlowKind { BLOW_CUT = 0, BLOW_SWEEP, BLOW_SMASH };
+// A blow with the right arm (strikeAt gives its timing). A cut comes down from over the right shoulder to the left hip, a
+// sweep goes level from the left to the right, so the two follow on from each other; a smash comes straight down with the
+// whole body behind it. `weapon` is the weapon's angle to the upper arm, as in the walk; `roll` turns its edge to the way
+// it goes; `low` aims the blow at something shorter (up to 1) or taller (below 0) than the striker; `k` is how far the pose is from rest (0..1), to blend the other limbs by.
+inline Blow meleeBlow(float t, float hitT, BlowKind kind, float restArm, float restElbow, float restWeapon, float restSpread, float low = 0) {
+    //                              arm    elbow  weapon  spread  twist   lean   offArm offElb crouch step   roll
+    static const float P[3][3][11] = {
+        { { 2.35f, 1.70f, -0.35f, -0.60f, -0.62f, -0.16f,  0.75f, 0.90f, 0.22f, -0.25f, 0.f },       // cut: drawn back,
+          { 1.42f, 0.42f,  2.22f,  0.08f,  0.12f,  0.18f, -0.10f, 0.80f, 0.40f,  0.90f, 0.f },       //      landing,
+          { 0.50f, 0.25f,  2.30f,  0.85f,  0.70f,  0.42f, -0.60f, 0.60f, 0.52f,  1.00f, 0.f } },     //      spent
+        { { 1.05f, 1.80f, -0.75f,  1.10f,  0.85f, -0.04f, -0.25f, 0.90f, 0.28f, -0.10f, 1.57f },
+          { 1.35f, 0.45f,  2.70f,  0.52f,  0.26f,  0.14f, -0.15f, 0.75f, 0.36f,  0.80f, 1.57f },
+          { 1.18f, 0.30f,  2.70f, -0.95f, -0.62f,  0.22f, -0.10f, 0.70f, 0.38f,  0.75f, 1.57f } },
+        { { 2.80f, 1.55f, -0.30f, -0.12f, -0.45f, -0.30f,  1.00f, 0.90f, 0.20f, -0.30f, 0.f },
+          { 1.40f, 0.30f,  2.35f,  0.08f,  0.16f,  0.30f, -0.20f, 0.60f, 0.52f,  0.95f, 0.f },
+          { 0.62f, 0.15f,  2.30f,  0.30f,  0.40f,  0.58f, -0.70f, 0.50f, 0.70f,  1.00f, 0.f } } };
+    const float rest[11] = { restArm, restElbow, restWeapon, restSpread, 0, 0, 0, 0, 0, 0, 0 };
+    const Strike s = strikeAt(t, hitT);
+    const float (*K)[11] = P[kind];
+    const bool before = t < hitT * kStrikeFrom, landing = !before && t < hitT, back = t >= hitT + (1.f - hitT) * kThroughTo;
+    float v[11];
+    for (int i = 0; i < 11; ++i) {
+        if (before) v[i] = mix(rest[i], K[0][i], s.draw);
+        else if (landing) v[i] = mix(K[0][i], K[1][i], i == 1 || i == 2 ? std::pow(s.hit, 1.5f) : s.hit);      // the forearm and the weapon whip through last
+        else if (!back) v[i] = mix(K[1][i], K[2][i], s.through);
+        else v[i] = mix(rest[i], K[2][i], s.hit);
     }
-    b.spread = 0.25f * side * std::sin(clamp(t, 0.f, 1.f) * 3.14f);
+    const float aim = low * s.hit;
+    v[0] -= 0.55f * aim; v[5] += 0.16f * aim; v[8] += 0.22f * std::max(aim, 0.f);
+    Blow b{ v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], 1.f };
+    if (before) b.k = s.draw; else if (back) b.k = s.hit;
     return b;
 }
 

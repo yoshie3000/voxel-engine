@@ -114,6 +114,11 @@ bool Renderer::init(int w, int h, const std::string& dir) {
     progScreen = compile("fullscreen.vert", "screen.frag", false);
     progBloom = compile("fullscreen.vert", "bloom.frag", false);
     progRain = compile("rain.vert", "rain.frag", false);
+    progTrail = compile("trail.vert", "trail.frag", false);
+    glGenVertexArrays(1, &trailVao); glBindVertexArray(trailVao);
+    glGenBuffers(1, &trailVbo); glBindBuffer(GL_ARRAY_BUFFER, trailVbo);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(TrailVert), (void*)0);
+    glBindVertexArray(0);
     {   // The cloud layer: four octaves of value noise that tile, stretched to the full range. The sky and the
         // cloud shadows on the land read the same texture, so a shadow belongs to a cloud that can be seen.
         const int N = 256;
@@ -591,6 +596,7 @@ void Renderer::updateSunMap(int w, glm::ivec4 r, const float* data) {
 
 int Renderer::addMesh(const MeshData& md) {
     Mesh m{};
+    for (const MeshVertex& v : md.verts) m.top = std::max(m.top, v.y);
     if (painted && !md.smoothIdx.empty()) {          // painted renderer: the smooth form of the model, no cubes
         PaintedBodyData d; d.verts = md.smoothVerts; d.idx = md.smoothIdx;
         m.lod = -1; m.voxelsPerMeter = md.voxelsPerMeter; m.count = (GLsizei)md.smoothIdx.size();
@@ -822,7 +828,7 @@ void Renderer::beginFrame(const FrameParams& p) {
     skinPrev.swap(skinCur); for (auto& v : skinCur) v.clear();
     prevBends.swap(curBends); for (auto& v : curBends) v.clear();
     for (auto& v : curModels) v.clear();
-    cmds.clear(); cmdBones.clear(); cmdParts.clear();
+    cmds.clear(); cmdBones.clear(); cmdParts.clear(); cmdTrail.clear();
 }
 
 // A figure as the sun sees it: the same vertices, into the depth map. Returns false when there is nothing to draw
@@ -985,6 +991,7 @@ void Renderer::drawScene() {
         case 3: { std::vector<ParticleInst> parts(cmdParts.begin() + c.first, cmdParts.begin() + c.first + c.count); drawParticles(parts); } break;
         case 4: drawRain(); break;
         case 5: warmMesh(c.id); break;
+        case 6: { std::vector<TrailVert> v(cmdTrail.begin() + c.first, cmdTrail.begin() + c.first + c.count); drawTrail(v, vec3(c.tint)); } break;
         }
     }
     drawCoarse = false;
@@ -1000,7 +1007,8 @@ glm::mat4 Renderer::bendNext(float jointY, float angle) {
 void Renderer::drawMesh(int mesh, const mat4& model, vec4 tint) {
     const glm::vec2 bend = nextBend; nextBend = glm::vec2(0);
     const glm::vec2 flare = nextFlare; nextFlare = glm::vec2(0);
-    if (!replaying) { cmds.push_back({ 0, mesh, model, tint, bend, flare, drawCoarse, 0, 0 }); return; }
+    if (!replaying && watching) { watched.push_back({ mesh, placed ? place * model : model }); return; }
+    if (!replaying) { cmds.push_back({ 0, mesh, placed ? place * model : model, tint, bend, flare, drawCoarse, 0, 0 }); return; }
     if (painted && mesh >= 0 && mesh < (int)meshes.size() && meshes[mesh].paintedBody >= 0) {
         if (drawCoarse && meshes[mesh].lod >= 0 && meshes[meshes[mesh].lod].paintedBody >= 0) mesh = meshes[mesh].lod;
         painted->drawBody(meshes[mesh].paintedBody, model, tint);
@@ -1082,7 +1090,12 @@ void Renderer::freeSkinned(int skin) {
 
 void Renderer::drawSkinned(int skin, const mat4* bones, vec4 tint) {
     if (skin < 0 || skin >= (int)skins.size() || !progSkinned) return;
-    if (!replaying) { cmds.push_back({ 1, skin, mat4(1.f), tint, vec2(0), vec2(0), false, cmdBones.size(), (size_t)SJ_COUNT }); cmdBones.insert(cmdBones.end(), bones, bones + SJ_COUNT); return; }
+    if (!replaying) {
+        if (watching) return;
+        cmds.push_back({ 1, skin, mat4(1.f), tint, vec2(0), vec2(0), false, cmdBones.size(), (size_t)SJ_COUNT });
+        for (int i = 0; i < SJ_COUNT; ++i) cmdBones.push_back(placed ? place * bones[i] : bones[i]);
+        return;
+    }
     const Skin& k = skins[skin];
     if (!k.vao) return;
     if ((size_t)skin >= skinCur.size()) skinCur.resize(skin + 1);
@@ -1157,6 +1170,28 @@ void Renderer::drawParticles(const std::vector<ParticleInst>& parts) {
     glBindBuffer(GL_ARRAY_BUFFER, instVbo);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(parts.size() * sizeof(ParticleInst)), parts.data(), GL_STREAM_DRAW);
     glDrawArraysInstanced(GL_TRIANGLES, 0, 36, (GLsizei)parts.size());
+}
+
+void Renderer::drawTrail(const std::vector<TrailVert>& v, vec3 color) {
+    if (v.empty() || !progTrail) return;
+    if (!replaying) { cmds.push_back({ 6, 0, mat4(1.f), vec4(color, 0), vec2(0), vec2(0), false, cmdTrail.size(), v.size() }); cmdTrail.insert(cmdTrail.end(), v.begin(), v.end()); return; }
+    glUseProgram(progTrail);
+    glUniformMatrix4fv(U(progTrail, "uViewProj"), 1, GL_FALSE, value_ptr(viewProj));
+    glUniform3fv(U(progTrail, "uTrailColor"), 1, value_ptr(color));
+    glBindVertexArray(trailVao);
+    glBindBuffer(GL_ARRAY_BUFFER, trailVbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(v.size() * sizeof(TrailVert)), v.data(), GL_STREAM_DRAW);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);      // as the rain is drawn
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glDisablei(GL_BLEND, 1);
+    glColorMaski(1, GL_FALSE, GL_FALSE, GL_TRUE, GL_FALSE);
+    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)v.size());
+    glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glEnable(GL_CULL_FACE);
 }
 
 void Renderer::drawRain() {
