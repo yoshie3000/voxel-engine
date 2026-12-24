@@ -54,7 +54,8 @@ Two kinds of country lie in large stretches of their own:
   dark leaves, and under it leaf mould, moss, ferns everywhere, fallen trunks and mossy boulders, with hardly a
   blade of grass.
 
-The open woods stand close too: two trees to most places where there was one, with young poles between. The land
+The open woods stand close too: a wood is a wood up to its rim, with two trees to most places where there was one
+and young poles between. The land
 is meant to feel empty of people: towers are few, nothing lives in the open country, and what is met there is
 rolled by the travel and resting rules (`docs/TRAVEL.md`, `docs/BIOMES.md`).
 

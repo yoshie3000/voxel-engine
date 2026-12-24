@@ -2697,12 +2697,14 @@ void placeTrees(Gen& g, uint32_t seed) {
             if (k >= 9) continue;
             ++nDeep;
         } else if (b == B_FOREST) {
-            if (roll < (thick ? 0.03f : 0.12f) || (forest < 0.12f && rng.f() > 0.35f + forest * 5.f)) continue;    // the wood thins toward its edge
+            // Once the wood thinned toward its edge over a wide belt, and most woods were all edge. Now only its very
+            // rim is thinned and a wood is a wood up to it.
+            if (thick ? roll < 0.03f || (forest < 0.03f && rng.f() > 0.5f) : roll < 0.12f || (forest < 0.12f && rng.f() > 0.35f + forest * 5.f)) continue;
             const bool pine = ((pick >> 8) & 255) < 102 || hill > 0.5f || upland || (h > 19.f && (pick & 1));
             makeTree(rng, x, z, h, pine);
             if (((pick >> 16) & 255) < 90) mushrooms(x, z);
             ++nForest;
-            if (thick && forest >= 0.12f) {                              // inside the wood: a second tree in most places, and young poles between
+            if (thick && forest >= 0.03f) {                              // inside the wood: a second tree in most places, and young poles between
                 vec2 q;
                 if (((pick >> 24) & 7) < 6 && beside(x, z, 2.6f, 3.8f, q)) { makeTree(rng, q.x, q.y, terrainHeight(q.x, q.y), ((pick >> 27) & 3) ? pine : !pine); ++n; ++nForest; }
                 for (int i = 0; i < 2; ++i) if (beside(x, z, 1.5f, 3.6f, q)) { makePole(rng, q.x, q.y, terrainHeight(q.x, q.y)); ++n; ++nForest; }
