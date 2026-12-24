@@ -1,5 +1,6 @@
 // The old-school view: the land seen from high above at an angle, as the old role-playing games showed it, for one
-// hero or the whole party. The mouse is a pointer on the screen: the hero aims at what it points at. A status window
+// hero or the whole party. The mouse turns the land and tilts the view as in the other views; one key (C) makes it a
+// pointer on the screen instead, and then the hero aims at what it points at. A status window
 // in the upper left corner shows the heads of the heroes with their hit points and rations; a click on it and a drag
 // moves it, and where it was left is kept in hud.cfg beside the game. See docs/OLD_SCHOOL.md.
 #include "game/Game.h"
@@ -16,8 +17,11 @@ using namespace glm;
 using namespace gameutil;
 
 namespace {
-const float kOldPitch = -0.93f;           // the view looks down at a little over 50 degrees: three quarters from above
+const float kOldPitch = -0.93f;           // to begin with the view looks down at a little over 50 degrees: three quarters from above
+const float kPitchSteep = -1.48f, kPitchFlat = -0.30f;     // how far the mouse may tilt it: nearly straight down, to 17 degrees
 const float kOldFov = 50.f;
+const float kPitchRoofed = -0.70f;        // under a roof: no flatter than 40 degrees
+const float kSlideFar = 25.f;             // how far off the hero the view may be slid (meters)
 const float kZoomNear = 6.f, kZoomFar = 44.f;      // how near and how far the view may stand from the hero (meters)
 const float kWinW = 156.f, kTitleH = 12.f, kRowH = 36.f, kPad = 4.f;      // the status window, in units of the HUD's scale
 const char* kHudFile = "hud.cfg";
@@ -37,6 +41,28 @@ bool scriptMouse(int frame, float s, int fbW, int fbH, vec2& m, bool& down) {
     down = frame >= 40 && frame < 70;
     return true;
 }
+}
+
+void Game::oldTilt(float d) {
+    if (combat.camK > 0.5f) return;              // a fight in turns has its own tilt
+    old.pitch = clamp(old.pitch + d, kPitchSteep, kPitchFlat);
+}
+
+void Game::oldSlide(vec2 px) {
+    if (combat.camK > 0.5f || !opt.cutaway || opt.painted) return;        // where nothing is looked through the view stays by the hero
+    const vec3 f = yawDir(camYaw), right = cross(f, UP);
+    const vec3 d = (f * px.y - right * px.x) * (old.dist * 0.0012f);
+    old.slide += vec2(d.x, d.z);
+    const float len = length(old.slide);
+    if (len > kSlideFar) old.slide *= kSlideFar / len;
+}
+
+void Game::saveHudFile() const {
+    if (FILE* f = fopen(kHudFile, "w")) {
+        fprintf(f, "# the old-school view: where its window was left (in units of the HUD's scale), and what the mouse does\n");
+        fprintf(f, "status_window %.1f %.1f\nmouse_turns_view %d\n", old.win.x, old.win.y, old.look ? 1 : 0);
+        fclose(f);
+    }
 }
 
 void Game::setView(int v) {
@@ -60,8 +86,29 @@ void Game::oldSchoolCamera(float dt, vec3& pos, vec3& fwd) {
     if (distance(me, old.focus) > 30.f) { old.focus = me; old.dist = old.zoom; old.cutY = me.y + 2.5f; }
     old.focus += (me - old.focus) * std::min(1.f, dt * 7.f);
     old.dist += (old.zoom - old.dist) * std::min(1.f, dt * 5.f);
-    const vec3 dirT(std::sin(camYaw) * std::cos(kOldPitch), std::sin(kOldPitch), std::cos(camYaw) * std::cos(kOldPitch));
-    const vec3 look = old.focus + vec3(0, 1.0f, 0);
+    old.pitchNow += (old.pitch - old.pitchNow) * std::min(1.f, dt * 18.f);
+    if (length(vec2(player.vel.x, player.vel.z)) > 0.5f || combat.on) old.slide -= old.slide * std::min(1.f, dt * 4.f);      // a step, and the view is over the hero again
+    // The view never sinks below the height above which it looks through things: close by it stays steeper.
+    // What is looked through begins at that height (cutY), so a wall right behind the hero would still hide them from a
+    // low view: the view rises over it, at most to the tilt it begins with. A single trunk is not worth that.
+    const float rise = std::max(0.5f, old.cutY - old.focus.y - 1.f);
+    float steep = 0;
+    if (old.pitch > kOldPitch) {
+        const vec3 back = -yawDir(camYaw), side = cross(back, UP), chest = old.focus + vec3(0, 1.0f, 0);
+        auto wall = [&](float tilt, float off) {
+            const RayHit h = world->raycast(chest + side * off, back * std::cos(tilt) - UP * std::sin(tilt), rise / std::sin(-tilt), true);
+            const CutClass c = h.hit ? cutClass(h.mat) : CC_AIR;
+            return h.hit && c != CC_LEAF && c != CC_PLANT;
+        };
+        for (steep = old.pitch; steep > kOldPitch; steep -= 0.09f)
+            if (!(wall(steep, 0) && wall(steep, 0.5f) && wall(steep, -0.5f))) break;
+        steep = std::max(steep, kOldPitch);
+    }
+    old.steep += (steep - old.steep) * std::min(1.f, dt * 6.f);
+    // Under a roof it stays steeper too: from low down a room without its ceiling is only a slit in the floor above.
+    const float pitch = std::min(std::min(std::min(old.pitchNow, old.steep), kPitchRoofed * ease(old.roofT)), -std::asin(clamp((old.cutY - old.focus.y - 1.f + 0.6f) / std::max(old.dist, 1.f), 0.f, 0.9f)));
+    const vec3 dirT(std::sin(camYaw) * std::cos(pitch), std::sin(pitch), std::cos(camYaw) * std::cos(pitch));
+    const vec3 look = old.focus + vec3(old.slide.x, 1.0f, old.slide.y);
 
     // What stands between the view and the hero is looked through (FrameParams::cut): under a roof or under the
     // ground everything above the heads, as wide as the picture; under a tree only a small round window in its crown.
@@ -71,14 +118,31 @@ void Game::oldSchoolCamera(float dt, vec3& pos, vec3& fwd) {
     const bool roofed = up.hit && upClass != CC_LEAF && upClass != CC_PLANT && upClass != CC_WOOD;
     old.roofT = approach(old.roofT, roofed ? 1.f : 0.f, dt * 2.5f);
     const bool hidden = world->raycast(head, -dirT, std::max(2.f, old.dist - 1.5f), false).hit;
-    const float wantR = old.roofT > 0.5f ? old.dist * 1.4f + 8.f : (hidden ? 5.f : 0.f);
+    const float wantR = old.roofT > 0.5f ? old.dist * 1.4f + 8.f : (hidden ? std::max(5.f, 2.f + (old.cutY - old.focus.y - 1.f) / std::tan(-pitch)) : 0.f);
     old.cutR = approach(old.cutR, wantR, dt * (wantR > old.cutR ? 40.f : 9.f));
     float top = me.y + 2.5f;
     if (partyOn) for (int h = 0; h < HERO_COUNT; ++h) { const float y = heroActor(h).pos.y; if (y < me.y + 3.f) top = std::max(top, y + 2.4f); }
     if (std::fabs(top - old.cutY) > 12.f) old.cutY = top;
     old.cutY += (top - old.cutY) * std::min(1.f, dt * 4.f);
 
+    old.cutAt = old.roofT > 0.5f ? look : old.focus;
+
     float dist = old.dist;
+    // Tilted low, the view would stand inside a hill or a wall behind the hero: it comes nearer until it is in the open.
+    float open = 60.f;
+    if (old.roofT <= 0.5f)
+        for (float d = dist; d > 3.f; d -= 0.4f) {
+            const ivec3 v(floor((look - dirT * d) * VOXELS_PER_METER));
+            bool in = world->solid(v.x, v.y, v.z);
+            if (!in) {                           // nor in a house or a tower
+                const RayHit h = world->raycast(look - dirT * d, UP, 30.f, true);
+                const CutClass c = h.hit ? cutClass(h.mat) : CC_AIR;
+                in = h.hit && c != CC_LEAF && c != CC_PLANT && c != CC_WOOD;
+            }
+            if (!in) { if (d < dist) open = std::max(3.f, d - 0.8f); break; }
+        }
+    if (open < old.clear) old.clear = open; else old.clear += (open - old.clear) * std::min(1.f, dt * 1.5f);
+    dist = std::min(dist, old.clear);
     if (!opt.cutaway || opt.painted) {           // no looking through roofs: the view stays under them
         RayHit h = world->raycast(look, -dirT, dist + 0.3f, true);
         if (h.hit) dist = std::max(1.2f, h.t - 0.3f);
@@ -97,10 +161,20 @@ void Game::updateOldSchool(float dt) {
     if (!o.cfgRead) {                            // where the window was left the last time
         o.cfgRead = true;
         if (FILE* f = fopen(kHudFile, "r")) {
-            char line[128]; float x, y;
-            while (fgets(line, sizeof(line), f)) if (sscanf(line, "status_window %f %f", &x, &y) == 2) o.win = vec2(x, y);
+            char line[128]; float x, y; int n;
+            while (fgets(line, sizeof(line), f)) {
+                if (sscanf(line, "status_window %f %f", &x, &y) == 2) o.win = vec2(x, y);
+                else if (sscanf(line, "mouse_turns_view %d", &n) == 1) o.look = n != 0;
+            }
             fclose(f);
         }
+        if (const char* mode = getenv("VX_OLD_MOUSE")) o.look = strcmp(mode, "pointer") != 0;      // VX_OLD_MOUSE=pointer|look: a test says what the mouse does
+        else if (getenv("VX_OLD_POINTER") || getenv("VX_OLD_DRAG")) o.look = false;                  // the pointer tests need the pointer
+    }
+    if (oldView() && !screenUp() && actPressed(input::OLD_MOUSE)) {
+        o.look = !o.look;
+        message = o.look ? "THE MOUSE TURNS THE VIEW" : "THE MOUSE IS A POINTER"; messageT = 1.5f;
+        saveHudFile();
     }
     // The mouse: free as a pointer in this view, taken again for looking around when the view is left.
     const bool want = oldPointer();
@@ -108,7 +182,7 @@ void Game::updateOldSchool(float dt) {
         if (want && mouseCaptured) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL); mouseCaptured = false; o.freed = true; }
         else if (!want && !mouseCaptured && o.freed) { glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED); mouseCaptured = true; haveMouse = false; o.freed = false; }
     }
-    if (!want) { o.dragging = false; o.overWin = false; o.aimOk = false; return; }
+    if (!oldView()) { o.dragging = false; o.overWin = false; o.aimOk = false; return; }
     if (!combat.on) {                            // in a fight the same keys move the fight's view
         if (actPressed(input::ZOOM_OUT)) o.zoom = std::min(kZoomFar, o.zoom + 4.f);
         if (actPressed(input::ZOOM_IN)) o.zoom = std::max(kZoomNear, o.zoom - 4.f);
@@ -123,6 +197,15 @@ void Game::updateOldSchool(float dt) {
         }
     }
 
+    static const bool log = getenv("VX_OLD") != nullptr;
+    if (o.look) {                                // the mouse turns the view (Game::updateCamera): no pointer, the hero aims up the screen
+        o.dragging = false; o.overWin = false; o.aimOk = false; o.lmbWas = false;
+        o.pad = length(input::moveStick()) > 0.3f || length(input::lookStick()) > 0.3f ? true : (mouseCaptured && haveMouse && (o.mx != lastMx || o.my != lastMy) ? false : o.pad);
+        o.mx = lastMx; o.my = lastMy;
+        if (log && o.frame % 60 == 0) printf("[old-school] view %.2f dist %.1f mouse turns the view: yaw %.1f tilt %.1f degrees  slid %.1f %.1f  clear %.1f\n", o.k, o.dist, degrees(camYaw), degrees(std::min(std::min(o.pitch, o.steep), kPitchRoofed * ease(o.roofT))), o.slide.x, o.slide.y, o.clear);
+        ++o.frame;
+        return;
+    }
     int fbW = 1, fbH = 1, winW = 1, winH = 1;
     glfwGetFramebufferSize(window, &fbW, &fbH);
     glfwGetWindowSize(window, &winW, &winH);
@@ -149,7 +232,7 @@ void Game::updateOldSchool(float dt) {
         o.win = clamp(o.win, vec2(0), max(vec2(0), vec2(fbW, fbH) / s - o.winSize));
         if (!down) {
             o.dragging = false;
-            if (FILE* f = fopen(kHudFile, "w")) { fprintf(f, "# where the windows of the old-school view were left (in units of the HUD's scale)\nstatus_window %.1f %.1f\n", o.win.x, o.win.y); fclose(f); }
+            saveHudFile();
         }
     }
     o.lmbWas = down;
@@ -164,7 +247,7 @@ void Game::updateOldSchool(float dt) {
             vec3 org = vec3(a) / a.w; const vec3 dir = normalize(vec3(b) / b.w - org);
             // the picture looks through roofs and crowns; so does the pointer
             const bool fightCut = combat.camK > 0.35f && opt.cutaway && !opt.painted;
-            const vec3 c = fightCut ? combat.focus : o.focus; const float cy = fightCut ? combat.cutY : o.cutY, cr = fightCut ? combat.dist * 1.5f + 5.f : (opt.cutaway && !opt.painted ? o.cutR : 0.f);
+            const vec3 c = fightCut ? combat.focus : o.cutAt; const float cy = fightCut ? combat.cutY : o.cutY, cr = fightCut ? combat.dist * 1.5f + 5.f : (opt.cutaway && !opt.painted ? o.cutR : 0.f);
             if (cr > 0.3f && org.y > cy && dir.y < -1e-3f) {
                 const vec3 q = org + dir * ((cy - org.y) / dir.y);
                 if (distance(vec2(q.x, q.z), vec2(c.x, c.z)) < cr) org = q;
@@ -183,7 +266,6 @@ void Game::updateOldSchool(float dt) {
             }
         }
     }
-    static const bool log = getenv("VX_OLD") != nullptr;
     if (log && o.frame % 60 == 0)
         printf("[old-school] view %.2f dist %.1f cut r %.1f y %.1f (hero y %.1f) roof %.2f  pointer %.0f,%.0f %s aim %.1f %.1f %.1f %s  window %.0f,%.0f%s\n", o.k, o.dist, o.cutR, o.cutY, player.pos.y, o.roofT,
                m.x, m.y, o.pointer ? "mouse" : "pad", o.aimAt.x, o.aimAt.y, o.aimAt.z, o.aimOk ? "ok" : "none", o.win.x, o.win.y, o.dragging ? " (dragged)" : "");
@@ -272,7 +354,8 @@ void Game::drawStatusWindow(int fbW, int fbH, float s) {
     }
     // how this view is steered, while the help lines are up
     if (keyHelpOn() && !combat.on) {
-        const char* line = "OLD-SCHOOL VIEW: AIM WITH THE POINTER   , . TURN THE LAND   WHEEL OR - = ZOOM   DRAG THE STATUS WINDOW   V OTHER VIEWS";
+        const char* line = o.look ? "OLD-SCHOOL VIEW: MOUSE TURNS AND TILTS, MIDDLE BUTTON HELD SLIDES   WHEEL ZOOMS   C POINTER, TO AIM AND TO DRAG THE STATUS WINDOW   V OTHER VIEWS"
+                                  : "OLD-SCHOOL VIEW: AIM WITH THE POINTER   , . TURN THE LAND   WHEEL OR - = ZOOM   DRAG THE STATUS WINDOW   C MOUSE TURNS THE VIEW   V OTHER VIEWS";
         r->hudText(fbW * 0.5f - Renderer::textWidth(line, s) / 2, fbH - 90 * s, s, line, vec4(1, 0.9f, 0.55f, 0.95f));
     }
 }

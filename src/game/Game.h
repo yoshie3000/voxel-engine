@@ -655,16 +655,26 @@ private:
     // hero aims at, and a status window with the heroes' heads that the mouse drags about.
     struct OldSchool {
         bool on = false, freed = false;          // freed: it was this view that let the mouse go
+        bool look = true;                        // the mouse turns and tilts the view, as in the other views; false: it is a pointer on the screen
+        float pitch = -0.93f, pitchNow = -0.93f; // how steeply the view looks down (radians); the mouse tilts it
         float k = 0, zoom = 24.f, dist = 24.f;   // k eases between the views; meters from the hero
         glm::vec3 focus{0}; float cutY = 0, cutR = 0, roofT = 0;
         glm::vec2 mouse{0}, win{-1}, grab{0};    // the pointer (pixels); the window's corner (in units of the HUD's scale; below zero: not placed yet)
         glm::vec2 winSize{0};
-        bool dragging = false, overWin = false, lmbWas = false, pointer = true, cfgRead = false;
+        bool dragging = false, overWin = false, lmbWas = false, pointer = true, cfgRead = false, pad = false;      // pad: a gamepad steers, not the mouse
         double mx = 0, my = 0; float padT = 0; int frame = 0;
         glm::vec3 aimAt{0}; bool aimOk = false;
+        glm::vec2 slide{0};                      // how far the view was slid off the hero (meters east and north)
+        glm::vec3 cutAt{0}, mark{0};             // the middle of what is looked through; where the hero aims while the mouse turns the view
+        float steep = 0;                         // the flattest tilt at which nothing low stands between the view and the hero
+        float clear = 60.f;                      // how far back the view can stand before it is inside a hill
         int tex[HERO_COUNT] = { -1, -1, -1, -1 }; bool texTried = false;
     } old;
-    bool oldPointer() const { return old.on && !choosing && !flyMode && !overrideCam && !opt.benchmark; }   // the mouse is a pointer on the screen
+    bool oldView() const { return old.on && !choosing && !flyMode && !overrideCam && !opt.benchmark; }      // the old-school view is what is played in
+    bool oldPointer() const { return oldView() && !old.look; }      // the mouse is a pointer on the screen
+    void oldTilt(float d);                   // the view tilts by so much (radians; below zero: steeper)
+    void oldSlide(glm::vec2 px);             // the view slides over the land, as if the land were pulled by the mouse (pixels)
+    void saveHudFile() const;
     bool oldWindowUp() const { return old.on && !choosing && !flyMode && !overrideCam && !packOpen && !sheetOpen && svc.keeper == 0; }
     void setView(int v);                     // 0 over the shoulder, 1 first person, 2 old-school
     int viewNow() const { return old.on ? 2 : (firstPerson ? 1 : 0); }
