@@ -709,7 +709,7 @@ void Game::updatePlayer(float dt) {
                     }
                 }
                 if (cutWhat != CC_AIR && !(cutWhat == CC_STONE && any)) {
-                    if (cutWhat == CC_WOOD || cutWhat == CC_STONE) { holdBlow(p, 0.05f); jolt(-fw, 0.6f); }      // it bites, or rings off
+                    if (cutWhat == CC_WOOD || cutWhat == CC_STONE) { holdBlow(p, 0.05f); jolt(-yawDir(p.yaw), 0.6f); }      // it bites, or rings off
                     const vec3 at = origin + vec3(std::sin(p.yaw) * ch, dy, std::cos(p.yaw) * ch) * 1.2f;
                     audio::playAt(cutWhat == CC_WOOD ? audio::A_CHOP_WOOD : cutWhat == CC_STONE ? audio::A_STONE_SPARK : cutWhat == CC_SOIL ? audio::A_DIG_EARTH : audio::A_CUT_GRASS, at);
                 }
