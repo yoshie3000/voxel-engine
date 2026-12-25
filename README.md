@@ -181,6 +181,7 @@ The far sketches are worked out once per world, on the first launch after it is 
 
 The benchmark turns vsync off, renders at 2560x1440 internally (regardless of window size), and prints
 average fps, 1% low, GPU time per frame and a per-section breakdown. It also writes `benchmark_results.txt`.
+Where two points of a route lie more than 80 m apart the camera jumps instead of flying; the frames of a jump do not count.
 In normal play the top-left corner always shows fps, frame time and GPU time.
 
 **Status of the target:** the engine was developed on a cloud machine with no GPU, where only a software

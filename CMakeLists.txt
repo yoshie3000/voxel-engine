@@ -69,3 +69,8 @@ target_link_libraries(voxel_sketch_test PRIVATE glm::glm)
 add_executable(voxel_weather_test tests/weather_test.cpp src/game/Weather.cpp)
 target_include_directories(voxel_weather_test PRIVATE src)
 target_link_libraries(voxel_weather_test PRIVATE glm::glm)
+
+# Neither has the way the benchmark's camera takes.
+add_executable(voxel_bench_route_test tests/bench_route_test.cpp)
+target_include_directories(voxel_bench_route_test PRIVATE src)
+target_link_libraries(voxel_bench_route_test PRIVATE glm::glm)
