@@ -240,7 +240,7 @@ int main(int argc, char** argv) {
     stream.cfg.sketches = opt.farDetail != 0;
     stream.cfg.brickSketches = (opt.farDetail & 2) != 0;
     stream.cfg.sketchPool = (size_t)opt.poolSketches * 1000;
-    stream.cfg.waitSketches = opt.benchmark || !opt.screenshot.empty();
+    stream.cfg.waitSketches = (opt.benchmark || !opt.screenshot.empty()) && !getenv("VX_PLAY_JUMPS");     // test hook: pictures of what a player sees after a jump
     renderer.farDetail = opt.farDetail;
     // tuning switches for the paging budgets (see WorldStream::Config): megabytes of bricks, pages switched and far pages
     // brought in per light frame, and the frame times between which the budgets shrink to VX_LEAN of that

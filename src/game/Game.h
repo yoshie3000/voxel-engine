@@ -549,7 +549,7 @@ private:
     SunShadowMap sunMaps[2];            // the shadow map in use and the one being baked for the light's next stand
     int sunFront = 0; bool sunBack = false; float sunFade = 0, sunBakeStart = 0, sunBakeSeconds = 12.f;
     void resetSunMaps(glm::vec3 around);
-    void bakeSunWindow(int which);
+    void bakeSunWindow(int which, int around);
     void updateSunMaps(float dt);
     void refreshSunRects();
     struct SunTile { int which; uint32_t gen; glm::ivec2 tile; uint32_t epoch; std::future<std::vector<float>> done; };

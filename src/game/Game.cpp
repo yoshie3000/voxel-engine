@@ -231,16 +231,20 @@ void Game::jumpTo(vec3 pos) {
     sunBack = false; sunFade = 0;
     double t0 = glfwGetTime();
     stream->loadAround(pos);
+    const double t1 = glfwGetTime();
     r->syncWorldEdits(*world);
     stream->changed.clear(); stream->sketchedLate.clear();
+    const double t2 = glfwGetTime();
     light->recenter(pos, true);
     {
         std::vector<std::pair<ivec3, ivec3>> boxes;
         loadLightBlocks(*light, *lightStore, 1 << 30, boxes);
     }
     r->uploadLightVolume(*light);
+    const double t3 = glfwGetTime();
     resetSunMaps(pos);
-    if (getenv("VX_STREAM")) printf("[stream] jump to (%.0f %.0f %.0f) took %.2fs: %s\n", pos.x, pos.y, pos.z, glfwGetTime() - t0, stream->status().c_str());
+    const double t4 = glfwGetTime();
+    if (getenv("VX_STREAM")) printf("[stream] jump to (%.0f %.0f %.0f) took %.2fs (land %.2f, sending it %.2f, light %.2f, shadows %.2f): %s\n", pos.x, pos.y, pos.z, t4 - t0, t1 - t0, t2 - t1, t3 - t2, t4 - t3, stream->status().c_str());
 }
 
 bool Game::keyPressed(int key) {
@@ -1536,8 +1540,9 @@ FrameParams Game::frameParams(float aspect) {
         const SunShadowMap& F = sunMaps[sunFront];
         const SunShadowMap& B = sunMaps[sunFront ^ 1];
         p.sunDir = F.s; p.sunWhich = sunFront;
-        p.sunMapValid = F.complete;
-        p.sunCenter = F.center; p.sunReach = (float)F.reach();
+        const int usable = F.usable();
+        p.sunMapValid = usable > 0;
+        p.sunCenter = F.center; p.sunReach = (float)usable;
         if (sunBack && sunFade > 0) { p.sunFade = smoothstep(0.f, 1.f, sunFade); p.sunDirB = B.s; p.sunCenterB = B.center; }
         p.sunColor = skyNow.sunColor; p.skyColor = skyNow.sky; p.horizonColor = skyNow.horizon;
         p.orbDir = skyNow.orbDir; p.orbColor = skyNow.orbColor; p.cloudColor = skyNow.cloud; p.stars = skyNow.stars;

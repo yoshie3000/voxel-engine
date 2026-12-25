@@ -20,6 +20,7 @@ using namespace gameutil;
 namespace {
 const float kNoonAz = -2.45f, kNoonEl = 0.95f;     // where the sun stands at twelve (the fixed sun of the earlier versions)
 const float kMinLight = 0.2f;                      // the light never comes in flatter than this (sine of its height)
+const int kSunFirstTiles = 5;                     // tiles (6.4 m) around the camera whose shadows are waited for after a jump
 const float kStepCos = 0.99905f;                   // a new map is begun once the light has moved 2.5 degrees
 const float kFadeSeconds = 2.5f;
 
@@ -129,12 +130,16 @@ void Game::rainSplashes(float dt) {
 // ---------------------------------------------------------------------------
 // the shadow maps
 // ---------------------------------------------------------------------------
-// Blocking: every tile of a map's window, on all cores (the start, and after a jump across the land).
-void Game::bakeSunWindow(int which) {
+// Blocking, on all cores (the start, after a jump across the land, after hours that went by at once): the tiles within
+// `around` of the camera's, or the whole window. updateSunMaps bakes the others, nearest first; until they are in,
+// the land out there has the sky's light but casts no shadows, as it always has beyond the window.
+void Game::bakeSunWindow(int which, int around) {
     SunShadowMap& m = sunMaps[which];
     r->setSunMap(which, m);
     std::vector<ivec2> list;
     m.wanted(list);
+    const ivec2 mid = m.center >> 8;
+    list.erase(std::remove_if(list.begin(), list.end(), [&](ivec2 t) { return std::max(std::abs(t.x - mid.x), std::abs(t.y - mid.y)) > around; }), list.end());
     const size_t chunk = 96;
     const int threads = std::max(1u, std::thread::hardware_concurrency());
     std::vector<std::vector<float>> out(chunk);
@@ -151,7 +156,10 @@ void Game::bakeSunWindow(int which) {
             r->updateSunMap(which, ivec4(t * SunShadowMap::TILE, (t + 1) * SunShadowMap::TILE), out[i].data());
         }
     }
+    ivec2 t0, t1;
+    m.window(t0, t1);
     m.complete = true;
+    for (int y = t0.y; y <= t1.y; ++y) for (int x = t0.x; x <= t1.x; ++x) if (m.missing(ivec2(x, y))) m.complete = false;
 }
 
 // A fresh map for the light as it stands now, around a place; whatever was being baked is dropped.
@@ -164,7 +172,7 @@ void Game::resetSunMaps(vec3 around) {
     SunShadowMap& m = sunMaps[sunFront];
     m.init(*world, lightDirection(dayHours));
     m.center = m.texelOf(around * VOXELS_PER_METER);
-    bakeSunWindow(sunFront);
+    bakeSunWindow(sunFront, stream->cfg.waitSketches ? m.tiles() : kSunFirstTiles);      // pictures and measurements want all of it
 }
 
 void Game::updateSunMaps(float dt) {
@@ -228,6 +236,8 @@ void Game::updateSunMaps(float dt) {
         m.wanted(want);
         bool flyingAny = false;
         for (auto& j : sunTiles) flyingAny |= j.which == which;
+        // the map in use is whole once nothing is missing: tiles that are only out of date still serve
+        if (k == 0 && !m.complete) { m.complete = true; for (ivec2 t : want) if (m.missing(t)) { m.complete = false; break; } }
         if (want.empty() && !flyingAny) {
             if (k == 1 && !m.complete && sunFade <= 0) {         // the next map is ready: start the dissolve
                 sunFade = 1e-4f;

@@ -93,10 +93,29 @@ void SunShadowMap::bakeTile(const VoxelWorld& world, glm::ivec2 t, std::vector<f
         for (int x = t.x * TILE; x < (t.x + 1) * TILE; ++x) out[i++] = cast(world, x, y);
 }
 
+void SunShadowMap::window(glm::ivec2& t0, glm::ivec2& t1) const {
+    const int half = size / 2 - TILE / 2;
+    t0 = glm::ivec2((center.x - half) >> 8, (center.y - half) >> 8);
+    t1 = glm::ivec2((center.x + half - 1) >> 8, (center.y + half - 1) >> 8);
+}
+
+int SunShadowMap::usable() const {
+    int near = reach();
+    if (complete) return near;
+    glm::ivec2 t0, t1;
+    window(t0, t1);
+    for (int y = t0.y; y <= t1.y; ++y) for (int x = t0.x; x <= t1.x; ++x) {
+        if (!missing(glm::ivec2(x, y))) continue;
+        const int dx = std::max(x * TILE - center.x, center.x - (x + 1) * TILE), dy = std::max(y * TILE - center.y, center.y - (y + 1) * TILE);
+        near = std::min(near, std::max(dx, dy) - 8);      // (soft edges look a few texels to the side)
+    }
+    return std::max(near, 0);
+}
+
 void SunShadowMap::wanted(std::vector<glm::ivec2>& out) const {
     out.clear();
-    int half = size / 2 - TILE / 2;
-    glm::ivec2 t0 = glm::ivec2((center.x - half) >> 8, (center.y - half) >> 8), t1 = glm::ivec2((center.x + half - 1) >> 8, (center.y + half - 1) >> 8);
+    glm::ivec2 t0, t1;
+    window(t0, t1);
     glm::ivec2 ct = center >> 8;
     for (int y = t0.y; y <= t1.y; ++y) for (int x = t0.x; x <= t1.x; ++x) {
         int i = slot(glm::ivec2(x, y));
