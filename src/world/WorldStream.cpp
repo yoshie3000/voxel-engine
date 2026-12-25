@@ -18,6 +18,7 @@ const uint32_t kIndexMagic = 0x32495856u;    // "VXI2"
 const uint32_t kRegionMagic = 0x32525856u;   // "VXR2"
 const uint32_t kFarMagic = 0x32465856u;      // "VXF2"
 const uint32_t kSketchMagic = 0x32535856u;   // "VXS2"
+const size_t BRICKS_SPARE = 30000;           // bricks paging leaves free for edits
 const uint32_t kFineFlag = 0x40000000u;      // in a stored entry: the brick is the n-th fine brick of the region
 inline bool isBrick(uint32_t e) { return e != 0 && (e & 0xC0000000u) == 0; }
 inline bool isPage(uint32_t c) { return c != 0 && (c & 0xC0000000u) == 0; }
@@ -397,7 +398,8 @@ bool WorldStream::storeFar(int r) {
 }
 
 // Far-form entries for every brick of the region, the list of its bricks, and a copy on disk if it was edited.
-void WorldStream::prepareLeave(int r) {
+// far: the region goes on to its distant form at once, so its bricks need leave no sketches.
+void WorldStream::prepareLeave(int r, bool far) {
     VoxelWorld& w = *world;
     Region& R = regions[r];
     if (R.failed && !creating) {          // "failed" doubles as the edited flag while a region is leaving
@@ -411,7 +413,7 @@ void WorldStream::prepareLeave(int r) {
     R.skCount.clear(); R.skData.clear(); R.skAt = 0; R.skOr = false;
     R.runAt = R.runDone = R.flipAt = 0;
     // On its way out of full detail a region is still within the middle tier: its bricks leave a sketch each.
-    const bool sk = !creating && cfg.sketches && cfg.brickSketches && w.skCap > w.skStatic && !R.sketched;
+    const bool sk = !far && !creating && cfg.sketches && cfg.brickSketches && w.skCap > w.skStatic && !R.sketched;
     std::vector<uint32_t> all;
     for (int z = R.c0.z; z < R.c1.z; ++z) for (int y = R.c0.y; y < R.c1.y; ++y) for (int x = R.c0.x; x < R.c1.x; ++x) {
         uint32_t c = w.coarse[w.coarseIndex(x, y, z)];
@@ -542,14 +544,6 @@ bool WorldStream::takeSketches(Region& R, uint32_t n, const uint32_t* data, uint
 void WorldStream::nameSketches(uint32_t page, uint32_t base, uint32_t) {
     world->pageSketchBase(page) = base;
     world->skUploads.push_back({ world->skCols + page, 1u });
-}
-
-void WorldStream::sketchNow(int r) {
-    Region& R = regions[r];
-    if (R.state != Unloaded || R.sketched || R.noSketch || R.nNormal + R.nFine == 0) return;
-    if (readMid(r)) applyFlips(R, 1 << 30);
-    if (!R.sketched) R.noSketch = true;
-    clearFlips(R);
 }
 
 void WorldStream::releaseSketches(Region& R) {
@@ -769,10 +763,10 @@ bool WorldStream::store(int r, int threads) {
     return true;
 }
 
-void WorldStream::evict(int r) {
-    Region& R = regions[r];
-    if (R.state != Loaded) return;
+// Whether the region was edited is noted in `failed`, for prepareLeave.
+void WorldStream::startLeave(int r) {
     VoxelWorld& w = *world;
+    Region& R = regions[r];
     bool edited = false;
     for (int z = R.c0.z; z < R.c1.z; ++z) for (int y = R.c0.y; y < R.c1.y; ++y) for (int x = R.c0.x; x < R.c1.x; ++x) {
         uint8_t& l = w.coarseLive[w.coarseIndex(x, y, z)];
@@ -780,8 +774,13 @@ void WorldStream::evict(int r) {
         if (!creating) l = 0;
     }
     R.failed = edited;
+}
+
+void WorldStream::evict(int r) {
+    if (regions[r].state != Loaded) return;
+    startLeave(r);
     prepareLeave(r);
-    applyFlips(R, 1 << 30);
+    applyFlips(regions[r], 1 << 30);
     finishLeave(r);
 }
 
@@ -988,65 +987,157 @@ void WorldStream::post(int r) {
     qCv.notify_one();
 }
 
+// What a player waits for after a jump is the land close by. It comes in full, the land further out in far form, and
+// the bricks' sketches of that follow while the game runs (update: wantMid) unless cfg.waitSketches asks for them now.
+// Reading, unpacking and packing run on all cores; putting the results into the world is this thread's work alone.
 void WorldStream::loadAround(vec3 cam) {
-    std::vector<std::pair<float, int>> order;
-    for (size_t r = 0; r < regions.size(); ++r)
-        if (regions[r].state == Distant && farDistanceTo(regions[r], cam) < cfg.farRadius && pagesFree() >= (size_t)regions[r].nPages + 4096) promote((int)r);
-    for (size_t r = 0; r < regions.size(); ++r) {
-        float d = distanceTo(regions[r], cam);
-        if (d < cfg.loadRadius && regions[r].state == Unloaded) order.push_back({ d, (int)r });
+    VoxelWorld& w = *world;
+    typedef std::chrono::steady_clock Clock;
+    const Clock::time_point t0 = Clock::now();
+    auto since = [&]() { return std::chrono::duration<double>(Clock::now() - t0).count(); };
+
+    // the background thread hands over what it holds, wherever that lies
+    for (bool busy = true; busy;) {
+        std::vector<int> done;
+        { std::lock_guard<std::mutex> lk(qMutex); done.swap(doneList); }
+        for (int r : done) picked(r);
+        busy = false;
+        for (size_t r = 0; r < regions.size(); ++r) {
+            Region& R = regions[r];
+            if (R.state == FarPlacing) placeFar(R, 1 << 30);
+            if (R.state == Uploading) {
+                for (; R.runAt < R.runs.size(); ++R.runAt, R.runDone = 0) w.uploadRuns.push_back({ R.runs[R.runAt].first + (uint32_t)R.runDone, R.runs[R.runAt].second - (uint32_t)R.runDone });
+                R.state = Flipping;
+            }
+            if (R.state == MidPlacing) { applyFlips(R, 1 << 30); finishMid((int)r); }
+            if (R.state == Flipping) { applyFlips(R, 1 << 30); finishLoad((int)r); }
+            if (R.state == Unflipping) { applyFlips(R, 1 << 30); finishLeave((int)r); }
+            busy |= !resting(R.state);
+        }
+        if (busy) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    std::sort(order.begin(), order.end());
-    for (auto& o : order) if (!fetch(o.second)) break;
-    if (!cfg.waitSketches || !cfg.sketches || !cfg.brickSketches) return;
+
+    // `read` on all cores, then `place` here in the order of the list. A batch at a time: an unpacked region is tens of MB.
+    const size_t threads = std::max(1u, std::thread::hardware_concurrency());
+    auto inBatches = [&](const std::vector<int>& list, const std::function<bool(int)>& read, const std::function<void(int, bool)>& place) {
+        std::vector<char> ok(list.size(), 0);
+        for (size_t base = 0; base < list.size(); base += threads) {
+            const size_t end = std::min(list.size(), base + threads);
+            std::vector<std::thread> th;
+            for (size_t i = base; i < end; ++i) th.emplace_back([&, i]() { ok[i] = read(list[i]); });
+            for (auto& t : th) t.join();
+            for (size_t i = base; i < end; ++i) place(list[i], ok[i] != 0);
+        }
+    };
+    auto isFar = [&](const Region& R) { return farDistanceTo(R, cam) > cfg.farRadius + cfg.farMargin; };
+    typedef std::vector<std::pair<float, int>> Order;
+    auto byDistance = [](Order& o) { std::sort(o.begin(), o.end()); std::vector<int> v; for (auto& e : o) v.push_back(e.second); return v; };
+
+    // the land left behind makes room; if the new land needs it, so does what lies just outside the radius
+    size_t need = 0, needFine = 0;
+    for (const Region& R : regions) if (R.state != Loaded && distanceTo(R, cam) < cfg.loadRadius) { need += R.nNormal; needFine += R.nFine; }
+    size_t room = w.brickFree.freeCount, roomFine = w.fineFree.freeCount;
+    for (const Region& R : regions) if (R.state == Loaded && distanceTo(R, cam) > cfg.loadRadius + cfg.unloadMargin) { room += R.nNormal; roomFine += R.nFine; }
+    const float keep = room >= need + BRICKS_SPARE && roomFine >= needFine ? cfg.loadRadius + cfg.unloadMargin : cfg.loadRadius;
+    std::vector<int> out;
+    for (size_t r = 0; r < regions.size(); ++r) if (regions[r].state == Loaded && distanceTo(regions[r], cam) > keep) { startLeave((int)r); out.push_back((int)r); }
+    inBatches(out, [&](int r) { prepareLeave(r, isFar(regions[r])); return true; }, [&](int r, bool) { applyFlips(regions[r], 1 << 30); finishLeave(r); });
+    for (size_t r = 0; r < regions.size(); ++r) if (regions[r].state == Unloaded && !regions[r].overlay && isFar(regions[r])) demote((int)r);
+    const double tLeft = since();
+
+    // pages, nearest first, as far as the pool goes
+    Order order;
+    for (size_t r = 0; r < regions.size(); ++r) {
+        Region& R = regions[r];
+        if (R.state != Distant) continue;
+        const float d = farDistanceTo(R, cam);
+        if (d >= cfg.farRadius) continue;
+        if (R.nPages == 0) R.state = Unloaded; else order.push_back({ d, (int)r });
+    }
+    std::vector<int> list = byDistance(order);
+    size_t pages = pagesFree();
+    for (size_t i = 0; i < list.size(); ++i) {
+        const size_t n = regions[list[i]].nPages;
+        if (pages < n + 4096) { list.resize(i); break; }
+        pages -= n;
+    }
+    inBatches(list, [&](int r) { return readFar(r, false); }, [&](int r, bool ok) { if (ok) { regions[r].state = FarPlacing; placeFar(regions[r], 1 << 30); } });
+    const double tPages = since();
+
+    // the land close by in full, nearest first, as far as the pool goes
     order.clear();
     for (size_t r = 0; r < regions.size(); ++r) {
-        const Region& R = regions[r];
-        if (R.state != Unloaded || R.sketched || R.noSketch || R.nNormal + R.nFine == 0) continue;
-        float d = farDistanceTo(R, cam);
-        if (d < cfg.farRadius) order.push_back({ d, (int)r });
+        const float d = distanceTo(regions[r], cam);
+        if (regions[r].state == Unloaded && d < cfg.loadRadius) order.push_back({ d, (int)r });
     }
-    std::sort(order.begin(), order.end());
-    for (auto& o : order) if (world->skFree.freeCount >= (size_t)regions[o.second].nNormal + regions[o.second].nFine + 4096) sketchNow(o.second);
+    list.clear();
+    room = w.brickFree.freeCount; roomFine = w.fineFree.freeCount;
+    bool full = false;
+    for (int r : byDistance(order)) {
+        const Region& R = regions[r];
+        if (R.nNormal + R.nFine == 0 && !R.overlay) { finishLoad(r); continue; }
+        full = full || room < (size_t)R.nNormal + BRICKS_SPARE || roomFine < R.nFine;
+        if (full) continue;
+        room -= R.nNormal; roomFine -= R.nFine;
+        list.push_back(r);
+    }
+    inBatches(list, [&](int r) { return readRegion(r); }, [&](int r, bool ok) {
+        Region& R = regions[r];
+        if (!ok) { R.failed = false; return; }
+        for (auto& run : R.runs) w.uploadRuns.push_back(run);
+        applyFlips(R, 1 << 30);
+        finishLoad(r);
+    });
+    const double tNear = since();
+
+    if (cfg.waitSketches && cfg.sketches && cfg.brickSketches && w.skCap > w.skStatic) {
+        order.clear();
+        for (size_t r = 0; r < regions.size(); ++r) {
+            const Region& R = regions[r];
+            if (R.state != Unloaded || R.sketched || R.noSketch || R.nNormal + R.nFine == 0) continue;
+            const float d = farDistanceTo(R, cam);
+            if (d < cfg.farRadius) order.push_back({ d, (int)r });
+        }
+        list.clear();
+        size_t skRoom = w.skFree.freeCount;
+        for (int r : byDistance(order)) {
+            const size_t n = (size_t)regions[r].nNormal + regions[r].nFine;
+            if (skRoom < n + 4096) continue;
+            skRoom -= n;
+            list.push_back(r);
+        }
+        inBatches(list, [&](int r) { return readMid(r); }, [&](int r, bool) {
+            applyFlips(regions[r], 1 << 30);
+            finishMid(r);
+        });
+    }
+    scanAll = 2;
+    if (getenv("VX_STREAM")) printf("[stream] around (%.0f %.0f %.0f) in %.2fs: %zu regions left %.2f, far pages %.2f, near land %.2f, sketches %.2f\n", cam.x, cam.y, cam.z, since(), out.size(), tLeft, tPages - tLeft, tNear - tPages, since() - tNear);
 }
 
-bool WorldStream::settled(vec3 cam) const {
-    float farthest = 0;
-    for (const Region& R : regions) {
-        if (!resting(R.state)) return false;
-        if (R.state == Loaded) farthest = std::max(farthest, distanceTo(R, cam));
-    }
-    if (farthest > cfg.loadRadius + cfg.unloadMargin) return false;        // something far away is still to be dropped
-    for (const Region& R : regions) {
-        if (R.state == Distant) {
-            if (farDistanceTo(R, cam) < cfg.farRadius && pagesFree() >= (size_t)R.nPages + 4096) return false;
-            continue;
-        }
-        if (R.state != Unloaded) continue;
-        const float d = distanceTo(R, cam);
-        if (cfg.waitSketches && cfg.sketches && cfg.brickSketches && d >= cfg.loadRadius && farDistanceTo(R, cam) < cfg.farRadius && !R.sketched && !R.noSketch && R.nNormal + R.nFine > 0 &&
-            world->skFree.freeCount >= (size_t)R.nNormal + R.nFine + 4096) return false;
-        if (d >= cfg.loadRadius) continue;
-        if (R.nNormal + R.nFine == 0 && !R.overlay) return false;
-        std::lock_guard<std::mutex> lk(world->allocMutex);
-        if (world->brickFree.freeCount >= (size_t)R.nNormal + 30000 && world->fineFree.freeCount >= R.nFine) return false;
-    }
-    return true;
+// What the background thread has finished with a region is ready to be put in place.
+void WorldStream::picked(int r) {
+    Region& R = regions[r];
+    if (R.state == Loading) {
+        if (R.failed) { R.failed = false; R.state = Unloaded; }
+        else R.state = Uploading;
+    } else if (R.state == Leaving) R.state = Unflipping;
+    else if (R.state == FarLoading) R.state = FarPlacing;
+    else if (R.state == MidLoading) R.state = MidPlacing;
+}
+
+void WorldStream::finishMid(int r) {
+    Region& R = regions[r];
+    if (!R.sketched) R.noSketch = true; else sketchedLate.push_back(r);
+    clearFlips(R);
+    R.state = Unloaded;
 }
 
 void WorldStream::update(vec3 cam) {
     VoxelWorld& w = *world;
     std::vector<int> done;
     { std::lock_guard<std::mutex> lk(qMutex); done.swap(doneList); }
-    for (int r : done) {
-        Region& R = regions[r];
-        if (R.state == Loading) {
-            if (R.failed) { R.failed = false; R.state = Unloaded; }
-            else R.state = Uploading;
-        } else if (R.state == Leaving) R.state = Unflipping;
-        else if (R.state == FarLoading) R.state = FarPlacing;
-        else if (R.state == MidLoading) R.state = MidPlacing;
-    }
+    for (int r : done) picked(r);
     const float share = glm::mix(1.f, cfg.leanShare, glm::clamp((lastFrameMs - cfg.easyMs) / std::max(cfg.heavyMs - cfg.easyMs, 0.1f), 0.f, 1.f));
     size_t bytes = std::max<size_t>((size_t)(cfg.uploadBytes * share), 256u << 10);
     int flips = std::max(16, (int)(cfg.flipPages * share)), farBudget = std::max(8, (int)(cfg.farPages * share));
@@ -1095,9 +1186,7 @@ void WorldStream::update(vec3 cam) {
             applyFlips(R, flips);
             flips -= (int)(R.flipAt - before);
             if (R.flipAt >= R.flipPage.size()) {
-                if (!R.sketched) R.noSketch = true; else sketchedLate.push_back(r);
-                clearFlips(R);
-                R.state = Unloaded;
+                finishMid(r);
                 static const bool log = getenv("VX_STREAM") != nullptr;
                 if (log) printf("[stream] ~ region %d sketched %s\n", r, status().c_str());
             }
@@ -1139,18 +1228,7 @@ void WorldStream::update(vec3 cam) {
     if (busy) return;
 
     // nothing in flight: start the most useful next step
-    auto leave = [&](int r) {
-        Region& R = regions[r];
-        bool edited = false;
-        for (int z = R.c0.z; z < R.c1.z; ++z) for (int y = R.c0.y; y < R.c1.y; ++y) for (int x = R.c0.x; x < R.c1.x; ++x) {
-            uint8_t& l = w.coarseLive[w.coarseIndex(x, y, z)];
-            edited |= (l & 2) != 0;
-            l = 0;
-        }
-        R.failed = edited;
-        R.state = Leaving;
-        post(r);
-    };
+    auto leave = [&](int r) { startLeave(r); regions[r].state = Leaving; post(r); };
     auto bringPages = [&](int r, bool withSketches) {
         Region& R = regions[r];
         // The page pool is full (a far radius too wide for it, or very dense land): the furthest land in far
@@ -1181,7 +1259,7 @@ void WorldStream::update(vec3 cam) {
         else if (R.nNormal + R.nFine == 0 && !R.overlay) { finishLoad(want); return; }
         else {
             bool room;
-            { std::lock_guard<std::mutex> lk(w.allocMutex); room = w.brickFree.freeCount >= (size_t)R.nNormal + 30000 && w.fineFree.freeCount >= R.nFine; }
+            { std::lock_guard<std::mutex> lk(w.allocMutex); room = w.brickFree.freeCount >= (size_t)R.nNormal + BRICKS_SPARE && w.fineFree.freeCount >= R.nFine; }
             if (room) { R.state = Loading; post(want); return; }
             if (farthest >= 0 && regions[farthest].dist > R.dist + 8.f) { leave(farthest); return; }
         }

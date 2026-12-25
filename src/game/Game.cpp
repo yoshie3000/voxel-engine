@@ -229,16 +229,9 @@ void Game::jumpTo(vec3 pos) {
     for (auto& t : sunTiles) t.done.get();
     sunTiles.clear();
     sunBack = false; sunFade = 0;
-    WorldStream::Config keep = stream->cfg;
-    stream->cfg.uploadBytes = 96u << 20; stream->cfg.flipPages = 1 << 20;
     double t0 = glfwGetTime();
-    while (glfwGetTime() - t0 < 20.0) {
-        stream->update(pos);
-        r->syncWorldEdits(*world);
-        if (stream->settled(pos)) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    stream->cfg = keep;
+    stream->loadAround(pos);
+    r->syncWorldEdits(*world);
     stream->changed.clear(); stream->sketchedLate.clear();
     light->recenter(pos, true);
     {

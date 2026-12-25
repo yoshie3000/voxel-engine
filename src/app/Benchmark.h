@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include "app/BenchRoute.h"
 #include "app/Options.h"
 #include "render/Renderer.h"
 #include "world/WorldGen.h"
@@ -22,20 +23,20 @@ public:
         duration = seconds;
         // The routes follow the land the seed produced (worldgen::fillSpawns):
         // forest overview, along the path, into the cave mouth and down to the halls;
-        pts = info.benchForest;
-        caveStart = (float)info.benchCaveStart / (float)(pts.size() - 1);
+        pts.set(info.benchForest);
+        caveStart = pts.shareAt(info.benchCaveStart);
         // down the road, over the bridge, through the gate, around the yard, over the wall and the towers;
-        castlePts = info.benchCastle;
+        castlePts.set(info.benchCastle);
         // along the river and over the lake, across the land past a tor and the stone circle, in at the
         // abbey door, down the stair and through all three levels of the dungeon to the deep hall.
-        southPts = info.benchSouth;
-        dungeonStart = (float)info.benchDungeonStart / (float)(southPts.size() - 1);
+        southPts.set(info.benchSouth);
+        dungeonStart = southPts.shareAt(info.benchDungeonStart);
         // in at the dwarven gate, down the great stair, through the Hall of Kings and over the bridge to the forges.
-        cityPts = info.benchCity;
+        cityPts.set(info.benchCity);
         split = cityPts.size() > 3 ? 0.32f : 0.40f; split2 = cityPts.size() > 3 ? 0.52f : 0.64f; split3 = cityPts.size() > 3 ? 0.78f : 1.f;
         // then the wild country: under the trees of a deep forest, across a swamp and over a mountain pass. The older
         // sections keep their length: the run is a quarter longer when the land has these.
-        wild[0] = info.benchDeep; wild[1] = info.benchSwamp; wild[2] = info.benchPass;
+        wild[0].set(info.benchDeep); wild[1].set(info.benchSwamp); wild[2].set(info.benchPass);
         split4 = 1.f; wildAt[0] = wildAt[1] = wildAt[2] = wildAt[3] = 1.f;
         if (wild[0].size() > 3 && wild[1].size() > 3 && wild[2].size() > 3) {
             split *= 0.8f; split2 *= 0.8f; split3 *= 0.8f; split4 = 0.8f;
@@ -44,7 +45,7 @@ public:
         }
         if (getenv("VX_BENCH_DEBUG")) printf("[bench] routes %zu %zu %zu %zu wild %zu %zu %zu\n", pts.size(), castlePts.size(), southPts.size(), cityPts.size(), wild[0].size(), wild[1].size(), wild[2].size());
         for (auto& f : wildFrames) f.clear();
-        cityFrames.clear(); routeNow = 0; skip = 0;
+        cityFrames.clear(); routeNow = legNow = 0; skip = 0;
         t = 0; slow.clear(); frames.clear(); gpu.clear(); caveFrames.clear(); forestFrames.clear(); castleFrames.clear(); moorFrames.clear(); dungeonFrames.clear();
     }
     // Remembers the slowest moments of the run and what the frame was spent on (timings of the frames just before).
@@ -58,7 +59,7 @@ public:
         slow.push_back(s);
     }
     bool update(float dt, double gpuMs, CamPose& pose) {
-        // the camera jumps from one route to the next: the frames in which the land there is brought in do not count
+        // the camera jumps from one route, or leg of a route, to the next: the frames in which the land there is brought in do not count
         if (skip > 0) --skip;
         else if (t > warmup) {
             frames.push_back(dt * 1000.f);
@@ -73,12 +74,12 @@ public:
         float u = std::min(t / duration, 1.f);
         int ri = u < split ? 0 : (u < split2 ? 1 : (u < split3 ? 2 : (u < split4 ? 3 : (u < wildAt[1] ? 4 : (u < wildAt[2] ? 5 : 6)))));
         if (split4 >= 1.f) ri = std::min(ri, 3);   // a land without the wild sections ends on the city route
-        if (ri != routeNow) { routeNow = ri; skip = 4; }
-        const std::vector<glm::vec3>& route = ri == 0 ? pts : (ri == 1 ? castlePts : (ri == 2 ? southPts : (ri == 3 ? cityPts : wild[ri - 4])));
+        const BenchRoute& route = ri == 0 ? pts : (ri == 1 ? castlePts : (ri == 2 ? southPts : (ri == 3 ? cityPts : wild[ri - 4])));
         float ur = ri == 0 ? u / split : (ri == 1 ? (u - split) / (split2 - split) : (ri == 2 ? (u - split2) / (split3 - split2) : (ri == 3 ? (u - split3) / (split4 - split3)
                  : (u - wildAt[ri - 4]) / ((ri == 6 ? 1.f : wildAt[ri - 3]) - wildAt[ri - 4]))));
-        glm::vec3 p = spline(route, ur), q = spline(route, std::min(ur + 0.035f, 1.0f) + 1e-4f);
-        glm::vec3 d = glm::normalize(q - p + glm::vec3(0, 0, 1e-5f));
+        glm::vec3 p, d;
+        const int leg = route.at(ur, p, d);
+        if (ri != routeNow || leg != legNow) { routeNow = ri; legNow = leg; skip = 4; }
         lastPos = p;
         pose.pos = p; pose.yaw = std::atan2(d.x, d.z); pose.pitch = std::asin(glm::clamp(d.y, -1.f, 1.f));
         return t < duration;
@@ -158,19 +159,11 @@ public:
         fflush(stdout);
     }
 private:
-    glm::vec3 spline(const std::vector<glm::vec3>& pts, float u) const {
-        float f = glm::clamp(u, 0.f, 1.f) * (float)(pts.size() - 1);
-        int i = std::min((int)f, (int)pts.size() - 2);
-        float s = f - i;
-        auto P = [&](int k) { return pts[std::clamp(k, 0, (int)pts.size() - 1)]; };
-        glm::vec3 p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
-        return 0.5f * ((2.f * p1) + (-p0 + p2) * s + (2.f * p0 - 5.f * p1 + 4.f * p2 - p3) * s * s + (-p0 + 3.f * p1 - 3.f * p2 + p3) * s * s * s);
-    }
-    std::vector<glm::vec3> pts, castlePts, southPts, cityPts;
-    int routeNow = 0, skip = 0;
+    BenchRoute pts, castlePts, southPts, cityPts;
+    int routeNow = 0, legNow = 0, skip = 0;
     std::vector<float> frames, gpu, caveFrames, forestFrames, castleFrames, moorFrames, dungeonFrames, cityFrames;
     float duration = 100, t = 0, warmup = 1.0f, caveStart = 0.5f, dungeonStart = 0.4f;
-    std::vector<glm::vec3> wild[3];
+    BenchRoute wild[3];
     std::vector<float> wildFrames[3];
     float split4 = 1.f, wildAt[4] = { 1.f, 1.f, 1.f, 1.f };
     float split = 0.40f, split2 = 0.64f, split3 = 1.f;    // forest and caves until split, the castle until split2, then the south and the dungeon

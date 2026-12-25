@@ -56,7 +56,7 @@ public:
         // held at once (16 bytes each, in memory and on the GPU).
         bool sketches = true, brickSketches = true;
         size_t sketchPool = 20000000;
-        bool waitSketches = false;       // a jump or the start also waits for the far regions' sketches (pictures, benchmarks)
+        bool waitSketches = false;       // loadAround also waits for the far regions' sketches (pictures, benchmarks); in play they follow
     } cfg;
     float lastFrameMs = 0;               // the game's previous frame time, for the budgets above
 
@@ -65,7 +65,6 @@ public:
     // being worked out from its bricks on disk / put in place.
     enum State : uint8_t { Distant, FarLoading, FarPlacing, Unloaded, Loading, Uploading, Flipping, Loaded, Leaving, Unflipping, MidLoading, MidPlacing };
     static bool resting(State s) { return s == Distant || s == Unloaded || s == Loaded; }
-    bool settled(glm::vec3 cam) const;   // nothing in flight and nothing near the camera left to load (or no room for it)
     struct Region {
         glm::ivec3 c0{0}, c1{0};         // coarse cells, c1 exclusive
         uint64_t offset = 0, bytes = 0;  // in regions.bin
@@ -118,7 +117,7 @@ public:
     // ---- playing ----
     static bool exists(const std::string& dir);
     bool open(const std::string& dir, VoxelWorld& w, std::vector<uint8_t>& extra, size_t brickCap, size_t fineCap, size_t pageCap);
-    void loadAround(glm::vec3 camMeters);          // blocking: everything within the load radius
+    void loadAround(glm::vec3 camMeters);          // blocking, on all cores: the start, and after a jump across the land
     void update(glm::vec3 camMeters);              // once a frame
     bool idle() const;                             // nothing loading or leaving
     std::vector<int> changed;                      // regions whose voxels switched form since the caller last cleared this
@@ -144,12 +143,12 @@ private:
     bool readRegion(int r);              // worker: file -> pool, fills flip lists
     bool readFar(int r, bool withSketches);   // worker: file -> farCell / farData (and the bricks' sketches)
     void placeFar(Region& R, int budget);
-    void prepareLeave(int r);            // worker: far-form entries (+ overlay when edited)
+    void startLeave(int r);
+    void prepareLeave(int r, bool far = false);            // worker: far-form entries (+ overlay when edited)
     bool writeRegion(int r, FILE* f, uint64_t& bytes, int threads, int level);
     void applyFlips(Region& R, int budget);
     bool readRaw(int r, uint32_t hdr[4], std::vector<uint8_t>& raw) const;   // the unpacked record of a region's bricks
     bool readMid(int r);                 // worker: file -> brick sketches in the flip lists
-    void sketchNow(int r);               // the same and put in place, at once
     void releaseSketches(Region& R);
     bool takeSketches(Region& R, uint32_t n, const uint32_t* data, uint32_t& base);   // a run of the pool, filled
     void nameSketches(uint32_t page, uint32_t base, uint32_t n);
@@ -160,6 +159,8 @@ private:
     std::vector<uint32_t> colStart, colCells;   // per column of regions: the coarse cells that have a sketch, in rising order
     void finishLoad(int r);
     void finishLeave(int r);
+    void finishMid(int r);
+    void picked(int r);
     void post(int r);
     void workerLoop();
 
