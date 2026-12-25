@@ -74,3 +74,8 @@ target_link_libraries(voxel_weather_test PRIVATE glm::glm)
 add_executable(voxel_bench_route_test tests/bench_route_test.cpp)
 target_include_directories(voxel_bench_route_test PRIVATE src)
 target_link_libraries(voxel_bench_route_test PRIVATE glm::glm)
+
+# Nor has the window of the sun shadow map.
+add_executable(voxel_sun_window_test tests/sun_window_test.cpp src/world/SunShadow.cpp src/world/VoxelWorld.cpp src/world/Sketch.cpp src/world/Materials.cpp)
+target_include_directories(voxel_sun_window_test PRIVATE src)
+target_link_libraries(voxel_sun_window_test PRIVATE glm::glm)
