@@ -23,13 +23,16 @@ struct SunShadowMap {
     uint32_t gen = 0;                                 // counts init() calls, so that work begun for an earlier direction can be told apart
     std::vector<glm::ivec2> slotTile;                 // the tile each slot holds
     std::vector<uint8_t> slotState;                   // 0 = nothing, 1 = current, 2 = out of date (still usable)
-    bool complete = false;                            // every tile of the window has been baked at least once
+    bool complete = false;                            // the whole window has been baked once; until then only usable() of it counts
 
     void init(const VoxelWorld& world, glm::vec3 sunDir, int sizeTexels = 8192);
     int tiles() const { return size / TILE; }
     int slot(glm::ivec2 t) const { int n = tiles(); return (t.x & (n - 1)) + n * (t.y & (n - 1)); }
     glm::ivec2 texelOf(glm::vec3 voxel) const { return glm::ivec2((int)std::floor(glm::dot(voxel, u) / texel), (int)std::floor(glm::dot(voxel, v) / texel)); }
     int reach() const { return size / 2 - 2 * TILE; }   // the shader uses the map within this many texels of the centre
+    // As reach(), or less while tiles are still missing: up to the nearest of them.
+    int usable() const;
+    bool missing(glm::ivec2 t) const { const int i = slot(t); return slotState[i] == 0 || slotTile[i] != t; }
     float cast(const VoxelWorld& world, int x, int y) const;
     // The map itself lives only on the GPU (Renderer's sun textures): a tile is cast into a buffer of TILE x TILE
     // distances below the plane, in voxels (1e9 = nothing hit), and uploaded from there.
@@ -37,6 +40,7 @@ struct SunShadowMap {
     void markBaked(glm::ivec2 tile) { int i = slot(tile); slotTile[i] = tile; slotState[i] = 1; }
     // Tiles of the window that are missing or out of date, the most urgent last.
     void wanted(std::vector<glm::ivec2>& out) const;
+    void window(glm::ivec2& t0, glm::ivec2& t1) const;      // the tiles of the window, t1 included
     // The land inside a box (voxels) changed: tiles whose rays may cross it are out of date.
     void invalidateBox(glm::vec3 mn, glm::vec3 mx);
     // Texel rectangle (x0, y0, x1, y1 exclusive) covering a sphere, and a partial refresh of rows of it.
