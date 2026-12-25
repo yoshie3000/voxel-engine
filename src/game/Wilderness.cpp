@@ -81,8 +81,16 @@ void Game::updateOverland(float dt) {
     }
 }
 
-// Seconds one hour of travel lasts: a hex takes four hours to cross at a walk.
-float Game::hourSeconds() const { return info->hexAcross / rpg::kHoursPerHex / 4.4f; }
+// Seconds one hour of travel lasts. The hours are those of the sun in the sky (a day of 24 minutes makes an hour a
+// minute), so the checks of the rule book fall due as seldom as its hours say and the country between the
+// encounter areas is empty for long stretches. Earlier the hours were counted by the ground covered, four to a
+// hex of 64 m, about 3.6 s each: a check every few steps. VX_TRAVEL_CLOCK=hex brings that back, and the test
+// switch VX_TRAVEL_TEST keeps it so a test need not wait.
+float Game::hourSeconds() const {
+    static const bool byHex = (getenv("VX_TRAVEL_CLOCK") && !strcmp(getenv("VX_TRAVEL_CLOCK"), "hex")) || getenv("VX_TRAVEL_TEST");
+    if (byHex) return info->hexAcross / rpg::kHoursPerHex / 4.4f;
+    return dayRate > 0 ? 1.f / dayRate : 60.f;
+}
 
 void Game::updateTravel(float dt) {
     updateOverland(dt);

@@ -16,7 +16,7 @@ Three rules drive the design:
 
 The demo is an island of 7.6 square kilometers (forty times the earlier 435 m land) in a 3328 m x 3328 m sea,
 144 m from its deepest cave to the sky (133120 x 5760 x 133120 voxels, paged from disk around the hero). It holds
-a castle, three dungeons under abbey ruins, four cave systems, two dwarven mines and some two dozen towers, and
+a castle, three dungeons under abbey ruins, four cave systems, two dwarven mines and a handful of towers, and
 **every seed gives a different one**: `--seed N` decides the shoreline, where everything lies, how the hills
 roll and what grows on them. Lakes lie in the open country and drain to the sea by streams; a head lake feeds
 the river to the castle moat. A beach runs all round the island. Rivers, moats and lake shores can be waded,
@@ -50,8 +50,15 @@ Two kinds of country lie in large stretches of their own:
   cotton, and trees of their own on arching roots with beards of moss, among dead trees and half-sunk trunks.
   A road that must cross one runs on a causeway.
 * **Deep forests**, three to five, up to half a kilometer across: old trees twice the height of those in the
-  open woods with trunks over a meter thick, young poles between them, a shut canopy of dark leaves, and under
-  it leaf mould, moss, ferns everywhere, fallen trunks and mossy boulders, with hardly a blade of grass.
+  open woods with trunks over a meter thick, young poles and dead stems close between them, a shut canopy of
+  dark leaves, and under it leaf mould, moss, ferns everywhere, fallen trunks and mossy boulders, with hardly a
+  blade of grass.
+
+The open woods stand close too: a wood is a wood up to its rim, with two trees to most places where there was one
+and young poles between. The land
+is meant to feel empty of people: towers are few, nothing lives in the open country, and what is met there is
+rolled by the travel and resting rules (`docs/TRAVEL.md`, `docs/BIOMES.md`).
+
 Six things are in every land, placed by the generator where they fit:
 
 * **The town:** a walled town in the manner of old German towns: timber-framed houses with their gables to the
@@ -72,7 +79,7 @@ Six things are in every land, placed by the generator where they fit:
   a crypt and a guard room; a second stair to a landing, a pillared chapel of bones and a prison; a third to a
   vestibule and the deep hall, where a troll sits on a hoard among glowing runes.
 
-* **Towers to climb:** about two dozen of them, a track leading to each door. Round watchtowers with a beacon on
+* **Towers to climb:** a handful, far apart, a track leading to each door. Round watchtowers with a beacon on
   the battlements, square keeps, and wizards' spires with a crystal in the room under the roof. Every floor is
   a room; flights of wooden steps change sides from floor to floor up to the roof.
 * **The dwarven city under the mountain.** A gate in a cliff, a pillared gate hall, and a grand stair going down
@@ -92,7 +99,7 @@ river there is a ford.
 ./build/voxelgame --seed 7                 # another land (the default seed is 1337)
 ./build/voxelgame --seed 7 --map land.bmp  # a top-down map of that land in a few seconds, without generating it
 VX_MAP_RELIEF=1 ./build/voxelgame --seed 7 --map relief.bmp   # the same map tinted by height, with the brooks
-VX_MAP_BIOMES=1 ./build/voxelgame --seed 7 --map biomes.bmp   # the same map tinted by biome, with the lairs (docs/BIOMES.md)
+VX_MAP_BIOMES=1 ./build/voxelgame --seed 7 --map biomes.bmp   # the same map tinted by biome (docs/BIOMES.md)
 ```
 
 Goblins, skeleton archers and giant bats guard all of it.

@@ -184,7 +184,7 @@ enum : uint8_t { HX_POI = 64 };      // the hex holds a point of interest (World
 inline int hexDanger(uint8_t hex) { return (hex >> 4) & 3; }
 
 namespace worldgen {
-constexpr int kVersion = 35;   // bump when the generator changes so cached worlds are rebuilt
+constexpr int kVersion = 36;   // bump when the generator changes so cached worlds are rebuilt
 // World size in voxels (multiples of 64).
 glm::ivec3 demoWorldSize();
 constexpr int kFullRegions = 130;   // regions (25.6 m) along one side of the full grid

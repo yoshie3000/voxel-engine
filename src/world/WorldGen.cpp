@@ -2025,7 +2025,7 @@ void makeGiant(noise::Rng& rng, float x, float z, float h, bool pine) {
 }
 
 // A young tree in the shade of the great ones: a pole of a trunk and a small crown.
-void makePole(noise::Rng& rng, float x, float z, float h) {
+void makePole(noise::Rng& rng, float x, float z, float h, bool bare = false) {
     uint32_t s = rng.next();
     vec3 base = vec3(x, h - 0.3f, z) * VPM;
     float H = rng.range(4.5f, 7.5f) * VPM, r0 = rng.range(0.1f, 0.17f) * VPM;
@@ -2033,7 +2033,7 @@ void makePole(noise::Rng& rng, float x, float z, float h) {
     vec3 mid = base + vec3(0, H * 0.55f, 0) + lean * 0.5f, top = base + vec3(0, H, 0) + lean;
     addPrim(P_TRUNK, base, mid, r0, r0 * 0.75f, Mat::BarkDark, 0, s);
     addPrim(P_TRUNK, mid, top, r0 * 0.75f, r0 * 0.4f, Mat::BarkDark, 0, s + 1);
-    addPrim(P_LEAVES, top, vec3(0), rng.range(0.7f, 1.0f) * VPM, 0, Mat::Leaf0, 0, s + 60);
+    if (!bare) addPrim(P_LEAVES, top, vec3(0), rng.range(0.7f, 1.0f) * VPM, 0, Mat::Leaf0, 0, s + 60);     // bare: a dead stem, which costs no leaves
 }
 
 // A tree of the swamp: a short, thick trunk on arching roots that stand in the water, a low wide crown, and
@@ -2618,6 +2618,20 @@ void placeTrees(Gen& g, uint32_t seed) {
         }
     };
     int n = 0, nForest = 0, nMeadow = 0, nMoor = 0, nDeep = 0, nSwamp = 0;
+    // How close the woods stand. 0: one tree to a place, as the woods once were. 1 (the usual): the open woods get a
+    // second tree in most places and young poles between, the deep forests dead stems between the giants. VX_WOODS=0 (set when the world is made) brings the thinner woods back.
+    const char* woodsEnv = getenv("VX_WOODS");
+    const bool thick = !woodsEnv || atoi(woodsEnv) > 0;
+    // a place beside (x, z) where one more tree may stand: clear of roads, water, walls and the bare hill tops
+    auto beside = [&](float x, float z, float lo, float hi, vec2& q) {
+        const float a = rng.f() * 6.2832f, d = rng.range(lo, hi);
+        q = vec2(x + std::cos(a) * d, z + std::sin(a) * d);
+        if (q.x < 2.f || q.y < 2.f || q.x > X1 || q.y > Z1 || keepClear(q.x, q.y, 1.6f, 1.2f) || castleBox(q.x, q.y) < 13.5f) return false;
+        float hl, bd, by, bw;
+        terrainHeight(q.x, q.y, &hl);
+        if (hl > 0.15f || torAmount(q.x, q.y) > 0.05f || length(q - mouthNear(q)) < 8.f || length(q - kSpawn) < 5.f) return false;
+        return !(gPlan.brookAt(q.x, q.y, bd, by, bw) && bd < bw + 1.6f);
+    };
     float cell = 7.3f;
     for (float gz = 2.f; gz < Z1; gz += cell) for (float gx = 2.f; gx < X1; gx += cell) {
         float x = gx + rng.range(0.5f, cell - 0.5f), z = gz + rng.range(0.5f, cell - 0.5f);
@@ -2673,18 +2687,28 @@ void placeTrees(Gen& g, uint32_t seed) {
             if (k < 7) makeGiant(rng, x, z, h, ((pick >> 8) & 255) < 84 || upland);
             else if (k < 9) makeTree(rng, x, z, h, ((pick >> 8) & 255) < 110);
             if (((pick >> 16) & 255) < 120) mushrooms(x, z);
-            int poles = 2;
+            // The deep forest already holds as many leaves as memory allows, so what makes it closer is bare wood: dead
+            // stems standing between the giants, three more to a place.
+            int poles = thick ? 5 : 2;
             for (int i = 0; i < poles; ++i) {
                 float x2 = x + rng.range(1.6f, 3.4f) * (rng.next() & 1 ? 1.f : -1.f), z2 = z + rng.range(1.6f, 3.4f) * (rng.next() & 1 ? 1.f : -1.f);
-                if (x2 > 2.f && z2 > 2.f && x2 < X1 && z2 < Z1 && !keepClear(x2, z2, 1.2f, 1.2f)) { makePole(rng, x2, z2, terrainHeight(x2, z2)); ++n; ++nDeep; }
+                if (x2 > 2.f && z2 > 2.f && x2 < X1 && z2 < Z1 && !keepClear(x2, z2, 1.2f, 1.2f)) { makePole(rng, x2, z2, terrainHeight(x2, z2), i >= 2); ++n; ++nDeep; }
             }
             if (k >= 9) continue;
             ++nDeep;
         } else if (b == B_FOREST) {
-            if (roll < 0.12f || (forest < 0.12f && rng.f() > 0.35f + forest * 5.f)) continue;    // the wood thins toward its edge
-            makeTree(rng, x, z, h, ((pick >> 8) & 255) < 102 || hill > 0.5f || upland || (h > 19.f && (pick & 1)));
+            // Once the wood thinned toward its edge over a wide belt, and most woods were all edge. Now only its very
+            // rim is thinned and a wood is a wood up to it.
+            if (thick ? roll < 0.03f || (forest < 0.03f && rng.f() > 0.5f) : roll < 0.12f || (forest < 0.12f && rng.f() > 0.35f + forest * 5.f)) continue;
+            const bool pine = ((pick >> 8) & 255) < 102 || hill > 0.5f || upland || (h > 19.f && (pick & 1));
+            makeTree(rng, x, z, h, pine);
             if (((pick >> 16) & 255) < 90) mushrooms(x, z);
             ++nForest;
+            if (thick && forest >= 0.03f) {                              // inside the wood: a second tree in most places, and young poles between
+                vec2 q;
+                if (((pick >> 24) & 7) < 6 && beside(x, z, 2.6f, 3.8f, q)) { makeTree(rng, q.x, q.y, terrainHeight(q.x, q.y), ((pick >> 27) & 3) ? pine : !pine); ++n; ++nForest; }
+                for (int i = 0; i < 2; ++i) if (beside(x, z, 1.5f, 3.6f, q)) { makePole(rng, q.x, q.y, terrainHeight(q.x, q.y)); ++n; ++nForest; }
+            }
         } else if (b == B_MEADOW) {
             if ((pick & 15) < 4) continue;
             if (channelAt(x, z).d < 11.f || ((pick >> 4) & 7) == 0) makeBirch(rng, x, z, h);
@@ -4173,11 +4197,13 @@ static void fillAreaDice(WorldInfo& info, const Plan& P, uint32_t seed) {
     }
 }
 
-// Lairs: the creatures that live in the open country. Every hex outside the safe ones may hold one or two, by
-// its danger (unsafe: one in three has a lair; risky: two in three; deadly: one, and a second half the time).
-// Who lives in a lair is rolled on the encounter table of the biome it lies in when the hero first comes near.
+// Lairs: creatures living in the open country, one or two to a hex outside the safe ones, by its danger (unsafe:
+// one in three has a lair; risky: two in three; deadly: one, and a second half the time). The rule book knows no
+// such thing, and the land is to feel empty: they are left out unless VX_LAIRS is set when the world is made.
+// What is met in the open is what the travel checks and the checks on a night's rest roll (game/Wilderness.cpp,
+// game/Camp.cpp), and whoever a hex's point of interest holds by its dice (Pois.inl).
 static void fillLairs(WorldInfo& info, const Plan& P, uint32_t seed) {
-    if (info.hexes.empty() || getenv("VX_NO_LAIRS")) return;
+    if (info.hexes.empty() || !getenv("VX_LAIRS")) return;
     const float A = info.hexAcross;
     for (int r = 0; r < info.hexRows; ++r) for (int c = 0; c < info.hexCols; ++c) {
         const int danger = hexDanger(info.hexes[(size_t)r * info.hexCols + c]);
